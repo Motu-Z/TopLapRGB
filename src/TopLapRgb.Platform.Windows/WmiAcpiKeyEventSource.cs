@@ -2,12 +2,15 @@ using System.Runtime.InteropServices;
 
 namespace TopLapRgb.Platform.Windows;
 
-/// <summary>监听 WMI ACPI 亮度热键事件（0xB1 降 / 0xB2 升）：单后台任务阻塞等待，失败指数退避。</summary>
-public sealed class FnBrightnessListener : IAsyncDisposable
+/// <summary>ACPI 按键事件源：按事件码订阅，回调在后台线程触发。</summary>
+public interface IAcpiKeyEventSource
 {
-    public const int BrightnessDownCode = 0xB1;
-    public const int BrightnessUpCode = 0xB2;
+    IDisposable Subscribe(int code, Action<int> handler);
+}
 
+/// <summary>WMI ACPI ULong 事件监听：单后台任务阻塞等待，按订阅表分发，失败指数退避。</summary>
+public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposable
+{
     private const int NextEventTimeoutMs = 1000;
     private const int InitialBackoffMs = 2000;
     private const int MaxBackoffMs = 30000;
@@ -15,19 +18,39 @@ public sealed class FnBrightnessListener : IAsyncDisposable
     private const int WbemForwardOnlyReturnImmediately = 48;
 
     private readonly Action<string>? _log;
+    private readonly object _routeGate = new();
+    private readonly Dictionary<int, List<Action<int>>> _routeMap = new();
+    private volatile IReadOnlyDictionary<int, Action<int>[]> _routes = new Dictionary<int, Action<int>[]>();
     private readonly CancellationTokenSource _cts = new();
     private Task? _task;
     private int _failureLogged;
     private int _disposed;
 
-    public FnBrightnessListener(Action<string>? log = null) => _log = log;
+    public WmiAcpiKeyEventSource(Action<string>? log = null) => _log = log;
 
-    public event Action<int>? ScanCode;
+    internal bool Disposed => Volatile.Read(ref _disposed) != 0;
 
     public void Start()
     {
         if (_task != null) return;
         _task = Task.Run(() => Run(_cts.Token));
+    }
+
+    public IDisposable Subscribe(int code, Action<int> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        lock (_routeGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(WmiAcpiKeyEventSource));
+            if (!_routeMap.TryGetValue(code, out var handlers))
+            {
+                handlers = new List<Action<int>>();
+                _routeMap[code] = handlers;
+            }
+            handlers.Add(handler);
+            RebuildRoutes();
+        }
+        return new Subscription(this, code, handler);
     }
 
     public async ValueTask DisposeAsync()
@@ -41,16 +64,12 @@ public sealed class FnBrightnessListener : IAsyncDisposable
             try { await task.ConfigureAwait(false); }
             catch { }
         }
+        lock (_routeGate)
+        {
+            _routeMap.Clear();
+            _routes = new Dictionary<int, Action<int>[]>();
+        }
         _cts.Dispose();
-    }
-
-    /// <summary>按 25% 档位计算下一档亮度（0..100）。</summary>
-    public static int NextBrightnessPercent(int currentPercent, int scanCode)
-    {
-        int current = Math.Clamp(currentPercent, 0, 100);
-        if (scanCode == BrightnessDownCode) return current <= 0 ? 0 : ((current - 1) / 25) * 25;
-        if (scanCode == BrightnessUpCode) return current >= 100 ? 100 : ((current / 25) + 1) * 25;
-        return current;
     }
 
     private void Run(CancellationToken token)
@@ -71,13 +90,13 @@ public sealed class FnBrightnessListener : IAsyncDisposable
                         if (result < 0) break;
                         if (result == 0) continue;
                         delayMs = InitialBackoffMs;
-                        if (code == BrightnessDownCode || code == BrightnessUpCode) ScanCode?.Invoke(code);
+                        Dispatch(code);
                     }
                     healthy = Environment.TickCount64 - started >= HealthySessionMs;
                 }
                 else if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
                 {
-                    _log?.Invoke("Fn 亮度事件监听不可用，已静默退避：" + error);
+                    _log?.Invoke("ACPI 事件监听不可用，已静默退避：" + error);
                 }
             }
             finally
@@ -88,6 +107,58 @@ public sealed class FnBrightnessListener : IAsyncDisposable
             if (healthy) delayMs = InitialBackoffMs;
             if (token.WaitHandle.WaitOne(delayMs)) break;
             delayMs = Math.Min(delayMs * 2, MaxBackoffMs);
+        }
+    }
+
+    private void Dispatch(int code)
+    {
+        var routes = _routes;
+        if (!routes.TryGetValue(code, out var handlers)) return;
+        foreach (var handler in handlers)
+        {
+            try { handler(code); }
+            catch (Exception ex)
+            {
+                _log?.Invoke("ACPI 热键回调异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+        }
+    }
+
+    private void Unsubscribe(int code, Action<int> handler)
+    {
+        lock (_routeGate)
+        {
+            if (!_routeMap.TryGetValue(code, out var handlers)) return;
+            if (!handlers.Remove(handler)) return;
+            if (handlers.Count == 0) _routeMap.Remove(code);
+            RebuildRoutes();
+        }
+    }
+
+    private void RebuildRoutes()
+    {
+        var snapshot = new Dictionary<int, Action<int>[]>(_routeMap.Count);
+        foreach (var kv in _routeMap) snapshot[kv.Key] = kv.Value.ToArray();
+        _routes = snapshot;
+    }
+
+    private sealed class Subscription : IDisposable
+    {
+        private WmiAcpiKeyEventSource? _owner;
+        private readonly int _code;
+        private readonly Action<int> _handler;
+
+        public Subscription(WmiAcpiKeyEventSource owner, int code, Action<int> handler)
+        {
+            _owner = owner;
+            _code = code;
+            _handler = handler;
+        }
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _owner, null);
+            owner?.Unsubscribe(_code, _handler);
         }
     }
 
