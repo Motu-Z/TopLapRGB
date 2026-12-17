@@ -6,7 +6,7 @@ public sealed class LightingState
     public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
     public PowerEnv PowerEnv { get; set; } = PowerEnv.AC;
     public double Brightness { get; set; } = 1;
-    public int TargetFps { get; set; } = 60;
+    public int TargetFps { get; set; } = 15;
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
@@ -45,21 +45,14 @@ public static class DefaultState
                 Opacity = 1,
                 Params = new Dictionary<string, string>
                 {
-                    ["color"] = "#ff7a1a",
-                    ["color2"] = "#12204a",
-                    ["speed"] = "4",
-                    ["wavelength"] = "0.6",
-                },
-            },
-            new LayerState
-            {
-                Id = "l2",
-                Effect = "reactive",
-                Blend = "Add",
-                Opacity = 0.9,
-                Params = new Dictionary<string, string>
-                {
-                    ["color"] = "#33c8ff",
+                    ["style"] = "单向",
+                    ["colorMode"] = "多彩",
+                    ["color"] = "#9bc0c9",
+                    ["color2"] = "#6f8fd8",
+                    ["palette"] = "#e06c75,#76c493,#6ea8d6",
+                    ["paletteLoop"] = "折返平滑",
+                    ["direction"] = "0",
+                    ["wavelength"] = "1.2",
                     ["speed"] = "5",
                 },
             },

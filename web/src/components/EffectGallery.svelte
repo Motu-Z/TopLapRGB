@@ -1,173 +1,70 @@
 <script lang="ts">
-  import Icon from '@iconify/svelte';
-  import { app, addOverlay, setMainEffect, supports } from '../lib/store.svelte';
-  import { EFFECT_GROUP, EFFECT_ICON, GROUPS, effectGradient } from '../lib/meta';
+  import OfflineIcon from '@iconify/svelte/dist/OfflineIcon.svelte';
+  import { FX_ICONS } from '../lib/fx-icons';
+  import { EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf } from '../lib/meta';
+  import { store } from '../lib/store.svelte';
   import type { EffectDef } from '../lib/types';
 
-  const supported = $derived((app.effects || []).filter((e) => supports(e.minCap)));
-  const groupOf = (fx: EffectDef) => EFFECT_GROUP[fx.id] || 'other';
-  const tabs = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((e) => groupOf(e) === g.id)));
-  const mainEffect = $derived(app.state?.layers?.[0]?.effect || '');
-  const blocks = $derived.by(() => {
-    const gid = app.ui.group;
-    const targets = gid === 'all' ? GROUPS.filter((g) => g.id !== 'all') : GROUPS.filter((g) => g.id === gid);
-    return targets
-      .map((g) => ({ ...g, list: supported.filter((e) => groupOf(e) === g.id) }))
-      .filter((g) => g.list.length > 0);
-  });
+  let collapsed = $state(false);
 
-  function setGroup(id: string): void {
-    app.ui.group = id;
-  }
+  const supported = $derived(store.effects.filter((fx) => store.isEffectSupported(fx)));
+  const visibleGroups = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((f) => groupOf(f) === g.id)));
+  const list = $derived(store.group === 'all' ? supported : supported.filter((f) => groupOf(f) === store.group));
+
+  const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
 </script>
 
-<section class="card-base p-5 sm:p-6" aria-label="灯效库">
-  <div class="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <h2 class="sec-title ml-3">灯效库</h2>
-    <div class="flex flex-wrap items-center gap-0.5" role="tablist" aria-label="灯效分类">
-      {#each tabs as g (g.id)}
-        <button
-          class="cat-chip"
-          class:on={app.ui.group === g.id}
-          role="tab"
-          aria-selected={app.ui.group === g.id}
-          onclick={() => setGroup(g.id)}
-        >
-          {g.name}
+<section class="console-block" class:is-collapsed={collapsed} aria-label={store.t('galleryTitle')}>
+  <div class="console-head">
+    <div class="sec-heading-btn">
+      <h2 class="sec-heading">{store.t('galleryTitle')}</h2>
+      <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label="折叠或展开" onclick={() => collapsed = !collapsed}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+    <div class="segmented wrap" role="group" aria-label="灯效分类">
+      {#each visibleGroups as g (g.id)}
+        <button type="button" class="seg-pill" class:is-current={store.group === g.id} onclick={() => store.group = g.id}>
+          {store.lang === 'en' ? g.en : g.zh}
         </button>
       {/each}
     </div>
   </div>
 
-  {#each blocks as blk (blk.id)}
-    <div class="mb-5 last:mb-0">
-      <h3 class="mb-2 pl-0.5 text-[13px] font-semibold text-[var(--text-50)]">{blk.name}</h3>
-      <div class="fx-grid">
-        {#each blk.list as fx (fx.id)}
-          {@const grad = effectGradient(fx)}
-          <div class="fx-card" class:on={mainEffect === fx.id}>
-            <button class="fx-main" title={`设为主灯效：${fx.name}`} onclick={() => setMainEffect(fx.id)}>
-              <span class="fx-tile" style="background-image: {grad}">
-                <Icon icon={EFFECT_ICON[fx.id] || 'material-symbols:auto-awesome'} width="19" />
-              </span>
-              <span class="fx-name">{fx.name}</span>
-            </button>
-            <button
-              class="fx-plus"
-              title="叠加到当前灯效之上"
-              aria-label={`叠加${fx.name}`}
-              onclick={() => addOverlay(fx.id)}
-            >
-              <Icon icon="material-symbols:add" width="18" />
-            </button>
-            <span class="fx-bar" style="background-image: {grad}"></span>
-          </div>
-        {/each}
+  <div class="fx-grid">
+    {#each list as fx (fx.id)}
+      {@const active = store.selectedLayer?.fxId === fx.id}
+      {@const name = fxName(fx)}
+      <div
+        class="card entry-card"
+        class:is-selected={active}
+        role="button"
+        tabindex="0"
+        title={name}
+        onclick={() => store.applyEffectToSelected(fx.id)}
+        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.applyEffectToSelected(fx.id); } }}
+      >
+        <span class="entry-swatch" style="background-image:{effectGradient(fx)}" aria-hidden="true">
+          {#if FX_ICONS[fx.id]}
+            <OfflineIcon icon={FX_ICONS[fx.id]} width={22} height={22} />
+          {/if}
+        </span>
+        <div class="entry-copy">
+          <h3 class="entry-title">{name}</h3>
+          <p class="entry-meta">{effectDesc(fx, store.lang)}</p>
+        </div>
+        <div class="entry-trailing">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label={`叠加 ${name}`}
+            title={`叠加为新图层：${name}`}
+            onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        </div>
       </div>
-    </div>
-  {/each}
+    {/each}
+  </div>
 </section>
-
-<style>
-  .cat-chip {
-    height: 30px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 0.55rem;
-    background: transparent;
-    color: var(--text-50);
-    font-size: 13px;
-    font-weight: 500;
-    white-space: nowrap;
-    transition: background-color 0.16s, color 0.16s;
-  }
-  .cat-chip:hover {
-    background: var(--btn-plain-bg-hover);
-    color: var(--primary);
-  }
-  .cat-chip.on {
-    background: var(--btn-plain-bg-hover);
-    color: var(--primary);
-    font-weight: 600;
-  }
-  .fx-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
-    gap: 10px;
-  }
-  .fx-card {
-    position: relative;
-    overflow: hidden;
-    border-radius: 0.95rem;
-    background: var(--btn-regular-bg);
-    transition: background-color 0.18s, box-shadow 0.18s;
-  }
-  .fx-card:hover {
-    background: var(--btn-regular-bg-hover);
-  }
-  .fx-card.on {
-    background: color-mix(in oklch, var(--primary) 12%, var(--card-bg));
-    box-shadow: inset 0 0 0 1.5px var(--primary);
-  }
-  .fx-main {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: 100%;
-    padding: 10px 34px 12px 10px;
-    border: 0;
-    background: none;
-    text-align: left;
-  }
-  .fx-tile {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 34px;
-    height: 34px;
-    flex: none;
-    border-radius: 0.65rem;
-    color: #fff;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 3px 8px -3px rgba(0, 0, 0, 0.32);
-  }
-  .fx-name {
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .fx-plus {
-    position: absolute;
-    top: 50%;
-    right: 7px;
-    transform: translateY(-50%);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border: 0;
-    border-radius: 0.55rem;
-    background: transparent;
-    color: var(--text-50);
-    opacity: 0.6;
-    transition: opacity 0.15s, background-color 0.15s, color 0.15s;
-  }
-  .fx-card:hover .fx-plus,
-  .fx-plus:focus-visible {
-    opacity: 1;
-  }
-  .fx-plus:hover {
-    background: var(--btn-regular-bg-active);
-    color: var(--primary);
-  }
-  .fx-bar {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-    opacity: 0.9;
-  }
-</style>

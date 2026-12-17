@@ -8,6 +8,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     private readonly IHidChannel _channel;
     private readonly object _gate = new();
     private readonly byte[] _frameFeature;
+    private readonly byte[] _frameCommitFeature = FirmwareCodec.EffectFrame(FirmwareCodec.CustomFrameCode, 100, 0, 0, false);
     private readonly byte[] _report = new byte[TongfangIds.OutputReportLength];
     private readonly byte _firmwareVersion;
     private readonly FirmwareLightingReadback _initialLighting;
@@ -15,6 +16,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     private FirmwareLightingReadback _lighting;
     private volatile FirmwareState _state;
     private volatile bool _software;
+    private bool _faulted;
     private bool _disposed;
 
     private TongfangKeyboard(IHidChannel channel, TongfangChannels channels, byte firmwareVersion, FirmwareLightingReadback lighting)
@@ -27,8 +29,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         Channels = channels;
         var presets = FirmwareCodec.AllowedEffects(firmwareVersion, hasPerKeyHid: true)
             .Select(e => new FirmwarePreset(FirmwareCodec.PresetId(e.Code), e.Name)).ToArray();
-        string? active = lighting.HasNativePreset && FirmwareCodec.IsAllowed(lighting.EffectCode, firmwareVersion, true) && lighting.EffectCode != FirmwareCodec.CustomFrameCode
-            ? FirmwareCodec.PresetId(lighting.EffectCode) : null;
+        string? active = IsRetainedNativePreset(lighting) ? FirmwareCodec.PresetId(lighting.EffectCode) : null;
         _state = new FirmwareState(true, lighting.Valid, true, active, presets);
         _capabilities = new HardwareCapabilityReport(HwCapability.PerKey, true, lighting.Valid, true, true);
     }
@@ -39,6 +40,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     public HardwareCapabilityReport Capabilities => _capabilities;
     public FirmwareState State => _state;
     public bool SoftwareStreaming => _software;
+    /// <summary>任一 HID 写入失败或超时后置位，之后拒绝一切写入，避免继续冲击已无响应的控制器。</summary>
+    public bool Faulted => _faulted;
 
     public static bool TryCreate(IHidChannel channel, TongfangChannels channels, out TongfangKeyboard? keyboard, out string failure)
     {
@@ -89,14 +92,25 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         return true;
     }
 
+    /// <summary>仅供强杀自愈使用：跳过握手/当前回读，直接以标记的初始回读构造可交还实例。</summary>
+    internal static TongfangKeyboard CreateForRecovery(IHidChannel channel, TongfangChannels channels,
+        byte firmwareVersion, FirmwareLightingReadback lighting) => new(channel, channels, firmwareVersion, lighting);
+
     public bool BeginSoftwareStreaming()
     {
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || _faulted) return false;
             if (_software) return true;
-            RefreshFirmwareLightingLocked();
-            if (!WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites())) return false;
+            if (!RefreshFirmwareLightingLocked()) return false;
+            // 进入软件流前先原子写标记；失败则 fail-closed，不进入软件流，异常不进入渲染路径。
+            if (!TongfangModeMarker.MarkEnteringSoftware(_channel, _firmwareVersion, _lighting)) return false;
+            if (!WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(), out int applied))
+            {
+                // 未发出任何进入写才确认设备仍在固件模式；半途失败状态不确定，保留标记供自愈幂等交还。
+                if (applied == 0) TongfangModeMarker.Clear();
+                return false;
+            }
             _software = true;
             return true;
         }
@@ -107,15 +121,34 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         if (frame512.Length != TongfangIds.FrameSize) return false;
         lock (_gate)
         {
-            if (_disposed || !_software) return false;
-            if (!_channel.SetFeature(_frameFeature)) return false;
+            if (_disposed || _faulted || !_software) return false;
+            if (!_channel.SetFeature(_frameFeature))
+            {
+                FaultLocked();
+                return false;
+            }
             for (int i = 0; i < 8; i++)
             {
                 TongfangFrameTransmit.SplitChunk(frame512, i, _report);
-                if (!_channel.Write(_report)) return false;
+                if (!_channel.Write(_report))
+                {
+                    FaultLocked();
+                    return false;
+                }
+            }
+            if (!_channel.SetFeature(_frameCommitFeature))
+            {
+                FaultLocked();
+                return false;
             }
             return true;
         }
+    }
+
+    private void FaultLocked()
+    {
+        _faulted = true;
+        _software = false;
     }
 
     public void StopSoftwareStreaming()
@@ -127,25 +160,33 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     {
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || _faulted) return false;
             return RefreshFirmwareLightingLocked();
         }
     }
 
     private bool RefreshFirmwareLightingLocked()
     {
-        if (!_channel.SetFeature(FirmwareCodec.ReadLightingRequest())) return false;
+        if (_faulted) return false;
+        if (!_channel.SetFeature(FirmwareCodec.ReadLightingRequest()))
+        {
+            FaultLocked();
+            return false;
+        }
         Thread.Sleep(1);
         var response = new byte[TongfangIds.FeatureReportLength];
-        if (!_channel.GetFeature(response)) return false;
+        if (!_channel.GetFeature(response))
+        {
+            FaultLocked();
+            return false;
+        }
         var parsed = FirmwareCodec.ParseLighting(response);
         if (!parsed.Valid) return false;
         _lighting = parsed;
         _state = _state with
         {
             CanRead = true,
-            ActivePreset = parsed.HasNativePreset && FirmwareCodec.Find(parsed.EffectCode) != null
-                ? FirmwareCodec.PresetId(parsed.EffectCode) : null,
+            ActivePreset = IsRetainedNativePreset(parsed) ? FirmwareCodec.PresetId(parsed.EffectCode) : null,
         };
         return true;
     }
@@ -156,9 +197,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         if (code == FirmwareCodec.CustomFrameCode || !FirmwareCodec.IsAllowed(code, _firmwareVersion, true)) return false;
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || _faulted) return false;
             _software = false;
             if (!WriteAll(BuildPresetWrites(code, persist))) return false;
+            TongfangModeMarker.Clear();
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
             return true;
         }
@@ -170,9 +212,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         var frame = frame512.ToArray();
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || _faulted) return false;
             _software = false;
             if (!WriteAll(FirmwareCodec.BuildCustomFrameWrites(frame, Brightness(), persist))) return false;
+            TongfangModeMarker.Clear();
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(FirmwareCodec.CustomFrameCode) };
             return true;
         }
@@ -184,7 +227,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         {
             if (_disposed) return false;
             _software = false;
-            return HandBackToFirmwareLocked();
+            if (_faulted) return false;
+            bool ok = HandBackToFirmwareLocked();
+            if (ok) TongfangModeMarker.Clear();
+            return ok;
         }
     }
 
@@ -192,8 +238,9 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
+            if (_faulted) return false;
             bool written;
-            if (_lighting.HasNativePreset && FirmwareCodec.Find(_lighting.EffectCode) != null)
+            if (IsRetainedNativePreset(_lighting))
             {
                 written = WriteAll(FirmwareCodec.BuildPreservedWrites(_lighting, null, persist: false, _firmwareVersion));
                 if (written) _state = _state with { ActivePreset = FirmwareCodec.PresetId(_lighting.EffectCode) };
@@ -205,10 +252,31 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
                 if (written) _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
             }
             if (!written) continue;
-            if (RefreshFirmwareLightingLocked() && _lighting.HasNativePreset) return true;
+            if (RefreshFirmwareLightingLocked() && IsRetainedNativePreset(_lighting)) return true;
         }
         return false;
     }
+
+    /// <summary>退出/自愈兜底：只写出固件帧，不依赖回读验证，返回是否已写出。</summary>
+    public bool HandBackBestEffort()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            _software = false;
+            List<HidWrite> writes;
+            if (IsRetainedNativePreset(_lighting))
+                writes = FirmwareCodec.BuildPreservedWrites(_lighting, null, persist: false, _firmwareVersion);
+            else
+                writes = FirmwareCodec.BuildEffectWrites(FallbackNativeEffect(), Brightness(), 5, 0, null, persist: false, _firmwareVersion);
+            if (!WriteAll(writes, ignoreFault: true)) return false;
+            TongfangModeMarker.Clear();
+            return true;
+        }
+    }
+
+    private bool IsRetainedNativePreset(FirmwareLightingReadback lighting) =>
+        lighting.HasNativePreset && FirmwareCodec.IsAllowed(lighting.EffectCode, _firmwareVersion, true);
 
     private int FallbackNativeEffect()
     {
@@ -222,9 +290,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         if (code == FirmwareCodec.CustomFrameCode || !FirmwareCodec.IsAllowed(code, _firmwareVersion, true)) return false;
         lock (_gate)
         {
-            if (_disposed) return false;
+            if (_disposed || _faulted) return false;
             _software = false;
             if (!WriteAll(BuildPresetWrites(code, persist))) return false;
+            TongfangModeMarker.Clear();
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
             return true;
         }
@@ -242,12 +311,22 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         return FirmwareCodec.BuildEffectWrites(code, light, spd, dir, null, persist, _firmwareVersion);
     }
 
-    private bool WriteAll(List<HidWrite> writes)
+    private bool WriteAll(List<HidWrite> writes, bool ignoreFault = false) =>
+        WriteAll(writes, out _, ignoreFault);
+
+    private bool WriteAll(List<HidWrite> writes, out int applied, bool ignoreFault = false)
     {
+        applied = 0;
+        if (_faulted && !ignoreFault) return false;
         foreach (var item in writes)
         {
             bool ok = item.Output ? _channel.Write(item.Data) : _channel.SetFeature(item.Data);
-            if (!ok) return false;
+            if (!ok)
+            {
+                FaultLocked();
+                return false;
+            }
+            applied++;
         }
         return true;
     }

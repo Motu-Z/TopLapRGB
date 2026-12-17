@@ -1,29 +1,53 @@
+import { CAP_RANK, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
+import { I18N } from './i18n';
+import { buildKeys } from './keyboard';
+import { createSocket, fetchBootstrap, initToken, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { setFrame } from './frame';
 import type {
-  BlendMode,
-  DcPolicy,
-  EffectDef,
-  FirmwareState,
-  HwCap,
-  LayerState,
-  Layout,
-  LightingState,
-  ParamDef,
-  PowerEnv,
-  RunMode,
+  BatteryMode, BlendMode, BoardMode, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
+  GlobalState, HardwareCap, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
+  ParamDef, PowerEnv, PowerSource, RunMode, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
-import { createSocket, fetchBootstrap, initToken, postState, releaseAll as apiReleaseAll, trigger } from './api';
-import { requestRedraw, setFrame } from './frame';
-import { CAP_RANK, fmtNum } from './meta';
-import { applyHue, applyTheme } from './theme.svelte';
 
-export type BoardMode = 'trigger' | 'paint' | 'mask';
+const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
+const BLEND_FROM_WIRE: Record<string, BlendMode> = { Normal: 'normal', Add: 'add', Screen: 'screen', Multiply: 'multiply' };
+const BAT_TO_WIRE: Record<BatteryMode, DcPolicy> = { normal: 'Normal', powersave: 'PowerSave', off: 'Off' };
+const BAT_FROM_WIRE: Record<string, BatteryMode> = { Normal: 'normal', PowerSave: 'powersave', Off: 'off' };
+const CAP_FROM_WIRE: Record<string, HardwareCap> = { PerKey: 'perkey', FourZone: '4zone', OneZone: '1zone' };
+const RUN_FROM_WIRE: Record<string, UIRunMode> = { ActiveSoftware: 'software', FirmwareNative: 'firmware', Idle: 'idle' };
+const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', firmware: 'FirmwareNative', idle: 'Idle' };
+
+const FPS_PRESETS = [15, 30, 60];
+const IDLE_PRESETS = [0, 10, 180];
+const PRESET_KEY = 'toplaprgb.presets';
+const SKIP_KEY = 'toplaprgb.skipHome';
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const newBid = () => 'l' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
+
+let nextLayerId = 1;
+
+export function makeLayer(fxId: string, opts: Partial<LayerState> = {}): LayerState {
+  return {
+    id: opts.id ?? nextLayerId++,
+    bid: opts.bid || newBid(),
+    fxId,
+    enabled: opts.enabled ?? true,
+    blend: opts.blend || 'normal',
+    opacity: opts.opacity ?? 100,
+    lumaKey: opts.lumaKey ?? false,
+    params: { ...(opts.params || {}) },
+    mask: opts.mask instanceof Set ? new Set(opts.mask) : null,
+    keyColors: { ...(opts.keyColors || {}) },
+  };
+}
 
 export interface PresetSeed {
   effect: string;
   params?: Record<string, string>;
-  blend?: string;
+  blend?: BlendMode;
   opacity?: number;
-  visible?: boolean;
   lumaKey?: boolean;
   mask?: number[] | null;
   keyColors?: Record<string, string>;
@@ -31,27 +55,35 @@ export interface PresetSeed {
 
 export interface BuiltinPreset {
   id: string;
-  name: string;
   effect: string;
+  nameKey: string;
+  metaKey: string;
   seeds: PresetSeed[];
 }
 
 export interface CustomPreset {
   id: string;
   name: string;
-  layers: LayerState[];
+  layers: {
+    fxId: string;
+    enabled: boolean;
+    blend: BlendMode;
+    opacity: number;
+    lumaKey: boolean;
+    params: Record<string, string>;
+    mask: number[] | null;
+    keyColors: Record<string, string>;
+  }[];
 }
 
 export const BUILTIN_PRESETS: BuiltinPreset[] = [
-  { id: 'office-static', name: '办公静态', effect: 'static', seeds: [{ effect: 'static', params: { color: '#ffd7a8' } }] },
-  { id: 'audio-beat', name: '音频律动', effect: 'audio-viz', seeds: [{ effect: 'audio-viz' }] },
-  { id: 'screen-sync', name: '屏幕同步', effect: 'screen-ambient', seeds: [{ effect: 'screen-ambient' }] },
-  { id: 'sys-monitor', name: '系统监控', effect: 'sys-telemetry', seeds: [{ effect: 'sys-telemetry' }] },
+  { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: '单色', color: '#ffd7a8' } }] },
+  { id: 'audio-beat', effect: 'audio-viz', nameKey: 'presetAudio', metaKey: 'presetAudioMeta', seeds: [{ effect: 'audio-viz' }] },
+  { id: 'screen-sync', effect: 'screen-ambient', nameKey: 'presetScreen', metaKey: 'presetScreenMeta', seeds: [{ effect: 'screen-ambient' }] },
+  { id: 'sys-monitor', effect: 'sys-telemetry', nameKey: 'presetSys', metaKey: 'presetSysMeta', seeds: [{ effect: 'sys-telemetry' }] },
 ];
 
-const PRESET_KEY = 'toplaprgb.presets';
-
-function loadCustomPresets(): CustomPreset[] {
+function readStoredPresets(): CustomPreset[] {
   try {
     const raw = localStorage.getItem(PRESET_KEY);
     if (!raw) return [];
@@ -62,7 +94,7 @@ function loadCustomPresets(): CustomPreset[] {
       .map((x) => ({
         id: String(x.id),
         name: String(x.name),
-        layers: x.layers.filter((l: LayerState) => l && typeof l.effect === 'string').map(normalizeStoredLayer),
+        layers: x.layers.map(normalizeStoredLayer).filter((l): l is CustomPreset['layers'][number] => !!l),
       }))
       .filter((p) => p.layers.length > 0);
   } catch {
@@ -70,623 +102,757 @@ function loadCustomPresets(): CustomPreset[] {
   }
 }
 
-function normalizeStoredLayer(l: LayerState): LayerState {
+function normalizeStoredLayer(l: Record<string, unknown>): CustomPreset['layers'][number] | null {
+  if (!l || typeof l !== 'object') return null;
+  const legacy = typeof l.effect === 'string' && typeof l.fxId !== 'string';
+  const fxId = String(legacy ? l.effect : l.fxId || '');
+  if (!fxId) return null;
+  const blendRaw = String(l.blend || 'Normal');
+  const blend = (BLEND_FROM_WIRE[blendRaw] || blendRaw.toLowerCase()) as BlendMode;
+  const opacity = typeof l.opacity === 'number' ? (legacy ? l.opacity * 100 : l.opacity) : 100;
   return {
-    id: String(l.id || uid()),
-    effect: String(l.effect),
-    visible: l.visible !== false,
-    blend: (l.blend as BlendMode) || 'Normal',
-    opacity: typeof l.opacity === 'number' ? l.opacity : 1,
+    fxId,
+    enabled: legacy ? l.visible !== false : l.enabled !== false,
+    blend: BLEND_TO_WIRE[blend] ? blend : 'normal',
+    opacity: clamp(Math.round(opacity), 0, 100),
     lumaKey: !!l.lumaKey,
-    params: { ...(l.params || {}) },
-    mask: Array.isArray(l.mask) ? [...l.mask] : null,
-    keyColors: { ...(l.keyColors || {}) },
+    params: l.params && typeof l.params === 'object' ? { ...(l.params as Record<string, string>) } : {},
+    mask: Array.isArray(l.mask) ? [...(l.mask as number[])] : null,
+    keyColors: l.keyColors && typeof l.keyColors === 'object' ? { ...(l.keyColors as Record<string, string>) } : {},
   };
 }
 
-export const app = $state({
-  ready: false,
-  error: '',
-  embed: false,
-  skipHome: false,
-  view: 'home' as 'home' | 'console',
-  layout: null as Layout | null,
-  effects: [] as EffectDef[],
-  firmware: null as FirmwareState | null,
-  state: null as LightingState | null,
-  selected: '',
-  online: false,
-  fps: 0,
-  sync: 'ok' as 'ok' | 'pending' | 'saving' | 'error',
-  syncError: '',
-  toast: { show: false, message: '' },
-  ui: {
-    group: 'all',
-    boardMode: 'trigger' as BoardMode,
-    brush: '#ff2d6f',
-    erase: false,
-    fpsCustom: false,
-  },
-  customPresets: loadCustomPresets(),
-  saveForm: false,
-  saveName: '',
-});
-
-/* ---------- utilities ---------- */
-export function uid(): string {
-  return 'L' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
-}
-
-export function effectOf(id: string | null | undefined): EffectDef | null {
-  if (!id) return null;
-  return app.effects.find((e) => e.id === id) || null;
-}
-
-export function selectedLayer(): LayerState | null {
-  const s = app.state;
-  if (!s) return null;
-  return s.layers.find((l) => l.id === app.selected) || null;
-}
-
-export function supports(minCap?: string | null): boolean {
-  const rank = CAP_RANK[app.state?.hwCap || 'PerKey'] ?? 3;
-  const need = CAP_RANK[minCap || '1zone'] ?? 1;
-  return rank >= need;
-}
-
-export function zoneName(z: number): string {
-  const zone = app.layout?.zones?.[z];
-  return zone?.name || '分区 ' + (z + 1);
-}
-
-export function defaultsOf(fx: EffectDef | null | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const p of fx?.schema || []) out[p.key] = String(p.default);
-  return out;
-}
-
-export function newLayer(fx: EffectDef): LayerState {
-  return {
-    id: uid(),
-    effect: fx.id,
-    visible: true,
-    blend: 'Normal',
-    opacity: 1,
-    lumaKey: false,
-    params: defaultsOf(fx),
-    mask: null,
-    keyColors: {},
-  };
-}
-
-export function activeLayerColor(layer: LayerState): string {
-  return (layer.keyColors && Object.keys(layer.keyColors).length && layer.params?.color) || layer.params?.color || '#ffffff';
-}
-
-/* ---------- toast ---------- */
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
-
-export function toast(message: string): void {
-  app.toast.message = message;
-  app.toast.show = true;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    app.toast.show = false;
-  }, 2600);
-}
-
-/* ---------- save pipeline (60ms debounce + serialized POST) ---------- */
-let saveTimer: ReturnType<typeof setTimeout> | undefined;
-let saveSeq = 0;
-let chain: Promise<void> = Promise.resolve();
-
-export function save(): void {
-  if (!app.state) return;
-  clearTimeout(saveTimer);
-  app.sync = 'pending';
-  saveTimer = setTimeout(flushSave, 60);
-}
-
-function flushSave(): void {
-  if (!app.state) return;
-  const seq = ++saveSeq;
-  app.sync = 'saving';
-  const snapshot = $state.snapshot(app.state) as LightingState;
-  chain = chain.then(async () => {
+class AppStore {
+  ready = $state(false);
+  error = $state('');
+  online = $state(false);
+  sync = $state<'ok' | 'pending' | 'saving' | 'error'>('ok');
+  syncError = $state('');
+  wsFps = $state(0);
+  embed = $state(false);
+  skipHome = $state(false);
+  view = $state<ViewId>('console');
+  lang = $state<Lang>((() => {
+    try { return localStorage.getItem('topLapLang') === 'en' ? 'en' : 'zh'; } catch { return 'zh'; }
+  })());
+  themePref = $state<ThemePref>((() => {
     try {
-      await postState(snapshot);
-      if (seq === saveSeq) {
-        app.sync = 'ok';
-        app.syncError = '';
+      const s = localStorage.getItem('topLapTheme');
+      return s === 'light' || s === 'dark' || s === 'auto' ? s : 'auto';
+    } catch { return 'auto'; }
+  })());
+
+  group = $state('all');
+  boardMode = $state<BoardMode>('trigger');
+  brush = $state('#9bc0c9');
+  erase = $state(false);
+
+  layout = $state<Layout | null>(null);
+  effects = $state<EffectDef[]>([]);
+  firmware = $state<FirmwareState | null>(null);
+  keys = $state<KeyGeom[]>([]);
+  canvasH = $state(506);
+
+  layers = $state<LayerState[]>([]);
+  selectedId = $state(0);
+  customPresets = $state<CustomPreset[]>([]);
+  toastVal = $state({ show: false, message: '' });
+  paintVersion = $state(0);
+
+  hwCap = $state<HwCap>('PerKey');
+  runMode = $state<RunMode>('ActiveSoftware');
+  powerEnv = $state<PowerEnv>('AC');
+  brightness = $state(1);
+  targetFps = $state(15);
+  globalSpeedScale = $state(1);
+  useGlobalInput = $state(true);
+  idleTimeoutSeconds = $state(0);
+  dcPolicy = $state<DcPolicy>('Normal');
+  dcMaxFps = $state(15);
+  dcBrightnessCap = $state(0.5);
+  dcSpeedScale = $state(0.7);
+
+  _fpsCustom = $state(false);
+  _idleCustom = $state(false);
+
+  global!: GlobalState;
+  detected!: DetectedInfo;
+
+  private booted = false;
+  private suppressSave = true;
+  private stopTracking: (() => void) | null = null;
+  private closeSocket: (() => void) | null = null;
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private saveSeq = 0;
+  private chain: Promise<void> = Promise.resolve();
+  private toastTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    this.buildAdapters();
+  }
+
+  private buildAdapters(): void {
+    const s = this;
+    const g = {} as GlobalState;
+    const prop = (obj: object, name: string, get: () => unknown, set?: (v: unknown) => void) => {
+      Object.defineProperty(obj, name, { enumerable: true, configurable: true, get, set });
+    };
+
+    prop(g, 'outputMode', () => RUN_FROM_WIRE[s.runMode] || 'software', (v) => { s.runMode = RUN_TO_WIRE[v as UIRunMode] || 'ActiveSoftware'; });
+    prop(g, 'fps', () => s.targetFps, (v) => {
+      const n = clamp(Math.round(Number(v) || 0), 1, 120);
+      if (!FPS_PRESETS.includes(n)) s._fpsCustom = true;
+      s.targetFps = n;
+    });
+    prop(g, 'fpsCustom', () => s._fpsCustom || !FPS_PRESETS.includes(s.targetFps), (v) => {
+      if (v) s._fpsCustom = true;
+      else s._fpsCustom = false;
+    });
+    prop(g, 'speed', () => s.globalSpeedScale, (v) => { s.globalSpeedScale = clamp(Number(v) || 1, 0.25, 2); });
+    prop(g, 'keyHook', () => s.useGlobalInput, (v) => { s.useGlobalInput = !!v; });
+    prop(g, 'idle', () => s.idleTimeoutSeconds, (v) => {
+      const n = clamp(Math.round(Number(v) || 0), 0, 86400);
+      if (!IDLE_PRESETS.includes(n)) s._idleCustom = true;
+      s.idleTimeoutSeconds = n;
+    });
+    prop(g, 'idleCustom', () => s._idleCustom || !IDLE_PRESETS.includes(s.idleTimeoutSeconds), (v) => {
+      if (v) {
+        s._idleCustom = true;
+        if (s.idleTimeoutSeconds <= 0) s.idleTimeoutSeconds = 120;
+      } else {
+        s._idleCustom = false;
       }
+    });
+    prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 86400); });
+    prop(g, 'batMode', () => BAT_FROM_WIRE[s.dcPolicy] || 'normal', (v) => { s.dcPolicy = BAT_TO_WIRE[v as BatteryMode] || 'Normal'; });
+    prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, 120); });
+    prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 0, 100) / 100; });
+    prop(g, 'batSpeed', () => s.dcSpeedScale, (v) => { s.dcSpeedScale = clamp(Number(v) || 0.1, 0.1, 2); });
+    this.global = g;
+
+    const d = {} as DetectedInfo;
+    prop(d, 'cap', () => CAP_FROM_WIRE[s.hwCap] || 'perkey');
+    prop(d, 'power', () => (s.powerEnv === 'DC' ? 'dc' : 'ac'));
+    prop(d, 'hasBattery', () => s.powerEnv !== 'None');
+    this.detected = d;
+  }
+
+  t(key: string): string {
+    return I18N[this.lang][key] ?? key;
+  }
+
+  tt(text: string): string {
+    return localizeTerm(text, this.lang);
+  }
+
+  isDark(): boolean {
+    const t = document.documentElement.dataset.theme;
+    return t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+  }
+
+  get selectedLayer(): LayerState {
+    return this.layers.find((l) => l.id === this.selectedId) || this.layers[this.layers.length - 1];
+  }
+
+  get paintMap(): Map<number, string> {
+    const m = new Map<number, string>();
+    const l = this.selectedLayer;
+    if (!l?.keyColors) return m;
+    for (const k in l.keyColors) {
+      const n = Number(k);
+      if (Number.isFinite(n)) m.set(n, l.keyColors[k]);
+    }
+    return m;
+  }
+
+  get outputBrightness(): number {
+    return Math.round(this.brightness * 100);
+  }
+  set outputBrightness(v: number) {
+    this.brightness = clamp(Number(v) || 0, 0, 100) / 100;
+  }
+
+  get effectiveSpeed(): number {
+    return this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
+      ? Math.min(this.global.speed, this.global.batSpeed)
+      : this.global.speed;
+  }
+
+  get effectiveBrightness(): number {
+    if (this.global.outputMode === 'idle') return 0;
+    const cap = this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
+      ? this.global.batBri / 100 : 1;
+    return Math.min(this.brightness, cap);
+  }
+
+  get effectiveFps(): number {
+    if (this.global.outputMode === 'idle') return 0;
+    return this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
+      ? Math.min(this.global.fps, this.global.batFps) : this.global.fps;
+  }
+
+  get effectiveIdleTimeout(): number {
+    return this.idleTimeoutSeconds;
+  }
+
+  effectOf(id: string | null | undefined): EffectDef | null {
+    if (!id) return null;
+    return this.effects.find((e) => e.id === id) || null;
+  }
+
+  isEffectSupported(fx: EffectDef | null | undefined): boolean {
+    if (!fx) return false;
+    return (CAP_RANK[fx.minCap] ?? 3) <= (CAP_RANK[this.hwCap] ?? 3);
+  }
+
+  supports(minCap: string | null | undefined): boolean {
+    return (CAP_RANK[minCap || '1zone'] ?? 1) <= (CAP_RANK[this.hwCap] ?? 3);
+  }
+
+  /* ---------- toast ---------- */
+  toast(message: string): void {
+    this.toastVal.message = message;
+    this.toastVal.show = true;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => { this.toastVal.show = false; }, 2600);
+  }
+
+  /* ---------- wire mapping ---------- */
+  private fromWireLayer(w: WireLayerState): LayerState {
+    const fx = this.effectOf(w.effect) || this.effects[0] || null;
+    const fxId = fx?.id || w.effect || 'static';
+    const defaults = defaultParams(fx);
+    const params: Record<string, string> = { ...defaults };
+    for (const k in w.params || {}) {
+      if (w.params![k] !== undefined && w.params![k] !== null && w.params![k] !== '') params[k] = String(w.params![k]);
+    }
+    return {
+      id: nextLayerId++,
+      bid: w.id || newBid(),
+      fxId,
+      enabled: w.visible !== false,
+      blend: BLEND_FROM_WIRE[w.blend] || 'normal',
+      opacity: clamp(Math.round((typeof w.opacity === 'number' ? w.opacity : 1) * 100), 0, 100),
+      lumaKey: !!w.lumaKey,
+      params,
+      mask: Array.isArray(w.mask) ? new Set(w.mask.filter((n) => Number.isFinite(n))) : null,
+      keyColors: { ...(w.keyColors || {}) },
+    };
+  }
+
+  private toWireLayer(l: LayerState): WireLayerState {
+    return {
+      id: l.bid,
+      effect: l.fxId,
+      visible: l.enabled,
+      blend: BLEND_TO_WIRE[l.blend] || 'Normal',
+      opacity: clamp(l.opacity / 100, 0, 1),
+      lumaKey: l.lumaKey,
+      params: { ...l.params },
+      mask: l.mask === null ? null : [...l.mask].sort((a, b) => a - b),
+      keyColors: { ...l.keyColors },
+    };
+  }
+
+  serialize(): LightingState {
+    const layers = [...this.layers].reverse().map((l) => this.toWireLayer(l));
+    return {
+      hwCap: this.hwCap,
+      runMode: this.runMode,
+      powerEnv: this.powerEnv,
+      brightness: clamp(this.brightness, 0, 1),
+      targetFps: clamp(Math.round(this.targetFps), 1, 120),
+      globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
+      useGlobalInput: this.useGlobalInput,
+      idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
+      dcPolicy: this.dcPolicy,
+      dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, 120),
+      dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
+      dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
+      layers,
+    };
+  }
+
+  private applyWire(st: Partial<LightingState>, keepSelection = false): void {
+    const prevSel = this.selectedLayer?.bid;
+    this.hwCap = st.hwCap || 'PerKey';
+    this.runMode = st.runMode || 'ActiveSoftware';
+    this.powerEnv = st.powerEnv || 'AC';
+    this.brightness = clamp(Number(st.brightness ?? 1), 0, 1);
+    this.targetFps = clamp(Math.round(Number(st.targetFps ?? 15) || 15), 1, 120);
+    this.globalSpeedScale = clamp(Number(st.globalSpeedScale ?? 1), 0.25, 2);
+    this.useGlobalInput = st.useGlobalInput !== false;
+    this.idleTimeoutSeconds = clamp(Math.round(Number(st.idleTimeoutSeconds ?? 0) || 0), 0, 86400);
+    this.dcPolicy = st.dcPolicy || 'Normal';
+    this.dcMaxFps = clamp(Math.round(Number(st.dcMaxFps ?? 15) || 15), 1, 120);
+    this.dcBrightnessCap = clamp(Number(st.dcBrightnessCap ?? 0.5), 0, 1);
+    this.dcSpeedScale = clamp(Number(st.dcSpeedScale ?? 0.7), 0.1, 2);
+    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
+    this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
+
+    const wireLayers = Array.isArray(st.layers) ? st.layers : [];
+    const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
+    if (!ui.length) {
+      const fx = this.effects.find((e) => this.isEffectSupported(e)) || this.effects[0];
+      ui.push(makeLayer(fx?.id || 'static', { params: defaultParams(fx) }));
+    }
+    this.layers = ui;
+    if (keepSelection && prevSel) {
+      const found = ui.find((l) => l.bid === prevSel);
+      this.selectedId = found ? found.id : ui[ui.length - 1].id;
+    } else {
+      this.selectedId = ui[ui.length - 1].id;
+    }
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+
+  /* ---------- boot & persistence ---------- */
+  async boot(): Promise<void> {
+    if (this.booted) return;
+    this.booted = true;
+    initToken();
+    const q = new URLSearchParams(location.search);
+    this.embed = q.get('embed') === '1';
+    try {
+      this.skipHome = localStorage.getItem(SKIP_KEY) === '1';
+    } catch {
+      this.skipHome = false;
+    }
+    this.customPresets = readStoredPresets();
+    const qv = q.get('view');
+    if (qv === 'home' || qv === 'console' || qv === 'settings' || qv === 'about') this.view = qv;
+    else this.view = this.embed || this.skipHome ? 'console' : 'home';
+
+    try {
+      const b = await fetchBootstrap();
+      this.layout = b.layout;
+      this.effects = normalizeEffects(b.effects || []);
+      this.firmware = b.firmware;
+      const built = buildKeys(b.layout);
+      this.keys = built.keys;
+      this.canvasH = built.height;
+      this.suppressSave = true;
+      this.applyWire(b.state);
+      this.ready = true;
+      this.startTracking();
+      this.connectSocket();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (seq === saveSeq) {
-        app.sync = 'error';
-        app.syncError = msg;
-        toast('保存失败：' + msg);
+      this.error = msg;
+      this.toast(this.t('loadErr') + '：' + msg);
+    }
+  }
+
+  private connectSocket(): void {
+    this.closeSocket?.();
+    this.closeSocket = createSocket({
+      frame: (f) => setFrame(f.buffer as ArrayBuffer),
+      online: (on) => { this.online = on; },
+      fps: (n) => { if (this.wsFps !== n) this.wsFps = n; },
+    });
+  }
+
+  private startTracking(): void {
+    if (this.stopTracking) return;
+    this.stopTracking = $effect.root(() => {
+      $effect(() => {
+        this.trackAll();
+        if (this.suppressSave) {
+          this.suppressSave = false;
+          return;
+        }
+        if (!this.ready) return;
+        this.scheduleSave();
+      });
+    });
+  }
+
+  private trackAll(): void {
+    void [
+      this.hwCap, this.runMode, this.powerEnv, this.brightness, this.targetFps,
+      this.globalSpeedScale, this.useGlobalInput, this.idleTimeoutSeconds,
+      this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+    ];
+    for (const l of this.layers) {
+      void [l.id, l.bid, l.fxId, l.enabled, l.blend, l.opacity, l.lumaKey];
+      for (const k in l.params) void l.params[k];
+      if (l.mask) {
+        void l.mask.size;
+        for (const v of l.mask) void v;
+      }
+      for (const k in l.keyColors) void l.keyColors[k];
+    }
+  }
+
+  private scheduleSave(): void {
+    if (!this.ready) return;
+    this.sync = 'pending';
+    clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.flushSave(), 60);
+  }
+
+  private flushSave(): void {
+    if (!this.ready) return;
+    const seq = ++this.saveSeq;
+    this.sync = 'saving';
+    const snapshot = this.serialize();
+    this.chain = this.chain.then(async () => {
+      try {
+        await postState(snapshot);
+        if (seq === this.saveSeq) {
+          this.sync = 'ok';
+          this.syncError = '';
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (seq === this.saveSeq) {
+          this.sync = 'error';
+          this.syncError = msg;
+          this.toast(this.t('saveFail') + msg);
+        }
+      }
+    });
+  }
+
+  /* ---------- navigation & ui ---------- */
+  setView(v: ViewId): void {
+    this.view = v;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  setLang(l: Lang): void {
+    this.lang = l;
+    document.documentElement.lang = l === 'en' ? 'en-US' : 'zh-CN';
+    try { localStorage.setItem('topLapLang', l); } catch { /* ignore */ }
+  }
+
+  setThemePref(pref: ThemePref): void {
+    this.themePref = pref;
+    try { localStorage.setItem('topLapTheme', pref); } catch { /* ignore */ }
+    const resolved = pref === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : pref;
+    document.documentElement.dataset.themePreference = pref;
+    document.documentElement.dataset.theme = resolved;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'dark' ? '#11161f' : '#fcfdff');
+  }
+
+  setSkipHome(v: boolean): void {
+    this.skipHome = v;
+    try { localStorage.setItem(SKIP_KEY, v ? '1' : '0'); } catch { /* ignore */ }
+  }
+
+  canPaint(): boolean {
+    return isPerKeyStyle(this.selectedLayer) && this.supports('PerKey');
+  }
+
+  canMask(): boolean {
+    return this.supports('PerKey') && !!this.selectedLayer && this.keys.length > 0;
+  }
+
+  normalizeBoardMode(): void {
+    if (this.boardMode === 'paint' && !this.canPaint()) this.boardMode = 'trigger';
+    if (this.boardMode === 'mask' && !this.canMask()) this.boardMode = 'trigger';
+  }
+
+  setBoardMode(m: BoardMode): void {
+    if (m === 'paint' && !this.canPaint()) return;
+    if (m === 'mask' && !this.canMask()) return;
+    this.boardMode = m;
+  }
+
+  /* ---------- triggers ---------- */
+  triggerKey(idx: number, pressed: boolean): void {
+    apiTrigger(idx, pressed).catch(() => { /* WS/HTTP unavailable */ });
+  }
+
+  releaseAllKeys(): void {
+    apiReleaseAll().catch(() => { /* ignore */ });
+  }
+
+  /* ---------- layer ops ---------- */
+  applyEffectToSelected(fxId: string): void {
+    const fx = this.effectOf(fxId);
+    const l = this.selectedLayer;
+    if (!fx || !l || !this.isEffectSupported(fx)) return;
+    l.fxId = fx.id;
+    l.params = defaultParams(fx);
+    l.mask = null;
+    l.keyColors = {};
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+
+  addOverlayLayer(fxId: string): void {
+    const fx = this.effectOf(fxId);
+    if (!fx || !this.isEffectSupported(fx)) return;
+    const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParams(fx) });
+    this.layers.unshift(nl);
+    this.selectedId = nl.id;
+    this.normalizeBoardMode();
+  }
+
+  selectLayer(id: number): void {
+    this.selectedId = id;
+    this.normalizeBoardMode();
+  }
+
+  toggleLayer(id: number): void {
+    const l = this.layers.find((x) => x.id === id);
+    if (l) l.enabled = !l.enabled;
+  }
+
+  moveLayer(id: number, dir: -1 | 1): void {
+    const idx = this.layers.findIndex((x) => x.id === id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= this.layers.length) return;
+    [this.layers[idx], this.layers[target]] = [this.layers[target], this.layers[idx]];
+  }
+
+  removeLayer(id: number): void {
+    if (this.layers.length <= 1) {
+      this.toast(this.t('lastLayer'));
+      return;
+    }
+    const idx = this.layers.findIndex((x) => x.id === id);
+    if (idx < 0) return;
+    this.layers.splice(idx, 1);
+    if (this.selectedId === id) this.selectedId = this.layers[this.layers.length - 1].id;
+    this.normalizeBoardMode();
+  }
+
+  resetLayer(layer: LayerState): void {
+    const fx = this.effectOf(layer.fxId);
+    layer.params = defaultParams(fx);
+    layer.mask = null;
+    layer.keyColors = {};
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+
+  /* ---------- masks ---------- */
+  applyMaskOp(op: 'all' | 'clear' | 'invert'): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    const total = this.keys.length;
+    if (op === 'all') {
+      l.mask = null;
+    } else if (op === 'clear') {
+      l.mask = new Set();
+    } else {
+      const next = new Set<number>();
+      for (const k of this.keys) {
+        if (l.mask !== null && !l.mask.has(k.idx)) next.add(k.idx);
+      }
+      l.mask = total > 0 && next.size === total ? null : next;
+    }
+  }
+
+  toggleMaskKey(idx: number): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    if (l.mask === null) {
+      l.mask = new Set(this.keys.map((k) => k.idx));
+      l.mask.delete(idx);
+    } else if (l.mask.has(idx)) {
+      l.mask.delete(idx);
+    } else {
+      l.mask.add(idx);
+      if (l.mask.size === this.keys.length) l.mask = null;
+    }
+  }
+
+  toggleZoneMask(zone: number): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    const ids = this.keys.filter((k) => k.zone === zone).map((k) => k.idx);
+    if (!ids.length) return;
+    if (l.mask === null) {
+      l.mask = new Set(this.keys.map((k) => k.idx));
+    }
+    const allOn = ids.every((i) => l.mask!.has(i));
+    for (const i of ids) {
+      if (allOn) l.mask.delete(i);
+      else l.mask.add(i);
+    }
+    if (l.mask.size === this.keys.length) l.mask = null;
+  }
+
+  zoneOn(zone: number): boolean {
+    const l = this.selectedLayer;
+    if (!l) return false;
+    if (l.mask === null) return true;
+    return this.keys.some((k) => k.zone === zone && l.mask!.has(k.idx));
+  }
+
+  /* ---------- paint ---------- */
+  paintKey(idx: number, erase: boolean): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    const key = String(idx);
+    if (erase) {
+      if (key in l.keyColors) delete l.keyColors[key];
+    } else {
+      l.keyColors[key] = this.brush;
+    }
+    this.paintVersion++;
+  }
+
+  clearPaint(): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    l.keyColors = {};
+    this.paintVersion++;
+  }
+
+  fillZone(zone: 'main' | 'func' | 'nav' | 'all' | number): void {
+    const l = this.selectedLayer;
+    if (!l) return;
+    const zoneId = zone === 'main' ? 0 : zone === 'func' ? 1 : zone === 'nav' ? 2 : zone;
+    for (const k of this.keys) {
+      if (zone === 'all' || k.zone === zoneId) l.keyColors[String(k.idx)] = this.brush;
+    }
+    this.paintVersion++;
+  }
+
+  /* ---------- profiles ---------- */
+  exportJson(): string {
+    return JSON.stringify({ version: 1, state: this.serialize() }, null, 2);
+  }
+
+  importJson(text: string): boolean {
+    try {
+      const data = JSON.parse(text);
+      const st = data && typeof data === 'object' && data.state ? data.state : data;
+      if (!st || !Array.isArray(st.layers) || !st.layers.length) return false;
+      this.suppressSave = true;
+      this.applyWire(st as Partial<LightingState>, true);
+      this.scheduleSave();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  resetDefaults(): void {
+    const fx = this.effectOf('wave');
+    const target = fx && this.isEffectSupported(fx) ? fx : (this.effects.find((e) => this.isEffectSupported(e)) || fx);
+    const layer: WireLayerState = {
+      id: newBid(),
+      effect: target?.id || 'static',
+      visible: true,
+      blend: 'Normal',
+      opacity: 1,
+      lumaKey: false,
+      params: defaultParams(target),
+      mask: null,
+      keyColors: {},
+    };
+    this.suppressSave = true;
+    this.applyWire({
+      hwCap: this.hwCap,
+      runMode: 'ActiveSoftware',
+      powerEnv: this.powerEnv,
+      brightness: 1,
+      targetFps: 15,
+      globalSpeedScale: 1,
+      useGlobalInput: true,
+      idleTimeoutSeconds: 0,
+      dcPolicy: 'Normal',
+      dcMaxFps: 15,
+      dcBrightnessCap: 0.5,
+      dcSpeedScale: 0.7,
+      layers: [layer],
+    });
+    this.scheduleSave();
+  }
+
+  /* ---------- presets ---------- */
+  private materializeSeed(seed: PresetSeed): LayerState | null {
+    let fx = this.effectOf(seed.effect);
+    if (!fx || !this.isEffectSupported(fx)) {
+      fx = this.effects.find((e) => this.isEffectSupported(e)) || null;
+    }
+    if (!fx) return null;
+    const params = defaultParams(fx);
+    if (fx.id === seed.effect && seed.params) {
+      for (const k in seed.params) {
+        if (k in params) params[k] = seed.params[k];
       }
     }
-  });
-}
-
-export function commit(): void {
-  save();
-  requestRedraw();
-}
-
-/* ---------- boot & connection ---------- */
-let closeSocket: (() => void) | null = null;
-let booted = false;
-
-export async function boot(): Promise<void> {
-  if (booted) return;
-  booted = true;
-  initToken();
-  applyTheme();
-  applyHue();
-  app.embed = new URLSearchParams(location.search).get('embed') === '1';
-  try {
-    app.skipHome = localStorage.getItem('toplaprgb.skipHome') === '1';
-  } catch {
-    app.skipHome = false;
-  }
-  app.view = app.embed || app.skipHome ? 'console' : 'home';
-  try {
-    const b = await fetchBootstrap();
-    app.layout = b.layout;
-    app.effects = b.effects || [];
-    app.firmware = b.firmware;
-    b.state.layers = b.state.layers || [];
-    app.state = b.state;
-    app.selected = b.state.layers[0]?.id ?? '';
-    app.ui.fpsCustom = ![15, 30, 60].includes(b.state.targetFps);
-    app.ready = true;
-    ensureSupportedSelection();
-    normalizeBoardMode();
-    closeSocket?.();
-    closeSocket = createSocket({
-      frame: (frame) => setFrame(frame.buffer as ArrayBuffer),
-      online: (on) => {
-        app.online = on;
-      },
-      fps: (n) => {
-        if (app.fps !== n) app.fps = n;
-      },
+    return makeLayer(fx.id, {
+      params,
+      blend: seed.blend || 'normal',
+      opacity: seed.opacity ?? 100,
+      lumaKey: !!seed.lumaKey,
+      mask: Array.isArray(seed.mask) ? new Set(seed.mask) : null,
+      keyColors: seed.keyColors ? { ...seed.keyColors } : {},
     });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    app.error = msg;
-    toast('无法读取后端状态：' + msg);
   }
-}
 
-/* ---------- navigation ---------- */
-export function setView(v: 'home' | 'console'): void {
-  app.view = v;
-  requestRedraw();
-}
-
-export function setSkipHome(v: boolean): void {
-  app.skipHome = v;
-  try {
-    localStorage.setItem('toplaprgb.skipHome', v ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
-}
-
-/* ---------- board modes ---------- */
-export function canPaint(): boolean {
-  const L = selectedLayer();
-  return !!L && L.effect === 'static' && supports('PerKey');
-}
-
-export function canMask(): boolean {
-  return supports('PerKey') && !!selectedLayer();
-}
-
-export function normalizeBoardMode(): void {
-  if (app.ui.boardMode === 'paint' && !canPaint()) app.ui.boardMode = 'trigger';
-  if (app.ui.boardMode === 'mask' && !canMask()) app.ui.boardMode = 'trigger';
-}
-
-export function setBoardMode(m: BoardMode): void {
-  app.ui.boardMode = m;
-  requestRedraw();
-}
-
-export function setBrush(color: string): void {
-  app.ui.brush = color;
-}
-
-export function setErase(v: boolean): void {
-  app.ui.erase = v;
-  requestRedraw();
-}
-
-export function triggerKey(led: number, pressed: boolean): void {
-  trigger(led, pressed).catch(() => {});
-}
-
-export function releaseAllKeys(): void {
-  apiReleaseAll().catch(() => {});
-}
-
-export function triggerDemo(): void {
-  const leds = app.layout?.leds || [];
-  if (!leds.length) return;
-  const idx = leds[Math.floor(Math.random() * leds.length)].index;
-  trigger(idx, true)
-    .then(() => setTimeout(() => trigger(idx, false).catch(() => {}), 140))
-    .catch(() => {});
-}
-
-/* ---------- layer & effect operations ---------- */
-function resolveEffect(id: string): EffectDef | null {
-  const fx = effectOf(id);
-  if (fx && supports(fx.minCap)) return fx;
-  return app.effects.find((e) => supports(e.minCap)) || app.effects[0] || null;
-}
-
-export function ensureSupportedSelection(): void {
-  const s = app.state;
-  if (!s || !s.layers.length) return;
-  const L = selectedLayer() || s.layers[0];
-  const fx = L ? effectOf(L.effect) : null;
-  if (!fx || !supports(fx.minCap)) {
-    const fallback = resolveEffect(L?.effect || 'static');
-    if (fallback && s.layers[0]) {
-      const fresh = newLayer(fallback);
-      Object.assign(s.layers[0], fresh, { id: s.layers[0].id });
-      app.selected = s.layers[0].id;
+  private applySeeds(seeds: PresetSeed[]): void {
+    const layers = seeds.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
+    if (!layers.length) {
+      this.toast(this.t('noPreset'));
+      return;
     }
+    this.layers = layers.reverse();
+    this.selectedId = this.layers[this.layers.length - 1].id;
+    this.paintVersion++;
+    this.normalizeBoardMode();
   }
-  normalizeBoardMode();
-}
 
-export function setMainEffect(fxId: string): void {
-  const s = app.state;
-  const fx = effectOf(fxId);
-  if (!s || !fx || !supports(fx.minCap)) return;
-  let L = s.layers[0];
-  if (!L) {
-    L = newLayer(fx);
-    s.layers.push(L);
-  } else {
-    const fresh = newLayer(fx);
-    Object.assign(L, fresh, { id: L.id });
+  applyBuiltinPreset(p: BuiltinPreset): void {
+    this.applySeeds(p.seeds);
   }
-  app.selected = L.id;
-  normalizeBoardMode();
-  commit();
-}
 
-export function addOverlay(fxId: string): void {
-  const s = app.state;
-  const fx = effectOf(fxId);
-  if (!s || !fx || !supports(fx.minCap)) return;
-  const L = newLayer(fx);
-  s.layers.push(L);
-  app.selected = L.id;
-  normalizeBoardMode();
-  commit();
-}
-
-export function selectLayer(id: string): void {
-  app.selected = id;
-  normalizeBoardMode();
-  requestRedraw();
-}
-
-export function toggleLayerVisible(layer: LayerState): void {
-  layer.visible = !layer.visible;
-  commit();
-}
-
-export function moveLayerUp(layer: LayerState): void {
-  const s = app.state;
-  if (!s) return;
-  const i = s.layers.indexOf(layer);
-  if (i >= 0 && i < s.layers.length - 1) {
-    [s.layers[i], s.layers[i + 1]] = [s.layers[i + 1], s.layers[i]];
-    commit();
+  applyCustomPreset(p: CustomPreset): void {
+    this.applySeeds(p.layers.map((l) => ({
+      effect: l.fxId,
+      params: l.params,
+      blend: l.blend,
+      opacity: l.opacity,
+      lumaKey: l.lumaKey,
+      mask: l.mask,
+      keyColors: l.keyColors,
+    })));
   }
-}
 
-export function moveLayerDown(layer: LayerState): void {
-  const s = app.state;
-  if (!s) return;
-  const i = s.layers.indexOf(layer);
-  if (i > 0) {
-    [s.layers[i], s.layers[i - 1]] = [s.layers[i - 1], s.layers[i]];
-    commit();
+  saveCustomPreset(name: string): void {
+    const clean = name.trim() || (this.t('presetName') + ' ' + (this.customPresets.length + 1));
+    const layers = this.layers.map((l) => ({
+      fxId: l.fxId,
+      enabled: l.enabled,
+      blend: l.blend,
+      opacity: l.opacity,
+      lumaKey: l.lumaKey,
+      params: { ...l.params },
+      mask: l.mask === null ? null : [...l.mask].sort((a, b) => a - b),
+      keyColors: { ...l.keyColors },
+    }));
+    this.customPresets.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: clean, layers });
+    this.persistCustomPresets();
+  }
+
+  deleteCustomPreset(id: string): void {
+    const i = this.customPresets.findIndex((p) => p.id === id);
+    if (i < 0) return;
+    this.customPresets.splice(i, 1);
+    this.persistCustomPresets();
+  }
+
+  private persistCustomPresets(): void {
+    try {
+      localStorage.setItem(PRESET_KEY, JSON.stringify(this.customPresets));
+    } catch { /* ignore */ }
+  }
+
+  paramVisible(p: ParamDef, layer: LayerState | null | undefined): boolean {
+    const fx = this.effectOf(layer?.fxId);
+    if (!p.visibleWhen) return true;
+    const dep = fx?.schema.find((x) => x.key === p.visibleWhen!.key);
+    const cur = String(layer?.params?.[p.visibleWhen.key] ?? dep?.default ?? '');
+    return p.visibleWhen.values.map(String).includes(cur);
   }
 }
 
-export function removeLayer(layer: LayerState): void {
-  const s = app.state;
-  if (!s) return;
-  if (s.layers.length <= 1) {
-    toast('至少保留一个主灯效');
-    return;
-  }
-  const i = s.layers.indexOf(layer);
-  if (i < 0) return;
-  s.layers.splice(i, 1);
-  if (app.selected === layer.id) {
-    app.selected = s.layers.length ? s.layers[0].id : '';
-  }
-  normalizeBoardMode();
-  commit();
-}
-
-export function resetLayer(layer: LayerState): void {
-  const fx = effectOf(layer.effect);
-  if (!fx) return;
-  layer.params = defaultsOf(fx);
-  layer.keyColors = {};
-  layer.mask = null;
-  commit();
-}
-
-export function setParam(layer: LayerState, p: ParamDef, value: string | number | boolean): void {
-  if (!layer.params) layer.params = {};
-  let out: string;
-  if (p.kind === 'slider') out = fmtNum(Number(value), typeof p.step === 'number' ? p.step : 0.01);
-  else if (p.kind === 'bool') out = value ? 'true' : 'false';
-  else out = String(value);
-  layer.params[p.key] = out;
-  save();
-  requestRedraw();
-}
-
-export function setPalette(layer: LayerState, p: ParamDef, colors: string[]): void {
-  if (!layer.params) layer.params = {};
-  layer.params[p.key] = colors.join(',');
-  save();
-  requestRedraw();
-}
-
-export function clearKeyColors(layer: LayerState): void {
-  layer.keyColors = {};
-  commit();
-}
-
-export function applyPaint(layer: LayerState, index: number, erase: boolean): void {
-  if (!layer.keyColors) layer.keyColors = {};
-  const key = String(index);
-  if (erase) {
-    if (key in layer.keyColors) delete layer.keyColors[key];
-  } else {
-    layer.keyColors[key] = app.ui.brush;
-  }
-  save();
-  requestRedraw();
-}
-
-export function maskSetOf(layer: LayerState, leds: { index: number }[]): Set<number> {
-  return new Set(layer.mask || leds.map((l) => l.index));
-}
-
-export function beginMask(layer: LayerState, index: number): void {
-  layer.mask = [index];
-  save();
-  requestRedraw();
-}
-
-export function applyMaskDrag(layer: LayerState, index: number, add: boolean): void {
-  const leds = app.layout?.leds || [];
-  const s = maskSetOf(layer, leds);
-  if (add) s.add(index);
-  else s.delete(index);
-  layer.mask = s.size === leds.length ? null : [...s].sort((a, b) => a - b);
-  save();
-  requestRedraw();
-}
-
-export function setMaskAll(layer: LayerState): void {
-  layer.mask = null;
-  commit();
-}
-
-export function invertMask(layer: LayerState): void {
-  const leds = app.layout?.leds || [];
-  const s = maskSetOf(layer, leds);
-  const next = new Set<number>();
-  for (const l of leds) if (!s.has(l.index)) next.add(l.index);
-  layer.mask = next.size === leds.length ? null : [...next].sort((a, b) => a - b);
-  commit();
-}
-
-export function toggleZoneMask(layer: LayerState, zone: number): void {
-  const leds = app.layout?.leds || [];
-  const ids = leds.filter((l) => l.zone === zone).map((l) => l.index);
-  const s = maskSetOf(layer, leds);
-  const allOn = ids.every((i) => s.has(i));
-  for (const i of ids) {
-    if (allOn) s.delete(i);
-    else s.add(i);
-  }
-  layer.mask = s.size === leds.length ? null : [...s].sort((a, b) => a - b);
-  commit();
-}
-
-/* ---------- global / output state ---------- */
-export function setHwCap(cap: HwCap): void {
-  if (!app.state) return;
-  app.state.hwCap = cap;
-  ensureSupportedSelection();
-  normalizeBoardMode();
-  commit();
-}
-
-export function setRunMode(mode: RunMode): void {
-  if (!app.state) return;
-  app.state.runMode = mode;
-  save();
-}
-
-export function setPowerEnv(env: PowerEnv): void {
-  if (!app.state) return;
-  app.state.powerEnv = env;
-  save();
-}
-
-export function setBrightness(v: number): void {
-  if (!app.state) return;
-  app.state.brightness = Math.max(0, Math.min(1, v));
-  save();
-}
-
-export function setTargetFps(n: number): void {
-  if (!app.state) return;
-  app.state.targetFps = Math.max(1, Math.min(120, Math.round(n) || 15));
-  save();
-}
-
-export function setFpsPreset(v: number): void {
-  if (!app.state) return;
-  app.ui.fpsCustom = false;
-  app.state.targetFps = v;
-  save();
-}
-
-export function enableCustomFps(): void {
-  app.ui.fpsCustom = true;
-}
-
-export function setGlobalSpeedScale(v: number): void {
-  if (!app.state) return;
-  app.state.globalSpeedScale = v;
-  save();
-}
-
-export function setUseGlobalInput(v: boolean): void {
-  if (!app.state) return;
-  app.state.useGlobalInput = v;
-  save();
-}
-
-export function setIdleTimeout(seconds: number): void {
-  if (!app.state) return;
-  app.state.idleTimeoutSeconds = seconds;
-  save();
-}
-
-export function setDcPolicy(policy: DcPolicy): void {
-  if (!app.state) return;
-  app.state.dcPolicy = policy;
-  save();
-}
-
-export function setDcMaxFps(v: number): void {
-  if (!app.state) return;
-  app.state.dcMaxFps = Math.max(1, Math.min(120, Math.round(v)));
-  save();
-}
-
-export function setDcBrightnessCap(v: number): void {
-  if (!app.state) return;
-  app.state.dcBrightnessCap = Math.max(0, Math.min(1, v));
-  save();
-}
-
-export function setDcSpeedScale(v: number): void {
-  if (!app.state) return;
-  app.state.dcSpeedScale = v;
-  save();
-}
-
-/* ---------- presets ---------- */
-function materializeLayer(src: Partial<LayerState>): LayerState | null {
-  if (!src || !src.effect) return null;
-  const fx = effectOf(src.effect);
-  if (!fx) return null;
-  const useSource = supports(fx.minCap);
-  const target = useSource ? fx : resolveEffect(src.effect);
-  if (!target) return null;
-  const L = newLayer(target);
-  if (useSource && target.id === src.effect) {
-    L.visible = src.visible !== false;
-    L.blend = (src.blend as BlendMode) || 'Normal';
-    L.opacity = typeof src.opacity === 'number' ? src.opacity : 1;
-    L.lumaKey = !!src.lumaKey;
-    for (const p of target.schema) {
-      const v = src.params?.[p.key];
-      if (v !== undefined && v !== null && v !== '') L.params[p.key] = String(v);
-    }
-    L.mask = Array.isArray(src.mask) ? [...src.mask] : null;
-    L.keyColors = src.keyColors ? { ...src.keyColors } : {};
-  }
-  return L;
-}
-
-function applyPresetSeeds(seeds: Partial<LayerState>[]): void {
-  const s = app.state;
-  if (!s) return;
-  const layers = seeds.map((seed) => materializeLayer(seed)).filter((x): x is LayerState => !!x);
-  if (!layers.length) {
-    toast('该预设没有可用灯效');
-    return;
-  }
-  s.layers = layers;
-  app.selected = layers[0].id;
-  normalizeBoardMode();
-  commit();
-}
-
-export function applyBuiltinPreset(p: BuiltinPreset): void {
-  applyPresetSeeds(p.seeds);
-}
-
-export function applyCustomPreset(p: CustomPreset): void {
-  applyPresetSeeds(p.layers);
-}
-
-export function openSaveForm(): void {
-  app.saveName = '我的预设 ' + (app.customPresets.length + 1);
-  app.saveForm = true;
-}
-
-export function cancelSaveForm(): void {
-  app.saveForm = false;
-  app.saveName = '';
-}
-
-export function saveCustomPreset(name: string): void {
-  const s = app.state;
-  if (!s) return;
-  const clean = name.trim() || '我的预设 ' + (app.customPresets.length + 1);
-  const snap = $state.snapshot(s.layers) as LayerState[];
-  const layers: LayerState[] = snap.map((l) => ({
-    ...l,
-    params: { ...(l.params || {}) },
-    mask: Array.isArray(l.mask) ? [...l.mask] : null,
-    keyColors: { ...(l.keyColors || {}) },
-  }));
-  const item: CustomPreset = {
-    id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    name: clean,
-    layers,
-  };
-  app.customPresets.push(item);
-  persistCustomPresets();
-  app.saveForm = false;
-  app.saveName = '';
-}
-
-export function deleteCustomPreset(id: string): void {
-  const i = app.customPresets.findIndex((p) => p.id === id);
-  if (i < 0) return;
-  app.customPresets.splice(i, 1);
-  persistCustomPresets();
-}
-
-function persistCustomPresets(): void {
-  try {
-    localStorage.setItem(PRESET_KEY, JSON.stringify(app.customPresets));
-  } catch {
-    /* ignore */
-  }
-}
+export const store = new AppStore();

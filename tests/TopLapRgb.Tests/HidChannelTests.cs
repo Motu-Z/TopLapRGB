@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
+using TopLapRgb.Drivers.Tongfang.Hid;
+using Xunit;
+
+namespace TopLapRgb.Tests;
+
+internal sealed class FakeHidNative : IHidNative
+{
+    private int _lastError;
+    private long _next = 0x10000;
+
+    public bool WriteFileResult { get; set; }
+    public int WriteFileError { get; set; }
+    public bool IoctlResult { get; set; }
+    public int IoctlError { get; set; }
+    public Queue<uint> WaitResults { get; } = new();
+    public bool WaitDelay { get; set; }
+    public bool CancelResult { get; set; }
+    public int CancelError { get; set; }
+    public bool GetResult { get; set; } = true;
+    public int GetError { get; set; }
+    public uint Transferred { get; set; } = 65;
+    public int WritesIssued { get; private set; }
+    public List<IntPtr> ClosedEvents { get; } = new();
+    public List<IntPtr> FreedBuffers { get; } = new();
+    public List<IntPtr> FreedOverlaps { get; } = new();
+
+    public IntPtr CreateEvent() => (IntPtr)(_next++);
+    public bool CloseHandle(IntPtr handle) { ClosedEvents.Add(handle); return true; }
+    public uint WaitForSingleObject(IntPtr handle, uint milliseconds)
+    {
+        if (WaitDelay) Thread.Sleep((int)milliseconds);
+        return WaitResults.Count > 0 ? WaitResults.Dequeue() : 258u;
+    }
+    public bool CancelIoEx(SafeFileHandle file, IntPtr overlapped)
+    {
+        if (!CancelResult) _lastError = CancelError;
+        return CancelResult;
+    }
+    public bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait)
+    {
+        if (!GetResult) { _lastError = GetError; transferred = 0; return false; }
+        transferred = Transferred;
+        return true;
+    }
+    public bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint written, IntPtr overlapped)
+    {
+        WritesIssued++;
+        if (!WriteFileResult) { _lastError = WriteFileError; written = 0; return false; }
+        written = (uint)bytesToWrite;
+        return true;
+    }
+    public bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped)
+    {
+        if (!IoctlResult) { _lastError = IoctlError; returned = 0; return false; }
+        returned = outSize;
+        return true;
+    }
+    public IntPtr AllocBuffer(int size) => (IntPtr)(_next++);
+    public void FreeBuffer(IntPtr buffer) => FreedBuffers.Add(buffer);
+    public IntPtr AllocOverlapped() => (IntPtr)(_next++);
+    public void FreeOverlapped(IntPtr overlapped) => FreedOverlaps.Add(overlapped);
+    public void SetOverlappedEvent(IntPtr overlapped, IntPtr evt) { }
+    public void CopyToBuffer(byte[] source, IntPtr dest, int length) { }
+    public void CopyFromBuffer(IntPtr source, byte[] dest, int length) => Array.Clear(dest, 0, dest.Length);
+    public int GetLastWin32Error() => _lastError;
+}
+
+public class HidChannelTests
+{
+    private static HidChannel Create(FakeHidNative native) =>
+        new(TongfangTestData.Descriptor(pid: 0x6003), native, new SafeFileHandle((IntPtr)0x1234, ownsHandle: false));
+
+    [Fact]
+    public void Write_WhenCancelDeniedAndIrpNeverCompletes_IsBoundedAndLeaksResources()
+    {
+        var native = new FakeHidNative
+        {
+            WriteFileResult = false, WriteFileError = 997,
+            WaitDelay = true, CancelResult = false, CancelError = 5,
+        };
+        using var channel = Create(native);
+        var sw = Stopwatch.StartNew();
+        Assert.False(channel.Write(new byte[65]));
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 1000, $"elapsed {sw.ElapsedMilliseconds}ms");
+        Assert.Equal(1460, channel.LastError);
+        Assert.Empty(native.FreedOverlaps);
+        Assert.Empty(native.FreedBuffers);
+        Assert.Empty(native.ClosedEvents);
+
+        int writes = native.WritesIssued;
+        Assert.False(channel.Write(new byte[65]));
+        Assert.Equal(writes, native.WritesIssued);
+
+        var dispose = Stopwatch.StartNew();
+        channel.Dispose();
+        dispose.Stop();
+        Assert.True(dispose.ElapsedMilliseconds < 500);
+    }
+
+    [Fact]
+    public void Write_WhenCancelNotFoundAndIrpNeverCompletes_LeaksResources()
+    {
+        var native = new FakeHidNative
+        {
+            WriteFileResult = false, WriteFileError = 997,
+            CancelResult = false, CancelError = 1168,
+        };
+        using var channel = Create(native);
+        Assert.False(channel.Write(new byte[65]));
+        Assert.Empty(native.FreedOverlaps);
+        Assert.Empty(native.FreedBuffers);
+        Assert.Empty(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void Feature_WhenCancelDeniedButIrpCompletesLater_ReclaimsResources()
+    {
+        var native = new FakeHidNative
+        {
+            IoctlResult = false, IoctlError = 997,
+            CancelResult = false, CancelError = 5,
+            GetResult = false, GetError = 995,
+        };
+        native.WaitResults.Enqueue(258);
+        native.WaitResults.Enqueue(0);
+        using var channel = Create(native);
+        Assert.False(channel.SetFeature(new byte[9]));
+        Assert.Equal(1460, channel.LastError);
+        Assert.Single(native.FreedOverlaps);
+        Assert.Single(native.FreedBuffers);
+        Assert.Single(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void Write_WhenCompletedNormally_ReturnsTrueAndFreesOnce()
+    {
+        var native = new FakeHidNative { WriteFileResult = true, Transferred = 65 };
+        using var channel = Create(native);
+        Assert.True(channel.Write(new byte[65]));
+        Assert.Single(native.FreedOverlaps);
+        Assert.Single(native.FreedBuffers);
+        Assert.Single(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void Write_WhenImmediateFailure_FreesResourcesOnce()
+    {
+        var native = new FakeHidNative { WriteFileResult = false, WriteFileError = 87 };
+        using var channel = Create(native);
+        Assert.False(channel.Write(new byte[65]));
+        Assert.Equal(87, channel.LastError);
+        Assert.Single(native.FreedOverlaps);
+        Assert.Single(native.FreedBuffers);
+        Assert.Single(native.ClosedEvents);
+    }
+}

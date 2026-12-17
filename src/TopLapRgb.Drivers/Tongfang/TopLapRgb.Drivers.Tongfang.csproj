@@ -3,6 +3,9 @@
     <TargetFrameworks>net10.0-windows;net8.0-windows</TargetFrameworks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="TopLapRgb.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -261,10 +261,20 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (_keyboard == null || _pipeline == null) return;
         try
         {
+            if (_keyboard.Faulted)
+            {
+                StopHardwareNoHandBackLocked();
+                return;
+            }
             if (!_keyboard.SoftwareStreaming)
             {
                 if (!_keyboard.BeginSoftwareStreaming())
                 {
+                    if (_keyboard.Faulted)
+                    {
+                        StopHardwareNoHandBackLocked();
+                        return;
+                    }
                     if (!_startFailLogged)
                     {
                         _startFailLogged = true;
@@ -276,16 +286,23 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             }
             if (!_pipeline.Submit(_frame))
             {
-                _hardwareFaulted = true;
                 Report("硬件帧写入失败，已停止硬件输出");
-                StopHardwareLocked(handBack: true);
+                StopHardwareNoHandBackLocked();
             }
         }
         catch (Exception ex)
         {
-            _hardwareFaulted = true;
             Report("硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
+            StopHardwareNoHandBackLocked();
         }
+    }
+
+    /// <summary>写入失败后立即停写并隔离硬件，不再向可能已卡死的通道补写交还帧。</summary>
+    private void StopHardwareNoHandBackLocked()
+    {
+        _hardwareFaulted = true;
+        _demandLostAt = -1;
+        SetSoftwareOutput(false);
     }
 
     private void ApplyHardwareModeLocked(RunMode mode)
@@ -307,13 +324,18 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
         if (_keyboard != null && wasStreaming)
         {
+            if (handBack && _keyboard.Faulted)
+            {
+                Report("设备通道已失效，跳过交还固件写入");
+                handBack = false;
+            }
             try
             {
                 if (handBack)
                 {
                     if (!_keyboard.HandBackToFirmware()) Report("交还固件失败，键盘可能仍处于自定义帧模式");
                 }
-                else
+                else if (!_keyboard.Faulted)
                 {
                     _keyboard.StopSoftwareStreaming();
                 }
@@ -350,7 +372,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private static void NormalizeState(LightingState state)
     {
         state.Brightness = Math.Clamp(state.Brightness, 0, 1);
-        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 60 : state.TargetFps, 1, 120);
+        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 120);
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
         state.Layers ??= new List<LayerState>();

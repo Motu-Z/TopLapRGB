@@ -17,6 +17,10 @@ internal sealed class FakeHidChannel : IHidChannel
     public Queue<byte[]> FeatureResponses { get; } = new();
     public List<byte[]> FeatureWrites { get; } = new();
     public List<byte[]> OutputWrites { get; } = new();
+    public bool FailWrites { get; set; }
+    public bool FailFeatures { get; set; }
+    public int FailFeatureOnCall { get; set; } = -1;
+    private int _featureCalls;
 
     public byte[][] SnapshotFeatureWrites()
     {
@@ -31,7 +35,8 @@ internal sealed class FakeHidChannel : IHidChannel
 
     public bool SetFeature(byte[] report)
     {
-        if (!IsOpen) return false;
+        _featureCalls++;
+        if (!IsOpen || FailFeatures || (FailFeatureOnCall > 0 && _featureCalls >= FailFeatureOnCall)) return false;
         lock (_writesLock) FeatureWrites.Add(report.ToArray());
         return true;
     }
@@ -46,7 +51,7 @@ internal sealed class FakeHidChannel : IHidChannel
 
     public bool Write(byte[] report)
     {
-        if (!IsOpen) return false;
+        if (!IsOpen || FailWrites) return false;
         lock (_writesLock) OutputWrites.Add(report.ToArray());
         return true;
     }
@@ -247,6 +252,7 @@ public class TongfangDeviceTests
     [Fact]
     public void Keyboard_HandBack_RestoresPreservedNativePresetInsteadOfCustomFrame()
     {
+        using var marker = new TempMarkerScope();
         var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
         var beforeStreaming = new byte[] { 0, 0x88, 2, 9, 5, 25, 8, 2, 0 };
         var afterHandBack = new byte[] { 0, 0x88, 2, 9, 5, 25, 8, 2, 0 };
@@ -303,6 +309,292 @@ public class TongfangDeviceTests
         report.Length >= 9 && report[1] == 8 && report[2] == 2 && report[3] == code;
 
     [Fact]
+    public void Keyboard_FaultsOnFrameWriteFailure_AndStopsWriting()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 });
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+
+        channel.FailWrites = true;
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(1)));
+        Assert.True(keyboard.Faulted);
+        Assert.False(keyboard.SoftwareStreaming);
+
+        int features = channel.FeatureWrites.Count;
+        int outputs = channel.OutputWrites.Count;
+        for (int i = 0; i < 20; i++) Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(i)));
+        Assert.False(keyboard.HandBackToFirmware());
+        Assert.Equal(features, channel.FeatureWrites.Count);
+        Assert.Equal(outputs, channel.OutputWrites.Count);
+
+        channel.FailWrites = false;
+        Assert.True(keyboard.HandBackBestEffort());
+        Assert.Contains(channel.FeatureWrites, w => IsEffectFrame(w, 3));
+    }
+
+    [Fact]
+    public void WriteSoftwareFrame_CommitsWithEnableFeatureAfterEightChunks()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 });
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        channel.FeatureWrites.Clear();
+        channel.OutputWrites.Clear();
+
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+
+        Assert.Equal(8, channel.OutputWrites.Count);
+        var features = channel.FeatureWrites.ToArray();
+        Assert.Equal(2, features.Length);
+        Assert.Equal(new byte[] { 0, 0x12, 0, 0, 8, 0, 0, 0, 0 }, features[0]);
+        Assert.True(IsEffectFrame(features[1], 51));
+        Assert.Equal(50, features[1][5]);
+    }
+
+    private static HidDeviceDescriptor UniqueDescriptor(ushort pid = 0x6001) =>
+        new(TongfangTestData.Vid, pid, TongfangIds.PerKeyUsagePage, 1, 1,
+            TongfangIds.OutputReportLength, TongfangIds.FeatureReportLength,
+            $"\\\\?\\hid#vid_048d&pid_{pid:x4}&mi_01#{Guid.NewGuid():N}");
+
+    private static TongfangKeyboard StartStreaming(HidDeviceDescriptor descriptor, FakeHidChannel channel)
+    {
+        var lighting = new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 };
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue(lighting);
+        channel.FeatureResponses.Enqueue(lighting);
+        var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        return keyboard;
+    }
+
+    [Fact]
+    public void ModeMarker_SnapshotUsesLightingAtStreamEntry()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = new FakeHidChannel(descriptor);
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 9, 5, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        var snapshot = TongfangModeMarker.ReadSnapshot();
+        Assert.NotNull(snapshot);
+        Assert.Equal(9, snapshot!.EffectCode);
+
+        var recovered = new FakeHidChannel(descriptor);
+        TongfangModeMarker.TrySelfHeal(null, _ => recovered, () => [descriptor]);
+        Assert.Contains(recovered.FeatureWrites, w => IsEffectFrame(w, 9) && w[5] == 25);
+        Assert.DoesNotContain(recovered.FeatureWrites, w => IsEffectFrame(w, 51) || IsEffectFrame(w, 3));
+    }
+
+    [Fact]
+    public void BeginSoftwareStreaming_WhenRefreshInvalid_FailsClosed()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = new FakeHidChannel(descriptor);
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 9, 0, 0, 0, 0, 0, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        channel.FeatureWrites.Clear();
+
+        Assert.False(keyboard.BeginSoftwareStreaming());
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.False(TongfangModeMarker.Exists);
+        Assert.DoesNotContain(channel.FeatureWrites, w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+    }
+
+    [Fact]
+    public void BeginSoftwareStreaming_WhenFirstEnterWriteFails_ClearsMarker()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        channel.FailFeatureOnCall = 4;
+
+        Assert.False(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.Faulted);
+        Assert.False(TongfangModeMarker.Exists);
+    }
+
+    [Fact]
+    public void BeginSoftwareStreaming_WhenLaterEnterWriteFails_KeepsMarker()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        channel.FailFeatureOnCall = 5;
+
+        Assert.False(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.Faulted);
+        Assert.True(TongfangModeMarker.Exists);
+    }
+
+    [Fact]
+    public void UnsupportedFirmware_DoesNotTreatCatalogCodeAsNativePreset()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x99, effect: 3);
+        var readback = new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 };
+        for (int i = 0; i < 4; i++) channel.FeatureResponses.Enqueue(readback.ToArray());
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+
+        Assert.Null(keyboard.State.ActivePreset);
+        Assert.True(keyboard.RefreshFirmwareLighting());
+        Assert.Null(keyboard.State.ActivePreset);
+        int mark = channel.FeatureWrites.Count;
+        keyboard.HandBackToFirmware();
+        var handback = channel.FeatureWrites.Skip(mark).ToArray();
+        Assert.Contains(handback, w => IsEffectFrame(w, 2));
+        Assert.DoesNotContain(handback, w => IsEffectFrame(w, 3));
+    }
+
+    [Fact]
+    public void ModeMarker_ClearWhenUnreadable_KeepsFileAndReportsFalse()
+    {
+        using var marker = new TempMarkerScope();
+        Directory.CreateDirectory(marker.StoreDirectory);
+        File.WriteAllText(Path.Combine(marker.StoreDirectory, TongfangModeMarker.FileName), "{not-json");
+
+        Assert.False(TongfangModeMarker.Clear());
+        Assert.True(TongfangModeMarker.Exists);
+    }
+
+    [Fact]
+    public void TempMarkerScope_WritesStayOutOfProductionDirectory()
+    {
+        string production = TempMarkerScope.ProductionMarkerPath;
+        bool before = File.Exists(production);
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        StartStreaming(descriptor, new FakeHidChannel(descriptor));
+        Assert.True(TongfangModeMarker.Exists);
+        Assert.Equal(before, File.Exists(production));
+    }
+
+    [Fact]
+    public void ModeMarker_StrongKillThenNewInstanceSelfHeals()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var killedChannel = new FakeHidChannel(descriptor);
+        StartStreaming(descriptor, killedChannel);
+        Assert.True(TongfangModeMarker.Exists);
+        int writesBeforeKill = killedChannel.FeatureWrites.Count;
+        Assert.Contains(killedChannel.FeatureWrites, w => IsEffectFrame(w, 51));
+
+        // 不 Dispose 旧实例，模拟强杀；新实例凭标记自愈。
+        var recoveredChannel = new FakeHidChannel(descriptor);
+        var logs = new List<string>();
+        TongfangModeMarker.TrySelfHeal(logs.Add, _ => recoveredChannel, () => [descriptor]);
+
+        Assert.Contains(recoveredChannel.FeatureWrites, w => IsEffectFrame(w, 3) && w[5] == 25);
+        Assert.DoesNotContain(recoveredChannel.FeatureWrites, w => IsEffectFrame(w, 51));
+        Assert.Equal(writesBeforeKill, killedChannel.FeatureWrites.Count);
+        Assert.False(TongfangModeMarker.Exists);
+        Assert.Contains(logs, m => m.Contains("清除标记"));
+
+        // 标记已清除，后续启动不再补写。
+        var secondChannel = new FakeHidChannel(descriptor);
+        TongfangModeMarker.TrySelfHeal(null, _ => secondChannel, () => [descriptor]);
+        Assert.Empty(secondChannel.FeatureWrites);
+    }
+
+    [Fact]
+    public void ModeMarker_ConcurrentStartup_WritesOnlyOnceUnderLease()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        StartStreaming(descriptor, new FakeHidChannel(descriptor));
+        Assert.True(TongfangModeMarker.Exists);
+
+        var channelA = new FakeHidChannel(descriptor);
+        var channelB = new FakeHidChannel(descriptor);
+        string leaseName = "TopLapRgb.Test.Marker." + Guid.NewGuid().ToString("N");
+        using var gate = new ManualResetEventSlim(false);
+        int countA = 0, countB = 0;
+
+        void Recover(FakeHidChannel channel, ref int count)
+        {
+            if (!TongfangDeviceLease.TryAcquire(leaseName, TimeSpan.FromMilliseconds(300), out var lease, out _)) return;
+            try
+            {
+                TongfangModeMarker.TrySelfHeal(null, _ => channel, () => [descriptor]);
+                count = channel.FeatureWrites.Count;
+            }
+            finally
+            {
+                lease?.Dispose();
+            }
+        }
+
+        var threadA = new Thread(() => { gate.Wait(); Recover(channelA, ref countA); });
+        var threadB = new Thread(() => { gate.Wait(); Recover(channelB, ref countB); });
+        threadA.Start();
+        threadB.Start();
+        gate.Set();
+        Assert.True(threadA.Join(TimeSpan.FromSeconds(10)));
+        Assert.True(threadB.Join(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(1, (countA > 0 ? 1 : 0) + (countB > 0 ? 1 : 0));
+        Assert.False(TongfangModeMarker.Exists);
+    }
+
+    [Fact]
+    public void ModeMarker_EnumerationFailureOrIdentityMismatch_KeepsMarker()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        StartStreaming(descriptor, new FakeHidChannel(descriptor));
+        var logs = new List<string>();
+
+        var emptyChannel = new FakeHidChannel(descriptor);
+        TongfangModeMarker.TrySelfHeal(logs.Add, _ => emptyChannel, () => Array.Empty<HidDeviceDescriptor>());
+        Assert.Empty(emptyChannel.FeatureWrites);
+        Assert.True(TongfangModeMarker.Exists);
+        Assert.Contains(logs, m => m.Contains("未枚举到"));
+
+        var other = UniqueDescriptor(0x6002);
+        var otherChannel = new FakeHidChannel(other);
+        TongfangModeMarker.TrySelfHeal(logs.Add, _ => otherChannel, () => [other]);
+        Assert.Empty(otherChannel.FeatureWrites);
+        Assert.True(TongfangModeMarker.Exists);
+        Assert.Contains(logs, m => m.Contains("不匹配"));
+    }
+
+    [Fact]
+    public void DeviceLease_BlocksSecondAcquireOnSameThread()
+    {
+        string name = "TopLapRgb.Test." + Guid.NewGuid().ToString("N");
+        Assert.True(TongfangDeviceLease.TryAcquire(name, TimeSpan.FromMilliseconds(50), out var first, out _));
+        Assert.False(TongfangDeviceLease.TryAcquire(name, TimeSpan.FromMilliseconds(30), out var second, out _));
+        second?.Dispose();
+        first!.Dispose();
+        Assert.True(TongfangDeviceLease.TryAcquire(name, TimeSpan.FromMilliseconds(50), out var third, out _));
+        third!.Dispose();
+    }
+
+    [Fact]
     public void DeviceLease_BlocksSecondHolderUntilReleased()
     {
         string name = "TopLapRgb.Test." + Guid.NewGuid().ToString("N");
@@ -321,6 +613,42 @@ public class TongfangDeviceTests
         first!.Dispose();
         Assert.True(TongfangDeviceLease.TryAcquire(name, TimeSpan.FromMilliseconds(50), out var third, out _));
         third!.Dispose();
+    }
+
+    [Fact]
+    public void SharedDirectory_EnsureExists_GrantsUsersWriteAcl()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-acl-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Assert.True(TongfangSharedDirectory.TryEnsureExists(dir, out string? error));
+            Assert.Null(error);
+            Assert.True(TongfangSharedDirectory.GrantsUsersFileWrite(dir));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void DeviceLease_WhenSharedDirectoryUnavailable_ReportsDirectoryErrorNotBusy()
+    {
+        string filePath = Path.Combine(Path.GetTempPath(), "toplaprgb-not-dir-" + Guid.NewGuid().ToString("N"));
+        File.WriteAllText(filePath, "x");
+        try
+        {
+            bool acquired = TongfangDeviceLease.TryAcquire("TopLapRgb.Test." + Guid.NewGuid().ToString("N"),
+                TimeSpan.FromMilliseconds(30), filePath, out var lease, out string message);
+            lease?.Dispose();
+            Assert.False(acquired);
+            Assert.Contains("共享目录", message);
+            Assert.DoesNotContain("另一个 TopLapRGB 实例", message);
+        }
+        finally
+        {
+            try { File.Delete(filePath); } catch { }
+        }
     }
 }
 

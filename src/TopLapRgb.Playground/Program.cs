@@ -19,6 +19,8 @@ TongfangOutputPipeline? pipeline = null;
 string? deviceMessage = null;
 if (TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", TimeSpan.FromMilliseconds(200), out deviceLease, out string leaseMessage))
 {
+    // 已取得单写者租约：先按标记做一次强杀自愈，再探测/挂载硬件。
+    TongfangModeMarker.TrySelfHeal(msg => Console.WriteLine("[自愈] " + msg));
     probe = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
     if (probe.Keyboard != null)
     {
@@ -66,12 +68,30 @@ var server = new TopLapRgbServer(new TopLapRgbServerOptions
 });
 
 var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+void HandBackNow()
+{
+    try
+    {
+        if (keyboard is { } kb && (kb.SoftwareStreaming || kb.Faulted))
+        {
+            if (!kb.HandBackToFirmware()) kb.HandBackBestEffort();
+        }
+    }
+    catch
+    {
+    }
+}
 Console.CancelKeyPress += (_, e) =>
 {
     e.Cancel = true;
     exit.TrySetResult();
 };
-AppDomain.CurrentDomain.ProcessExit += (_, _) => exit.TrySetResult();
+AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+{
+    HandBackNow();
+    exit.TrySetResult();
+};
+AppDomain.CurrentDomain.UnhandledException += (_, _) => HandBackNow();
 
 await server.StartAsync();
 Console.WriteLine($"TopLapRGB Playground: {server.Url}");

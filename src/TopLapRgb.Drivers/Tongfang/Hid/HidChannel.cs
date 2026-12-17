@@ -34,10 +34,37 @@ public sealed class HidChannel : IHidChannel
     private const uint GenericWrite = 0x40000000;
     private const uint FileShareReadWrite = 3;
     private const uint OpenExisting = 3;
+    private const uint FileFlagOverlapped = 0x40000000;
+    private const int ErrorIoPending = 997;
+    private const int ErrorIoIncomplete = 996;
+    private const int ErrorNotFound = 1168;
+    private const int ErrorTimeout = 1460;
+    private const uint WaitObject0 = 0;
+    private const uint IoctlHidSetFeature = 0x000B0191;
+    private const uint IoctlHidGetFeature = 0x000B0192;
+    private const int IoTimeoutMs = 150;
+    private const int CancelDrainSliceMs = 25;
+    private const int CancelDrainSlices = 10;
 
+    private readonly object _io = new();
+    private readonly IHidNative _native;
     private SafeFileHandle? _handle;
+    private bool _abandoned;
 
-    public HidChannel(HidDeviceDescriptor descriptor) => Descriptor = descriptor;
+    public HidChannel(HidDeviceDescriptor descriptor) : this(descriptor, NativeHid.Instance) { }
+
+    internal HidChannel(HidDeviceDescriptor descriptor, IHidNative native)
+    {
+        Descriptor = descriptor;
+        _native = native;
+    }
+
+    internal HidChannel(HidDeviceDescriptor descriptor, IHidNative native, SafeFileHandle handle)
+    {
+        Descriptor = descriptor;
+        _native = native;
+        _handle = handle;
+    }
 
     public HidDeviceDescriptor Descriptor { get; }
     public bool IsOpen => _handle is { IsInvalid: false };
@@ -46,38 +73,276 @@ public sealed class HidChannel : IHidChannel
     public bool Open()
     {
         LastError = 0;
-        _handle?.Dispose();
-        _handle = Native.CreateFileW(Descriptor.Path, GenericRead | GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
-        if (_handle.IsInvalid)
+        lock (_io)
         {
-            _handle.Dispose();
-            _handle = Native.CreateFileW(Descriptor.Path, GenericWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            _handle?.Dispose();
+            _handle = OpenHandle(GenericRead | GenericWrite);
+            if (_handle.IsInvalid)
+            {
+                _handle.Dispose();
+                _handle = OpenHandle(GenericWrite);
+            }
+            if (_handle.IsInvalid)
+            {
+                LastError = Marshal.GetLastWin32Error();
+                _handle.Dispose();
+                _handle = null;
+                return false;
+            }
+            return true;
         }
-        if (_handle.IsInvalid)
-        {
-            LastError = Marshal.GetLastWin32Error();
-            _handle.Dispose();
-            _handle = null;
-            return false;
-        }
-        return true;
     }
 
-    public bool SetFeature(byte[] report) => _handle != null && Native.HidD_SetFeature(_handle, report, report.Length);
+    private SafeFileHandle OpenHandle(uint access) =>
+        Native.CreateFileW(Descriptor.Path, access, FileShareReadWrite, IntPtr.Zero, OpenExisting, FileFlagOverlapped, IntPtr.Zero);
 
-    public bool GetFeature(byte[] report) => _handle != null && Native.HidD_GetFeature(_handle, report, report.Length);
+    public bool SetFeature(byte[] report) => FeatureIo(IoctlHidSetFeature, report, null);
+
+    public bool GetFeature(byte[] report) => FeatureIo(IoctlHidGetFeature, null, report);
 
     public bool Write(byte[] report)
     {
-        if (_handle == null) return false;
-        return Native.WriteFile(_handle, report, (uint)report.Length, out uint written, IntPtr.Zero) && written == report.Length;
+        lock (_io)
+        {
+            var handle = _handle;
+            if (handle == null || _abandoned) return false;
+            int length = report.Length;
+            IntPtr buffer = _native.AllocBuffer(length);
+            IntPtr evt = _native.CreateEvent();
+            IntPtr ov = _native.AllocOverlapped();
+            if (buffer == IntPtr.Zero || evt == IntPtr.Zero || ov == IntPtr.Zero)
+            {
+                if (ov != IntPtr.Zero) _native.FreeOverlapped(ov);
+                if (buffer != IntPtr.Zero) _native.FreeBuffer(buffer);
+                if (evt != IntPtr.Zero) _native.CloseHandle(evt);
+                LastError = _native.GetLastWin32Error();
+                return false;
+            }
+            IoResult outcome = IoResult.Unreclaimed;
+            try
+            {
+                _native.CopyToBuffer(report, buffer, length);
+                _native.SetOverlappedEvent(ov, evt);
+                bool ok = _native.WriteFile(handle, buffer, (uint)length, out uint written, ov);
+                if (!ok)
+                {
+                    int err = _native.GetLastWin32Error();
+                    if (err != ErrorIoPending)
+                    {
+                        LastError = err;
+                        outcome = IoResult.CompletedFailed;
+                        return false;
+                    }
+                    outcome = WaitForCompletion(handle, evt, ov, out written);
+                    if (outcome != IoResult.CompletedOk) return false;
+                }
+                else if (!_native.GetOverlappedResult(handle, ov, out written, false))
+                {
+                    LastError = _native.GetLastWin32Error();
+                    outcome = IoResult.CompletedFailed;
+                    return false;
+                }
+                else
+                {
+                    outcome = IoResult.CompletedOk;
+                }
+                if (written != length)
+                {
+                    LastError = 0;
+                    outcome = IoResult.CompletedFailed;
+                    return false;
+                }
+                outcome = IoResult.CompletedOk;
+                return true;
+            }
+            finally
+            {
+                // 只有确认 IRP 已终结才释放；放弃时故意泄漏，避免内核继续引用已释放内存。
+                if (outcome == IoResult.Unreclaimed)
+                {
+                    _abandoned = true;
+                }
+                else
+                {
+                    _native.CloseHandle(evt);
+                    _native.FreeOverlapped(ov);
+                    _native.FreeBuffer(buffer);
+                }
+            }
+        }
+    }
+
+    private bool FeatureIo(uint code, byte[]? input, byte[]? output)
+    {
+        lock (_io)
+        {
+            var handle = _handle;
+            if (handle == null || _abandoned) return false;
+            int inLength = input?.Length ?? 0;
+            int outLength = output?.Length ?? 0;
+            IntPtr inBuffer = inLength > 0 ? _native.AllocBuffer(inLength) : IntPtr.Zero;
+            IntPtr outBuffer = outLength > 0 ? _native.AllocBuffer(outLength) : IntPtr.Zero;
+            IntPtr evt = _native.CreateEvent();
+            IntPtr ov = _native.AllocOverlapped();
+            if ((inLength > 0 && inBuffer == IntPtr.Zero) || (outLength > 0 && outBuffer == IntPtr.Zero)
+                || evt == IntPtr.Zero || ov == IntPtr.Zero)
+            {
+                if (ov != IntPtr.Zero) _native.FreeOverlapped(ov);
+                if (inBuffer != IntPtr.Zero) _native.FreeBuffer(inBuffer);
+                if (outBuffer != IntPtr.Zero) _native.FreeBuffer(outBuffer);
+                if (evt != IntPtr.Zero) _native.CloseHandle(evt);
+                LastError = _native.GetLastWin32Error();
+                return false;
+            }
+            IoResult outcome = IoResult.Unreclaimed;
+            try
+            {
+                if (inBuffer != IntPtr.Zero) _native.CopyToBuffer(input!, inBuffer, inLength);
+                _native.SetOverlappedEvent(ov, evt);
+                bool ok = _native.DeviceIoControl(handle, code, inBuffer, (uint)inLength, outBuffer, (uint)outLength, out uint returned, ov);
+                if (!ok)
+                {
+                    int err = _native.GetLastWin32Error();
+                    if (err != ErrorIoPending)
+                    {
+                        LastError = err;
+                        outcome = IoResult.CompletedFailed;
+                        return false;
+                    }
+                    outcome = WaitForCompletion(handle, evt, ov, out returned);
+                    if (outcome != IoResult.CompletedOk) return false;
+                }
+                else if (!_native.GetOverlappedResult(handle, ov, out returned, false))
+                {
+                    LastError = _native.GetLastWin32Error();
+                    outcome = IoResult.CompletedFailed;
+                    return false;
+                }
+                else
+                {
+                    outcome = IoResult.CompletedOk;
+                }
+                if (output != null)
+                {
+                    if (returned < (uint)outLength)
+                    {
+                        outcome = IoResult.CompletedFailed;
+                        return false;
+                    }
+                    _native.CopyFromBuffer(outBuffer, output, outLength);
+                }
+                outcome = IoResult.CompletedOk;
+                return true;
+            }
+            finally
+            {
+                if (outcome == IoResult.Unreclaimed)
+                {
+                    _abandoned = true;
+                }
+                else
+                {
+                    _native.CloseHandle(evt);
+                    _native.FreeOverlapped(ov);
+                    if (inBuffer != IntPtr.Zero) _native.FreeBuffer(inBuffer);
+                    if (outBuffer != IntPtr.Zero) _native.FreeBuffer(outBuffer);
+                }
+            }
+        }
+    }
+
+    private enum IoResult { CompletedOk, CompletedFailed, Unreclaimed }
+
+    private IoResult WaitForCompletion(SafeFileHandle handle, IntPtr evt, IntPtr ov, out uint transferred)
+    {
+        transferred = 0;
+        if (_native.WaitForSingleObject(evt, IoTimeoutMs) == WaitObject0)
+        {
+            if (_native.GetOverlappedResult(handle, ov, out transferred, false)) return IoResult.CompletedOk;
+            int err = _native.GetLastWin32Error();
+            if (err is ErrorIoIncomplete or ErrorIoPending) return DrainAfterCancel(handle, evt, ov, out transferred);
+            LastError = err;
+            return IoResult.CompletedFailed;
+        }
+        LastError = ErrorTimeout;
+        return DrainAfterCancel(handle, evt, ov, out transferred);
+    }
+
+    private IoResult DrainAfterCancel(SafeFileHandle handle, IntPtr evt, IntPtr ov, out uint transferred)
+    {
+        // 取消是否成功都不影响结论：必须有界等到 IRP 终结才能释放资源。
+        transferred = 0;
+        _native.CancelIoEx(handle, ov);
+        for (int i = 0; i < CancelDrainSlices; i++)
+        {
+            if (_native.WaitForSingleObject(evt, CancelDrainSliceMs) != WaitObject0) continue;
+            if (_native.GetOverlappedResult(handle, ov, out transferred, false)) return IoResult.CompletedOk;
+            int err = _native.GetLastWin32Error();
+            if (err is ErrorIoIncomplete or ErrorIoPending) continue;
+            return IoResult.CompletedFailed;
+        }
+        LastError = ErrorTimeout;
+        return IoResult.Unreclaimed;
     }
 
     public void Dispose()
     {
-        _handle?.Dispose();
-        _handle = null;
+        lock (_io)
+        {
+            _handle?.Dispose();
+            _handle = null;
+        }
     }
+}
+
+internal interface IHidNative
+{
+    IntPtr CreateEvent();
+    bool CloseHandle(IntPtr handle);
+    uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
+    bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait);
+    bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint written, IntPtr overlapped);
+    bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped);
+    IntPtr AllocBuffer(int size);
+    void FreeBuffer(IntPtr buffer);
+    IntPtr AllocOverlapped();
+    void FreeOverlapped(IntPtr overlapped);
+    void SetOverlappedEvent(IntPtr overlapped, IntPtr evt);
+    void CopyToBuffer(byte[] source, IntPtr dest, int length);
+    void CopyFromBuffer(IntPtr source, byte[] dest, int length);
+    int GetLastWin32Error();
+}
+
+internal sealed class NativeHid : IHidNative
+{
+    internal static readonly NativeHid Instance = new();
+
+    public IntPtr CreateEvent() => Native.CreateEventW(IntPtr.Zero, false, false, null);
+    public bool CloseHandle(IntPtr handle) => Native.CloseHandle(handle);
+    public uint WaitForSingleObject(IntPtr handle, uint milliseconds) => Native.WaitForSingleObject(handle, milliseconds);
+    public bool CancelIoEx(SafeFileHandle file, IntPtr overlapped) => Native.CancelIoEx(file, overlapped);
+    public bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait) => Native.GetOverlappedResult(file, overlapped, out transferred, wait);
+    public bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint written, IntPtr overlapped) => Native.WriteFile(file, buffer, bytesToWrite, out written, overlapped);
+    public bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped) => Native.DeviceIoControl(file, code, inBuffer, inSize, outBuffer, outSize, out returned, overlapped);
+    public IntPtr AllocBuffer(int size) => Marshal.AllocHGlobal(size);
+    public void FreeBuffer(IntPtr buffer) => Marshal.FreeHGlobal(buffer);
+    public IntPtr AllocOverlapped()
+    {
+        IntPtr pointer = Marshal.AllocHGlobal(Marshal.SizeOf<Native.NativeOverlapped>());
+        Marshal.StructureToPtr(default(Native.NativeOverlapped), pointer, false);
+        return pointer;
+    }
+    public void FreeOverlapped(IntPtr overlapped) => Marshal.FreeHGlobal(overlapped);
+    public void SetOverlappedEvent(IntPtr overlapped, IntPtr evt)
+    {
+        var native = default(Native.NativeOverlapped);
+        native.EventHandle = evt;
+        Marshal.StructureToPtr(native, overlapped, false);
+    }
+    public void CopyToBuffer(byte[] source, IntPtr dest, int length) => Marshal.Copy(source, 0, dest, length);
+    public void CopyFromBuffer(IntPtr source, byte[] dest, int length) => Marshal.Copy(source, dest, 0, length);
+    public int GetLastWin32Error() => Marshal.GetLastWin32Error();
 }
 
 public static class HidEnumerator
@@ -165,6 +430,16 @@ public static class HidEnumerator
 internal static class Native
 {
     [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeOverlapped
+    {
+        public IntPtr Internal;
+        public IntPtr InternalHigh;
+        public int Offset;
+        public int OffsetHigh;
+        public IntPtr EventHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct SpDeviceInterfaceData
     {
         public uint cbSize;
@@ -228,15 +503,28 @@ internal static class Native
     [DllImport("hid.dll", SetLastError = true)]
     internal static extern int HidP_GetCaps(IntPtr preparsedData, out HidpCaps capabilities);
 
-    [DllImport("hid.dll", SetLastError = true)]
-    internal static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
-
-    [DllImport("hid.dll", SetLastError = true)]
-    internal static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
-
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    internal static extern bool WriteFile(SafeFileHandle file, byte[] buffer, uint bytesToWrite, out uint bytesWritten, IntPtr overlapped);
+    internal static extern IntPtr CreateEventW(IntPtr security, bool manualReset, bool initialState, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint bytesWritten, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, IntPtr inBuffer, uint inBufferSize,
+        IntPtr outBuffer, uint outBufferSize, out uint bytesReturned, IntPtr overlapped);
 }

@@ -19,6 +19,9 @@ coverage/
 .workbuddy/
 docs/local/
 AGENTS.md
+docs/HANDOFF_*.md
+docs/RESEARCH_PLAN_*.md
+docs/handoff/
 
 # 前端依赖
 node_modules/

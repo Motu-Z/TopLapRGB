@@ -25,7 +25,7 @@ public sealed class LightingEngine
     private List<CompiledLayer> _layers = new();
 
     private float _brightness = 1f;
-    private int _targetFps = 60;
+    private int _targetFps = 15;
     private float _globalSpeed = 1f;
     private int _idleTimeout;
     private HwCapability _hwCap = HwCapability.PerKey;
@@ -85,7 +85,7 @@ public sealed class LightingEngine
     public void ApplyState(LightingState state)
     {
         _brightness = (float)Math.Clamp(state.Brightness, 0, 1);
-        _targetFps = Math.Clamp(state.TargetFps <= 0 ? 60 : state.TargetFps, 1, 120);
+        _targetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 120);
         _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
         _hwCap = state.HwCap;

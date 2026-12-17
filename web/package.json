@@ -14,6 +14,7 @@
     "svelte": "^5.33.0"
   },
   "devDependencies": {
+    "@iconify-json/lucide": "1.2.167",
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",

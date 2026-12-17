@@ -1,140 +1,93 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { boot, app, releaseAllKeys } from './lib/store.svelte';
-  import { onFrame } from './lib/frame';
-  import { applyHue, applyTheme, hueFromRgb, setHue, theme, watchScheme } from './lib/theme.svelte';
-  import ConsoleView from './components/ConsoleView.svelte';
+  import Header from './components/Header.svelte';
   import HomeView from './components/HomeView.svelte';
-  import Navbar from './components/Navbar.svelte';
+  import ConsoleView from './components/ConsoleView.svelte';
+  import SettingsView from './components/SettingsView.svelte';
+  import AboutView from './components/AboutView.svelte';
   import Toast from './components/Toast.svelte';
+  import { store } from './lib/store.svelte';
+
+  function onBlur() {
+    store.releaseAllKeys();
+  }
 
   onMount(() => {
-    applyTheme();
-    applyHue();
-    const stopScheme = watchScheme();
-    boot();
-
-    const onBlur = () => releaseAllKeys();
+    store.boot();
     window.addEventListener('blur', onBlur);
-
-    let lastAuto = 0;
-    const offFrame = onFrame((f) => {
-      if (!theme.autoHue) return;
-      const now = performance.now();
-      if (now - lastAuto < 350) return;
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let n = 0;
-      for (let i = 0; i + 2 < f.length; i += 3) {
-        r += f[i];
-        g += f[i + 1];
-        b += f[i + 2];
-        n++;
-      }
-      if (!n) return;
-      const h = hueFromRgb(r / n, g / n, b / n);
-      if (h == null) return;
-      lastAuto = now;
-      setHue(Math.round(h / 5) * 5, false);
-    });
-
     return () => {
-      stopScheme();
       window.removeEventListener('blur', onBlur);
-      offFrame();
+      store.releaseAllKeys();
     };
   });
 </script>
 
-<div class="app-shell" class:embed={app.embed}>
-  {#if app.ready}
-    <Navbar />
-    <main class="app-main" class:home={app.view === 'home' && !app.embed} class:embed={app.embed}>
-      {#if app.view === 'home' && !app.embed}
-        <HomeView />
-      {:else}
-        <ConsoleView />
-      {/if}
-    </main>
-  {:else if app.error}
-    <div class="flex min-h-dvh items-center justify-center p-6">
-      <div class="card-base flex max-w-[420px] flex-col items-center gap-4 p-8 text-center">
-        <span class="flex h-12 w-12 items-center justify-center rounded-lg bg-[var(--btn-regular-bg)] text-[var(--btn-content)]">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v5M12 17h.01M10.3 3.9 2.6 17.3A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.7L13.7 3.9a2 2 0 0 0-3.4 0Z" /></svg>
-        </span>
-        <div class="sec-title ml-3">无法连接控制服务</div>
-        <div class="text-[13px] text-[var(--text-50)]">GET /api/state 返回：{app.error}</div>
-        <button class="btn-regular h-9 rounded-lg px-5 text-[13px]" onclick={() => location.reload()}>重新加载</button>
+{#if store.ready}
+  <Header />
+  <main class:embed={store.embed}>
+    {#if store.view === 'home' && !store.embed}
+      <HomeView />
+    {:else if store.view === 'console' || store.embed}
+      <ConsoleView />
+    {:else if store.view === 'settings'}
+      <SettingsView />
+    {:else}
+      <AboutView />
+    {/if}
+  </main>
+  <Toast />
+{:else}
+  <div class="boot-screen">
+    {#if store.error}
+      <div class="card boot-card">
+        <h1>{store.t('loadErr')}</h1>
+        <p>GET /api/state：{store.error}</p>
+        <button type="button" class="btn-accent" onclick={() => location.reload()}>{store.t('retry')}</button>
       </div>
-    </div>
-  {:else}
-    <div class="flex min-h-dvh items-center justify-center">
-      <div class="flex items-center gap-3 text-[13px] text-[var(--text-50)]">
-        <span class="loader"></span>
-        <span>正在连接 TopLapRGB…</span>
+    {:else}
+      <div class="boot-card boot-loading">
+        <span class="boot-dot" aria-hidden="true"></span>
+        <span>{store.t('loading')}</span>
       </div>
-    </div>
-  {/if}
-</div>
-
-<Toast />
+    {/if}
+  </div>
+{/if}
 
 <style>
-  .app-shell {
-    position: relative;
+  .boot-screen {
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .boot-card {
+    padding: 28px 32px;
     display: flex;
     flex-direction: column;
-    min-height: 100dvh;
-    background: var(--page-bg);
-    color: var(--text-90);
-    transition: background-color 0.3s, color 0.3s;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
   }
-  .app-shell::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(to right, color-mix(in oklch, var(--text-90) 5%, transparent) 1px, transparent 1px),
-      linear-gradient(to bottom, color-mix(in oklch, var(--text-90) 5%, transparent) 1px, transparent 1px);
-    background-size: 72px 72px;
-    -webkit-mask-image: radial-gradient(ellipse 100% 65% at 50% 0%, #000 0%, transparent 80%);
-    mask-image: radial-gradient(ellipse 100% 65% at 50% 0%, #000 0%, transparent 80%);
+  .boot-card h1 { margin: 0; font-size: 17px; font-weight: 650; }
+  .boot-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .boot-loading {
+    flex-direction: row;
+    color: var(--muted);
+    font-size: 13.5px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
   }
-  .app-main {
-    position: relative;
-    z-index: 1;
-    flex: 1;
-    width: 100%;
-    max-width: var(--page-width);
-    margin: 0 auto;
-    padding: 1.25rem 0 3.5rem;
-  }
-  @media (min-width: 768px) {
-    .app-main {
-      padding: 1.25rem 1rem 3.5rem;
-    }
-  }
-  .app-main.home {
-    padding-top: 0;
-  }
-  .app-main.embed {
-    max-width: none;
-    padding: 0.5rem 0.75rem 1.25rem;
-  }
-  .loader {
-    width: 16px;
-    height: 16px;
+  .boot-dot {
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
-    border: 2px solid var(--line-color);
-    border-top-color: var(--primary);
-    animation: spin 0.8s linear infinite;
+    background: var(--accent);
+    animation: boot-pulse 1s ease-in-out infinite;
   }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+  @keyframes boot-pulse {
+    0%, 100% { opacity: 0.3; transform: scale(0.8); }
+    50% { opacity: 1; transform: scale(1.1); }
   }
 </style>

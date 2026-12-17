@@ -1,445 +1,289 @@
 <script lang="ts">
-  import Icon from '@iconify/svelte';
-  import {
-    app,
-    clearKeyColors,
-    commit,
-    effectOf,
-    invertMask,
-    maskSetOf,
-    resetLayer,
-    selectedLayer,
-    setBoardMode,
-    setBrightness,
-    setBrush,
-    setErase,
-    setMaskAll,
-    setParam,
-    supports,
-    toggleZoneMask,
-    zoneName,
-  } from '../lib/store.svelte';
-  import { BLEND_LABEL, EFFECT_ICON, effectGradient, fmtNum, paramVisible } from '../lib/meta';
-  import type { BlendMode, LayerState, ParamDef } from '../lib/types';
-  import ColorPicker from './ColorPicker.svelte';
-  import DirectionControl from './DirectionControl.svelte';
-  import PaletteParam from './PaletteParam.svelte';
-  import SliderRow from './SliderRow.svelte';
+  import { tick } from 'svelte';
+  import { BLEND_MODES, EFFECT_NAME_EN, defaultParams, fmtNum, isPerKeyStyle, PALETTE_FALLBACK, PALETTE_MAX, PALETTE_MIN } from '../lib/meta';
+  import { effectDefaultsPalette, parsePalette } from '../lib/effects';
+  import { syncColoris } from '../lib/coloris';
+  import { store } from '../lib/store.svelte';
+  import type { LayerState, ParamDef } from '../lib/types';
 
-  let advOpen = $state(false);
+  const layer = $derived(store.selectedLayer);
+  const fx = $derived(store.effectOf(layer?.fxId));
+  const schema = $derived(fx?.schema || []);
+  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && store.paramVisible(p, layer)));
+  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && store.paramVisible(p, layer)));
+  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && store.paramVisible(p, layer)));
+  const showPaintTools = $derived(isPerKeyStyle(layer) && store.supports('PerKey'));
+  const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style) : '');
+  const totalKeys = $derived(store.keys.length);
+  const scopeText = $derived(
+    !layer || layer.mask === null
+      ? (store.lang === 'en' ? `All ${totalKeys}` : `全键 ${totalKeys}`)
+      : (store.lang === 'en' ? `${layer.mask.size} / ${totalKeys} keys` : `${layer.mask.size} / ${totalKeys} 键`)
+  );
+  const pctStyle = (val: number, min: number, max: number) => `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
 
-  const layer = $derived(selectedLayer());
-  const fx = $derived(layer ? effectOf(layer.effect) : null);
-  const layerIndex = $derived(layer && app.state ? app.state.layers.indexOf(layer) : -1);
-  const leds = $derived(app.layout?.leds || []);
-  const zones = $derived([...new Set(leds.map((l) => l.zone))].sort((a, b) => a - b));
-  const paintedCount = $derived(layer ? Object.keys(layer.keyColors || {}).length : 0);
-  const canPerKey = $derived(supports('PerKey'));
-
-  const groups = $derived.by(() => {
-    if (!fx || !layer) return [];
-    const map = new Map<string, ParamDef[]>();
-    for (const p of fx.schema || []) {
-      if (!paramVisible(p, layer, fx.schema)) continue;
-      const name = p.group || '参数';
-      let arr = map.get(name);
-      if (!arr) {
-        arr = [];
-        map.set(name, arr);
-      }
-      arr.push(p);
-    }
-    const rank = (name: string) => (name === '色彩' ? 0 : name === '动态' ? 1 : 2);
-    const names = [...map.keys()].sort((a, b) => rank(a) - rank(b));
-    return names.map((name) => ({ name, items: map.get(name) || [] }));
+  $effect(() => {
+    layer?.fxId;
+    layer?.params?.style;
+    layer?.params?.colorMode;
+    layer?.params?.palette;
+    store.themePref;
+    tick().then(() => syncColoris(store.isDark()));
   });
 
-  function pval(p: ParamDef): string {
-    return layer?.params?.[p.key] ?? p.default;
+  function setParam(key: string, value: string) {
+    if (!layer) return;
+    layer.params[key] = value;
   }
-  function numVal(p: ParamDef): number {
-    const n = Number(pval(p));
-    if (Number.isFinite(n)) return n;
-    const d = Number(p.default);
-    return Number.isFinite(d) ? d : 0;
+
+  function pickOption(def: ParamDef, opt: string) {
+    if (!layer) return;
+    layer.params[def.key] = opt;
+    if (def.key === 'style' && layer.fxId === 'static' && opt === '逐键涂色') {
+      store.normalizeBoardMode();
+      store.setBoardMode('paint');
+    }
   }
-  function boolVal(p: ParamDef): boolean {
-    const v = String(pval(p)).toLowerCase();
-    return v === 'true' || v === '1';
+
+  function updatePaletteColor(key: string, idx: number, hex: string) {
+    if (!layer) return;
+    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
+    pal[idx] = hex;
+    layer.params[key] = pal.join(',');
   }
-  function zoneOn(L: LayerState, z: number): boolean {
-    const s = maskSetOf(L, leds);
-    return leds.filter((l) => l.zone === z).every((l) => s.has(l.index));
+  function addPaletteColor(key: string, def: ParamDef) {
+    if (!layer) return;
+    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
+    const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX));
+    if (pal.length >= max) return;
+    pal.push(PALETTE_FALLBACK[pal.length % PALETTE_FALLBACK.length]);
+    layer.params[key] = pal.join(',');
   }
-  function toggleMaskBoard(): void {
-    setBoardMode(app.ui.boardMode === 'mask' ? 'trigger' : 'mask');
+  function delPaletteColor(key: string, idx: number, def: ParamDef) {
+    if (!layer) return;
+    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
+    const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN));
+    if (pal.length <= min) return;
+    pal.splice(idx, 1);
+    layer.params[key] = pal.join(',');
+  }
+
+  function zoneLabel(name: string): string {
+    return store.tt(name);
+  }
+  function sliderText(def: ParamDef, v: number, step: number): string {
+    if (def.key === 'direction') return `${Math.round(v)}°`;
+    return fmtNum(v, step);
   }
 </script>
 
-<section class="card-base inspector" aria-label="灯效调节">
-  {#if layer && fx}
-    <div class="flex items-center justify-between gap-3 pb-4">
-      <div class="flex min-w-0 items-center gap-3">
-        <span class="insp-tile" style="background-image: {effectGradient(fx)}">
-          <Icon icon={EFFECT_ICON[fx.id] || 'material-symbols:auto-awesome'} width="20" />
-        </span>
-        <div class="min-w-0">
-          <div class="truncate text-[15px] font-bold leading-tight">{fx.name || layer.effect}</div>
-          <div class="mt-1 flex items-center gap-2">
-            <span class="role-badge" class:main={layerIndex === 0}>
-              {layerIndex === 0 ? '主灯效' : '叠加层'}
-            </span>
-            {#if layerIndex > 0}
-              <span class="text-[11.5px] text-[var(--text-50)]">图层 {layerIndex + 1}</span>
-            {/if}
-          </div>
+{#snippet paramRow(def: ParamDef, target: LayerState)}
+  {@const label = store.tt(def.label)}
+  {@const val = String(target.params[def.key] ?? def.default ?? '')}
+  {#if def.kind === 'enum'}
+    {@const opts = def.options || []}
+    {#if opts.length <= 4}
+      <div class="insp-row stack">
+        <span class="insp-label">{label}</span>
+        <div class="segmented" data-cols={opts.length}>
+          {#each opts as o}
+            <button type="button" class="seg-pill" class:is-current={val === o} onclick={() => pickOption(def, o)}>
+              {store.tt(o)}
+            </button>
+          {/each}
         </div>
       </div>
-      <button
-        class="btn-regular h-8 flex-none rounded-lg px-2.5 text-[12.5px]"
-        title="重置当前灯效参数与逐键涂色"
-        onclick={() => resetLayer(layer)}
-      >
-        <Icon icon="material-symbols:restart-alt" width="16" />
-        重置
+    {:else}
+      <div class="insp-row stack">
+        <span class="insp-label">{label}</span>
+        <select class="insp-select" value={val} onchange={(e) => setParam(def.key, (e.currentTarget as HTMLSelectElement).value)}>
+          {#each opts as o}
+            <option value={o}>{store.tt(o)}</option>
+          {/each}
+        </select>
+      </div>
+    {/if}
+  {:else if def.kind === 'bool'}
+    <div class="insp-row">
+      <span class="insp-label">{label}</span>
+      <div class="insp-control">
+        <button type="button" class="md-switch" role="switch" aria-checked={val === 'true'} aria-label={label} onclick={() => setParam(def.key, val === 'true' ? 'false' : 'true')}></button>
+      </div>
+    </div>
+  {:else if def.kind === 'color'}
+    <div class="insp-row">
+      <span class="insp-label">{label}</span>
+      <div class="insp-control">
+        <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" value={val} aria-label={label} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
+      </div>
+    </div>
+  {:else if def.kind === 'palette'}
+    {@const pal = parsePalette(val, effectDefaultsPalette(fx))}
+    {@const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX))}
+    {@const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN))}
+    <div class="insp-row stack">
+      <span class="insp-label">{label}</span>
+      <div class="palette-row">
+        {#each pal as c, i}
+          <span class="swatch-chip">
+            <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" value={c} aria-label={`${label} ${i + 1}`} oninput={(e) => updatePaletteColor(def.key, i, (e.currentTarget as HTMLInputElement).value)} />
+            {#if pal.length > min}
+              <button type="button" class="swatch-remove" aria-label={store.lang === 'en' ? 'Remove color' : '删除颜色'} onclick={() => delPaletteColor(def.key, i, def)}>×</button>
+            {/if}
+          </span>
+        {/each}
+        {#if pal.length < max}
+          <button type="button" class="icon-btn" style="width:30px;height:30px" title={store.lang === 'en' ? 'Add color' : '添加颜色'} aria-label={store.lang === 'en' ? 'Add color' : '添加颜色'} onclick={() => addPaletteColor(def.key, def)}>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+        {/if}
+      </div>
+    </div>
+  {:else}
+    {@const numV = parseFloat(val) || 0}
+    {@const min = def.min ?? 0}
+    {@const max = def.max ?? 100}
+    {@const step = def.step ?? 1}
+    <div class="insp-row">
+      <span class="insp-label">{label}</span>
+      <div class="slider-wrap">
+        <input type="range" class="md-slider" min={min} max={max} {step} value={numV} style={pctStyle(numV, min, max)} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
+        <span class="slider-val">{sliderText(def, numV, step)}</span>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+<div class="card inspector">
+  {#if layer}
+    <div class="insp-head">
+      <div>
+        <h3 class="insp-title">{fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}</h3>
+        <p class="insp-sub">
+          {store.layers.length === 1 || store.layers[store.layers.length - 1]?.id === layer.id ? store.t('roleMain') : store.t('roleOverlay')}
+          {styleText ? ` · ${styleText}` : ''}
+        </p>
+      </div>
+      <button type="button" class="btn-text" onclick={() => store.resetLayer(layer)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5V9h4.5"/></svg>
+        <span>{store.t('reset')}</span>
       </button>
     </div>
 
-    {#if app.state?.runMode === 'FirmwareNative'}
-      <div class="notice">
-        {#if app.firmware?.supported}
-          {app.firmware.activePreset ? `当前固件预设：${app.firmware.activePreset}` : '已连接真机固件'}
-        {:else}
-          未检测到可用固件，当前以软件渲染输出
-        {/if}
-      </div>
-    {:else if app.state?.runMode === 'Idle'}
-      <div class="notice">当前输出模式为关闭，灯效暂不下发</div>
+    {#if motionDefs.length}
+      <section class="insp-sec">
+        <h4>{store.t('secMotion')}</h4>
+        {#each motionDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+      </section>
     {/if}
 
-    {#each groups as grp (grp.name)}
+    {#if colorDefs.length}
       <section class="insp-sec">
-        <h3 class="insp-h">{grp.name}</h3>
-        <div class="flex flex-col gap-1.5">
-          {#each grp.items as p (p.key)}
-            {#if p.kind === 'slider' && p.key === 'direction'}
-              <DirectionControl value={numVal(p)} label={p.label} oninput={(v) => setParam(layer, p, v)} />
-            {:else if p.kind === 'slider'}
-              <SliderRow
-                label={p.label}
-                value={numVal(p)}
-                min={p.min ?? 0}
-                max={p.max ?? 1}
-                step={p.step ?? 0.01}
-                format={(v) => fmtNum(v, p.step ?? 0.01)}
-                oninput={(v) => setParam(layer, p, v)}
-              />
-            {:else if p.kind === 'color'}
-              <div class="param-row">
-                <span class="param-label">{p.label}</span>
-                <ColorPicker value={pval(p)} label={p.label} onchange={(hex) => setParam(layer, p, hex)} />
-              </div>
-            {:else if p.kind === 'bool'}
-              <div class="param-row">
-                <span class="param-label">{p.label}</span>
-                <input
-                  type="checkbox"
-                  class="switch"
-                  aria-label={p.label}
-                  checked={boolVal(p)}
-                  onchange={(e) => setParam(layer, p, (e.currentTarget as HTMLInputElement).checked)}
-                />
-              </div>
-            {:else if p.kind === 'enum'}
-              <div class="py-1">
-                <div class="mb-1.5 text-[12.5px] text-[var(--text-75)]">{p.label}</div>
-                <div class="seg wrap">
-                  {#each p.options || [] as opt}
-                    <button class:on={pval(p) === opt} onclick={() => setParam(layer, p, opt)}>{opt}</button>
-                  {/each}
-                </div>
-              </div>
-            {:else if p.kind === 'palette'}
-              <PaletteParam {layer} {p} />
-            {/if}
+        <h4>{store.t('secColor')}</h4>
+        {#each colorDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+      </section>
+    {/if}
+
+    {#if otherDefs.length}
+      <section class="insp-sec">
+        <h4>{store.t('secOther')}</h4>
+        {#each otherDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+      </section>
+    {/if}
+
+    {#if showPaintTools}
+      <section class="insp-sec">
+        <h4>{store.t('secPaint')}</h4>
+        <div class="insp-row">
+          <span class="insp-label">{store.t('brushColor')}</span>
+          <div class="insp-control">
+            <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" bind:value={store.brush} aria-label={store.t('brushColor')} />
+          </div>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">{store.t('eraser')}</span>
+          <div class="insp-control">
+            <button type="button" class="md-switch" role="switch" aria-checked={store.erase} aria-label={store.t('eraser')} onclick={() => store.erase = !store.erase}></button>
+          </div>
+        </div>
+        <div class="zone-quick-bar">
+          {#each store.layout?.zones || [] as z (z.id)}
+            <button type="button" onclick={() => store.fillZone(z.id)}>{zoneLabel(z.name)}</button>
           {/each}
+          <button type="button" onclick={() => store.fillZone('all')}>{store.lang === 'en' ? 'All' : '全部'}</button>
         </div>
-      </section>
-    {/each}
-
-    {#if layer.effect === 'static' && canPerKey}
-      <section class="insp-sec">
-        <h3 class="insp-h">逐键涂色</h3>
-        <div class="flex flex-col gap-1.5">
-          <div class="param-row">
-            <span class="param-label">画笔颜色</span>
-            <ColorPicker value={app.ui.brush} label="画笔颜色" onchange={setBrush} />
+        <div class="insp-row" style="margin-top:6px">
+          <span class="insp-label">{(() => { void store.paintVersion; const n = store.paintMap.size; return store.lang === 'en' ? `${n} painted` : `已涂色 ${n} 键`; })()}</span>
+          <div class="insp-control">
+            <button type="button" class="btn-text danger" onclick={() => store.clearPaint()}>{store.t('clearPaint')}</button>
           </div>
-          <div class="param-row">
-            <span class="param-label">橡皮擦</span>
-            <input
-              type="checkbox"
-              class="switch"
-              aria-label="橡皮擦"
-              checked={app.ui.erase}
-              onchange={(e) => setErase((e.currentTarget as HTMLInputElement).checked)}
-            />
-          </div>
-          {#if paintedCount > 0}
-            <div class="flex items-center justify-between gap-2 pt-1.5">
-              <span class="text-[12px] text-[var(--text-50)]">已涂色 {paintedCount} 键</span>
-              <button
-                class="btn-regular h-7 rounded-lg px-2.5 text-[12px]"
-                title="清除当前灯效的全部逐键涂色"
-                onclick={() => clearKeyColors(layer)}
-              >
-                <Icon icon="material-symbols:delete-sweep-outline" width="16" />
-                清除涂色
-              </button>
-            </div>
-          {:else if app.ui.boardMode !== 'paint'}
-            <button
-              class="btn-regular mt-0.5 h-8 rounded-lg px-3 text-[12.5px]"
-              onclick={() => setBoardMode('paint')}
-            >
-              <Icon icon="material-symbols:brush-outline" width="16" />
-              切换到画布涂色
-            </button>
-          {/if}
         </div>
       </section>
     {/if}
-  {:else}
-    <p class="py-6 text-center text-[13px] text-[var(--text-50)]">在左侧选择一个灯效以调节参数</p>
-  {/if}
 
-  {#if app.state}
     <section class="insp-sec">
-      <h3 class="insp-h">输出</h3>
-      <SliderRow
-        label="亮度"
-        value={app.state.brightness}
-        min={0}
-        max={1}
-        step={0.01}
-        format={(v) => Math.round(v * 100) + '%'}
-        oninput={setBrightness}
-      />
+      <h4>{store.t('secOutput')}</h4>
+      <div class="insp-row">
+        <span class="insp-label">{store.t('brightness')}</span>
+        <div class="slider-wrap">
+          <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.outputBrightness} style={pctStyle(store.outputBrightness, 0, 100)} />
+          <span class="slider-val">{store.outputBrightness}%</span>
+        </div>
+      </div>
     </section>
-  {/if}
 
-  {#if layer}
-    <details class="adv-fold" bind:open={advOpen}>
-      <summary class="adv-summary">
-        <span class="flex items-center gap-2">
-          <Icon icon="material-symbols:layers-outline" width="17" />
-          混合与选区
-        </span>
-        <span class="adv-caret" class:open={advOpen}><Icon icon="material-symbols:expand-more" width="18" /></span>
+    <details class="insp-fold">
+      <summary>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>
+        <span>{store.t('foldBlendMask')}</span>
+        <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>
       </summary>
-      <div class="flex flex-col gap-2 pb-1 pt-2">
-        <div class="param-row">
-          <span class="param-label">混合模式</span>
-          <select
-            class="sel"
-            aria-label="混合模式"
-            value={layer.blend}
-            onchange={(e) => {
-              layer.blend = (e.currentTarget as HTMLSelectElement).value as BlendMode;
-              commit();
-            }}
-          >
-            {#each Object.entries(BLEND_LABEL) as [v, lbl]}
-              <option value={v}>{lbl}</option>
-            {/each}
-          </select>
-        </div>
-        <SliderRow
-          label="不透明度"
-          value={layer.opacity}
-          min={0}
-          max={1}
-          step={0.01}
-          format={(v) => Math.round(v * 100) + '%'}
-          oninput={(v) => {
-            layer.opacity = v;
-            commit();
-          }}
-        />
-        <div class="param-row">
-          <span class="param-label">亮度抠像</span>
-          <input
-            type="checkbox"
-            class="switch"
-            aria-label="亮度抠像"
-            checked={layer.lumaKey}
-            onchange={(e) => {
-              layer.lumaKey = (e.currentTarget as HTMLInputElement).checked;
-              commit();
-            }}
-          />
-        </div>
-        <div class="mt-1 flex items-center justify-between gap-2 rounded-lg bg-[var(--btn-regular-bg)] px-3 py-2">
-          <span class="text-[12px] text-[var(--text-50)]">作用范围</span>
-          <span class="text-[12.5px] font-semibold">
-            {layer.mask ? `${layer.mask.length} / ${leds.length} 键` : `全键 (${leds.length})`}
-          </span>
-        </div>
-        {#if zones.length > 1}
-          <div class="flex flex-wrap gap-1.5">
-            {#each zones as z}
-              {@const on = zoneOn(layer, z)}
-              <button
-                class="mask-chip"
-                class:on
-                aria-pressed={on}
-                onclick={() => toggleZoneMask(layer, z)}
-              >
-                {zoneName(z)}
+      <div class="insp-fold-body">
+        <div class="insp-row stack">
+          <span class="insp-label">{store.t('blendMode')}</span>
+          <div class="segmented" data-cols="2">
+            {#each BLEND_MODES as b}
+              <button type="button" class="seg-pill" class:is-current={layer.blend === b.id} onclick={() => layer.blend = b.id}>
+                {store.lang === 'en' ? b.en : b.zh}
               </button>
             {/each}
           </div>
+        </div>
+        <div class="insp-row" style="margin-top:10px">
+          <span class="insp-label">{store.t('opacity')}</span>
+          <div class="slider-wrap">
+            <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={layer.opacity} style={pctStyle(layer.opacity, 0, 100)} />
+            <span class="slider-val">{layer.opacity}%</span>
+          </div>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">{store.t('lumaKey')}</span>
+          <div class="insp-control">
+            <button type="button" class="md-switch" role="switch" aria-checked={layer.lumaKey} aria-label={store.t('lumaKey')} onclick={() => layer.lumaKey = !layer.lumaKey}></button>
+          </div>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">{store.t('scope')}</span>
+          <div class="insp-control"><span class="insp-strong">{scopeText}</span></div>
+        </div>
+        {#if (store.layout?.zones?.length || 0) > 0}
+          <div class="insp-row stack" style="margin-top:8px">
+            <span class="insp-label">{store.t('zones')}</span>
+            <div class="segmented" data-cols={Math.min(4, store.layout?.zones?.length || 1)}>
+              {#each store.layout?.zones || [] as z (z.id)}
+                <button type="button" class="seg-pill" class:is-current={store.zoneOn(z.id)} onclick={() => store.toggleZoneMask(z.id)}>{zoneLabel(z.name)}</button>
+              {/each}
+            </div>
+          </div>
         {/if}
-        <div class="flex flex-wrap gap-2 pt-1">
-          <button class="btn-regular h-8 rounded-lg px-3 text-[12.5px]" onclick={() => setMaskAll(layer)}>全部</button>
-          <button class="btn-regular h-8 rounded-lg px-3 text-[12.5px]" onclick={() => invertMask(layer)}>反选</button>
-          {#if canPerKey}
-            <button
-              class="btn-regular h-8 rounded-lg px-3 text-[12.5px]"
-              class:btn-on={app.ui.boardMode === 'mask'}
-              onclick={toggleMaskBoard}
-            >
-              <Icon icon="material-symbols:highlight-alt-outline" width="15" />
-              {app.ui.boardMode === 'mask' ? '退出画布编辑' : '画布编辑遮罩'}
-            </button>
-          {/if}
+        <div class="insp-fold-actions">
+          <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
+          <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
+          <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('editMask')}</button>
         </div>
       </div>
     </details>
+  {:else}
+    <div class="insp-empty">{store.t('loading')}</div>
   {/if}
-</section>
-
-<style>
-  .inspector {
-    padding: 18px 18px 8px;
-    overflow: visible;
-  }
-  @media (min-width: 1280px) {
-    .inspector {
-      max-height: calc(100dvh - 104px);
-      overflow-y: auto;
-      overflow-x: hidden;
-      overscroll-behavior: contain;
-    }
-  }
-  .insp-tile {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    flex: none;
-    border-radius: 0.8rem;
-    color: #fff;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 4px 10px -4px rgba(0, 0, 0, 0.35);
-  }
-  .role-badge {
-    display: inline-flex;
-    align-items: center;
-    height: 20px;
-    padding: 0 8px;
-    border-radius: 999px;
-    background: var(--btn-regular-bg);
-    color: var(--text-50);
-    font-size: 11.5px;
-    font-weight: 600;
-  }
-  .role-badge.main {
-    background: color-mix(in oklch, var(--primary) 16%, transparent);
-    color: var(--primary);
-  }
-  .notice {
-    margin-bottom: 4px;
-    padding: 9px 12px;
-    border-radius: 0.75rem;
-    background: color-mix(in oklch, var(--warn) 12%, transparent);
-    border: 1px solid color-mix(in oklch, var(--warn) 28%, transparent);
-    color: color-mix(in oklch, var(--warn) 78%, var(--text-90));
-    font-size: 12px;
-    line-height: 1.45;
-  }
-  .insp-sec {
-    padding: 13px 0;
-    border-top: 1px solid var(--line-divider);
-  }
-  .insp-h {
-    margin: 0 0 8px;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    color: var(--text-50);
-  }
-  .param-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    min-height: 34px;
-    padding: 2px 0;
-  }
-  .param-label {
-    font-size: 12.5px;
-    color: var(--text-75);
-  }
-  .mask-chip {
-    height: 28px;
-    padding: 0 11px;
-    border: 0;
-    border-radius: 999px;
-    background: var(--btn-regular-bg);
-    color: var(--text-50);
-    font-size: 12px;
-    font-weight: 500;
-    transition: background-color 0.15s, color 0.15s;
-  }
-  .mask-chip:hover {
-    background: var(--btn-regular-bg-hover);
-    color: var(--text-90);
-  }
-  .mask-chip.on {
-    background: color-mix(in oklch, var(--primary) 18%, transparent);
-    color: var(--primary);
-    font-weight: 600;
-  }
-  .adv-fold {
-    margin: 2px 0 14px;
-    border-top: 1px solid var(--line-divider);
-    padding-top: 4px;
-  }
-  .adv-summary {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 9px 0 6px;
-    list-style: none;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-75);
-    user-select: none;
-  }
-  .adv-summary::-webkit-details-marker {
-    display: none;
-  }
-  .adv-summary:hover {
-    color: var(--primary);
-  }
-  .adv-caret {
-    display: inline-flex;
-    transition: transform 0.18s;
-  }
-  .adv-caret.open {
-    transform: rotate(180deg);
-  }
-</style>
+</div>

@@ -1,9 +1,10 @@
-import './styles/theme.css';
+import './vendor/coloris/coloris.min.css';
 import './app.css';
 import { mount } from 'svelte';
 import App from './App.svelte';
 
-const target = document.getElementById('app');
-if (target) {
-  mount(App, { target });
-}
+const app = mount(App, {
+  target: document.getElementById('app')!,
+});
+
+export default app;

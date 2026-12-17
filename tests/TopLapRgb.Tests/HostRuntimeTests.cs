@@ -69,6 +69,7 @@ public class HostRuntimeTests
     [Fact]
     public async Task Runtime_TakesOverOnlyWithConsoleDemand_AndHandsBackAfterClose()
     {
+        using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
         using var _ = probe;
         int demand = 0;
@@ -99,6 +100,7 @@ public class HostRuntimeTests
     [Fact]
     public async Task Runtime_IdleMode_HandsBackInsteadOfWritingBlackCustomFrame()
     {
+        using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
         using var _ = probe;
         int demand = 1;
@@ -123,6 +125,7 @@ public class HostRuntimeTests
     [Fact]
     public async Task Runtime_FirmwareNativeMode_NeverEntersCustomFrame()
     {
+        using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
         using var _ = probe;
         int demand = 1;
@@ -151,6 +154,34 @@ public class HostRuntimeTests
         Assert.False(keyboard.SoftwareStreaming);
         Assert.Empty(Snapshot(events));
         Assert.DoesNotContain(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_FrameWriteFailure_StopsHardwareWithoutHandBackWrites()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+
+        channel.FailWrites = true;
+        Assert.True(await WaitUntil(() => keyboard.Faulted, 2000));
+        Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
+        Assert.Contains(Snapshot(logs), l => l.Contains("硬件帧写入失败"));
+
+        await Task.Delay(100);
+        int features = channel.SnapshotFeatureWrites().Length;
+        int outputs = channel.OutputWrites.Count;
+        await Task.Delay(300);
+        Assert.Equal(features, channel.SnapshotFeatureWrites().Length);
+        Assert.Equal(outputs, channel.OutputWrites.Count);
+        Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
         await runtime.StopAsync();
     }
 }

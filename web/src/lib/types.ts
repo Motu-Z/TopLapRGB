@@ -1,9 +1,20 @@
-export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
+export type ViewId = 'home' | 'console' | 'settings' | 'about';
+export type Lang = 'zh' | 'en';
+export type ThemePref = 'auto' | 'light' | 'dark';
+export type BoardMode = 'trigger' | 'paint' | 'mask';
+
+export type HardwareCap = 'perkey' | '4zone' | '1zone';
+export type PowerSource = 'ac' | 'dc';
+export type UIRunMode = 'software' | 'firmware' | 'idle';
+export type BatteryMode = 'normal' | 'powersave' | 'off';
+export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply';
+
+/* Wire types (exact JSON shape of /api/state). */
+
 export type HwCap = 'PerKey' | 'FourZone' | 'OneZone';
+export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
 export type PowerEnv = 'AC' | 'DC' | 'None';
 export type DcPolicy = 'Normal' | 'PowerSave' | 'Off';
-export type BlendMode = 'Normal' | 'Add' | 'Screen' | 'Multiply';
-export type ParamKind = 'color' | 'slider' | 'enum' | 'bool' | 'palette';
 
 export interface Led {
   index: number;
@@ -30,7 +41,7 @@ export interface Layout {
   leds: Led[];
 }
 
-export interface VisibleWhen {
+export interface ParamVisibleWhen {
   key: string;
   values: string[];
 }
@@ -38,14 +49,14 @@ export interface VisibleWhen {
 export interface ParamDef {
   key: string;
   label: string;
-  kind: ParamKind;
+  kind: 'color' | 'slider' | 'enum' | 'bool' | 'palette';
   group: string;
   default: string;
   min?: number;
   max?: number;
   step?: number;
-  options?: string[];
-  visibleWhen?: VisibleWhen;
+  options?: string[] | null;
+  visibleWhen?: ParamVisibleWhen | null;
 }
 
 export interface EffectDef {
@@ -68,16 +79,16 @@ export interface FirmwareState {
   presets: FirmwarePreset[];
 }
 
-export interface LayerState {
+export interface WireLayerState {
   id: string;
   effect: string;
   visible: boolean;
-  blend: BlendMode;
+  blend: string;
   opacity: number;
   lumaKey: boolean;
-  params: Record<string, string>;
-  mask: number[] | null;
-  keyColors: Record<string, string>;
+  params?: Record<string, string> | null;
+  mask?: number[] | null;
+  keyColors?: Record<string, string> | null;
 }
 
 export interface LightingState {
@@ -93,7 +104,7 @@ export interface LightingState {
   dcMaxFps: number;
   dcBrightnessCap: number;
   dcSpeedScale: number;
-  layers: LayerState[];
+  layers: WireLayerState[];
 }
 
 export interface Bootstrap {
@@ -101,4 +112,57 @@ export interface Bootstrap {
   effects: EffectDef[];
   firmware: FirmwareState;
   state: LightingState;
+}
+
+/* UI layer model (numeric id, normalized blend names, Set mask). */
+
+export interface LayerState {
+  id: number;
+  bid: string;
+  fxId: string;
+  enabled: boolean;
+  blend: BlendMode;
+  opacity: number;
+  lumaKey: boolean;
+  params: Record<string, string>;
+  mask: Set<number> | null;
+  keyColors: Record<string, string>;
+}
+
+export interface GlobalState {
+  outputMode: UIRunMode;
+  fps: number;
+  fpsCustom: boolean;
+  speed: number;
+  keyHook: boolean;
+  idle: number;
+  idleCustom: boolean;
+  idleCustomSec: number;
+  batMode: BatteryMode;
+  batFps: number;
+  batBri: number;
+  batSpeed: number;
+}
+
+export interface DetectedInfo {
+  cap: HardwareCap;
+  power: PowerSource;
+  hasBattery: boolean;
+}
+
+export interface KeyGeom {
+  idx: number;
+  label: string;
+  zone: number;
+  nx: number;
+  ny: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  down: number;
+  heat: number;
+  sparkPhase: number;
 }

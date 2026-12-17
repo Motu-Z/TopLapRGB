@@ -1,37 +1,32 @@
-import type { EffectDef, ParamDef } from './types';
+import type { BlendMode, EffectDef, LayerState, ParamDef } from './types';
+import { gradCss } from './effects';
 
-export const BLEND_MODES: [string, string][] = [
-  ['Normal', '正常'],
-  ['Add', '叠加'],
-  ['Screen', '滤色'],
-  ['Multiply', '正片叠底'],
+export const BLEND_MODES: { id: BlendMode; zh: string; en: string }[] = [
+  { id: 'normal', zh: '正常', en: 'Normal' },
+  { id: 'add', zh: '叠加', en: 'Add' },
+  { id: 'screen', zh: '滤色', en: 'Screen' },
+  { id: 'multiply', zh: '正片叠底', en: 'Multiply' },
 ];
 
-export const BLEND_LABEL: Record<string, string> = Object.fromEntries(BLEND_MODES);
+export const BLEND_MAP = Object.fromEntries(BLEND_MODES.map((b) => [b.id, b])) as Record<
+  BlendMode,
+  { id: BlendMode; zh: string; en: string }
+>;
 
 export const CAP_RANK: Record<string, number> = {
   OneZone: 1,
-  '1zone': 1,
   FourZone: 2,
-  '4zone': 2,
   PerKey: 3,
-  'perkey': 3,
 };
 
-export interface EffectGroup {
-  id: string;
-  name: string;
-}
-
-export const GROUPS: EffectGroup[] = [
-  { id: 'all', name: '全部' },
-  { id: 'static', name: '静态' },
-  { id: 'breath', name: '呼吸与渐变' },
-  { id: 'wave', name: '波浪与扫描' },
-  { id: 'particle', name: '粒子与自然' },
-  { id: 'interactive', name: '按键交互' },
-  { id: 'realtime', name: '实时联动' },
-  { id: 'other', name: '其他' },
+export const GROUPS = [
+  { id: 'all', zh: '全部', en: 'All' },
+  { id: 'static', zh: '静态', en: 'Static' },
+  { id: 'breath', zh: '渐变', en: 'Gradient' },
+  { id: 'wave', zh: '波纹', en: 'Wave' },
+  { id: 'particle', zh: '粒子', en: 'Particle' },
+  { id: 'interactive', zh: '按键', en: 'Keys' },
+  { id: 'realtime', zh: '实时', en: 'Realtime' },
 ];
 
 export const EFFECT_GROUP: Record<string, string> = {
@@ -57,147 +52,201 @@ export const EFFECT_GROUP: Record<string, string> = {
   'sys-telemetry': 'realtime',
 };
 
-export const EFFECT_ICON: Record<string, string> = {
-  static: 'material-symbols:lightbulb-outline',
-  breathing: 'material-symbols:brightness-low',
-  strobe: 'material-symbols:flash-on',
-  'color-cycle': 'material-symbols:palette',
-  aurora: 'material-symbols:auto-awesome',
-  wave: 'material-symbols:waves',
-  vortex: 'material-symbols:cyclone',
-  marquee: 'material-symbols:swap-horiz',
-  scan: 'material-symbols:radar',
-  meteor: 'material-symbols:south-west',
-  rain: 'material-symbols:water-drop',
-  sparkle: 'material-symbols:star-outline',
-  fire: 'material-symbols:local-fire-department',
-  lightning: 'material-symbols:bolt',
-  ripple: 'material-symbols:touch-app',
-  reactive: 'material-symbols:ads-click',
-  heatmap: 'material-symbols:grid-view',
-  'screen-ambient': 'material-symbols:desktop-windows',
-  'audio-viz': 'material-symbols:graphic-eq',
-  'sys-telemetry': 'material-symbols:monitor-heart',
+export const groupOf = (fx: EffectDef | null | undefined): string =>
+  fx ? EFFECT_GROUP[fx.id] || 'other' : 'other';
+
+export const PALETTE_MAX = 6;
+export const PALETTE_MIN = 2;
+export const PALETTE_FALLBACK = [
+  '#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff', '#b14dff', '#ff2d7a',
+];
+
+const COLOR_MODES = ['单色', '双色', '多彩'];
+
+/**
+ * Presentation layer over the backend schema:
+ * - Color mode always offers 单色/双色/多彩 (backend ColorSet handles 单色 as single color).
+ * - 主色 / 辅色 / 调色盘 / 调色循环 only appear for the color modes they actually affect.
+ * - 调色循环 keeps the reference order (折返平滑 first, matching backend default).
+ */
+export function normalizeEffects(list: EffectDef[]): EffectDef[] {
+  return (list || []).map((fx) => {
+    const rawMode = fx.schema.find((p) => p.key === 'colorMode');
+    const hasMode = !!rawMode;
+    const baseOpts = rawMode?.options && rawMode.options.length ? rawMode.options : [];
+    const modes = hasMode
+      ? (baseOpts.includes('单色') ? baseOpts : ['单色', ...baseOpts.filter((o) => COLOR_MODES.includes(o))])
+      : [];
+    const schema: ParamDef[] = fx.schema.map((p) => {
+      const np: ParamDef = { ...p, options: p.options ? [...p.options] : p.options };
+      if (np.key === 'colorMode' && modes.length) np.options = modes;
+      if (np.key === 'color') {
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: modes.filter((m) => m !== '多彩') };
+        if (fx.id === 'static') {
+          const styleOpts = fx.schema.find((x) => x.key === 'style')?.options || [];
+          const solid = styleOpts[0] || '单色';
+          np.visibleWhen = { key: 'style', values: [solid] };
+        }
+      }
+      if (np.key === 'color2') {
+        np.label = '辅色';
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['双色'] };
+      }
+      if (np.key === 'palette') {
+        if (hasMode && !np.visibleWhen) np.visibleWhen = { key: 'colorMode', values: ['多彩'] };
+      }
+      if (np.key === 'paletteLoop') {
+        np.label = '调色循环';
+        np.options = ['折返平滑', '首尾循环'];
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['多彩'] };
+      }
+      return np;
+    });
+    return { ...fx, schema };
+  });
+}
+
+export const defaultParams = (fx: EffectDef | null | undefined): Record<string, string> => {
+  const params: Record<string, string> = {};
+  for (const p of fx?.schema || []) params[p.key] = String(p.default ?? '');
+  return params;
 };
 
-export const DEFAULT_PALETTE = ['#ff3b30', '#ffcc00', '#34c759', '#00b7ff', '#5856d6', '#ff2d92'];
+export const fmtNum = (v: number, step: number): string => {
+  if (!Number.isFinite(v)) return '0';
+  const dec = step < 0.001 ? 4 : step < 0.01 ? 3 : step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  return v.toFixed(dec).replace(/\.?0+$/, '') || '0';
+};
 
-export const IDLE_PRESETS = [0, 30, 60, 300, 900];
+export function paramVisible(p: ParamDef, params: Record<string, string> | undefined, schema: ParamDef[] | undefined): boolean {
+  if (!p.visibleWhen) return true;
+  const dep = (schema || []).find((x) => x.key === p.visibleWhen!.key);
+  const cur = String(params?.[p.visibleWhen.key] ?? dep?.default ?? '');
+  return p.visibleWhen.values.map(String).includes(cur);
+}
+
+export function effectStyleOptions(fx: EffectDef | null | undefined): string[] {
+  const st = fx?.schema.find((p) => p.key === 'style');
+  return st?.options || [];
+}
+
+/**
+ * Curated swatch palettes per effect (ported from the demo's palette table) so the
+ * gallery keeps one calm, consistent colour language instead of every card echoing
+ * whatever orange the backend default happens to be.
+ */
+export const EFFECT_PALETTE: Record<string, string[]> = {
+  static: ['#9bc0c9', '#6f8fd8'],
+  breathing: ['#7fa8c9', '#c4d7e8'],
+  strobe: ['#9bc0c9', '#d8ecf0'],
+  'color-cycle': ['#7aa6c2', '#9bc0c9', '#b8a9d6', '#d6b4a9'],
+  aurora: ['#4db39e', '#6f97c9', '#9b82c7'],
+  wave: ['#9bc0c9', '#6f8fd8', '#c9a0dc'],
+  vortex: ['#6f8fd8', '#9bc0c9', '#b8d4c8'],
+  marquee: ['#9bc0c9', '#5f7fa8'],
+  scan: ['#9bc0c9', '#6f8fd8', '#c9a0dc'],
+  meteor: ['#d8ecf0', '#6f8fd8'],
+  rain: ['#88b6c7', '#4e6f8c'],
+  sparkle: ['#d9eef2', '#9bc0c9', '#8a9fc4'],
+  fire: ['#c96f4a', '#d8a566', '#efe0b4'],
+  lightning: ['#a8c9de', '#edf5f8'],
+  ripple: ['#c9b48f', '#9bc0c9'],
+  reactive: ['#9bc0c9', '#edf5f8'],
+  heatmap: ['#4f6f8e', '#9bc0c9', '#d4a373'],
+  'screen-ambient': ['#6ea8a1', '#6f8fd8', '#a88ec9'],
+  'audio-viz': ['#c98fa8', '#9bc0c9'],
+  'sys-telemetry': ['#73b09c', '#c9b473', '#c97b7b'],
+};
+
+/** One-line description of what each effect actually does (shown on gallery cards). */
+export const EFFECT_DESC: Record<string, { zh: string; en: string }> = {
+  static: { zh: '整盘单色、渐变或分区涂色', en: 'Solid, gradient or zone fill' },
+  breathing: { zh: '亮度平缓起伏，像呼吸一样', en: 'Brightness swells gently' },
+  strobe: { zh: '快速明暗频闪，打出节奏', en: 'Sharp rhythmic flashes' },
+  'color-cycle': { zh: '全盘色彩循环流动', en: 'Colors flow around the deck' },
+  aurora: { zh: '缓慢流动的极光色带', en: 'Slow drifting aurora bands' },
+  wave: { zh: '波浪色带按方向推进', en: 'Wave bands sweep across keys' },
+  vortex: { zh: '绕中心旋转的螺旋光带', en: 'Spiral arms spin around center' },
+  marquee: { zh: '按行或环形依次点亮', en: 'Keys light up in sequence' },
+  scan: { zh: '扫描线逐行掠过键盘', en: 'Scan line sweeps the keyboard' },
+  meteor: { zh: '随机划过的流星拖尾', en: 'Shooting stars with trails' },
+  rain: { zh: '自上而下的雨滴光点', en: 'Droplets falling from the top' },
+  sparkle: { zh: '随机闪烁的星点', en: 'Random twinkling sparks' },
+  fire: { zh: '自下而上的火焰渐变', en: 'Flames rise from the bottom' },
+  lightning: { zh: '随机劈落的电弧', en: 'Random electric arcs' },
+  ripple: { zh: '由中心向外扩散的波纹', en: 'Ripples spread outward' },
+  reactive: { zh: '按下按键时亮起的光效', en: 'Lights up when keys are pressed' },
+  heatmap: { zh: '按按键热度分布着色', en: 'Heat distribution across keys' },
+  'screen-ambient': { zh: '映射屏幕边缘色彩的环境光', en: 'Ambient light from screen edges' },
+  'audio-viz': { zh: '随音频节拍跳动的频谱', en: 'Spectrum bars driven by audio' },
+  'sys-telemetry': { zh: '常驻显示系统状态指示', en: 'Always-on system status zones' },
+};
+
+export function effectDesc(fx: EffectDef | null | undefined, lang: 'zh' | 'en'): string {
+  if (!fx) return '';
+  const d = EFFECT_DESC[fx.id];
+  if (d) return lang === 'en' ? d.en : d.zh;
+  return effectStyleOptions(fx).slice(0, 3).map((s) => localizeTerm(s, lang)).join(' / ');
+}
 
 export function effectGradient(fx: EffectDef | null | undefined): string {
-  if (!fx) return 'linear-gradient(135deg, #9aa3b2, #5b6474)';
-  const colors = (fx.schema || []).filter((p) => p.kind === 'color').map((p) => p.default);
-  switch (fx.id) {
-    case 'color-cycle':
-      return 'linear-gradient(135deg, #ff4d6d, #f5a623, #46d28a, #33c8ff, #845ef7)';
-    case 'aurora':
-      return 'linear-gradient(135deg, #22ffb0, #2f7bff, #b14dff)';
-    case 'fire':
-      return 'linear-gradient(135deg, #ff4d00, #ffb300, #fff1a8)';
-    case 'screen-ambient':
-      return 'linear-gradient(135deg, #2dd4bf, #3b82f6, #a855f7)';
-    case 'audio-viz':
-      return 'linear-gradient(135deg, #ff3b7f, #2ee6ff)';
-    case 'sys-telemetry':
-      return 'linear-gradient(135deg, #2ed59b, #f5b92d, #ff4655)';
-    default:
-      if (colors.length > 1) return `linear-gradient(135deg, ${colors[0]}, ${colors[1]})`;
-      if (colors.length === 1) return `linear-gradient(135deg, ${colors[0]}, ${colors[colors.length - 1]} 160%)`;
-      return 'linear-gradient(135deg, #8a94a6, #5c6678)';
+  if (!fx) return 'linear-gradient(135deg, #9bc0c9, #6f8fd8)';
+  const curated = EFFECT_PALETTE[fx.id];
+  if (curated?.length) return gradCss(curated);
+  const colors: string[] = [];
+  for (const p of fx.schema || []) {
+    if (p.kind === 'palette' || (p.kind === 'color' && p.key === 'color')) {
+      for (const c of String(p.default || '').split(',')) {
+        if (/^#[0-9a-f]{6}$/i.test(c.trim())) colors.push(c.trim());
+      }
+    }
+    if (colors.length >= 3) break;
   }
+  if (!colors.length) return 'linear-gradient(135deg, #9bc0c9, #6f8fd8)';
+  if (colors.length === 1) return `linear-gradient(135deg, ${colors[0]}, ${colors[0]})`;
+  return `linear-gradient(135deg, ${colors.slice(0, 3).join(', ')})`;
 }
 
-export function hexToRgb(hex: string | undefined | null): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec((hex || '').trim());
-  if (!m) return [255, 255, 255];
-  const n = parseInt(m[1], 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+const TERM_EN: Record<string, string> = {
+  样式: 'Style', 主色: 'Color', 次色: 'Color 2', 辅色: 'Color 2', 调色盘: 'Palette', 调色盘循环: 'Palette Loop',
+  方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 色彩模式: 'Color Mode', 启用底色: 'Background', 底色: 'Background Color',
+  亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y',
+  纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
+  升温灵敏度: 'Sensitivity', 烈度: 'Intensity', 衰减: 'Decay', 并发上限: 'Bolts', 电弧宽度: 'Width', 重触发: 'Retrigger',
+  按住保持常亮: 'Hold Pressed', 扩散半径: 'Radius', 环宽: 'Width', 扩散速度: 'Speed', 扫光宽度: 'Width', 光带数: 'Bands',
+  轨道密度: 'Density', 密度: 'Density', 尾迹长度: 'Trail', 冷却时长: 'Cooldown', 平滑: 'Smoothing',
+  最低亮度: 'Min Bright', 忽略黑边: 'Ignore Black Bars', 增益: 'Gain', 噪声门限: 'Noise Floor', 系统负载色: 'Load Color',
+  温度色: 'Temp Color', 状态高亮色: 'Highlight', 高温阈值: 'Temp Max', 低温阈值: 'Temp Min', 低电量阈值: 'Low Battery',
+  单色: 'Single', 双色: 'Dual', 多彩: 'Multi', 首尾循环: 'Loop', 折返平滑: 'Ping-Pong', 叠加: 'Overlay', 重置: 'Reset',
+  单向: 'Linear', 双向对冲: 'Mirror', 柱状波浪: 'Bars', 同步: 'Sync', 交替: 'Alt', 同步频闪: 'Sync', 交替闪烁: 'Alt',
+  随机脉冲: 'Random', 全盘同步: 'Sync', 线性流动: 'Linear', 中心辐射: 'Radial', 定点扩散: 'Expand',
+  平滑流动: 'Smooth', 云雾渐变: 'Cloud', 单行扩散: 'Row', 流沙纹理: 'Sand', 顺时针螺旋: 'CW', 逆时针螺旋: 'CCW',
+  雷达扫描: 'Radar', 行序推进: 'Row', 蛇形折返: 'Snake', 并行交错: 'Interleave', 外框环绕: 'Border',
+  单向扫掠: 'One-Way', 往返折返: 'Bounce', 对撞聚散: 'Collide', 多轨随机: 'Random', 齐射划过: 'Volley',
+  竖直雨滴: 'Vertical', 数字雨: 'Digital', 斜向骤雨: 'Slant', 随机闪烁: 'Twinkle', 萤火漫步: 'Firefly',
+  星尘爆发: 'Burst', 底部升腾: 'Rising', 中心余烬: 'Ember', 随机电弧: 'Arc', 多道并发: 'Multi',
+  圆形: 'Circle', 十字: 'Cross', 单行: 'Row', 单列: 'Col', 单键消退: 'Key', 邻近扩散: 'Neighbor', 所属区域: 'Zone',
+  边缘映射: 'Edge', 全屏主色: 'Average', 中心聚焦: 'Focus', 柱状频谱: 'Bars', 中心对称: 'Mirror',
+  节拍闪烁: 'Beat', 能量波浪: 'Wave', 常驻指示区: 'Zones', 切换全盘提示: 'Flash', 分区涂色: 'Zones', 逐键涂色: 'Per-Key',
+  线性渐变: 'Linear',
+};
+
+export const EFFECT_NAME_EN: Record<string, string> = {
+  static: 'Static', breathing: 'Breathing', strobe: 'Strobe', 'color-cycle': 'Color Cycle', aurora: 'Aurora',
+  wave: 'Wave', vortex: 'Vortex', marquee: 'Marquee', scan: 'Scan', meteor: 'Meteor', rain: 'Rain',
+  sparkle: 'Sparkle', fire: 'Fire', lightning: 'Lightning', ripple: 'Ripple', reactive: 'Reactive',
+  heatmap: 'Heatmap', 'screen-ambient': 'Screen Sync', 'audio-viz': 'Audio Viz', 'sys-telemetry': 'Telemetry',
+};
+
+export function localizeTerm(text: string, lang: 'zh' | 'en'): string {
+  if (lang === 'zh') return text;
+  return TERM_EN[text] || text;
 }
 
-export function rgbToHex(r: number, g: number, b: number): string {
-  const c = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-  return '#' + c(r) + c(g) + c(b);
+export function layerStyle(layer: LayerState, fx: EffectDef | null | undefined): string {
+  return String(layer.params?.style ?? fx?.schema.find((p) => p.key === 'style')?.default ?? '');
 }
 
-export function hexToHsl(hex: string): [number, number, number] {
-  const [ri, gi, bi] = hexToRgb(hex);
-  const r = ri / 255;
-  const g = gi / 255;
-  const b = bi / 255;
-  const mx = Math.max(r, g, b);
-  const mn = Math.min(r, g, b);
-  const l = (mx + mn) / 2;
-  let h = 0;
-  let s = 0;
-  if (mx !== mn) {
-    const d = mx - mn;
-    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
-    if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-    else if (mx === g) h = ((b - r) / d + 2) / 6;
-    else h = ((r - g) / d + 4) / 6;
-  }
-  return [Math.round(h * 360) % 360, Math.round(s * 100), Math.round(l * 100)];
-}
-
-export function hslToHex(h: number, s: number, l: number): string {
-  const hn = (((h % 360) + 360) % 360) / 360;
-  const sn = Math.max(0, Math.min(100, s)) / 100;
-  const ln = Math.max(0, Math.min(100, l)) / 100;
-  if (sn === 0) {
-    const v = Math.round(ln * 255);
-    return rgbToHex(v, v, v);
-  }
-  const q = ln < 0.5 ? ln * (1 + sn) : ln + sn - ln * sn;
-  const p = 2 * ln - q;
-  const hue = (t: number) => {
-    let x = t;
-    if (x < 0) x += 1;
-    if (x > 1) x -= 1;
-    if (x < 1 / 6) return p + (q - p) * 6 * x;
-    if (x < 1 / 2) return q;
-    if (x < 2 / 3) return p + (q - p) * (2 / 3 - x) * 6;
-    return p;
-  };
-  return rgbToHex(hue(hn + 1 / 3) * 255, hue(hn) * 255, hue(hn - 1 / 3) * 255);
-}
-
-export function fmtNum(v: number, step: number | string): string {
-  const s = String(step).toLowerCase();
-  let dec: number;
-  if (s.includes('e-')) {
-    const m = s.match(/e-(\d+)/);
-    dec = m ? parseInt(m[1], 10) : 0;
-  } else {
-    const frac = (s.split('.')[1] || '').replace(/0+$/, '');
-    dec = frac.length;
-  }
-  return Number(v).toFixed(Math.min(dec, 6));
-}
-
-export function pct(v: number, a: number, b: number): string {
-  if (b === a) return '0%';
-  const p = ((v - a) / (b - a)) * 100;
-  return Math.max(0, Math.min(100, p)) + '%';
-}
-
-export function paramVisible(p: ParamDef, layer: { params?: Record<string, string> }, schema: ParamDef[] | undefined): boolean {
-  if (!p.visibleWhen) return true;
-  const depDef = (schema || []).find((x) => x.key === p.visibleWhen!.key);
-  const curVal = String(layer.params?.[p.visibleWhen.key] ?? (depDef ? depDef.default : ''));
-  return (p.visibleWhen.values || []).map(String).includes(curVal);
-}
-
-export function getPalette(raw: string | undefined, p: ParamDef): string[] {
-  const minC = Math.max(2, Number(p.min) || 2);
-  const maxC = Math.min(6, Number(p.max) || 6);
-  let arr = String(raw || '')
-    .split(',')
-    .map((x) => x.trim())
-    .filter((x) => /^#[0-9a-f]{6}$/i.test(x));
-  while (arr.length < minC) arr.push(DEFAULT_PALETTE[arr.length % DEFAULT_PALETTE.length]);
-  return arr.slice(0, maxC);
-}
-
-export function isHexColor(v: string | undefined | null): boolean {
-  return /^#[0-9a-f]{6}$/i.test((v || '').trim());
+export function isPerKeyStyle(layer: LayerState | null | undefined): boolean {
+  return !!layer && layer.fxId === 'static' && layerStyle(layer, null) === '逐键涂色';
 }
