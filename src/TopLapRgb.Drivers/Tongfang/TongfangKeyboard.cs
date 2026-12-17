@@ -116,6 +116,17 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         }
     }
 
+    /// <summary>固件热键接管后重新进入软件流：重写进入序列把设备拉回自定义帧模式。</summary>
+    public bool ReenterSoftwareStreaming()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _faulted) return false;
+            if (!_software) return BeginSoftwareStreaming();
+            return WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites());
+        }
+    }
+
     public bool WriteSoftwareFrame(ReadOnlySpan<byte> frame512)
     {
         if (frame512.Length != TongfangIds.FrameSize) return false;

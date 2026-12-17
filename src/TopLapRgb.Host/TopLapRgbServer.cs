@@ -77,6 +77,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Power = options.Power,
             Idle = options.Idle,
             RawInput = options.RawInput,
+            FnBrightness = new FnBrightnessListener(Report),
             Log = Report,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
         });
