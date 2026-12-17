@@ -43,6 +43,11 @@ else
 
 var state = DefaultState.Create();
 state.PowerEnv = powerMonitor.Current;
+string hotkeyStatePath = Path.Combine(
+    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    "TopLapRgb",
+    "toplaprgb-state.json");
+var hotkeys = HotkeyConfigJson.ReadFromStateFile(hotkeyStatePath, msg => Console.WriteLine("[热键] " + msg));
 
 if (!rawInput.Start()) Console.Error.WriteLine($"RawInput 不可用：{rawInput.LastError}");
 if (audioSource == null) Console.Error.WriteLine($"音频频谱不可用：{audioError}");
@@ -64,6 +69,7 @@ var server = new TopLapRgbServer(new TopLapRgbServerOptions
     Power = powerMonitor,
     Idle = idleMonitor,
     RawInput = rawInput,
+    Hotkeys = hotkeys,
     Log = msg => Console.WriteLine(msg),
 });
 
