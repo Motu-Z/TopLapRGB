@@ -1,0 +1,214 @@
+using System.Runtime.InteropServices;
+using SharpGen.Runtime;
+using TopLapRgb.Core;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+
+namespace TopLapRgb.Platform.Windows;
+
+public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
+{
+    private readonly object _sync = new();
+    private readonly RgbColor[][] _grids;
+    private int _front;
+    private Thread? _thread;
+    private volatile bool _stop;
+    private bool _disposed;
+    private ID3D11Device? _device;
+    private ID3D11DeviceContext? _context;
+    private IDXGIOutputDuplication? _duplication;
+    private ID3D11Texture2D? _staging;
+    private uint _stagingWidth, _stagingHeight;
+    private Format _stagingFormat;
+
+    public int Columns { get; }
+    public int Rows { get; }
+    public string? InitializeError { get; private set; }
+
+    private DxgiScreenSampleSource(int columns, int rows)
+    {
+        Columns = columns;
+        Rows = rows;
+        _grids = [new RgbColor[columns * rows], new RgbColor[columns * rows]];
+    }
+
+    public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4)
+    {
+        source = null;
+        error = null;
+        var instance = new DxgiScreenSampleSource(columns, rows);
+        if (!instance.Initialize(out error))
+        {
+            instance.Dispose();
+            return false;
+        }
+        source = instance;
+        return true;
+    }
+
+    private bool Initialize(out string? error)
+    {
+        error = null;
+        try
+        {
+            Result result = D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
+                [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0],
+                out _device, out _context);
+            if (result.Failure || _device == null || _context == null)
+            {
+                error = "D3D11CreateDevice 失败：0x" + result.Code.ToString("X8");
+                return false;
+            }
+            using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            for (uint ai = 0; ; ai++)
+            {
+                if (factory.EnumAdapters1(ai, out IDXGIAdapter1 adapter).Failure) break;
+                try
+                {
+                    for (uint oi = 0; ; oi++)
+                    {
+                        if (adapter.EnumOutputs(oi, out IDXGIOutput output).Failure) break;
+                        try
+                        {
+                            using var output1 = output.QueryInterface<IDXGIOutput1>();
+                            _duplication = output1.DuplicateOutput(_device);
+                            if (_duplication != null)
+                            {
+                                _thread = new Thread(CaptureLoop) { IsBackground = true, Name = "TopLapRgb.DxgiCapture" };
+                                _thread.Start();
+                                return true;
+                            }
+                        }
+                        catch (SharpGenException)
+                        {
+                        }
+                        finally
+                        {
+                            output.Dispose();
+                        }
+                    }
+                }
+                finally
+                {
+                    adapter.Dispose();
+                }
+            }
+            error = "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private unsafe void CaptureLoop()
+    {
+        while (!_stop)
+        {
+            if (_duplication == null || _device == null || _context == null) break;
+            Result result = _duplication.AcquireNextFrame(500, out OutduplFrameInfo _, out IDXGIResource? resource);
+            if (result.Failure || resource == null)
+            {
+                if (result.Code == unchecked((int)0x887A0027)) continue; // DXGI_ERROR_WAIT_TIMEOUT
+                Thread.Sleep(100);
+                continue;
+            }
+            try
+            {
+                using var texture = resource.QueryInterface<ID3D11Texture2D>();
+                var desc = texture.Description;
+                if (desc.Format != Format.B8G8R8A8_UNorm && desc.Format != Format.R8G8B8A8_UNorm) continue;
+                if (_staging == null || _stagingWidth != desc.Width || _stagingHeight != desc.Height || _stagingFormat != desc.Format)
+                {
+                    _staging?.Dispose();
+                    var stagingDesc = new Texture2DDescription
+                    {
+                        Width = desc.Width,
+                        Height = desc.Height,
+                        MipLevels = 1,
+                        ArraySize = 1,
+                        Format = desc.Format,
+                        SampleDescription = new SampleDescription(1, 0),
+                        Usage = ResourceUsage.Staging,
+                        BindFlags = BindFlags.None,
+                        CPUAccessFlags = CpuAccessFlags.Read,
+                        MiscFlags = ResourceOptionFlags.None,
+                    };
+                    _staging = _device.CreateTexture2D(stagingDesc);
+                    _stagingWidth = desc.Width;
+                    _stagingHeight = desc.Height;
+                    _stagingFormat = desc.Format;
+                }
+                _context.CopyResource(_staging, texture);
+                var mapped = _context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+                try
+                {
+                    SampleGrid(mapped, (int)desc.Width, (int)desc.Height, desc.Format);
+                }
+                finally
+                {
+                    _context.Unmap(_staging, 0);
+                }
+            }
+            catch (SharpGenException)
+            {
+                Thread.Sleep(50);
+            }
+            finally
+            {
+                resource.Dispose();
+                try { _duplication.ReleaseFrame(); } catch (SharpGenException) { }
+            }
+        }
+    }
+
+    private unsafe void SampleGrid(MappedSubresource mapped, int width, int height, Format format)
+    {
+        var grid = _grids[_front ^ 1];
+        byte* data = (byte*)mapped.DataPointer;
+        int pitch = (int)mapped.RowPitch;
+        bool bgr = format != Format.R8G8B8A8_UNorm;
+        for (int r = 0; r < Rows; r++)
+        {
+            int y = Math.Clamp((int)((r + 0.5f) / Rows * height), 0, height - 1);
+            byte* row = data + (long)y * pitch;
+            for (int c = 0; c < Columns; c++)
+            {
+                int x = Math.Clamp((int)((c + 0.5f) / Columns * width), 0, width - 1);
+                byte* px = row + (long)x * 4;
+                byte b = px[0], g = px[1], rr = px[2];
+                grid[r * Columns + c] = bgr
+                    ? new RgbColor(rr, g, b, 255)
+                    : new RgbColor(px[0], px[1], px[2], 255);
+            }
+        }
+        lock (_sync) _front ^= 1;
+    }
+
+    public void Sample(Span<RgbColor> grid)
+    {
+        lock (_sync)
+        {
+            var front = _grids[_front];
+            int n = Math.Min(grid.Length, front.Length);
+            front.AsSpan(0, n).CopyTo(grid);
+            if (grid.Length > n) grid[n..].Clear();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _stop = true;
+        _thread?.Join(2000);
+        _thread = null;
+        _staging?.Dispose();
+        _duplication?.Dispose();
+        _context?.Dispose();
+        _device?.Dispose();
+    }
+}

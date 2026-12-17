@@ -1,0 +1,387 @@
+using System.Diagnostics;
+using TopLapRgb.Core;
+using TopLapRgb.Drivers.Tongfang;
+using TopLapRgb.Platform.Windows;
+
+namespace TopLapRgb.Host;
+
+public sealed class TopLapRgbRuntimeOptions
+{
+    public required KeyboardLayout Layout { get; init; }
+    public required LightingState State { get; init; }
+    public IFirmwareController? Firmware { get; init; }
+    public TongfangKeyboard? Keyboard { get; init; }
+    public TongfangOutputPipeline? Pipeline { get; init; }
+    public IAudioSpectrumSource? Audio { get; init; }
+    public IScreenSampleSource? Screen { get; init; }
+    public ITelemetryProvider? Telemetry { get; init; }
+    public SystemPowerStatusMonitor? Power { get; init; }
+    public GlobalIdleMonitor? Idle { get; init; }
+    public RawInputKeyboard? RawInput { get; init; }
+    public Action<string>? Log { get; init; }
+    public Func<bool>? FrameDemand { get; init; }
+}
+
+/// <summary>无头运行时：管理引擎、帧循环、硬件与信号源安全交接，不依赖 ASP.NET Core。</summary>
+public sealed class TopLapRgbRuntime : IAsyncDisposable
+{
+    private readonly KeyboardLayout _layout;
+    private readonly LightingEngine _engine;
+    private readonly IFirmwareController _firmware;
+    private readonly SystemPowerStatusMonitor? _power;
+    private readonly GlobalIdleMonitor? _idle;
+    private readonly RawInputKeyboard? _rawInput;
+    private readonly Func<bool>? _frameDemand;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly RgbColor[] _frame;
+    private readonly object _gate = new();
+    private readonly CancellationTokenSource _loopCts = new();
+
+    private LightingState _state;
+    private TongfangKeyboard? _keyboard;
+    private TongfangOutputPipeline? _pipeline;
+    private Task? _loopTask;
+    private const double DemandHandBackDelaySeconds = 1.5;
+    private double _nextFrame;
+    private double _nextPoll;
+    private double _demandLostAt = -1;
+    private bool _wasDemand;
+    private bool _hardwareSuspended;
+    private bool _hardwareFaulted;
+    private bool _startFailLogged;
+    private bool _softwareOutput;
+    private bool _stopping;
+
+    public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
+    {
+        _layout = options.Layout;
+        _state = options.State;
+        _firmware = options.Firmware ?? (IFirmwareController?)options.Keyboard ?? NullFirmwareController.Instance;
+        _keyboard = options.Keyboard;
+        _pipeline = options.Pipeline;
+        _rawInput = options.RawInput;
+        _power = options.Power;
+        _idle = options.Idle;
+        if (options.Log != null) Log += options.Log;
+        _frameDemand = options.FrameDemand;
+        if (_power != null) _state.PowerEnv = _power.Current;
+        NormalizeState(_state);
+        _engine = new LightingEngine(_layout, options.Audio, options.Screen, options.Telemetry);
+        _engine.ApplyState(_state);
+        _frame = new RgbColor[_layout.Leds.Length];
+    }
+
+    public KeyboardLayout Layout => _layout;
+    public IFirmwareController Firmware => _firmware;
+    public IReadOnlyList<LightEffect> Effects { get; } = EffectCatalog.CreateAll();
+
+    public event Action<ReadOnlyMemory<RgbColor>>? FrameRendered;
+    public event Action<LightingState>? StateChanged;
+    public event Action<bool>? SoftwareOutputChanged;
+    public event Action<string>? Log;
+
+    public LightingState GetStateSnapshot()
+    {
+        lock (_gate) return CloneState(_state);
+    }
+
+    public void Start()
+    {
+        if (_rawInput != null) _rawInput.KeyChanged += OnRawKeyChanged;
+        _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
+        Log?.Invoke($"runtime layout={_layout.Id} hardware={(_keyboard != null ? "user" : "none")}");
+    }
+
+    public void ApplyState(LightingState next)
+    {
+        lock (_gate)
+        {
+            NormalizeState(next);
+            bool modeChanged = next.RunMode != _state.RunMode;
+            bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
+            _state = next;
+            _engine.ApplyState(next);
+            _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            if (inputDisabled) _engine.ReleaseAll();
+            if (modeChanged) ApplyHardwareModeLocked(next.RunMode);
+            StateChanged?.Invoke(CloneState(_state));
+        }
+    }
+
+    public void Trigger(int led, bool pressed)
+    {
+        lock (_gate)
+        {
+            double now = _clock.Elapsed.TotalSeconds;
+            _engine.NotifyUserActivity(now);
+            if (pressed) _engine.Trigger(led, now);
+            else _engine.Release(led, now);
+        }
+    }
+
+    public void ReleaseAll()
+    {
+        lock (_gate)
+        {
+            _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            _engine.ReleaseAll();
+        }
+    }
+
+    public void NotifyUserActivity()
+    {
+        lock (_gate) _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+    }
+
+    public void SuspendOutput()
+    {
+        lock (_gate)
+        {
+            _hardwareSuspended = true;
+            StopHardwareLocked(handBack: true);
+        }
+    }
+
+    public void DetachHardware()
+    {
+        lock (_gate)
+        {
+            if (!_hardwareSuspended) StopHardwareLocked(handBack: true);
+            _hardwareSuspended = true;
+            _keyboard = null;
+            _pipeline = null;
+            _hardwareFaulted = false;
+            _startFailLogged = false;
+        }
+    }
+
+    public void AttachHardware(TongfangKeyboard? keyboard, TongfangOutputPipeline? pipeline)
+    {
+        lock (_gate)
+        {
+            _keyboard = keyboard;
+            _pipeline = pipeline;
+            _hardwareSuspended = false;
+            _hardwareFaulted = false;
+            _startFailLogged = false;
+            if (_state.RunMode == RunMode.ActiveSoftware) _nextFrame = 0;
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        lock (_gate)
+        {
+            if (_stopping) return;
+            _stopping = true;
+        }
+        _loopCts.Cancel();
+        if (_loopTask != null)
+        {
+            try { await _loopTask.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+        }
+        if (_rawInput != null) _rawInput.KeyChanged -= OnRawKeyChanged;
+        lock (_gate) StopHardwareLocked(handBack: true);
+        _loopCts.Dispose();
+    }
+
+    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+
+    private async Task FrameLoopAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            {
+                lock (_gate)
+                {
+                    if (_stopping) break;
+                    double now = _clock.Elapsed.TotalSeconds;
+                    if (now >= _nextPoll)
+                    {
+                        _nextPoll = now + 0.25;
+                        if (_idle != null && _idle.Poll()) _engine.NotifyUserActivity(now);
+                        if (_power != null)
+                        {
+                            var before = _power.Current;
+                            _power.Poll();
+                            if (_power.Current != before)
+                            {
+                                _state.PowerEnv = _power.Current;
+                                _engine.ApplyState(_state);
+                                StateChanged?.Invoke(CloneState(_state));
+                            }
+                        }
+                    }
+                    bool demand = _frameDemand == null || _frameDemand();
+                    if (!demand)
+                    {
+                        _wasDemand = false;
+                        if (_softwareOutput || (_keyboard?.SoftwareStreaming ?? false))
+                        {
+                            if (_demandLostAt < 0) _demandLostAt = now;
+                            else if (now - _demandLostAt >= DemandHandBackDelaySeconds) StopHardwareLocked(handBack: true);
+                        }
+                        _nextFrame = 0;
+                        continue;
+                    }
+                    if (!_wasDemand)
+                    {
+                        _wasDemand = true;
+                        _hardwareFaulted = false;
+                        _startFailLogged = false;
+                        _nextFrame = 0;
+                    }
+                    bool hasSink = FrameRendered != null;
+                    bool hasHardware = _keyboard != null && _pipeline != null
+                        && !_hardwareSuspended && !_hardwareFaulted && _state.RunMode == RunMode.ActiveSoftware;
+                    if (!hasSink && !hasHardware)
+                    {
+                        _nextFrame = 0;
+                        continue;
+                    }
+                    if (now < _nextFrame) continue;
+                    double interval = 1.0 / Math.Max(1, _engine.EffectiveFps);
+                    _nextFrame = now + interval;
+                    _engine.Render(now, _frame);
+                    if (hasHardware) SubmitHardwareLocked();
+                    FrameRendered?.Invoke(_frame.AsMemory());
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void SubmitHardwareLocked()
+    {
+        if (_keyboard == null || _pipeline == null) return;
+        try
+        {
+            if (!_keyboard.SoftwareStreaming)
+            {
+                if (!_keyboard.BeginSoftwareStreaming())
+                {
+                    if (!_startFailLogged)
+                    {
+                        _startFailLogged = true;
+                        Report("进入软件灯效模式失败，硬件输出已跳过");
+                    }
+                    return;
+                }
+                SetSoftwareOutput(true);
+            }
+            if (!_pipeline.Submit(_frame))
+            {
+                _hardwareFaulted = true;
+                Report("硬件帧写入失败，已停止硬件输出");
+                StopHardwareLocked(handBack: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            _hardwareFaulted = true;
+            Report("硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
+    private void ApplyHardwareModeLocked(RunMode mode)
+    {
+        _hardwareFaulted = false;
+        _startFailLogged = false;
+        if (_keyboard == null || _pipeline == null) return;
+        if (mode == RunMode.ActiveSoftware)
+        {
+            if (!_hardwareSuspended) _nextFrame = 0;
+            return;
+        }
+        StopHardwareLocked(handBack: true);
+    }
+
+    private void StopHardwareLocked(bool handBack)
+    {
+        _demandLostAt = -1;
+        bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
+        if (_keyboard != null && wasStreaming)
+        {
+            try
+            {
+                if (handBack)
+                {
+                    if (!_keyboard.HandBackToFirmware()) Report("交还固件失败，键盘可能仍处于自定义帧模式");
+                }
+                else
+                {
+                    _keyboard.StopSoftwareStreaming();
+                }
+            }
+            catch (Exception ex)
+            {
+                Report("交还固件异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+        }
+        SetSoftwareOutput(false);
+    }
+
+    private void SetSoftwareOutput(bool active)
+    {
+        if (_softwareOutput == active) return;
+        _softwareOutput = active;
+        SoftwareOutputChanged?.Invoke(active);
+    }
+
+    private void OnRawKeyChanged(int led, bool pressed)
+    {
+        lock (_gate)
+        {
+            if (_state.RunMode != RunMode.ActiveSoftware || !_state.UseGlobalInput) return;
+            double now = _clock.Elapsed.TotalSeconds;
+            _engine.NotifyUserActivity(now);
+            if (pressed) _engine.Trigger(led, now);
+            else _engine.Release(led, now);
+        }
+    }
+
+    private void Report(string message) => Log?.Invoke("[toplaprgb] " + message);
+
+    private static void NormalizeState(LightingState state)
+    {
+        state.Brightness = Math.Clamp(state.Brightness, 0, 1);
+        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 60 : state.TargetFps, 1, 120);
+        state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
+        state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
+        state.Layers ??= new List<LayerState>();
+        state.Layers.RemoveAll(l => l == null);
+    }
+
+    private static LightingState CloneState(LightingState s) => new()
+    {
+        HwCap = s.HwCap,
+        RunMode = s.RunMode,
+        PowerEnv = s.PowerEnv,
+        Brightness = s.Brightness,
+        TargetFps = s.TargetFps,
+        GlobalSpeedScale = s.GlobalSpeedScale,
+        UseGlobalInput = s.UseGlobalInput,
+        IdleTimeoutSeconds = s.IdleTimeoutSeconds,
+        DcPolicy = s.DcPolicy,
+        DcMaxFps = s.DcMaxFps,
+        DcBrightnessCap = s.DcBrightnessCap,
+        DcSpeedScale = s.DcSpeedScale,
+        Layers = s.Layers.Select(l => new LayerState
+        {
+            Id = l.Id,
+            Effect = l.Effect,
+            Visible = l.Visible,
+            Blend = l.Blend,
+            Opacity = l.Opacity,
+            LumaKey = l.LumaKey,
+            Params = l.Params == null ? null : new Dictionary<string, string>(l.Params),
+            Mask = l.Mask == null ? null : (int[])l.Mask.Clone(),
+            KeyColors = l.KeyColors == null ? null : new Dictionary<int, string>(l.KeyColors),
+        }).ToList(),
+    };
+}

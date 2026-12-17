@@ -1,0 +1,221 @@
+using TopLapRgb.Core.Effects;
+
+namespace TopLapRgb.Core;
+
+public sealed class LightingEngine
+{
+    private sealed class CompiledLayer
+    {
+        public string Id = "";
+        public LightEffect Effect = null!;
+        public KeyMask? Mask;
+        public BlendMode Blend;
+        public float Opacity = 1f;
+        public bool LumaKey;
+        public bool Visible = true;
+    }
+
+    private readonly KeyboardLayout _layout;
+    private readonly LedPoint[] _leds;
+    private readonly int _count;
+    private readonly RgbColor[] _scratch;
+    private readonly IAudioSpectrumSource? _audio;
+    private readonly IScreenSampleSource? _screen;
+    private readonly ITelemetryProvider? _telemetry;
+    private List<CompiledLayer> _layers = new();
+
+    private float _brightness = 1f;
+    private int _targetFps = 60;
+    private float _globalSpeed = 1f;
+    private int _idleTimeout;
+    private HwCapability _hwCap = HwCapability.PerKey;
+    private RunMode _runMode = RunMode.ActiveSoftware;
+    private PowerEnv _powerEnv = PowerEnv.AC;
+    private DcPolicy _dcPolicy = DcPolicy.Normal;
+    private int _dcMaxFps = 15;
+    private float _dcCap = 0.5f;
+    private float _dcSpeed = 0.7f;
+
+    private double _lastTime;
+    private double _worldTime;
+    private double _lastActivity;
+
+    public LightingEngine(KeyboardLayout layout, IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null)
+    {
+        _layout = layout;
+        _leds = layout.Leds;
+        _count = _leds.Length;
+        _scratch = new RgbColor[_count];
+        _audio = audio;
+        _screen = screen;
+        _telemetry = telemetry;
+    }
+
+    public KeyboardLayout Layout => _layout;
+    public int LedCount => _count;
+    public double WorldTime => _worldTime;
+
+    public int EffectiveFps
+    {
+        get
+        {
+            bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
+            return save ? Math.Min(_targetFps, _dcMaxFps) : _targetFps;
+        }
+    }
+
+    public float EffectiveBrightness
+    {
+        get
+        {
+            bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
+            return save ? MathF.Min(_brightness, _dcCap) : _brightness;
+        }
+    }
+
+    public float EffectiveSpeedScale
+    {
+        get
+        {
+            bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
+            return save ? MathF.Min(_globalSpeed, _dcSpeed) : _globalSpeed;
+        }
+    }
+
+    public void ApplyState(LightingState state)
+    {
+        _brightness = (float)Math.Clamp(state.Brightness, 0, 1);
+        _targetFps = Math.Clamp(state.TargetFps <= 0 ? 60 : state.TargetFps, 1, 120);
+        _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
+        _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
+        _hwCap = state.HwCap;
+        _runMode = state.RunMode;
+        _powerEnv = state.PowerEnv;
+        _dcPolicy = state.DcPolicy;
+        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 120);
+        _dcCap = (float)Math.Clamp(state.DcBrightnessCap, 0, 1);
+        _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
+        _lastActivity = _lastTime;
+
+        var existing = new Dictionary<string, CompiledLayer>(_layers.Count);
+        foreach (var layer in _layers) existing[layer.Id] = layer;
+
+        var next = new List<CompiledLayer>(state.Layers.Count);
+        foreach (var ls in state.Layers)
+        {
+            string id = ls.Id ?? "";
+            existing.TryGetValue(id, out var cl);
+            if (cl == null || cl.Effect.Id != ls.Effect)
+            {
+                cl = new CompiledLayer { Id = id, Effect = EffectCatalog.Create(ls.Effect) };
+            }
+            cl.Visible = ls.Visible;
+            cl.Blend = Enum.TryParse<BlendMode>(ls.Blend, true, out var blend) ? blend : BlendMode.Normal;
+            cl.Opacity = (float)Math.Clamp(ls.Opacity, 0, 1);
+            cl.LumaKey = ls.LumaKey;
+            cl.Mask = ls.Mask == null ? null : KeyMask.FromIndices(_count, ls.Mask);
+            if (cl.Effect is StaticEffect se)
+            {
+                se.KeyColors.Clear();
+                if (ls.KeyColors != null)
+                {
+                    foreach (var kv in ls.KeyColors)
+                        if ((uint)kv.Key < (uint)_count)
+                            se.KeyColors[kv.Key] = RgbColor.FromHex(kv.Value);
+                }
+            }
+            cl.Effect.Configure(new ParamReader(cl.Effect.Schema, ls.Params));
+            cl.Effect.Attach(_count);
+            next.Add(cl);
+        }
+        _layers = next;
+    }
+
+    public void NotifyUserActivity(double time) => _lastActivity = time;
+
+    public void Trigger(int ledIndex, double time)
+    {
+        _lastActivity = time;
+        if ((uint)ledIndex >= (uint)_count) return;
+        double w = WorldTimeAt(time);
+        var point = _leds[ledIndex];
+        foreach (var layer in _layers)
+            if (layer.Visible)
+                layer.Effect.Trigger(ledIndex, point.Zone, point.X, point.Y, w);
+    }
+
+    public void Release(int ledIndex, double time)
+    {
+        _lastActivity = time;
+        if ((uint)ledIndex >= (uint)_count) return;
+        double w = WorldTimeAt(time);
+        foreach (var layer in _layers)
+            if (layer.Visible)
+                layer.Effect.Release(ledIndex, w);
+    }
+
+    public void ReleaseAll()
+    {
+        _lastActivity = _lastTime;
+        foreach (var layer in _layers) layer.Effect.ReleaseAll();
+    }
+
+    public void Render(double time, Span<RgbColor> destination)
+    {
+        if (destination.Length < _count) throw new ArgumentException("Destination buffer is smaller than the LED count.", nameof(destination));
+        var output = destination[.._count];
+        double dt = time - _lastTime;
+        if (dt < 0) dt = 0;
+        _lastTime = time;
+
+        bool idle = _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
+        if (_runMode != RunMode.ActiveSoftware || idle)
+        {
+            FillBlack(output);
+            return;
+        }
+
+        float scale = EffectiveSpeedScale;
+        _worldTime += dt * scale;
+        float scaledDt = (float)(dt * scale);
+        var ctx = new EffectContext(_worldTime, scaledDt, _leds, _audio, _screen, _telemetry);
+        bool dcOff = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.Off;
+
+        output.Clear();
+        var frame = _scratch.AsSpan();
+        foreach (var layer in _layers)
+        {
+            if (!layer.Visible || layer.Opacity <= 0f) continue;
+            if (dcOff && layer.Effect is not StaticEffect) continue;
+            frame.Clear();
+            layer.Effect.Render(frame, ctx);
+            var mask = layer.Mask;
+            if (mask == null)
+            {
+                for (int i = 0; i < _count; i++)
+                    Rgba.Blend(ref output[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
+            }
+            else
+            {
+                for (int i = 0; i < _count; i++)
+                    if (mask.Contains(i))
+                        Rgba.Blend(ref output[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
+            }
+        }
+
+        float brightness = EffectiveBrightness;
+        for (int i = 0; i < _count; i++)
+        {
+            var c = output[i];
+            output[i] = new RgbColor(RgbColor.ToByte(c.R * brightness), RgbColor.ToByte(c.G * brightness), RgbColor.ToByte(c.B * brightness), 255);
+        }
+    }
+
+    private double WorldTimeAt(double time) => _worldTime + Math.Max(0, time - _lastTime) * EffectiveSpeedScale;
+
+    private static void FillBlack(Span<RgbColor> output)
+    {
+        var black = new RgbColor(0, 0, 0, 255);
+        for (int i = 0; i < output.Length; i++) output[i] = black;
+    }
+}

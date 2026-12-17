@@ -1,0 +1,144 @@
+using System.Diagnostics;
+using TopLapRgb.Core;
+using TopLapRgb.Drivers.Tongfang;
+using TopLapRgb.Host;
+using TopLapRgb.Platform.Windows;
+
+var layout = KeyboardLayout.LoadFile(FindLayoutFile(args));
+
+WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
+DxgiScreenSampleSource.TryCreate(out var screenSource, out string? screenError, 9, 4);
+var powerMonitor = new SystemPowerStatusMonitor();
+var idleMonitor = new GlobalIdleMonitor();
+using var rawInput = new RawInputKeyboard(layout);
+
+TongfangDeviceLease? deviceLease = null;
+TongfangProbeResult? probe = null;
+TongfangKeyboard? keyboard = null;
+TongfangOutputPipeline? pipeline = null;
+string? deviceMessage = null;
+if (TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", TimeSpan.FromMilliseconds(200), out deviceLease, out string leaseMessage))
+{
+    probe = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
+    if (probe.Keyboard != null)
+    {
+        keyboard = probe.Keyboard;
+        pipeline = new TongfangOutputPipeline(layout, probe.LedCapability, keyboard);
+    }
+    else if (probe != null)
+    {
+        deviceMessage = probe.Detail + (probe.Failure != null ? "：" + probe.Failure : "");
+        probe.Dispose();
+        probe = null;
+        deviceLease?.Dispose();
+        deviceLease = null;
+    }
+}
+else
+{
+    deviceMessage = leaseMessage;
+}
+
+var state = DefaultState.Create();
+state.PowerEnv = powerMonitor.Current;
+
+if (!rawInput.Start()) Console.Error.WriteLine($"RawInput 不可用：{rawInput.LastError}");
+if (audioSource == null) Console.Error.WriteLine($"音频频谱不可用：{audioError}");
+if (screenSource == null) Console.Error.WriteLine($"屏幕采样不可用：{screenError}");
+if (keyboard != null)
+    Console.WriteLine($"硬件已挂载：{probe!.Detail}");
+else if (!string.IsNullOrEmpty(deviceMessage))
+    Console.WriteLine($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
+
+var server = new TopLapRgbServer(new TopLapRgbServerOptions
+{
+    Layout = layout,
+    State = state,
+    Firmware = keyboard != null ? (IFirmwareController)keyboard : NullFirmwareController.Instance,
+    Keyboard = keyboard,
+    Pipeline = pipeline,
+    Audio = audioSource,
+    Screen = screenSource,
+    Power = powerMonitor,
+    Idle = idleMonitor,
+    RawInput = rawInput,
+    Log = msg => Console.WriteLine(msg),
+});
+
+var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    exit.TrySetResult();
+};
+AppDomain.CurrentDomain.ProcessExit += (_, _) => exit.TrySetResult();
+
+await server.StartAsync();
+Console.WriteLine($"TopLapRGB Playground: {server.Url}");
+if (!args.Contains("--no-browser"))
+{
+    try
+    {
+        Process.Start(new ProcessStartInfo(server.Url) { UseShellExecute = true });
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"无法自动打开浏览器: {ex.Message}");
+    }
+}
+
+try
+{
+    await exit.Task;
+}
+finally
+{
+    await server.StopAsync();
+    keyboard?.Dispose();
+    probe?.Dispose();
+    deviceLease?.Dispose();
+    audioSource?.Dispose();
+    screenSource?.Dispose();
+}
+
+static string FindLayoutFile(string[] args)
+{
+    string? requested = null;
+    for (int i = 0; i < args.Length; i++)
+    {
+        if (args[i] == "--layout" && i + 1 < args.Length)
+        {
+            requested = args[i + 1];
+            break;
+        }
+        if (args[i].StartsWith("--layout=", StringComparison.Ordinal))
+        {
+            requested = args[i]["--layout=".Length..];
+            break;
+        }
+    }
+    if (!string.IsNullOrWhiteSpace(requested))
+    {
+        string name = requested.Trim();
+        if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) name += ".json";
+        string? requestedPath = FindLayoutByName(Path.GetFileName(name));
+        if (requestedPath != null) return requestedPath;
+        return FindLayoutByName("generic-ansi-102.json")
+            ?? throw new FileNotFoundException("layouts/generic-ansi-102.json not found.");
+    }
+    return FindLayoutByName("tongfang-ansi-101.json")
+        ?? FindLayoutByName("generic-ansi-102.json")
+        ?? throw new FileNotFoundException("layouts/tongfang-ansi-101.json and layouts/generic-ansi-102.json not found.");
+}
+
+static string? FindLayoutByName(string name)
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir != null)
+    {
+        string candidate = Path.Combine(dir.FullName, "layouts", name);
+        if (File.Exists(candidate)) return candidate;
+        dir = dir.Parent;
+    }
+    return null;
+}

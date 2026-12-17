@@ -1,0 +1,129 @@
+using TopLapRgb.Core;
+using TopLapRgb.Core.Effects;
+using Xunit;
+
+namespace TopLapRgb.Tests;
+
+public class EnginePolicyTests
+{
+    private static LightingState State(string effect, params (string Key, string Value)[] parameters)
+    {
+        var p = new Dictionary<string, string>();
+        foreach (var (k, v) in parameters) p[k] = v;
+        return new LightingState
+        {
+            Layers = [new LayerState { Id = "l1", Effect = effect, Params = p }],
+        };
+    }
+
+    [Fact]
+    public void PowerSave_TakesMinOfEveryCap()
+    {
+        var state = State(WaveEffect.EffectId);
+        state.TargetFps = 60;
+        state.Brightness = 0.9;
+        state.GlobalSpeedScale = 0.5;
+        state.PowerEnv = PowerEnv.DC;
+        state.DcPolicy = DcPolicy.PowerSave;
+        state.DcMaxFps = 15;
+        state.DcBrightnessCap = 0.5;
+        state.DcSpeedScale = 0.7;
+        var engine = new LightingEngine(TestLayouts.Generic());
+        engine.ApplyState(state);
+        Assert.Equal(15, engine.EffectiveFps);
+        Assert.Equal(0.5f, engine.EffectiveBrightness);
+        Assert.Equal(0.5f, engine.EffectiveSpeedScale);
+
+        state.GlobalSpeedScale = 1.0;
+        engine.ApplyState(state);
+        Assert.Equal(0.7f, engine.EffectiveSpeedScale);
+
+        state.PowerEnv = PowerEnv.AC;
+        engine.ApplyState(state);
+        Assert.Equal(60, engine.EffectiveFps);
+        Assert.Equal(0.9f, engine.EffectiveBrightness);
+        Assert.Equal(1.0f, engine.EffectiveSpeedScale);
+    }
+
+    [Fact]
+    public void PowerSave_CapsFinalBrightness_OnlyOnBattery()
+    {
+        var state = State(StaticEffect.EffectId, ("color", "#808080"));
+        state.Brightness = 1;
+        state.DcBrightnessCap = 0.5;
+        state.PowerEnv = PowerEnv.DC;
+        state.DcPolicy = DcPolicy.PowerSave;
+        var dc = RenderHarness.Create(state).FrameAt(0.1);
+        Assert.All(dc, c => Assert.InRange(c.R, 63, 65));
+
+        state.PowerEnv = PowerEnv.AC;
+        var ac = RenderHarness.Create(state).FrameAt(0.1);
+        Assert.All(ac, c => Assert.InRange(c.R, 127, 129));
+    }
+
+    [Fact]
+    public void DcPolicyOff_KeepsOnlyStaticLayer()
+    {
+        var wave = new LayerState { Id = "w", Effect = WaveEffect.EffectId, Params = new() { ["color"] = "#ffffff", ["color2"] = "#000000", ["speed"] = "5" } };
+        var bg = new LayerState { Id = "s", Effect = StaticEffect.EffectId, Params = new() { ["color"] = "#404040" } };
+        var state = new LightingState { PowerEnv = PowerEnv.DC, DcPolicy = DcPolicy.Off, Layers = [bg, wave] };
+        var off = RenderHarness.Create(state).FrameAt(0.7);
+        Assert.All(off, c => Assert.Equal(new RgbColor(0x40, 0x40, 0x40, 255), c));
+
+        state.PowerEnv = PowerEnv.AC;
+        var normal = RenderHarness.Create(state).FrameAt(0.7);
+        Assert.NotEqual(off, normal);
+
+        state.PowerEnv = PowerEnv.DC;
+        state.Layers = [wave];
+        var dark = RenderHarness.Create(state).FrameAt(0.7);
+        Assert.All(dark, c => Assert.Equal(new RgbColor(0, 0, 0, 255), c));
+    }
+
+    [Fact]
+    public void IncrementalWorldTime_DoesNotJumpWhenSpeedScaleChanges()
+    {
+        var state = State(WaveEffect.EffectId, ("speed", "5"));
+        var harness = RenderHarness.Create(state);
+        harness.FrameAt(1.0);
+        Assert.Equal(1.0, harness.Engine.WorldTime, 6);
+
+        state.GlobalSpeedScale = 0.5;
+        harness.Engine.ApplyState(state);
+        harness.FrameAt(1.1);
+        Assert.Equal(1.05, harness.Engine.WorldTime, 6);
+
+        var reference = RenderHarness.Create(State(WaveEffect.EffectId, ("speed", "5"))).FrameAt(1.05);
+        Assert.Equal(reference, harness.FrameAt(1.1));
+    }
+
+    [Fact]
+    public void IdleTimeout_BlanksFrameUntilActivityResumes()
+    {
+        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        state.IdleTimeoutSeconds = 2;
+        var harness = RenderHarness.Create(state);
+
+        Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(0)[0]);
+        Assert.Equal(new RgbColor(0, 0, 0, 255), harness.FrameAt(2.5)[0]);
+
+        harness.Engine.NotifyUserActivity(2.6);
+        Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(2.7)[0]);
+        Assert.Equal(new RgbColor(0, 0, 0, 255), harness.FrameAt(5.0)[0]);
+
+        harness.Engine.Trigger(0, 5.1);
+        Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(5.2)[0]);
+    }
+
+    [Fact]
+    public void RunMode_NotActiveSoftware_EmitsBlack()
+    {
+        var state = State(StaticEffect.EffectId, ("color", "#ffffff"));
+        state.RunMode = RunMode.FirmwareNative;
+        var harness = RenderHarness.Create(state);
+        Assert.All(harness.FrameAt(0.1), c => Assert.Equal(new RgbColor(0, 0, 0, 255), c));
+        state.RunMode = RunMode.Idle;
+        harness.Engine.ApplyState(state);
+        Assert.All(harness.FrameAt(0.2), c => Assert.Equal(new RgbColor(0, 0, 0, 255), c));
+    }
+}

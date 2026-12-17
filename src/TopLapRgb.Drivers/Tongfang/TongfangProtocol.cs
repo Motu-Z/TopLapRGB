@@ -1,0 +1,259 @@
+using TopLapRgb.Core;
+
+namespace TopLapRgb.Drivers.Tongfang;
+
+public sealed record HidWrite(bool Output, byte[] Data);
+
+public enum FirmwareColorBehavior { None, Single, Palette7 }
+
+public enum FirmwareDirectionKind { None, Binary, Wave4 }
+
+public sealed record FirmwareEffectDefinition(
+    int Code,
+    string Name,
+    FirmwareColorBehavior Color,
+    bool EditableColor,
+    bool HasSpeed,
+    FirmwareDirectionKind Direction,
+    bool RequiresPerKeyHid = false);
+
+public readonly record struct FirmwareLightingReadback(
+    bool Valid,
+    int ModeKind,
+    int EffectCode,
+    int Speed,
+    int Brightness,
+    int DirectionByte,
+    int RawSpeedByte = 0,
+    int RawBrightnessByte = 0)
+{
+    public static readonly FirmwareLightingReadback Invalid = new(false, 0, 0, 0, 0, 0);
+    public bool HasNativePreset => Valid && ModeKind == 2 && EffectCode > 0 && EffectCode != 255 && EffectCode != FirmwareCodec.CustomFrameCode;
+}
+
+public static class FirmwareCodec
+{
+    public const int FirmwareBase = 1000;
+    public const int CustomFrameCode = 51;
+    public const string PresetPrefix = "fw-";
+    public const int CustomFrameMode = FirmwareBase + CustomFrameCode;
+
+    public static readonly RgbColor[] DefaultColors =
+    [
+        new(255, 0, 0), new(255, 128, 0), new(255, 255, 0), new(0, 255, 0),
+        new(0, 255, 255), new(0, 0, 255), new(255, 0, 255),
+    ];
+
+    public static readonly FirmwareEffectDefinition[] Catalog =
+    [
+        new(1, "单色常亮", FirmwareColorBehavior.Single, true, false, FirmwareDirectionKind.None),
+        new(2, "呼吸", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(3, "波浪", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
+        new(4, "按键触发", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.Binary),
+        new(5, "同步闪烁", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(6, "火焰", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(9, "跑马", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
+        new(10, "雨滴", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(14, "极光", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(17, "星空", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(21, "电竞高亮", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.None),
+        new(CustomFrameCode, "自定义画面", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
+    ];
+
+    public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x16, 0x20, 0x22];
+
+    public static byte[] HandshakeRequest() => [0, 0x80, 0, 0, 0, 0, 0, 0, 0];
+
+    public static byte[] ReadLightingRequest() => [0, 0x88, 0, 0, 0, 0, 0, 0, 0];
+
+    public static byte[] InitFeature() => [0, 0x12, 0, 3, 0, 0, 0, 0, 0];
+
+    public static byte[] FrameFeature() => [0, 0x12, 0, 0, 8, 0, 0, 0, 0];
+
+    public static byte[] ReadIteCapabilityRequest() => [0, 0xA2, 0, 0, 0, 0, 0, 0, 0];
+
+    public static bool TryParseHandshake(ReadOnlySpan<byte> response, out byte firmwareVersion)
+    {
+        firmwareVersion = 0;
+        if (response.Length < 9 || response[0] != 0 || response[1] != 0x80) return false;
+        if (response[2] is 0 or 255) return false;
+        firmwareVersion = response[2];
+        return true;
+    }
+
+    public static FirmwareLightingReadback ParseLighting(ReadOnlySpan<byte> response)
+    {
+        if (response.Length < 9 || response[0] != 0 || response[1] != 0x88) return FirmwareLightingReadback.Invalid;
+        if (response[2] == 1 && response[3] == 0) return new FirmwareLightingReadback(true, 1, 0, 0, 0, 0);
+        if (response[2] != 2 || response[3] is 0 or 255) return FirmwareLightingReadback.Invalid;
+        if (response[4] > 10 || response[5] > 100 || response[6] > 9) return FirmwareLightingReadback.Invalid;
+        if (!IsWaveDirection(response[3], response[7])) return FirmwareLightingReadback.Invalid;
+        return new FirmwareLightingReadback(true, 2, response[3],
+            SpeedFromByte(response[4]), BrightnessFromByte(response[5]), response[7], response[4], response[5]);
+    }
+
+    private static bool IsWaveDirection(byte effect, byte direction) =>
+        direction <= 4 || (effect == 3 && direction is 0x10 or 0x11 or 0x13 or 0x20 or 0x21);
+
+    public static IEnumerable<FirmwareEffectDefinition> AllowedEffects(byte? firmwareVersion, bool hasPerKeyHid)
+    {
+        if (firmwareVersion is not byte version || !SupportedFirmwareVersions.Contains(version)) yield break;
+        foreach (var def in Catalog)
+            if (!def.RequiresPerKeyHid || hasPerKeyHid) yield return def;
+    }
+
+    public static bool IsAllowed(int code, byte? firmwareVersion, bool hasPerKeyHid) =>
+        AllowedEffects(firmwareVersion, hasPerKeyHid).Any(e => e.Code == code);
+
+    public static FirmwareEffectDefinition? Find(int code)
+    {
+        foreach (var def in Catalog)
+            if (def.Code == code) return def;
+        return null;
+    }
+
+    public static string PresetId(int code) => PresetPrefix + code;
+
+    public static bool TryParsePresetId(string? presetId, out int code)
+    {
+        code = 0;
+        if (string.IsNullOrWhiteSpace(presetId)) return false;
+        if (presetId.StartsWith(PresetPrefix, StringComparison.OrdinalIgnoreCase))
+            return int.TryParse(presetId.AsSpan(PresetPrefix.Length), out code) && code > 0;
+        return int.TryParse(presetId, out code) && code > 0;
+    }
+
+    public static int SpeedLevel(int speed) => Math.Clamp((Math.Clamp(speed, 1, 10) + 2) / 3, 1, 4);
+
+    public static byte SpeedByte(int speed) => (byte)(9 - 2 * SpeedLevel(speed));
+
+    public static int SpeedFromByte(int speedByte)
+    {
+        int level = Math.Clamp((9 - Math.Clamp(speedByte, 1, 10) + 1) / 2, 1, 4);
+        return level == 4 ? 10 : level * 3 - 1;
+    }
+
+    public static byte BrightnessByte(int brightness) => (byte)((Math.Clamp(brightness, 0, 100) + 1) / 2);
+
+    public static int BrightnessFromByte(int brightnessByte) => Math.Clamp(Math.Clamp(brightnessByte, 0, 50) * 2, 0, 100);
+
+    public static int NormalizeDirection(FirmwareDirectionKind kind, int direction) => kind switch
+    {
+        FirmwareDirectionKind.Wave4 => direction is >= 1 and <= 4 ? direction : 1,
+        FirmwareDirectionKind.Binary => direction is 0 or 1 ? direction : 1,
+        _ => 0,
+    };
+
+    public static byte[] PreservedEffectFrame(FirmwareLightingReadback lighting, bool persist)
+    {
+        if (!lighting.HasNativePreset) throw new ArgumentException("没有可保留的固件原生灯效", nameof(lighting));
+        return [0, 8, 2, (byte)lighting.EffectCode, (byte)lighting.RawSpeedByte, (byte)lighting.RawBrightnessByte, 8,
+            (byte)lighting.DirectionByte, (byte)(persist ? 1 : 0)];
+    }
+
+    public static List<HidWrite> BuildPreservedWrites(FirmwareLightingReadback lighting, IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion)
+    {
+        var def = Find(lighting.EffectCode) ?? throw new ArgumentException("未知固件效果码", nameof(lighting));
+        var writes = new List<HidWrite>
+        {
+            new(false, InitFeature()),
+            new(true, new byte[65]),
+        };
+        if (def.Color != FirmwareColorBehavior.None)
+        {
+            var palette = colors is { Count: > 0 } ? colors : DefaultColors;
+            for (int slot = 7; slot >= 1; slot--)
+            {
+                var color = def.Color == FirmwareColorBehavior.Single ? palette[0] : palette[Math.Min(slot - 1, palette.Count - 1)];
+                color = DeviceColor(color, firmwareVersion);
+                writes.Add(new HidWrite(false, [0, 0x14, 0, (byte)slot, color.R, color.G, color.B, 0, (byte)(persist ? 1 : 0)]));
+            }
+        }
+        writes.Add(new HidWrite(false, PreservedEffectFrame(lighting, persist)));
+        return writes;
+    }
+
+    public static byte[] EffectFrame(int code, int brightness, int speed, int direction, bool persist)
+    {
+        var def = Find(code) ?? throw new ArgumentOutOfRangeException(nameof(code));
+        if (code == CustomFrameCode)
+            return [0, 8, 2, (byte)code, 0, BrightnessByte(brightness), 0, 0, (byte)(persist ? 1 : 0)];
+        return [0, 8, 2, (byte)code, SpeedByte(speed), BrightnessByte(brightness), 8,
+            (byte)NormalizeDirection(def.Direction, direction), (byte)(persist ? 1 : 0)];
+    }
+
+    public static RgbColor DeviceColor(RgbColor color, byte? firmwareVersion)
+    {
+        if (firmwareVersion != 0x20) return color;
+        return (color.R, color.G, color.B) switch
+        {
+            (255, 255, 255) => new RgbColor(125, 255, 185),
+            (255, 165, 0) => new RgbColor(255, 125, 0),
+            (255, 255, 0) => new RgbColor(210, 255, 0),
+            (0, 0, 255) => new RgbColor(0, 20, 255),
+            (139, 0, 255) => new RgbColor(110, 0, 255),
+            _ => color,
+        };
+    }
+
+    public static List<HidWrite> BuildEffectWrites(int code, int brightness, int speed, int direction,
+        IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion)
+    {
+        var def = Find(code) ?? throw new ArgumentOutOfRangeException(nameof(code));
+        if (code == CustomFrameCode) throw new ArgumentException("自定义画面请使用 BuildCustomFrameWrites", nameof(code));
+        var writes = new List<HidWrite>
+        {
+            new(false, InitFeature()),
+            new(true, new byte[65]),
+        };
+        if (def.Color != FirmwareColorBehavior.None)
+        {
+            var palette = colors is { Count: > 0 } ? colors : DefaultColors;
+            for (int slot = 7; slot >= 1; slot--)
+            {
+                var color = def.Color == FirmwareColorBehavior.Single ? palette[0] : palette[Math.Min(slot - 1, palette.Count - 1)];
+                color = DeviceColor(color, firmwareVersion);
+                writes.Add(new HidWrite(false, [0, 0x14, 0, (byte)slot, color.R, color.G, color.B, 0, (byte)(persist ? 1 : 0)]));
+            }
+        }
+        writes.Add(new HidWrite(false, EffectFrame(code, brightness, speed, direction, persist)));
+        return writes;
+    }
+
+    public static List<HidWrite> BuildCustomFrameWrites(ReadOnlySpan<byte> frame512, int brightness, bool persist)
+    {
+        if (frame512.Length != TongfangIds.FrameSize) throw new ArgumentException("自定义画面帧长度必须为 512", nameof(frame512));
+        var writes = new List<HidWrite>(12)
+        {
+            new(false, InitFeature()),
+            new(true, new byte[65]),
+            new(false, EffectFrame(CustomFrameCode, brightness, 0, 0, persist)),
+            new(false, FrameFeature()),
+        };
+        for (int i = 0; i < 8; i++)
+        {
+            var chunk = new byte[65];
+            frame512.Slice(i * 64, 64).CopyTo(chunk.AsSpan(1));
+            writes.Add(new HidWrite(true, chunk));
+        }
+        return writes;
+    }
+
+    public static List<HidWrite> BuildEnterSoftwareModeWrites() =>
+    [
+        new(false, InitFeature()),
+        new(true, new byte[65]),
+        new(false, EffectFrame(CustomFrameCode, 100, 0, 0, false)),
+    ];
+}
+
+public static class TongfangFrameTransmit
+{
+    public static byte[] FrameFeature() => FirmwareCodec.FrameFeature();
+
+    public static void SplitChunk(ReadOnlySpan<byte> frame512, int chunkIndex, Span<byte> report65)
+    {
+        report65.Clear();
+        frame512.Slice(chunkIndex * 64, 64).CopyTo(report65[1..]);
+    }
+}

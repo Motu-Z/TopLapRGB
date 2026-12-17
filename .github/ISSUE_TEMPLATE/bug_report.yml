@@ -1,0 +1,50 @@
+name: 问题反馈
+description: 报告一个可复现的缺陷
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      placeholder: 如 v0.1.0 或提交 SHA
+    validations:
+      required: false
+  - type: input
+    id: device
+    attributes:
+      label: 机型与键盘
+      placeholder: 品牌型号、键盘 VID/PID（若已知）
+    validations:
+      required: false
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 实际发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期
+      description: 期望的行为
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 补充
+      description: 相关日志或截图；请勿粘贴密钥等敏感信息
+    validations:
+      required: false

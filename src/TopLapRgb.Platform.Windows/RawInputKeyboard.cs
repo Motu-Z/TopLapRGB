@@ -1,0 +1,249 @@
+using System.Runtime.InteropServices;
+using TopLapRgb.Core;
+
+namespace TopLapRgb.Platform.Windows;
+
+public sealed class RawInputKeyboard : IDisposable
+{
+    private const int WmInput = 0x00FF;
+    private const int WmClose = 0x0010;
+    private const uint RidInput = 0x10000003;
+    private const uint RiKeyBreak = 0x0001;
+    private const uint RiKeyE0 = 0x0002;
+    private const uint RidevInputSink = 0x00000100;
+    private const ushort UsagePageGenericDesktop = 0x01;
+    private const ushort UsageKeyboard = 0x06;
+
+    private static readonly IntPtr HwndMessage = new(-3);
+    private readonly LayoutResolver _resolver;
+    private readonly HashSet<int> _pressed = new();
+    private readonly ManualResetEventSlim _ready = new(false);
+    private Thread? _thread;
+    private IntPtr _window;
+    private bool _started;
+    private WndProc? _proc;
+
+    public RawInputKeyboard(KeyboardLayout layout) => _resolver = new LayoutResolver(layout);
+
+    public event Action<int, bool>? KeyChanged;
+
+    public string? LastError { get; private set; }
+
+    public bool Start()
+    {
+        if (_started) return true;
+        _thread = new Thread(MessageLoop) { IsBackground = true, Name = "TopLapRgb.RawInput" };
+        _thread.Start();
+        _ready.Wait(3000);
+        return _started;
+    }
+
+    public void Dispose()
+    {
+        if (_thread == null) return;
+        if (_window != IntPtr.Zero) PostMessageW(_window, WmClose, IntPtr.Zero, IntPtr.Zero);
+        _thread.Join(1000);
+        _thread = null;
+        _started = false;
+    }
+
+    private void MessageLoop()
+    {
+        try
+        {
+            string className = "TopLapRgbRawInput_" + Environment.ProcessId;
+            _proc = WindowProc;
+            var wc = new WndClassEx
+            {
+                cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_proc),
+                hInstance = GetModuleHandleW(null),
+                lpszClassName = className,
+            };
+            RegisterClassExW(ref wc);
+            _window = CreateWindowExW(0, className, "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+            if (_window == IntPtr.Zero)
+            {
+                LastError = "CreateWindowEx 失败 Win32 " + Marshal.GetLastWin32Error();
+                _ready.Set();
+                return;
+            }
+            var devices = new[]
+            {
+                new RawInputDevice
+                {
+                    usUsagePage = UsagePageGenericDesktop,
+                    usUsage = UsageKeyboard,
+                    dwFlags = RidevInputSink,
+                    hwndTarget = _window,
+                },
+            };
+            if (!RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf<RawInputDevice>()))
+            {
+                LastError = "RegisterRawInputDevices 失败 Win32 " + Marshal.GetLastWin32Error();
+                _ready.Set();
+                return;
+            }
+            _started = true;
+            _ready.Set();
+            while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessageW(ref msg);
+            }
+        }
+        catch (Exception ex)
+        {
+            LastError = ex.Message;
+            _ready.Set();
+        }
+        finally
+        {
+            if (_window != IntPtr.Zero)
+            {
+                DestroyWindow(_window);
+                _window = IntPtr.Zero;
+            }
+        }
+    }
+
+    private IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == WmInput) HandleRawInput(lParam);
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private unsafe void HandleRawInput(IntPtr lParam)
+    {
+        int size = 0;
+        GetRawInputData(lParam, RidInput, IntPtr.Zero, ref size, (uint)Marshal.SizeOf<RawInputHeader>());
+        if (size <= 0 || size > 256) return;
+        byte* buffer = stackalloc byte[256];
+        uint read = (uint)size;
+        if (GetRawInputData(lParam, RidInput, buffer, ref read, (uint)Marshal.SizeOf<RawInputHeader>()) != read) return;
+        var raw = *(RawInput*)buffer;
+        if (raw.header.dwType != 1) return;
+        var kb = raw.keyboard;
+        bool up = (kb.Flags & RiKeyBreak) != 0;
+        bool extended = (kb.Flags & RiKeyE0) != 0;
+        int vk = kb.VKey;
+        if (up)
+        {
+            if (_pressed.Remove(vk) && _resolver.TryResolve(vk, extended, out int led))
+                KeyChanged?.Invoke(led, false);
+            return;
+        }
+        if (!_pressed.Add(vk)) return;
+        if (_resolver.TryResolve(vk, extended, out int index))
+            KeyChanged?.Invoke(index, true);
+    }
+
+    private sealed class LayoutResolver(KeyboardLayout layout)
+    {
+        public bool TryResolve(int virtualKey, bool extended, out int ledIndex) =>
+            WindowsKeyResolver.TryResolveLedIndex(layout, virtualKey, extended, out ledIndex);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputDevice
+    {
+        public ushort usUsagePage;
+        public ushort usUsage;
+        public uint dwFlags;
+        public IntPtr hwndTarget;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputHeader
+    {
+        public uint dwType;
+        public uint dwSize;
+        public IntPtr hDevice;
+        public IntPtr wParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawKeyboard
+    {
+        public ushort MakeCode;
+        public ushort Flags;
+        public ushort Reserved;
+        public ushort VKey;
+        public uint Message;
+        public uint ExtraInformation;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawInput
+    {
+        public RawInputHeader header;
+        public RawKeyboard keyboard;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WndClassEx
+    {
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Msg
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public int ptX;
+        public int ptY;
+    }
+
+    private delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern ushort RegisterClassExW(ref WndClassEx wc);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DefWindowProcW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterRawInputDevices(RawInputDevice[] devices, uint count, uint size);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetRawInputData(IntPtr rawInput, uint command, IntPtr data, ref int size, uint headerSize);
+
+    [DllImport("user32.dll")]
+    private static extern unsafe uint GetRawInputData(IntPtr rawInput, uint command, byte* data, ref uint size, uint headerSize);
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessageW(out Msg msg, IntPtr hwnd, uint min, uint max);
+
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(ref Msg msg);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DispatchMessageW(ref Msg msg);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string? moduleName);
+}
