@@ -116,6 +116,21 @@ public class EnginePolicyTests
     }
 
     [Fact]
+    public void IdleTimeout_IsIdleAtTracksActivity()
+    {
+        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        state.IdleTimeoutSeconds = 2;
+        var harness = RenderHarness.Create(state);
+        _ = harness.FrameAt(0);
+        Assert.False(harness.Engine.IsIdleAt(0));
+        Assert.False(harness.Engine.IsIdleAt(2.0));
+        Assert.True(harness.Engine.IsIdleAt(2.1));
+        harness.Engine.NotifyUserActivity(2.2);
+        Assert.False(harness.Engine.IsIdleAt(2.3));
+        Assert.True(harness.Engine.IsIdleAt(4.3));
+    }
+
+    [Fact]
     public void RunMode_NotActiveSoftware_EmitsBlack()
     {
         var state = State(StaticEffect.EffectId, ("color", "#ffffff"));

@@ -44,6 +44,34 @@ public sealed class SystemPowerStatusMonitor
     private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
 }
 
+/// <summary>电源状态去抖：候选值连续稳定指定秒数后才应用。</summary>
+public sealed class PowerStateDebouncer
+{
+    private readonly double _stableSeconds;
+    private PowerEnv _candidate = PowerEnv.None;
+    private double _candidateSince = -1;
+
+    public PowerStateDebouncer(double stableSeconds = 8.0) => _stableSeconds = stableSeconds < 0 ? 0 : stableSeconds;
+
+    public PowerEnv? Observe(PowerEnv current, PowerEnv applied, double nowSeconds)
+    {
+        if (current == applied)
+        {
+            _candidateSince = -1;
+            return null;
+        }
+        if (current != _candidate || _candidateSince < 0)
+        {
+            _candidate = current;
+            _candidateSince = nowSeconds;
+            return null;
+        }
+        if (nowSeconds - _candidateSince < _stableSeconds) return null;
+        _candidateSince = -1;
+        return current;
+    }
+}
+
 public sealed class GlobalIdleMonitor
 {
     private uint _lastInputTick;

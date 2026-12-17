@@ -133,6 +133,8 @@ public sealed class LightingEngine
 
     public void NotifyUserActivity(double time) => _lastActivity = time;
 
+    public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
+
     public void Trigger(int ledIndex, double time)
     {
         _lastActivity = time;
@@ -168,7 +170,7 @@ public sealed class LightingEngine
         if (dt < 0) dt = 0;
         _lastTime = time;
 
-        bool idle = _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
+        bool idle = IsIdleAt(time);
         if (_runMode != RunMode.ActiveSoftware || idle)
         {
             FillBlack(output);
