@@ -38,22 +38,6 @@ public class WindowsPlatformTests
     }
 
     [Fact]
-    public void FnBrightness_StepsIn25PercentBands()
-    {
-        Assert.Equal(75, FnBrightnessListener.NextBrightnessPercent(100, FnBrightnessListener.BrightnessDownCode));
-        Assert.Equal(50, FnBrightnessListener.NextBrightnessPercent(75, FnBrightnessListener.BrightnessDownCode));
-        Assert.Equal(25, FnBrightnessListener.NextBrightnessPercent(42, FnBrightnessListener.BrightnessDownCode));
-        Assert.Equal(0, FnBrightnessListener.NextBrightnessPercent(25, FnBrightnessListener.BrightnessDownCode));
-        Assert.Equal(0, FnBrightnessListener.NextBrightnessPercent(0, FnBrightnessListener.BrightnessDownCode));
-        Assert.Equal(25, FnBrightnessListener.NextBrightnessPercent(0, FnBrightnessListener.BrightnessUpCode));
-        Assert.Equal(50, FnBrightnessListener.NextBrightnessPercent(25, FnBrightnessListener.BrightnessUpCode));
-        Assert.Equal(50, FnBrightnessListener.NextBrightnessPercent(42, FnBrightnessListener.BrightnessUpCode));
-        Assert.Equal(100, FnBrightnessListener.NextBrightnessPercent(75, FnBrightnessListener.BrightnessUpCode));
-        Assert.Equal(100, FnBrightnessListener.NextBrightnessPercent(100, FnBrightnessListener.BrightnessUpCode));
-        Assert.Equal(100, FnBrightnessListener.NextBrightnessPercent(100, 0x99));
-    }
-
-    [Fact]
     public void PowerDebouncer_AppliesOnlyAfterStableWindow()
     {
         var debouncer = new PowerStateDebouncer();
@@ -100,15 +84,16 @@ public class WindowsPlatformTests
 
     [Fact]
     [Trait("Category", "Hardware")]
-    public async Task RealHardware_FnBrightnessListener_StartsAndStopsPromptly()
+    public async Task RealHardware_WmiAcpiKeyEventSource_StartsAndStopsPromptly()
     {
         if (Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1") return;
 
-        await using var listener = new FnBrightnessListener(_ => { });
-        listener.Start();
+        await using var source = new WmiAcpiKeyEventSource(_ => { });
+        using var subscription = source.Subscribe(178, _ => { });
+        source.Start();
         await Task.Delay(300);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        await listener.DisposeAsync();
+        await source.DisposeAsync();
         Assert.True(sw.ElapsedMilliseconds < 2500, $"dispose took {sw.ElapsedMilliseconds} ms");
     }
 

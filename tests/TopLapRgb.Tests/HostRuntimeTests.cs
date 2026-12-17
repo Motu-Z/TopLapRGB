@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
@@ -40,7 +41,8 @@ public class HostRuntimeTests
         lock (logs) return [.. logs];
     }
 
-    private static TopLapRgbRuntime CreateRuntime(TongfangKeyboard keyboard, Func<bool> demand, List<bool> events, List<string> logs)
+    private static TopLapRgbRuntime CreateRuntime(TongfangKeyboard keyboard, Func<bool> demand, List<bool> events, List<string> logs,
+        IAcpiKeyEventSource? acpiKeys = null, HotkeyConfig? hotkeys = null)
     {
         var layout = TestLayouts.Generic();
         var state = DefaultState.Create();
@@ -55,6 +57,8 @@ public class HostRuntimeTests
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
             FrameDemand = demand,
+            AcpiKeyEvents = acpiKeys,
+            Hotkeys = hotkeys,
             Log = m =>
             {
                 lock (logs) logs.Add(m);
@@ -65,6 +69,92 @@ public class HostRuntimeTests
             lock (events) events.Add(active);
         };
         return runtime;
+    }
+
+    private sealed class FakeAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<int, List<Action<int>>> _handlers = new();
+        private readonly List<Subscription> _subscriptions = new();
+
+        public bool Disposed { get; private set; }
+
+        public int[] SubscribedCodes
+        {
+            get { lock (_gate) return _subscriptions.Select(s => s.Code).ToArray(); }
+        }
+
+        public bool AllSubscriptionsDisposed
+        {
+            get { lock (_gate) return _subscriptions.All(s => s.Disposed); }
+        }
+
+        public IDisposable Subscribe(int code, Action<int> handler)
+        {
+            lock (_gate)
+            {
+                if (!_handlers.TryGetValue(code, out var list))
+                {
+                    list = new List<Action<int>>();
+                    _handlers[code] = list;
+                }
+                list.Add(handler);
+                var subscription = new Subscription(this, code, handler);
+                _subscriptions.Add(subscription);
+                return subscription;
+            }
+        }
+
+        public void Raise(int code)
+        {
+            Action<int>[] handlers;
+            lock (_gate)
+            {
+                if (!_handlers.TryGetValue(code, out var list) || list.Count == 0) return;
+                handlers = list.ToArray();
+            }
+            foreach (var handler in handlers) handler(code);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+
+        private void Remove(int code, Action<int> handler)
+        {
+            lock (_gate)
+            {
+                if (!_handlers.TryGetValue(code, out var list)) return;
+                list.Remove(handler);
+                if (list.Count == 0) _handlers.Remove(code);
+            }
+        }
+
+        internal sealed class Subscription : IDisposable
+        {
+            private FakeAcpiKeyEventSource? _owner;
+            private readonly Action<int> _handler;
+
+            public Subscription(FakeAcpiKeyEventSource owner, int code, Action<int> handler)
+            {
+                _owner = owner;
+                Code = code;
+                _handler = handler;
+            }
+
+            public int Code { get; }
+            public bool Disposed { get; private set; }
+
+            public void Dispose()
+            {
+                var owner = Interlocked.Exchange(ref _owner, null);
+                if (owner == null) return;
+                Disposed = true;
+                owner.Remove(Code, _handler);
+            }
+        }
     }
 
     [Fact]
@@ -250,7 +340,7 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public async Task Runtime_FnBrightnessScanCode_AdjustsBrightnessAndReentersSoftwareStream()
+    public async Task Runtime_AcpiKeyCode_AdjustsBrightnessAndReentersSoftwareStream()
     {
         using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
@@ -258,23 +348,270 @@ public class HostRuntimeTests
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
-        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        var source = new FakeAcpiKeyEventSource();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, source, HotkeyConfig.CreateDefault());
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         await Task.Delay(150);
 
         int mark = channel.SnapshotFeatureWrites().Length;
-        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessDownCode);
+        source.Raise(177);
         Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
         Assert.True(keyboard.SoftwareStreaming);
         Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
-        Assert.Contains(Snapshot(logs), l => l.Contains("Fn 亮度"));
+        Assert.Contains(Snapshot(logs), l => l.Contains("ACPI 热键 177"));
 
-        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessUpCode);
+        source.Raise(178);
         Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
-        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessUpCode);
+        source.Raise(178);
         Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
         await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+    }
+
+    [Fact]
+    public async Task Runtime_CustomHotkeys_UseConfiguredBindingsAndStep()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeAcpiKeyEventSource();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 10,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 201, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, source, hotkeys);
+        runtime.Start();
+        int[] expectedCodes = [200, 201];
+        Assert.Equal(expectedCodes, source.SubscribedCodes.OrderBy(c => c).ToArray());
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        await Task.Delay(150);
+
+        int mark = channel.SnapshotFeatureWrites().Length;
+        source.Raise(200);
+        Assert.Equal(0.9, runtime.GetStateSnapshot().Brightness, 6);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+        Assert.Contains(Snapshot(logs), l => l.Contains("ACPI 热键 200"));
+
+        source.Raise(201);
+        Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(177);
+        Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
+        Assert.Null(runtime.OwnedKeySource);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_HotkeysDisabled_DoesNotSubscribeOrCreateOwnedSource()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = false,
+            BrightnessStepPercent = 25,
+            Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }],
+        };
+        var source = new FakeAcpiKeyEventSource();
+        await using (var injected = CreateRuntime(keyboard, () => false, events, logs, source, hotkeys))
+        {
+            injected.Start();
+            await Task.Delay(100);
+            Assert.Empty(source.SubscribedCodes);
+            source.Raise(200);
+            Assert.Equal(1.0, injected.GetStateSnapshot().Brightness, 6);
+            await injected.StopAsync();
+            Assert.False(source.Disposed);
+            Assert.Null(injected.OwnedKeySource);
+        }
+        await using (var standalone = CreateRuntime(keyboard, () => false, events, logs, null, hotkeys))
+        {
+            standalone.Start();
+            Assert.Null(standalone.OwnedKeySource);
+            await standalone.StopAsync();
+            Assert.Null(standalone.OwnedKeySource);
+        }
+    }
+
+    [Fact]
+    public async Task Runtime_InjectedKeySource_IsNotDisposedOnStop()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeAcpiKeyEventSource();
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, HotkeyConfig.CreateDefault());
+        runtime.Start();
+        int[] expectedCodes = [177, 178];
+        Assert.Equal(expectedCodes, source.SubscribedCodes.OrderBy(c => c).ToArray());
+        Assert.Null(runtime.OwnedKeySource);
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+        Assert.Null(runtime.OwnedKeySource);
+    }
+
+    [Fact]
+    public async Task Runtime_StandaloneKeySource_IsDisposedOnStop()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, null, HotkeyConfig.CreateDefault());
+        runtime.Start();
+        var owned = runtime.OwnedKeySource;
+        Assert.NotNull(owned);
+        Assert.False(owned!.Disposed);
+        await runtime.StopAsync();
+        Assert.True(owned.Disposed);
+        Assert.Null(runtime.OwnedKeySource);
+    }
+
+    [Fact]
+    public void NextBrightnessPercent_HandlesStepAndBounds()
+    {
+        Assert.Equal(75, TopLapRgbRuntime.NextBrightnessPercent(100, HotkeyAction.BrightnessDown, 25));
+        Assert.Equal(50, TopLapRgbRuntime.NextBrightnessPercent(75, HotkeyAction.BrightnessDown, 25));
+        Assert.Equal(25, TopLapRgbRuntime.NextBrightnessPercent(42, HotkeyAction.BrightnessDown, 25));
+        Assert.Equal(0, TopLapRgbRuntime.NextBrightnessPercent(25, HotkeyAction.BrightnessDown, 25));
+        Assert.Equal(0, TopLapRgbRuntime.NextBrightnessPercent(0, HotkeyAction.BrightnessDown, 25));
+        Assert.Equal(25, TopLapRgbRuntime.NextBrightnessPercent(0, HotkeyAction.BrightnessUp, 25));
+        Assert.Equal(50, TopLapRgbRuntime.NextBrightnessPercent(25, HotkeyAction.BrightnessUp, 25));
+        Assert.Equal(50, TopLapRgbRuntime.NextBrightnessPercent(42, HotkeyAction.BrightnessUp, 25));
+        Assert.Equal(100, TopLapRgbRuntime.NextBrightnessPercent(75, HotkeyAction.BrightnessUp, 25));
+        Assert.Equal(100, TopLapRgbRuntime.NextBrightnessPercent(100, HotkeyAction.BrightnessUp, 25));
+        Assert.Equal(90, TopLapRgbRuntime.NextBrightnessPercent(100, HotkeyAction.BrightnessDown, 10));
+        Assert.Equal(90, TopLapRgbRuntime.NextBrightnessPercent(95, HotkeyAction.BrightnessDown, 10));
+        Assert.Equal(100, TopLapRgbRuntime.NextBrightnessPercent(95, HotkeyAction.BrightnessUp, 10));
+        Assert.Equal(75, TopLapRgbRuntime.NextBrightnessPercent(100, HotkeyAction.BrightnessDown, 0));
+        Assert.Equal(75, TopLapRgbRuntime.NextBrightnessPercent(100, HotkeyAction.BrightnessDown, 250));
+    }
+
+    [Fact]
+    public void HotkeyConfig_NormalizeClampsStepAndDeduplicatesBindings()
+    {
+        var config = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 0,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessUp },
+                new HotkeyBinding { Code = -1, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        var normalized = config.Normalize();
+        Assert.Equal(25, normalized.BrightnessStepPercent);
+        Assert.Single(normalized.Bindings!);
+        Assert.Equal(HotkeyAction.BrightnessDown, normalized.Bindings![0].Action);
+    }
+
+    [Fact]
+    public void HotkeyConfigJson_MissingNodeOrBadJson_FallsBackToDefault()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-hotkey-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            int[] defaultCodes = [177, 178];
+            var logs = new List<string>();
+            var fromMissing = HotkeyConfigJson.ReadFromStateFile(Path.Combine(dir, "missing.json"), logs.Add);
+            Assert.Equal(defaultCodes, fromMissing.Bindings!.Select(b => b.Code).ToArray());
+            Assert.Equal(25, fromMissing.BrightnessStepPercent);
+            Assert.NotEmpty(logs);
+
+            string bad = Path.Combine(dir, "bad.json");
+            File.WriteAllText(bad, "{not json");
+            logs.Clear();
+            var fromBad = HotkeyConfigJson.ReadFromStateFile(bad, logs.Add);
+            Assert.Equal(defaultCodes, fromBad.Bindings!.Select(b => b.Code).ToArray());
+            Assert.NotEmpty(logs);
+
+            string noNode = Path.Combine(dir, "nonode.json");
+            File.WriteAllText(noNode, "{\"layoutId\":\"x\",\"state\":{}}");
+            logs.Clear();
+            var fromNoNode = HotkeyConfigJson.ReadFromStateFile(noNode, logs.Add);
+            Assert.Equal(defaultCodes, fromNoNode.Bindings!.Select(b => b.Code).ToArray());
+            Assert.NotEmpty(logs);
+
+            string badNode = Path.Combine(dir, "badnode.json");
+            File.WriteAllText(badNode, "{\"hotkeys\":{\"enabled\":true,\"brightnessStepPercent\":25,\"bindings\":[{\"code\":177,\"action\":\"explode\"}]}}");
+            logs.Clear();
+            var fromBadNode = HotkeyConfigJson.ReadFromStateFile(badNode, logs.Add);
+            Assert.Equal(defaultCodes, fromBadNode.Bindings!.Select(b => b.Code).ToArray());
+            Assert.NotEmpty(logs);
+
+            string custom = Path.Combine(dir, "custom.json");
+            File.WriteAllText(custom, "{\"hotkeys\":{\"enabled\":false,\"brightnessStepPercent\":50,\"bindings\":[{\"code\":300,\"action\":\"brightnessDown\"}]}}");
+            var parsed = HotkeyConfigJson.ReadFromStateFile(custom, logs.Add);
+            Assert.False(parsed.Enabled);
+            Assert.Equal(50, parsed.BrightnessStepPercent);
+            Assert.Single(parsed.Bindings!);
+            Assert.Equal(300, parsed.Bindings![0].Code);
+            Assert.Equal(HotkeyAction.BrightnessDown, parsed.Bindings[0].Action);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocumentSerialization_PreservesHotkeysAcrossStateUpdates()
+    {
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 10,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 201, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        var state1 = DefaultState.Create();
+        state1.Brightness = 0.5;
+        string first = HotkeyConfigJson.SerializeStateDocument("tongfang-ansi-101", state1, hotkeys);
+
+        var state2 = DefaultState.Create();
+        state2.Brightness = 0.9;
+        string second = HotkeyConfigJson.SerializeStateDocument("tongfang-ansi-101", state2, hotkeys);
+
+        using var doc1 = JsonDocument.Parse(first);
+        using var doc2 = JsonDocument.Parse(second);
+        Assert.Equal(0.5, doc1.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
+        Assert.Equal(0.9, doc2.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
+        Assert.Equal("ActiveSoftware", doc2.RootElement.GetProperty("state").GetProperty("runMode").GetString());
+        Assert.Equal(doc1.RootElement.GetProperty("hotkeys").GetRawText(), doc2.RootElement.GetProperty("hotkeys").GetRawText());
+
+        var node = doc2.RootElement.GetProperty("hotkeys");
+        Assert.Equal(10, node.GetProperty("brightnessStepPercent").GetInt32());
+        Assert.Equal(200, node.GetProperty("bindings")[0].GetProperty("code").GetInt32());
+        Assert.Equal("brightnessDown", node.GetProperty("bindings")[0].GetProperty("action").GetString());
+
+        var readBack = HotkeyConfigJson.ReadHotkeysFromElement(doc2.RootElement);
+        Assert.Equal(10, readBack.BrightnessStepPercent);
+        Assert.Equal(201, readBack.Bindings![1].Code);
+        Assert.Equal(HotkeyAction.BrightnessUp, readBack.Bindings[1].Action);
     }
 
     [Fact]
