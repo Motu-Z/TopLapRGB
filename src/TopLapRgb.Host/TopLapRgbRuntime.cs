@@ -18,6 +18,7 @@ public sealed class TopLapRgbRuntimeOptions
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
+    public FnBrightnessListener? FnBrightness { get; init; }
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
 }
@@ -31,11 +32,14 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly SystemPowerStatusMonitor? _power;
     private readonly GlobalIdleMonitor? _idle;
     private readonly RawInputKeyboard? _rawInput;
+    private readonly FnBrightnessListener? _fnBrightness;
     private readonly Func<bool>? _frameDemand;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _loopCts = new();
+    private readonly FrameBudgetSampler _frameBudget = new();
+    private readonly PowerStateDebouncer _powerDebounce = new(8.0);
 
     private LightingState _state;
     private TongfangKeyboard? _keyboard;
@@ -51,6 +55,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _startFailLogged;
     private bool _softwareOutput;
     private bool _stopping;
+    private bool _idleActive;
+    private LightingState? _idleSnapshot;
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
@@ -60,6 +66,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _keyboard = options.Keyboard;
         _pipeline = options.Pipeline;
         _rawInput = options.RawInput;
+        _fnBrightness = options.FnBrightness;
         _power = options.Power;
         _idle = options.Idle;
         if (options.Log != null) Log += options.Log;
@@ -88,6 +95,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public void Start()
     {
         if (_rawInput != null) _rawInput.KeyChanged += OnRawKeyChanged;
+        if (_fnBrightness != null)
+        {
+            _fnBrightness.ScanCode += HandleFnScanCode;
+            _fnBrightness.Start();
+        }
         _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
         Log?.Invoke($"runtime layout={_layout.Id} hardware={(_keyboard != null ? "user" : "none")}");
     }
@@ -100,6 +112,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             bool modeChanged = next.RunMode != _state.RunMode;
             bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
             _state = next;
+            _idleActive = false;
+            _idleSnapshot = null;
             _engine.ApplyState(next);
             _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             if (inputDisabled) _engine.ReleaseAll();
@@ -182,6 +196,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             catch (OperationCanceledException) { }
         }
         if (_rawInput != null) _rawInput.KeyChanged -= OnRawKeyChanged;
+        if (_fnBrightness != null)
+        {
+            _fnBrightness.ScanCode -= HandleFnScanCode;
+            await _fnBrightness.DisposeAsync().ConfigureAwait(false);
+        }
         lock (_gate) StopHardwareLocked(handBack: true);
         _loopCts.Dispose();
     }
@@ -205,11 +224,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         if (_idle != null && _idle.Poll()) _engine.NotifyUserActivity(now);
                         if (_power != null)
                         {
-                            var before = _power.Current;
                             _power.Poll();
-                            if (_power.Current != before)
+                            var applied = _powerDebounce.Observe(_power.Current, _state.PowerEnv, now);
+                            if (applied is { } env)
                             {
-                                _state.PowerEnv = _power.Current;
+                                _state.PowerEnv = env;
+                                if (_idleSnapshot != null) _idleSnapshot.PowerEnv = env;
                                 _engine.ApplyState(_state);
                                 StateChanged?.Invoke(CloneState(_state));
                             }
@@ -237,6 +257,33 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     bool hasSink = FrameRendered != null;
                     bool hasHardware = _keyboard != null && _pipeline != null
                         && !_hardwareSuspended && !_hardwareFaulted && _state.RunMode == RunMode.ActiveSoftware;
+                    if (_engine.IsIdleAt(now))
+                    {
+                        if (_idleActive) continue;
+                        _idleActive = true;
+                        _idleSnapshot = CloneState(_state);
+                        _nextFrame = 0;
+                        if (!hasSink && !hasHardware) continue;
+                        // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
+                        _engine.Render(now, _frame);
+                        if (hasHardware) SubmitHardwareLocked();
+                        FrameRendered?.Invoke(_frame.AsMemory());
+                        continue;
+                    }
+                    if (_idleActive)
+                    {
+                        _idleActive = false;
+                        var snapshot = _idleSnapshot;
+                        _idleSnapshot = null;
+                        if (snapshot != null)
+                        {
+                            snapshot.PowerEnv = _state.PowerEnv;
+                            _state = snapshot;
+                            _engine.ApplyState(_state);
+                            _engine.NotifyUserActivity(now);
+                        }
+                        _nextFrame = 0;
+                    }
                     if (!hasSink && !hasHardware)
                     {
                         _nextFrame = 0;
@@ -245,14 +292,24 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     if (now < _nextFrame) continue;
                     double interval = 1.0 / Math.Max(1, _engine.EffectiveFps);
                     _nextFrame = now + interval;
+                    double frameStartMs = _clock.Elapsed.TotalMilliseconds;
                     _engine.Render(now, _frame);
                     if (hasHardware) SubmitHardwareLocked();
+                    double frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
                     FrameRendered?.Invoke(_frame.AsMemory());
+                    _frameBudget.Record(now, frameMs, hasSink);
+                    string? budgetReport = _frameBudget.TakeReport(now, force: false);
+                    if (budgetReport != null) Report(budgetReport);
                 }
             }
         }
         catch (OperationCanceledException)
         {
+        }
+        finally
+        {
+            string? finalReport = _frameBudget.TakeReport(_clock.Elapsed.TotalSeconds, force: true);
+            if (finalReport != null) Report(finalReport);
         }
     }
 
@@ -353,6 +410,31 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (_softwareOutput == active) return;
         _softwareOutput = active;
         SoftwareOutputChanged?.Invoke(active);
+    }
+
+    internal void HandleFnScanCode(int scanCode)
+    {
+        lock (_gate)
+        {
+            if (_stopping) return;
+            int currentPercent = (int)Math.Round(Math.Clamp(_state.Brightness, 0, 1) * 100);
+            int nextPercent = FnBrightnessListener.NextBrightnessPercent(currentPercent, scanCode);
+            var next = CloneState(_state);
+            next.Brightness = nextPercent / 100.0;
+            ApplyState(next);
+            bool demand = _frameDemand == null || _frameDemand();
+            if (demand && _state.RunMode == RunMode.ActiveSoftware && _keyboard != null
+                && _keyboard.SoftwareStreaming && !_hardwareSuspended && !_hardwareFaulted)
+            {
+                if (!_keyboard.ReenterSoftwareStreaming())
+                {
+                    if (_keyboard.Faulted) StopHardwareNoHandBackLocked();
+                    else Report("Fn 亮度事件后重进软件流失败");
+                }
+            }
+            _nextFrame = 0;
+            Report($"Fn 亮度：{currentPercent}% → {nextPercent}%");
+        }
     }
 
     private void OnRawKeyChanged(int led, bool pressed)

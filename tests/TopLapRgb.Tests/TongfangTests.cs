@@ -27,6 +27,11 @@ internal sealed class FakeHidChannel : IHidChannel
         lock (_writesLock) return [.. FeatureWrites];
     }
 
+    public byte[][] SnapshotOutputWrites()
+    {
+        lock (_writesLock) return [.. OutputWrites];
+    }
+
     public bool Open()
     {
         IsOpen = true;

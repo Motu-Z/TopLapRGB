@@ -1,6 +1,7 @@
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
+using TopLapRgb.Platform.Windows;
 using Xunit;
 
 namespace TopLapRgb.Tests;
@@ -154,6 +155,125 @@ public class HostRuntimeTests
         Assert.False(keyboard.SoftwareStreaming);
         Assert.Empty(Snapshot(events));
         Assert.DoesNotContain(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_ReportsFrameBudgetOnStop()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        await Task.Delay(150);
+        await runtime.StopAsync();
+        Assert.Contains(Snapshot(logs), l => l.Contains("帧预算") && l.Contains("p95=", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Runtime_IdleTimeout_WritesSingleBlackFrameThenStopsUntilActivity()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var layout = TestLayouts.Generic();
+        var state = new LightingState
+        {
+            IdleTimeoutSeconds = 1,
+            TargetFps = 30,
+            Layers =
+            [
+                new LayerState
+                {
+                    Id = "l1",
+                    Effect = "static",
+                    Params = new Dictionary<string, string> { ["color"] = "#ff0000" },
+                },
+            ],
+        };
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => Volatile.Read(ref demand) == 1,
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+        var frames = new List<RgbColor[]>();
+        runtime.FrameRendered += frame =>
+        {
+            lock (frames) frames.Add(frame.ToArray());
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > 0 && frames[^1].Any(c => c.R > 0);
+        }, 2000));
+
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > 0 && frames[^1].All(c => c.R == 0 && c.G == 0 && c.B == 0);
+        }, 3000));
+        int frameCountIdle;
+        lock (frames) frameCountIdle = frames.Count;
+        int outputCountIdle = channel.SnapshotOutputWrites().Length;
+        await Task.Delay(400);
+        lock (frames) Assert.Equal(frameCountIdle, frames.Count);
+        Assert.Equal(outputCountIdle, channel.SnapshotOutputWrites().Length);
+
+        var preserved = runtime.GetStateSnapshot();
+        Assert.Equal(1, preserved.IdleTimeoutSeconds);
+        Assert.Equal("static", preserved.Layers[0].Effect);
+
+        runtime.Trigger(0, true);
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > frameCountIdle && frames[^1].Any(c => c.R > 0);
+        }, 2000));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_FnBrightnessScanCode_AdjustsBrightnessAndReentersSoftwareStream()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        await Task.Delay(150);
+
+        int mark = channel.SnapshotFeatureWrites().Length;
+        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessDownCode);
+        Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+        Assert.Contains(Snapshot(logs), l => l.Contains("Fn 亮度"));
+
+        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessUpCode);
+        Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
+        runtime.HandleFnScanCode(FnBrightnessListener.BrightnessUpCode);
+        Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
         await runtime.StopAsync();
     }
 
