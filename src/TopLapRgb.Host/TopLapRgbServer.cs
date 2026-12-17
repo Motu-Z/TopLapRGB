@@ -31,6 +31,8 @@ public sealed class TopLapRgbServerOptions
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
+    public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
+    public HotkeyConfig? Hotkeys { get; init; }
     public Action<LightingState>? StateChanged { get; init; }
     public Action<string>? Log { get; init; }
     public string? Token { get; init; }
@@ -77,7 +79,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Power = options.Power,
             Idle = options.Idle,
             RawInput = options.RawInput,
-            FnBrightness = new FnBrightnessListener(Report),
+            AcpiKeyEvents = options.AcpiKeyEvents,
+            Hotkeys = options.Hotkeys,
             Log = Report,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
         });

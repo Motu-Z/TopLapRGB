@@ -18,7 +18,8 @@ public sealed class TopLapRgbRuntimeOptions
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
-    public FnBrightnessListener? FnBrightness { get; init; }
+    public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
+    public HotkeyConfig? Hotkeys { get; init; }
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
 }
@@ -32,7 +33,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly SystemPowerStatusMonitor? _power;
     private readonly GlobalIdleMonitor? _idle;
     private readonly RawInputKeyboard? _rawInput;
-    private readonly FnBrightnessListener? _fnBrightness;
+    private readonly IAcpiKeyEventSource? _injectedKeySource;
+    private readonly HotkeyConfig? _hotkeyConfig;
+    private readonly Dictionary<int, HotkeyAction> _hotkeyActions = new();
+    private readonly List<IDisposable> _hotkeySubscriptions = new();
+    private WmiAcpiKeyEventSource? _ownedKeySource;
     private readonly Func<bool>? _frameDemand;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
@@ -66,7 +71,14 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _keyboard = options.Keyboard;
         _pipeline = options.Pipeline;
         _rawInput = options.RawInput;
-        _fnBrightness = options.FnBrightness;
+        _injectedKeySource = options.AcpiKeyEvents;
+        var hotkeyConfig = options.Hotkeys?.Normalize();
+        _hotkeyConfig = hotkeyConfig is { Enabled: true } ? hotkeyConfig : null;
+        if (_hotkeyConfig != null)
+        {
+            foreach (var binding in _hotkeyConfig.Bindings!)
+                _hotkeyActions.TryAdd(binding.Code, binding.Action);
+        }
         _power = options.Power;
         _idle = options.Idle;
         if (options.Log != null) Log += options.Log;
@@ -95,14 +107,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public void Start()
     {
         if (_rawInput != null) _rawInput.KeyChanged += OnRawKeyChanged;
-        if (_fnBrightness != null)
-        {
-            _fnBrightness.ScanCode += HandleFnScanCode;
-            _fnBrightness.Start();
-        }
+        StartHotkeys();
         _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
         Log?.Invoke($"runtime layout={_layout.Id} hardware={(_keyboard != null ? "user" : "none")}");
     }
+
+    internal WmiAcpiKeyEventSource? OwnedKeySource => _ownedKeySource;
 
     public void ApplyState(LightingState next)
     {
@@ -196,11 +206,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             catch (OperationCanceledException) { }
         }
         if (_rawInput != null) _rawInput.KeyChanged -= OnRawKeyChanged;
-        if (_fnBrightness != null)
-        {
-            _fnBrightness.ScanCode -= HandleFnScanCode;
-            await _fnBrightness.DisposeAsync().ConfigureAwait(false);
-        }
+        await StopHotkeysAsync().ConfigureAwait(false);
         lock (_gate) StopHardwareLocked(handBack: true);
         _loopCts.Dispose();
     }
@@ -412,13 +418,57 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         SoftwareOutputChanged?.Invoke(active);
     }
 
-    internal void HandleFnScanCode(int scanCode)
+    private void StartHotkeys()
     {
+        if (_hotkeyConfig == null || _hotkeyActions.Count == 0) return;
+        IAcpiKeyEventSource source;
+        if (_injectedKeySource != null)
+        {
+            source = _injectedKeySource;
+        }
+        else
+        {
+            var owned = new WmiAcpiKeyEventSource(Report);
+            _ownedKeySource = owned;
+            source = owned;
+        }
+        foreach (int code in _hotkeyActions.Keys)
+        {
+            try { _hotkeySubscriptions.Add(source.Subscribe(code, HandleAcpiKeyCode)); }
+            catch (Exception ex)
+            {
+                Report("订阅 ACPI 热键失败：" + ex.GetType().Name + " " + ex.Message);
+            }
+        }
+        if (_ownedKeySource != null) _ownedKeySource.Start();
+    }
+
+    private async Task StopHotkeysAsync()
+    {
+        foreach (var subscription in _hotkeySubscriptions)
+        {
+            try { subscription.Dispose(); }
+            catch { }
+        }
+        _hotkeySubscriptions.Clear();
+        var owned = _ownedKeySource;
+        if (owned != null)
+        {
+            await owned.DisposeAsync().ConfigureAwait(false);
+            _ownedKeySource = null;
+        }
+    }
+
+    internal void HandleAcpiKeyCode(int code)
+    {
+        if (!_hotkeyActions.TryGetValue(code, out var action)) return;
+        var config = _hotkeyConfig;
+        if (config == null) return;
         lock (_gate)
         {
             if (_stopping) return;
             int currentPercent = (int)Math.Round(Math.Clamp(_state.Brightness, 0, 1) * 100);
-            int nextPercent = FnBrightnessListener.NextBrightnessPercent(currentPercent, scanCode);
+            int nextPercent = NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
             var next = CloneState(_state);
             next.Brightness = nextPercent / 100.0;
             ApplyState(next);
@@ -429,12 +479,25 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 if (!_keyboard.ReenterSoftwareStreaming())
                 {
                     if (_keyboard.Faulted) StopHardwareNoHandBackLocked();
-                    else Report("Fn 亮度事件后重进软件流失败");
+                    else Report("ACPI 热键后重进软件流失败");
                 }
             }
             _nextFrame = 0;
-            Report($"Fn 亮度：{currentPercent}% → {nextPercent}%");
+            Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
         }
+    }
+
+    internal static int NextBrightnessPercent(int currentPercent, HotkeyAction action, int stepPercent)
+    {
+        int current = Math.Clamp(currentPercent, 0, 100);
+        int step = stepPercent is >= 1 and <= 100 ? stepPercent : HotkeyConfig.DefaultBrightnessStepPercent;
+        int next = action switch
+        {
+            HotkeyAction.BrightnessDown => current <= 0 ? 0 : ((current - 1) / step) * step,
+            HotkeyAction.BrightnessUp => current >= 100 ? 100 : ((current / step) + 1) * step,
+            _ => current,
+        };
+        return Math.Clamp(next, 0, 100);
     }
 
     private void OnRawKeyChanged(int led, bool pressed)

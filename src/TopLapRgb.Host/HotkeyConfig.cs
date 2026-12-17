@@ -1,0 +1,139 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using TopLapRgb.Core;
+
+namespace TopLapRgb.Host;
+
+public enum HotkeyAction
+{
+    BrightnessDown,
+    BrightnessUp,
+}
+
+public sealed class HotkeyBinding
+{
+    public int Code { get; set; }
+    public HotkeyAction Action { get; set; }
+}
+
+public sealed class HotkeyConfig
+{
+    public const int DefaultBrightnessStepPercent = 25;
+
+    public bool Enabled { get; set; } = true;
+    public int BrightnessStepPercent { get; set; } = DefaultBrightnessStepPercent;
+    public List<HotkeyBinding>? Bindings { get; set; } = new();
+
+    public static HotkeyConfig CreateDefault() => new()
+    {
+        Enabled = true,
+        BrightnessStepPercent = DefaultBrightnessStepPercent,
+        Bindings =
+        [
+            new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+            new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+        ],
+    };
+
+    /// <summary>步长限定 1..100，绑定按 code 去重并丢弃非法项。</summary>
+    public HotkeyConfig Normalize()
+    {
+        int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
+        var seen = new HashSet<int>();
+        var bindings = new List<HotkeyBinding>();
+        foreach (var binding in Bindings ?? [])
+        {
+            if (binding is null) continue;
+            if (binding.Code < 0 || binding.Code > ushort.MaxValue) continue;
+            if (!Enum.IsDefined(binding.Action)) continue;
+            if (!seen.Add(binding.Code)) continue;
+            bindings.Add(new HotkeyBinding { Code = binding.Code, Action = binding.Action });
+        }
+        return new HotkeyConfig { Enabled = Enabled, BrightnessStepPercent = step, Bindings = bindings };
+    }
+}
+
+public static class HotkeyConfigJson
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        Converters =
+        {
+            new JsonStringEnumConverter<HwCapability>(),
+            new JsonStringEnumConverter<RunMode>(),
+            new JsonStringEnumConverter<PowerEnv>(),
+            new JsonStringEnumConverter<DcPolicy>(),
+            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
+        },
+    };
+
+    /// <summary>从状态文件读取 hotkeys 节点；缺失或损坏回退默认，不抛异常。</summary>
+    public static HotkeyConfig ReadFromStateFile(string path, Action<string>? log = null)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                log?.Invoke("未找到热键配置，使用默认值");
+                return HotkeyConfig.CreateDefault();
+            }
+            string json = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(json);
+            return ReadHotkeysFromElement(document.RootElement, log);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
+        {
+            log?.Invoke("读取热键配置失败，使用默认值：" + ex.GetType().Name + " " + ex.Message);
+            return HotkeyConfig.CreateDefault();
+        }
+    }
+
+    public static HotkeyConfig ReadHotkeysFromElement(JsonElement root, Action<string>? log = null)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("hotkeys", out var node))
+        {
+            log?.Invoke("热键配置缺失，使用默认值");
+            return HotkeyConfig.CreateDefault();
+        }
+        return ParseOrDefault(node, log);
+    }
+
+    public static HotkeyConfig ParseOrDefault(JsonElement node, Action<string>? log = null)
+    {
+        try
+        {
+            var config = node.ValueKind == JsonValueKind.Object ? node.Deserialize<HotkeyConfig>(Options) : null;
+            if (config == null)
+            {
+                log?.Invoke("热键配置无效，使用默认值");
+                return HotkeyConfig.CreateDefault();
+            }
+            return config.Normalize();
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            log?.Invoke("热键配置无效，使用默认值：" + ex.Message);
+            return HotkeyConfig.CreateDefault();
+        }
+    }
+
+    public static string SerializeStateDocument(string layoutId, LightingState state, HotkeyConfig? hotkeys)
+    {
+        var document = new StateDocument
+        {
+            LayoutId = layoutId,
+            State = state,
+            Hotkeys = hotkeys ?? HotkeyConfig.CreateDefault(),
+        };
+        return JsonSerializer.Serialize(document, Options);
+    }
+
+    private sealed class StateDocument
+    {
+        public string LayoutId { get; set; } = "";
+        public LightingState? State { get; set; }
+        public HotkeyConfig? Hotkeys { get; set; }
+    }
+}
