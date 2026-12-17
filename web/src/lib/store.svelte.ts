@@ -20,6 +20,7 @@ const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', fi
 const FPS_PRESETS = [15, 30, 60];
 const IDLE_PRESETS = [0, 10, 180];
 const PRESET_KEY = 'toplaprgb.presets';
+const PRESET_BAK_KEY = 'toplaprgb.presets.bak';
 const SKIP_KEY = 'toplaprgb.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -83,12 +84,11 @@ export const BUILTIN_PRESETS: BuiltinPreset[] = [
   { id: 'sys-monitor', effect: 'sys-telemetry', nameKey: 'presetSys', metaKey: 'presetSysMeta', seeds: [{ effect: 'sys-telemetry' }] },
 ];
 
-function readStoredPresets(): CustomPreset[] {
+function parseStoredPresets(raw: string | null): CustomPreset[] | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(PRESET_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return null;
     return parsed
       .filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.layers))
       .map((x) => ({
@@ -97,6 +97,16 @@ function readStoredPresets(): CustomPreset[] {
         layers: x.layers.map(normalizeStoredLayer).filter((l): l is CustomPreset['layers'][number] => !!l),
       }))
       .filter((p) => p.layers.length > 0);
+  } catch {
+    return null;
+  }
+}
+
+function readStoredPresets(): CustomPreset[] {
+  try {
+    const main = parseStoredPresets(localStorage.getItem(PRESET_KEY));
+    if (main) return main;
+    return parseStoredPresets(localStorage.getItem(PRESET_BAK_KEY)) || [];
   } catch {
     return [];
   }
@@ -324,7 +334,9 @@ class AppStore {
     const defaults = defaultParams(fx);
     const params: Record<string, string> = { ...defaults };
     for (const k in w.params || {}) {
-      if (w.params![k] !== undefined && w.params![k] !== null && w.params![k] !== '') params[k] = String(w.params![k]);
+      if (!(k in params)) continue;
+      const v = w.params![k];
+      if (v !== undefined && v !== null && v !== '') params[k] = String(v);
     }
     return {
       id: nextLayerId++,
@@ -332,11 +344,13 @@ class AppStore {
       fxId,
       enabled: w.visible !== false,
       blend: BLEND_FROM_WIRE[w.blend] || 'normal',
-      opacity: clamp(Math.round((typeof w.opacity === 'number' ? w.opacity : 1) * 100), 0, 100),
+      opacity: clamp(Math.round(typeof w.opacity === 'number' && Number.isFinite(w.opacity) ? w.opacity * 100 : 100), 0, 100),
       lumaKey: !!w.lumaKey,
       params,
       mask: Array.isArray(w.mask) ? new Set(w.mask.filter((n) => Number.isFinite(n))) : null,
-      keyColors: { ...(w.keyColors || {}) },
+      keyColors: w.keyColors && typeof w.keyColors === 'object'
+        ? Object.fromEntries(Object.entries(w.keyColors).filter(([k, v]) => Number.isFinite(Number(k)) && typeof v === 'string'))
+        : {},
     };
   }
 
@@ -375,22 +389,26 @@ class AppStore {
 
   private applyWire(st: Partial<LightingState>, keepSelection = false): void {
     const prevSel = this.selectedLayer?.bid;
-    this.hwCap = st.hwCap || 'PerKey';
-    this.runMode = st.runMode || 'ActiveSoftware';
-    this.powerEnv = st.powerEnv || 'AC';
-    this.brightness = clamp(Number(st.brightness ?? 1), 0, 1);
-    this.targetFps = clamp(Math.round(Number(st.targetFps ?? 15) || 15), 1, 120);
-    this.globalSpeedScale = clamp(Number(st.globalSpeedScale ?? 1), 0.25, 2);
+    const num = (v: unknown, def: number): number => {
+      const n = typeof v === 'number' ? v : Number(v);
+      return Number.isFinite(n) ? n : def;
+    };
+    this.hwCap = st.hwCap === 'FourZone' || st.hwCap === 'OneZone' || st.hwCap === 'PerKey' ? st.hwCap : 'PerKey';
+    this.runMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
+    this.powerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
+    this.brightness = clamp(num(st.brightness, 1), 0, 1);
+    this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
+    this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     this.useGlobalInput = st.useGlobalInput !== false;
-    this.idleTimeoutSeconds = clamp(Math.round(Number(st.idleTimeoutSeconds ?? 0) || 0), 0, 86400);
-    this.dcPolicy = st.dcPolicy || 'Normal';
-    this.dcMaxFps = clamp(Math.round(Number(st.dcMaxFps ?? 15) || 15), 1, 120);
-    this.dcBrightnessCap = clamp(Number(st.dcBrightnessCap ?? 0.5), 0, 1);
-    this.dcSpeedScale = clamp(Number(st.dcSpeedScale ?? 0.7), 0.1, 2);
+    this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
+    this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
+    this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
+    this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
+    this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
     this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
 
-    const wireLayers = Array.isArray(st.layers) ? st.layers : [];
+    const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
     const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
     if (!ui.length) {
       const fx = this.effects.find((e) => this.isEffectSupported(e)) || this.effects[0];
@@ -716,14 +734,18 @@ class AppStore {
 
   /* ---------- profiles ---------- */
   exportJson(): string {
-    return JSON.stringify({ version: 1, state: this.serialize() }, null, 2);
+    return JSON.stringify({ format: 'toplaprgb', version: 1, state: this.serialize() }, null, 2);
   }
 
   importJson(text: string): boolean {
     try {
       const data = JSON.parse(text);
-      const st = data && typeof data === 'object' && data.state ? data.state : data;
-      if (!st || !Array.isArray(st.layers) || !st.layers.length) return false;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+      if (data.format !== 'toplaprgb') return false;
+      if (typeof data.version !== 'number' || !Number.isFinite(data.version) || data.version < 1 || data.version > 1) return false;
+      const st = data.state;
+      if (!st || typeof st !== 'object' || Array.isArray(st)) return false;
+      if (!Array.isArray(st.layers) || !st.layers.length) return false;
       this.suppressSave = true;
       this.applyWire(st as Partial<LightingState>, true);
       this.scheduleSave();
@@ -817,8 +839,17 @@ class AppStore {
     })));
   }
 
+  private uniquePresetName(base: string): string {
+    const taken = new Set(this.customPresets.map((p) => p.name));
+    if (!taken.has(base)) return base;
+    for (let n = 2; ; n++) {
+      const candidate = `${base} (${n})`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+
   saveCustomPreset(name: string): void {
-    const clean = name.trim() || (this.t('presetName') + ' ' + (this.customPresets.length + 1));
+    const clean = this.uniquePresetName(name.trim() || (this.t('presetName') + ' ' + (this.customPresets.length + 1)));
     const layers = this.layers.map((l) => ({
       fxId: l.fxId,
       enabled: l.enabled,
@@ -842,6 +873,8 @@ class AppStore {
 
   private persistCustomPresets(): void {
     try {
+      const prev = localStorage.getItem(PRESET_KEY);
+      if (prev !== null) localStorage.setItem(PRESET_BAK_KEY, prev);
       localStorage.setItem(PRESET_KEY, JSON.stringify(this.customPresets));
     } catch { /* ignore */ }
   }
