@@ -6,8 +6,13 @@
   let statusMsg = $state('');
   let presetMsg = $state('');
   let presetBusy = $state(false);
+  let saveMsg = $state('');
+  let saveBusy = $state(false);
+  let savePersist = $state(false);
   let hotkeyMsg = $state('');
   let hotkeyBusy = $state(false);
+
+  const FW_CUSTOM_PRESET_ID = 'fw-51';
 
   const capLabel = $derived(
     store.detected.cap === 'perkey' ? store.t('capPerKey')
@@ -35,7 +40,14 @@
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
   const missingSources = $derived(!caps.audioAvailable || !caps.screenAvailable || !caps.telemetryAvailable);
-  const presetAvailable = $derived(!!fw?.supported && (fw?.presets?.length ?? 0) > 0);
+  const nativePresets = $derived((fw?.presets ?? []).filter((p) => p.id !== FW_CUSTOM_PRESET_ID));
+  const presetAvailable = $derived(!!fw?.supported && nativePresets.length > 0);
+  const activePresetLabel = $derived.by(() => {
+    if (!fw?.supported) return '—';
+    if (!fw.activePreset) return store.t('fwPresetNone');
+    if (fw.activePreset === FW_CUSTOM_PRESET_ID) return store.t('fwPresetCustom');
+    return fw.presets.find((p) => p.id === fw.activePreset)?.name || fw.activePreset;
+  });
 
   function normalizeStep(raw: number): number {
     const v = Number.isFinite(raw) ? Math.round(raw) : 25;
@@ -44,12 +56,21 @@
 
   async function applyPreset(e: Event) {
     const presetId = (e.currentTarget as HTMLSelectElement).value;
-    if (!presetId || presetId === store.firmware?.activePreset || presetBusy) return;
+    if (!presetId || presetId === FW_CUSTOM_PRESET_ID || presetId === store.firmware?.activePreset || presetBusy) return;
     presetBusy = true;
     presetMsg = '';
     const err = await store.switchFirmwarePreset(presetId, false);
     presetBusy = false;
     if (err) presetMsg = store.t('fwPresetFailed') + err;
+  }
+
+  async function saveFirmware() {
+    if (saveBusy) return;
+    saveBusy = true;
+    saveMsg = '';
+    const err = await store.saveFirmwareFrame(savePersist && !!fw?.canWritePersist);
+    saveBusy = false;
+    saveMsg = err ? store.t('fwSaveFailed') + err : store.t('fwSaveDone');
   }
 
   async function commitHotkeys(next: HotkeyConfig) {
@@ -118,7 +139,7 @@
         <div class="settings-kv">
           <div class="settings-kv-row"><span class="k">{store.t('gCap')}</span><span class="v">{capLabel}</span></div>
           <div class="settings-kv-row"><span class="k">{store.t('gPower')}</span><span class="v">{powerLabel}</span></div>
-          <div class="settings-kv-row"><span class="k">{store.t('setFwVer')}</span><span class="v">{fw?.supported ? (fw.activePreset || '—') : '—'}</span></div>
+          <div class="settings-kv-row"><span class="k">{store.t('setFwVer')}</span><span class="v">{activePresetLabel}</span></div>
           <div class="settings-kv-row"><span class="k">{store.t('setRunMode')}</span><span class="v">{modeText}</span></div>
         </div>
         <p class="settings-hint">{store.t('setDetectHint')}</p>
@@ -152,17 +173,25 @@
           {#if presetAvailable}
             <span class="settings-control">
               <select class="settings-select" value={fw?.activePreset ?? ''} disabled={presetBusy} aria-label={store.t('gFwPreset')} onchange={applyPreset}>
-                {#if !fw?.activePreset}
-                  <option value="">—</option>
+                {#if fw?.activePreset === FW_CUSTOM_PRESET_ID}
+                  <option value={FW_CUSTOM_PRESET_ID} disabled>{store.t('fwPresetCustom')}</option>
+                {:else if !fw?.activePreset}
+                  <option value="" disabled>{store.t('fwPresetNone')}</option>
                 {/if}
-                {#each fw?.presets ?? [] as p (p.id)}
+                {#each nativePresets as p (p.id)}
                   <option value={p.id}>{p.name} ({p.id})</option>
                 {/each}
               </select>
             </span>
           {:else}
-            <span class="v">{fw?.activePreset || '—'}</span>
+            <span class="v">{activePresetLabel}</span>
           {/if}
+        </div>
+        <div class="settings-kv-row">
+          <span class="k">{store.t('fwSavePersist')}</span>
+          <span class="settings-control">
+            <button type="button" class="md-switch" role="switch" aria-checked={savePersist && !!fw?.canWritePersist} aria-label={store.t('fwSavePersist')} disabled={saveBusy || !fw?.canWritePersist} onclick={() => savePersist = !savePersist}></button>
+          </span>
         </div>
       </div>
       {#if !presetAvailable}
@@ -170,6 +199,10 @@
       {/if}
       <p class="settings-hint">{store.t('setFwHint')}</p>
       <p class="settings-inline-status">{presetMsg}</p>
+      <div class="settings-actions">
+        <button type="button" class="btn-tonal" disabled={saveBusy || !fw?.supported} onclick={saveFirmware}>{store.t('fwSaveAction')}</button>
+      </div>
+      <p class="settings-inline-status">{saveMsg}</p>
     </div>
 
     <div class="card about-card">

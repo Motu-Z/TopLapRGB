@@ -171,7 +171,12 @@ public sealed class LightingEngine
         foreach (var layer in _layers) layer.Effect.ReleaseAll();
     }
 
-    public void Render(double time, Span<RgbColor> destination)
+    public void Render(double time, Span<RgbColor> destination) => RenderCore(time, destination, forceOutput: false);
+
+    /// <summary>忽略 RunMode 与空闲门控渲染当前软件配置画面，用于写入固件。</summary>
+    public void RenderSnapshot(double time, Span<RgbColor> destination) => RenderCore(time, destination, forceOutput: true);
+
+    private void RenderCore(double time, Span<RgbColor> destination, bool forceOutput)
     {
         if (destination.Length < _count) throw new ArgumentException("Destination buffer is smaller than the LED count.", nameof(destination));
         var output = destination[.._count];
@@ -180,7 +185,7 @@ public sealed class LightingEngine
         _lastTime = time;
 
         bool idle = IsIdleAt(time);
-        if (_runMode != RunMode.ActiveSoftware || idle)
+        if (!forceOutput && (_runMode != RunMode.ActiveSoftware || idle))
         {
             FillBlack(output);
             return;

@@ -1665,7 +1665,217 @@ public class HostRuntimeTests
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
         }
         Assert.Equal("fw-2", keyboard.State.ActivePreset);
+        Assert.False(keyboard.SoftwareStreaming);
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            Assert.Equal("FirmwareNative", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
+            Assert.Equal("fw-2", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
+        }
+        int outputsAfterSwitch = channel.SnapshotOutputWrites().Length;
+        await Task.Delay(300);
+        Assert.Equal(outputsAfterSwitch, channel.SnapshotOutputWrites().Length);
+        Assert.False(keyboard.SoftwareStreaming);
         await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwarePreset_SwitchFailure_RollsBackToSoftwareMode()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var probeScope = probe;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+
+        using var http = new HttpClient();
+        using (var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/firmware/preset")
+        {
+            Content = new StringContent("{\"presetId\":\"fw-51\",\"persist\":false}", Encoding.UTF8, "application/json"),
+        })
+        {
+            req.Headers.Add("X-Token", "test-token");
+            using var failed = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+            using var body = JsonDocument.Parse(await failed.Content.ReadAsStringAsync());
+            Assert.Equal("switch_failed", body.RootElement.GetProperty("error").GetString());
+        }
+        Assert.Equal(RunMode.ActiveSoftware, server.Runtime.GetStateSnapshot().RunMode);
+        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            Assert.Equal("ActiveSoftware", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
+            Assert.Equal("fw-3", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
+        }
+        Assert.True(channel.SnapshotFeatureWrites().Length > 0);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwareSave_WritesCustomFrameAndEntersFirmwareMode()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var probeScope = probe;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        using var http = new HttpClient();
+        string saveUrl = server.Url + "/api/firmware/save";
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, saveUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+
+        using (var denied = await PostAsync(null, "{\"persist\":true}"))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using (var badJson = await PostAsync("test-token", "{nope"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, badJson.StatusCode);
+            using var body = JsonDocument.Parse(await badJson.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var badType = await PostAsync("test-token", "{\"persist\":\"yes\"}"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, badType.StatusCode);
+            using var body = JsonDocument.Parse(await badType.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var big = await PostAsync("test-token", new string(' ', 16 * 1024 + 1)))
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+
+        int featureMark = channel.SnapshotFeatureWrites().Length;
+        using (var ok = await PostAsync("test-token", "{\"persist\":true}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            using var body = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
+            Assert.True(body.RootElement.GetProperty("persist").GetBoolean());
+        }
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Equal("fw-51", keyboard.State.ActivePreset);
+        Assert.Contains(channel.SnapshotFeatureWrites().Skip(featureMark), w => w.Length >= 9 && w[1] == 8 && w[2] == 2 && w[3] == 51 && w[8] == 1);
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.Equal("FirmwareNative", root.GetProperty("state").GetProperty("runMode").GetString());
+            Assert.Equal("fw-51", root.GetProperty("firmware").GetProperty("activePreset").GetString());
+        }
+        int outputsAfterSave = channel.SnapshotOutputWrites().Length;
+        await Task.Delay(300);
+        Assert.Equal(outputsAfterSave, channel.SnapshotOutputWrites().Length);
+        Assert.False(keyboard.SoftwareStreaming);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwareSave_ValidatesCapabilitiesAndPersist()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string saveUrl = server.Url + "/api/firmware/save";
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, saveUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+        using (var unavailable = await PostAsync("test-token", "{\"persist\":false}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, unavailable.StatusCode);
+            using var body = JsonDocument.Parse(await unavailable.Content.ReadAsStringAsync());
+            Assert.Equal("firmware_unavailable", body.RootElement.GetProperty("error").GetString());
+        }
+        await server.StopAsync();
+
+        var fake = new FakeFirmwareController
+        {
+            State = new FirmwareState(true, true, false, "fw-2", [new FirmwarePreset("fw-2", "呼吸")]),
+        };
+        await using var persistServer = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Firmware = fake,
+        });
+        await persistServer.StartAsync();
+        using (var req = new HttpRequestMessage(HttpMethod.Post, persistServer.Url + "/api/firmware/save")
+        {
+            Content = new StringContent("{\"persist\":true}", Encoding.UTF8, "application/json"),
+        })
+        {
+            req.Headers.Add("X-Token", "test-token");
+            using var resp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("persist_unavailable", body.RootElement.GetProperty("error").GetString());
+        }
+        Assert.Equal(0, fake.SaveCalls);
+        await persistServer.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_SaveFirmwareFrame_FromFirmwareModeSnapshotsConfiguredSoftwareFrame()
+    {
+        var fake = new FakeFirmwareController
+        {
+            State = new FirmwareState(true, true, true, "fw-2", [new FirmwarePreset("fw-2", "呼吸")]),
+        };
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Firmware = fake,
+        });
+        runtime.Start();
+        Assert.Equal(FirmwareOperationStatus.Ok, runtime.SwitchFirmwarePreset("fw-2", false));
+        Assert.Equal(RunMode.FirmwareNative, runtime.GetStateSnapshot().RunMode);
+        Assert.Equal(FirmwareOperationStatus.Ok, runtime.SaveFirmwareFrame(false));
+        Assert.NotNull(fake.LastFrame);
+        Assert.Contains(fake.LastFrame!, b => b != 0);
+        Assert.Equal(RunMode.FirmwareNative, runtime.GetStateSnapshot().RunMode);
+        await runtime.StopAsync();
     }
 
     [Fact]
@@ -1965,6 +2175,29 @@ public class HostRuntimeTests
         finally
         {
             try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class FakeFirmwareController : IFirmwareController, IFirmwareFrameWriter
+    {
+        public required FirmwareState State { get; init; }
+        public HardwareCapabilityReport Capabilities { get; } = new(HwCapability.PerKey, true, true, true, false);
+        public int SaveCalls { get; private set; }
+        public byte[]? LastFrame { get; private set; }
+        public bool LastPersist { get; private set; }
+
+        public bool SwitchPreset(string presetId, bool persist)
+        {
+            LastPersist = persist;
+            return true;
+        }
+
+        public bool SaveStaticFrame(ReadOnlySpan<byte> frame512, bool persist)
+        {
+            SaveCalls++;
+            LastPersist = persist;
+            LastFrame = frame512.ToArray();
+            return true;
         }
     }
 

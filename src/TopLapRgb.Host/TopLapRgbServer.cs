@@ -295,27 +295,56 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 return ControlError(400, "invalid_request", "请求体不是有效 JSON");
             }
 
-            var firmware = _runtime.Firmware;
-            var fwState = firmware.State;
-            if (!fwState.Supported || firmware is NullFirmwareController)
-                return ControlError(409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用");
-            if (!fwState.Presets.Any(p => string.Equals(p.Id, presetId, StringComparison.Ordinal)))
-                return ControlError(404, "preset_not_found", $"未知固件预设：{presetId}");
-            if (persist && !fwState.CanWritePersist)
-                return ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档");
-            bool switched;
+            var status = _runtime.SwitchFirmwarePreset(presetId!, persist);
+            return status switch
+            {
+                FirmwareOperationStatus.Ok => Results.Text(JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), "application/json; charset=utf-8"),
+                FirmwareOperationStatus.Unavailable => ControlError(409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用"),
+                FirmwareOperationStatus.PresetNotFound => ControlError(404, "preset_not_found", $"未知固件预设：{presetId}"),
+                FirmwareOperationStatus.PersistUnavailable => ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档"),
+                _ => ControlError(409, "switch_failed", "固件预设切换失败"),
+            };
+        });
+
+        app.MapPost("/api/firmware/save", async (HttpContext ctx) =>
+        {
+            if (!Authorized(ctx)) return Results.StatusCode(403);
+            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
+                return Results.StatusCode(413);
+            byte[]? body;
             try
             {
-                switched = firmware.SwitchPreset(presetId, persist);
+                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (InvalidDataException)
             {
-                return ControlError(500, "switch_failed", $"固件预设切换异常：{ex.GetType().Name} {ex.Message}");
+                return Results.StatusCode(413);
             }
-            if (!switched)
-                return ControlError(409, "switch_failed", "固件预设切换失败");
-            BroadcastEvent(JsonSerializer.Serialize(new { type = "state-dirty", reason = "preset" }, LightingJson.Options));
-            return Results.Text(JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), "application/json; charset=utf-8");
+            if (body == null) return Results.BadRequest();
+            bool persist = false;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return ControlError(400, "invalid_request", "请求体必须是 JSON 对象");
+                if (doc.RootElement.TryGetProperty("persist", out var persistEl))
+                {
+                    if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
+                        return ControlError(400, "invalid_request", "persist 必须是布尔值");
+                    persist = persistEl.ValueKind == JsonValueKind.True;
+                }
+            }
+            catch (JsonException)
+            {
+                return ControlError(400, "invalid_request", "请求体不是有效 JSON");
+            }
+            var status = _runtime.SaveFirmwareFrame(persist);
+            return status switch
+            {
+                FirmwareOperationStatus.Ok => Results.Text(JsonSerializer.Serialize(new { persist }, LightingJson.Options), "application/json; charset=utf-8"),
+                FirmwareOperationStatus.Unavailable => ControlError(409, "firmware_unavailable", "未检测到兼容硬件，无法写入固件"),
+                FirmwareOperationStatus.PersistUnavailable => ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档"),
+                _ => ControlError(409, "save_failed", "当前画面写入固件失败"),
+            };
         });
 
         app.MapGet("/api/hotkeys", () =>

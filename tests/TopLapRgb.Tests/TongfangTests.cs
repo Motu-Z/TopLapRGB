@@ -742,6 +742,48 @@ public class TongfangDeviceTests
         Assert.Equal("fw-2", keyboard.State.ActivePreset);
     }
 
+    [Fact]
+    public void Keyboard_SwitchPreset_UpdatesRetainedReadbackForNextHandBack()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+
+        Assert.True(keyboard.SwitchPreset("fw-9", persist: false));
+        Assert.Equal("fw-9", keyboard.State.ActivePreset);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 9, 5, 25, 8, 2, 0 });
+        int mark = channel.FeatureWrites.Count;
+
+        Assert.True(keyboard.HandBackToFirmware());
+        var writes = channel.FeatureWrites.Skip(mark).ToList();
+        Assert.Contains(writes, w => IsEffectFrame(w, 9));
+        Assert.DoesNotContain(writes, w => IsEffectFrame(w, 3) || IsEffectFrame(w, 2) || IsEffectFrame(w, 1));
+        Assert.Equal("fw-9", keyboard.State.ActivePreset);
+    }
+
+    [Fact]
+    public void Keyboard_SaveStaticFrame_WritesCustomFrameWithPersistAndMarksActivePreset()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        int mark = channel.FeatureWrites.Count;
+
+        Assert.True(keyboard.SaveStaticFrame(TongfangTestData.Frame(), persist: true));
+        Assert.Equal("fw-51", keyboard.State.ActivePreset);
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Contains(channel.FeatureWrites.Skip(mark), w => IsEffectFrame(w, 51) && w[8] == 1);
+
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 1, 0 });
+        int handBackMark = channel.FeatureWrites.Count;
+        Assert.True(keyboard.HandBackToFirmware());
+        Assert.Contains(channel.FeatureWrites.Skip(handBackMark), w => IsEffectFrame(w, 2));
+        Assert.DoesNotContain(channel.FeatureWrites.Skip(handBackMark), w => IsEffectFrame(w, 51));
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+    }
+
     private static bool IsEffectFrame(byte[] report, int code) =>
         report.Length >= 9 && report[1] == 8 && report[2] == 2 && report[3] == code;
 

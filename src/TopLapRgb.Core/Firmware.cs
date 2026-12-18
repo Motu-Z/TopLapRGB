@@ -18,6 +18,11 @@ public interface IFirmwareController
     bool SwitchPreset(string presetId, bool persist);
 }
 
+public interface IFirmwareFrameWriter
+{
+    bool SaveStaticFrame(ReadOnlySpan<byte> frame512, bool persist);
+}
+
 public sealed class NullFirmwareController : IFirmwareController
 {
     public static readonly NullFirmwareController Instance = new();

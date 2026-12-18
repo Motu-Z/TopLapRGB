@@ -1,7 +1,7 @@
 import { CAP_RANK, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, initToken, postFirmwarePreset, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
 import { setFrame } from './frame';
 import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
@@ -705,6 +705,18 @@ class AppStore {
   async switchFirmwarePreset(presetId: string, persist = false): Promise<string | null> {
     try {
       await postFirmwarePreset(presetId, persist);
+      await this.pullState();
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    }
+  }
+
+  async saveFirmwareFrame(persist = false): Promise<string | null> {
+    try {
+      await postFirmwareSave(persist);
       await this.pullState();
       return null;
     } catch (e) {

@@ -3,7 +3,7 @@ using TopLapRgb.Drivers.Tongfang.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-public sealed class TongfangKeyboard : IFirmwareController, IDisposable
+public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter, IDisposable
 {
     private const int ReadbackFailureLimitBeforeBackoff = 2;
     private const long ReadbackBackoffInitialMs = 2000;
@@ -267,6 +267,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
             _software = false;
             if (!WriteAll(BuildPresetWrites(code, persist))) return false;
             TongfangModeMarker.Clear();
+            MarkNativePresetReadbackLocked(code);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
             return true;
         }
@@ -279,12 +280,29 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         lock (_gate)
         {
             if (_disposed || !EnsureWritableLocked()) return false;
+            int brightness = Brightness();
             _software = false;
-            if (!WriteAll(FirmwareCodec.BuildCustomFrameWrites(frame, Brightness(), persist, _featureReportLength, _outputReportLength))) return false;
+            if (!WriteAll(FirmwareCodec.BuildCustomFrameWrites(frame, brightness, persist, _featureReportLength, _outputReportLength))) return false;
             TongfangModeMarker.Clear();
+            byte brightnessByte = FirmwareCodec.BrightnessByte(brightness);
+            _lighting = new FirmwareLightingReadback(true, 2, FirmwareCodec.CustomFrameCode, 0, brightness, 0, 0, brightnessByte);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(FirmwareCodec.CustomFrameCode) };
             return true;
         }
+    }
+
+    private void MarkNativePresetReadbackLocked(int code)
+    {
+        var def = FirmwareCodec.Find(code);
+        if (def == null) return;
+        int brightness = _initialLighting.Valid && _initialLighting.Brightness > 0 ? Math.Clamp(_initialLighting.Brightness, 1, 100) : 100;
+        int speed = _initialLighting.Valid ? Math.Clamp(_initialLighting.Speed, 1, 10) : 5;
+        int direction = FirmwareCodec.NormalizeDirection(def.Direction, _initialLighting.Valid ? _initialLighting.DirectionByte : 0);
+        byte speedByte = FirmwareCodec.SpeedByte(speed);
+        byte brightnessByte = FirmwareCodec.BrightnessByte(brightness);
+        _lighting = new FirmwareLightingReadback(true, 2, code,
+            FirmwareCodec.SpeedFromByte(speedByte), FirmwareCodec.BrightnessFromByte(brightnessByte),
+            direction, speedByte, brightnessByte);
     }
 
     public bool HandBackToFirmware()
@@ -370,6 +388,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
             _software = false;
             if (!WriteAll(BuildPresetWrites(code, persist))) return false;
             TongfangModeMarker.Clear();
+            MarkNativePresetReadbackLocked(code);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
             return true;
         }

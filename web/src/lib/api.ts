@@ -65,6 +65,15 @@ export async function postFirmwarePreset(presetId: string, persist: boolean): Pr
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
+export async function postFirmwareSave(persist: boolean): Promise<void> {
+  const res = await fetch('/api/firmware/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ persist }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
 export async function fetchHotkeys(): Promise<HotkeyConfig> {
   const res = await fetch('/api/hotkeys', { cache: 'no-store' });
   if (!res.ok) throw new Error(await errorMessage(res));

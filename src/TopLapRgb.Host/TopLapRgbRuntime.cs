@@ -8,6 +8,15 @@ namespace TopLapRgb.Host;
 
 public sealed record HardwareRecoveryResult(TongfangKeyboard Keyboard, TongfangOutputPipeline Pipeline);
 
+public enum FirmwareOperationStatus
+{
+    Ok,
+    Unavailable,
+    PresetNotFound,
+    PersistUnavailable,
+    Failed,
+}
+
 public sealed class TopLapRgbRuntimeOptions
 {
     public required KeyboardLayout Layout { get; init; }
@@ -63,6 +72,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
     private readonly RgbColor[] _lastFrame;
+    private readonly TongfangFrameEncoder _frameEncoder;
+    private readonly object _firmwareGate = new();
     private readonly Channel<LightingState>? _statePersist;
     private readonly Task? _statePersistTask;
     private readonly CancellationTokenSource? _persistCts;
@@ -129,6 +140,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
         _lastFrame = new RgbColor[_layout.Leds.Length];
+        _frameEncoder = new TongfangFrameEncoder(_layout);
         if (options.StatePersistAsync is { } persist)
         {
             _statePersist = Channel.CreateUnbounded<LightingState>(new UnboundedChannelOptions
@@ -175,6 +187,112 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public LightingState GetStateSnapshot()
     {
         lock (_gate) return CloneState(_state);
+    }
+
+    public FirmwareOperationStatus SwitchFirmwarePreset(string presetId, bool persist)
+    {
+        var firmware = _firmware;
+        lock (_firmwareGate)
+        {
+            var fwState = firmware.State;
+            if (!fwState.Supported || firmware is NullFirmwareController)
+                return FirmwareOperationStatus.Unavailable;
+            if (!fwState.Presets.Any(p => string.Equals(p.Id, presetId, StringComparison.Ordinal)))
+                return FirmwareOperationStatus.PresetNotFound;
+            if (persist && !fwState.CanWritePersist)
+                return FirmwareOperationStatus.PersistUnavailable;
+            return ExecuteFirmwareWrite(() => firmware.SwitchPreset(presetId, persist), "preset");
+        }
+    }
+
+    public FirmwareOperationStatus SaveFirmwareFrame(bool persist)
+    {
+        var firmware = _firmware;
+        lock (_firmwareGate)
+        {
+            var fwState = firmware.State;
+            if (!fwState.Supported || firmware is not IFirmwareFrameWriter writer)
+                return FirmwareOperationStatus.Unavailable;
+            if (persist && !fwState.CanWritePersist)
+                return FirmwareOperationStatus.PersistUnavailable;
+            var frame = SnapshotSoftwareFrame();
+            if (frame == null) return FirmwareOperationStatus.Failed;
+            return ExecuteFirmwareWrite(() => writer.SaveStaticFrame(frame, persist), "save");
+        }
+    }
+
+    private byte[]? SnapshotSoftwareFrame()
+    {
+        var pixels = new RgbColor[_frame.Length];
+        lock (_gate)
+        {
+            if (_stopping) return null;
+            _engine.RenderSnapshot(_clock.Elapsed.TotalSeconds, pixels);
+        }
+        var frame = new byte[TongfangIds.FrameSize];
+        _frameEncoder.EncodePerKey(pixels, frame);
+        return frame;
+    }
+
+    private FirmwareOperationStatus ExecuteFirmwareWrite(Func<bool> write, string dirtyReason)
+    {
+        RunMode previousMode;
+        lock (_gate)
+        {
+            if (_stopping) return FirmwareOperationStatus.Failed;
+            previousMode = _state.RunMode;
+            if (previousMode != RunMode.FirmwareNative)
+            {
+                _state.RunMode = RunMode.FirmwareNative;
+                _runModeSnapshot = RunMode.FirmwareNative;
+                _idleActive = false;
+                _idleSnapshot = null;
+            }
+        }
+        if (previousMode != RunMode.FirmwareNative && !ApplyHardwareMode(RunMode.FirmwareNative))
+        {
+            RestoreRunMode(previousMode);
+            return FirmwareOperationStatus.Failed;
+        }
+        bool ok;
+        try
+        {
+            ok = write();
+        }
+        catch (Exception ex)
+        {
+            Report("固件写入异常：" + ex.GetType().Name + " " + ex.Message);
+            ok = false;
+        }
+        if (!ok)
+        {
+            RestoreRunMode(previousMode);
+            return FirmwareOperationStatus.Failed;
+        }
+        LightingState changed;
+        lock (_gate)
+        {
+            _engine.ApplyState(_state);
+            changed = CloneState(_state);
+        }
+        SyncAudioRecording();
+        StateChanged?.Invoke(changed);
+        EnqueueStatePersist(changed);
+        StateDirty?.Invoke(dirtyReason);
+        return FirmwareOperationStatus.Ok;
+    }
+
+    private void RestoreRunMode(RunMode previousMode)
+    {
+        bool resumeSoftware = previousMode == RunMode.ActiveSoftware;
+        lock (_gate)
+        {
+            _state.RunMode = previousMode;
+            _runModeSnapshot = previousMode;
+            _engine.ApplyState(_state);
+        }
+        if (resumeSoftware) ApplyHardwareMode(RunMode.ActiveSoftware);
+        RequestWake();
     }
 
     public void Start()
@@ -721,10 +839,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         return custom != null ? custom(delay, token) : Task.Delay(delay, token);
     }
 
-    private void ApplyHardwareMode(RunMode mode)
+    private bool ApplyHardwareMode(RunMode mode)
     {
         List<string>? reports = null;
         bool frameNow = false;
+        bool ok = true;
         lock (_hwGate)
         {
             _hardwareFaulted = false;
@@ -737,12 +856,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 }
                 else
                 {
-                    StopHardwareLocked(handBack: true, ref reports);
+                    ok = StopHardwareLocked(handBack: true, ref reports);
                 }
             }
         }
         FlushReports(reports);
         if (frameNow) RequestFrameNow();
+        return ok;
     }
 
     private void StopHardware(bool handBack)
@@ -752,8 +872,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         FlushReports(reports);
     }
 
-    private void StopHardwareLocked(bool handBack, ref List<string>? reports)
+    private bool StopHardwareLocked(bool handBack, ref List<string>? reports)
     {
+        bool ok = true;
         bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
         if (_keyboard != null && wasStreaming)
         {
@@ -761,12 +882,17 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 AddReport(ref reports, "设备通道已失效，跳过交还固件写入");
                 handBack = false;
+                ok = false;
             }
             try
             {
                 if (handBack)
                 {
-                    if (!_keyboard.HandBackToFirmware()) AddReport(ref reports, "交还固件失败，键盘可能仍处于自定义帧模式");
+                    if (!_keyboard.HandBackToFirmware())
+                    {
+                        AddReport(ref reports, "交还固件失败，键盘可能仍处于自定义帧模式");
+                        ok = false;
+                    }
                 }
                 else if (!_keyboard.Faulted)
                 {
@@ -776,9 +902,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             catch (Exception ex)
             {
                 AddReport(ref reports, "交还固件异常：" + ex.GetType().Name + " " + ex.Message);
+                ok = false;
             }
         }
         SetSoftwareOutputLocked(false);
+        return ok;
     }
 
     // SoftwareOutputChanged 在 _hwGate 内同步触发：必须先于首帧提交（MRT 门控依赖），此时已脱离 _gate。
