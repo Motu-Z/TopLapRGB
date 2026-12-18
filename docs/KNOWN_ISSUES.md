@@ -9,15 +9,15 @@
 | ID | 状态 | 对应审查编号 | 现象与已核验根因 | 处理方向 |
 | --- | --- | --- | --- | --- |
 | KI-01 | Blocked | B-03 | 软件接管期间用亮度快捷键会退回固件接管。已落地配置驱动热键（默认 177/178、25% 档）；`WmiAcpiKeyEventSource.WaitNext` 已识别 `0x80043001` 超时并返回 0，不再触发指数退避丢键。 | 待双模式真机复验 Fn 亮度键（含 F6/F7 固件接管行为）。 |
-| KI-02 | Open | B-01 | `LightingState.cs:6` 默认 `ActiveSoftware`，`/api/state` 原样暴露且落盘；且关浏览器后 `FrameDemand`（`TopLapRgbServer.cs:85`）会在 1.5s 后停写交还固件。 | `FrameDemand` 仅控制 WS 广播；MRT 集成侧先核实 `LegacyLightingGate` 读取时机后解耦。 |
+| KI-02 | WIP | B-01 | 关浏览器 1.5s 后停写并交还固件的 `FrameDemand` 耦合已修复（2026-12-18）：`FrameDemand` 现仅控制 WS 帧广播，硬件输出只跟随 RunMode/Idle/Suspend/故障；`LightingState` 默认 `ActiveSoftware` 原样暴露且落盘仍未改。 | 剩余：评估默认 RunMode 与落盘策略；待真机确认关浏览器后灯效持续。 |
 | KI-03 | Open | 蓝图 §6.2 | 固件持久化预设没有写入入口（`TongfangKeyboard.cs:205-233` 已有接口，但 `TopLapRgbServer.cs` 无对应路由）。 | 新增 `POST /api/firmware/preset` 并接入前端设置页。 |
 | KI-04 | Open | — | 4zone / 1zone 键盘缺少 `ITongfangZoneSink` 实际实现。 | 按协议补齐区域写通道并真机验证。 |
 | KI-05 | Blocked | B-12 | 真实系统休眠/唤醒未真机验证；MRT `ReacquireHardwareAfterResume` 存在无锁竞态、漏传 `ec: new AcpiDriverEcReader()`，独立版缺失休眠恢复逻辑。 | 宿主生命周期统一加锁并补传 `ec:`；独立版阶段 4 补齐 `PowerModeChanged` 恢复，再做真机休眠实测。 |
 | KI-06 | Open | 蓝图 §6.2 | 音频/抓屏/遥测源不可用时静默清黑，`/api/state` 未暴露可用性。 | 在 `/api/state` 增设 `capabilities` 只读字段并在前端明确提示。 |
 | KI-07 | Open | B-08, B-09 | 强杀进程自愈与租约闭环已落地，但仍有两处边界缺陷：① `HidChannel` 需公开永久墓碑 `IsAbandoned`（严禁在 `Open()` 重置）并在 `lock (_io)` 复用原生缓冲；② `TongfangDeviceLease` 的 `DeleteOnClose` 易引发 `STATUS_DELETE_PENDING` 竞态且循环透传完整超时。 | 按 `B-08` / `B-09` 加固；若固件已被强杀拖成“未知 USB 设备”，软件无法恢复，仍需长按电源键 20~30s 断电泄放。 |
 | KI-08 | Open | B-12 | MRT 宿主 `TopLapRgbHostService.Initialize` 先置 `DisableLegacyKeyboardRendering = false` 再 `Probe()`，旧 HID 帧流抢写导致握手失败与门控死锁。 | 统一生命周期门禁，探测前停旧流，接管首帧前再置 `true`。 |
-| KI-09 | Open | 前端 P0/P1 | 前端 `Header.svelte:24-37` 未消费 `firmware.supported=false`，未挂硬件仍显示绿灯“已连接”；叠加 `store.svelte.ts:668-696` 原生 `Set` 变异导致遮罩第 2 次点击失联。 | 按冻结契约消费 `hardwareAttached`/`hardwareFaulted`/`leaseWarning` 与 `/ws` 首字节帧；修复遮罩 `Set` 响应式。 |
-| KI-10 | Open | B-02 | `TopLapRgbHostService.cs:84` 与 `Program.cs:10` 无条件常驻 D3D11/DXGI，每帧全帧 `CopyResource` + `Map` 却只读 36 个 1×1 单点；另存在 HDR 空转、`ACCESS_LOST` 不重建与 `Dispose()` 竞态。 | 首选复用宿主已有 GDI 极小区域 `StretchBlt(HALFTONE)`（~20KB 内存，内核态区域均值），按需启停；DXGI 仅作可选异步高速通道。 |
+| KI-09 | WIP | 前端 P0/P1 | 遮罩原生 `Set` 变异导致第 2 次点击失联已修复（`toggleMaskKey`/`toggleZoneMask` 改为整体重赋新 `Set`，2026-12-18）；`importJson`/`resetDefaults` 多余 `suppressSave` 已删；`/ws` 已带 `?token=` 且后端校验。仍未处理：`Header.svelte:24-37` 未消费 `firmware.supported=false`，未挂硬件仍显示“已连接”。 | 剩余：按冻结契约消费固件/硬件状态与提示。 |
+| KI-10 | Blocked | B-02 | 默认创建点（Playground 与 MRT 宿主）已改用按需 `GdiScreenSampleSource`（96×54 缩略、9×4 区域均值、100ms 节流、无后台线程，2026-12-18）；`DxgiScreenSampleSource` 保留但不再默认创建，未开屏效无抓屏开销。 | 待真机确认 MRT GPU 3D 占用归零；后续可选：DXGI 高速通道异步初始化、HDR 退避与 `ACCESS_LOST` 重建。 |
 
 ## 审查新增重点条目索引
 
@@ -25,8 +25,9 @@
 
 * **B-04**（已修复 2026-12-18）：`RawInputKeyboard.cs` 缺 `WM_DESTROY -> PostQuitMessage(0)`，`Dispose()` 固定卡 1s 并泄漏线程；已补 `WM_DESTROY` 处理并加退出耗时单测。
 * **B-05**：`TopLapRgbRuntime` 200Hz 固定轮询、锁内同步写盘/写 HID → 改为双锁零嵌套（`_gate`/`_hwGate`）+ 异步合并落盘 + 默认 **15 FPS** 动态等待。
-* **B-06 / B-13 / B-14**：B-06 已修复（2026-12-18）：`ApplyState` 保留只读 `PowerEnv`/`HwCap`、补齐 `Dc*` 钳位、`POST /api/state` 加 256KB 请求体上限并返回 413；`TopLapRgbServer` 锁内 sync-over-async 与 `/ws` 鉴权、合并 3 份重复 `JsonSerializerOptions` 仍待处理。
-* **B-19**：`wwwroot/`（约 232.5KB）在 `Host` 与 `Playground` 重复嵌入两次且依赖方向倒挂；`Playground.csproj:7` 重复引用 `Microsoft.AspNetCore.App`。
+* **B-06 / B-13 / B-14**：B-06、B-14 已修复（2026-12-18）；B-13 已全部完成（2026-12-18）：锁内 sync-over-async、`localhost` 放行、端口严格比较、`FixedTimeEquals`、`GET /` no-store、`/ws` 同源 Origin + `?token=` 校验（前端 `api.ts` 已配合）。
+* **B-15**：`WebApplication.CreateBuilder()` 精简宿主（`CreateSlimBuilder`）与 Kestrel 按需懒启动本批未做，列为后续项。
+* **B-19**：工程部分已修复（2026-12-18）——删除 `Playground.csproj` 重复 `FrameworkReference` 与重复 `wwwroot` 嵌入，资源仅在 `Host.dll` 嵌入一份；`Host` 反向引用 `Playground` 的依赖倒挂仍待后续收归。
 * **布局/灯效**：`generic-ansi-102.json` 键帽 `label` 错位、`ScreenAmbientEffect` `byte` 精度平滑不收敛、`ZoneDownsampler` 忽略 `LedPoint.Zone`、`Reactive`/`Ripple` `_count` 只增不减。
 
 ## 后续规划（TF-01 ~ TF-09）
