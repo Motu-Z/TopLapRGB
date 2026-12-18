@@ -54,6 +54,7 @@ public sealed class LightingEngine
     public KeyboardLayout Layout => _layout;
     public int LedCount => _count;
     public double WorldTime => _worldTime;
+    public bool AudioConsumersActive { get; private set; }
 
     public int EffectiveFps
     {
@@ -129,6 +130,14 @@ public sealed class LightingEngine
             next.Add(cl);
         }
         _layers = next;
+        bool audioConsumers = false;
+        foreach (var layer in next)
+            if (layer.Visible && layer.Effect.RequiresAudio)
+            {
+                audioConsumers = true;
+                break;
+            }
+        AudioConsumersActive = audioConsumers;
     }
 
     public void NotifyUserActivity(double time) => _lastActivity = time;

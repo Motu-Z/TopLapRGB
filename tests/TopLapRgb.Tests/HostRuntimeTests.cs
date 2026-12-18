@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
 using TopLapRgb.Core;
+using TopLapRgb.Core.Effects;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Drivers.Tongfang.Hid;
 using TopLapRgb.Host;
@@ -105,7 +106,7 @@ public class HostRuntimeTests
     }
 
     private static TopLapRgbRuntime CreateRuntime(KeyboardLayout layout, LightingState state, TongfangKeyboard keyboard,
-        Func<bool> demand, List<string> logs)
+        Func<bool> demand, List<string> logs, Func<TongfangKeyboard?, HardwareRecoveryResult?>? recoverer = null)
     {
         return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
@@ -117,11 +118,33 @@ public class HostRuntimeTests
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
             FrameDemand = demand,
+            HardwareRecoverer = recoverer,
             Log = m =>
             {
                 lock (logs) logs.Add(m);
             },
         });
+    }
+
+    private static (FakeHidChannel Channel, TongfangProbeResult Probe, TongfangKeyboard Keyboard) CreateFreshKeyboard()
+    {
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        for (int i = 0; i < 500; i++) channel.FeatureResponses.Enqueue(NativeReadback.ToArray());
+        var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        Assert.NotNull(probe.Keyboard);
+        return (channel, probe, probe.Keyboard!);
+    }
+
+    private static TopLapRgbRuntime CreateRecoverableRuntime(KeyboardLayout layout, LightingState state, TongfangKeyboard keyboard,
+        List<string> logs, Func<TongfangKeyboard?, HardwareRecoveryResult?> recoverer, List<TimeSpan> delays)
+    {
+        var runtime = CreateRuntime(layout, state, keyboard, () => true, logs, recoverer);
+        runtime.RecoveryDelay = (delay, token) =>
+        {
+            lock (delays) delays.Add(delay);
+            return Task.Delay(10, token);
+        };
+        return runtime;
     }
 
     private static LightingState StaticLayerState(int targetFps, int idleTimeoutSeconds)
@@ -892,6 +915,7 @@ public class HostRuntimeTests
         Assert.Equal(features, channel.SnapshotFeatureWrites().Length);
         Assert.Equal(outputs, channel.OutputWrites.Count);
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
+        Assert.DoesNotContain(Snapshot(logs), l => l.Contains("自动恢复"));
         await runtime.StopAsync();
     }
 
@@ -1082,5 +1106,334 @@ public class HostRuntimeTests
         Assert.True(await Task.WhenAny(all, Task.Delay(5000)) == all, "并发压测超时，疑似死锁");
         await all;
         await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_FrameWriteFailure_RecoversWithNewHardware()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        TongfangKeyboard? failedArg = null;
+        FakeHidChannel? recoveredChannel = null;
+        TongfangKeyboard? recoveredKeyboard = null;
+        TongfangProbeResult? recoveredProbe = null;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            failedArg = failed;
+            var (channel, probe, keyboard) = CreateFreshKeyboard();
+            recoveredChannel = channel;
+            recoveredKeyboard = keyboard;
+            recoveredProbe = probe;
+            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+        }
+
+        var events = new List<bool>();
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        runtime.SoftwareOutputChanged += active =>
+        {
+            lock (events) events.Add(active);
+        };
+        try
+        {
+            runtime.Start();
+            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+            oldChannel.FailWrites = true;
+
+            Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
+            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) > 0
+                && recoveredKeyboard is { } recovered && recovered.SoftwareStreaming
+                && recoveredChannel != null && recoveredChannel.SnapshotOutputWrites().Length > 0, 3000));
+
+            Assert.Equal(1, Volatile.Read(ref recoverCalls));
+            Assert.Same(oldKeyboard, failedArg);
+            Assert.NotSame(oldKeyboard, recoveredKeyboard);
+            Assert.False(oldChannel.IsOpen);
+            var delaySnapshot = delays.ToArray();
+            Assert.Equal(TimeSpan.FromSeconds(2), delaySnapshot[0]);
+            bool[] eventSnapshot = Snapshot(events);
+            Assert.Contains(true, eventSnapshot);
+            Assert.Contains(false, eventSnapshot);
+            Assert.True(eventSnapshot.Length >= 3 && eventSnapshot[0] && !eventSnapshot[1] && eventSnapshot[2]);
+            Assert.Contains(Snapshot(logs), l => l.Contains("硬件已恢复"));
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            recoveredProbe?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Runtime_AbandonedChannel_RecoversWithFreshInstanceWithoutTouchingOldChannel()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        oldChannel.IsAbandoned = true;
+        int openBefore = oldChannel.OpenCalls;
+        int featureBefore = oldChannel.FeatureCalls;
+        int writeBefore = oldChannel.WriteCalls;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        TongfangKeyboard? failedArg = null;
+        TongfangKeyboard? recoveredKeyboard = null;
+        TongfangProbeResult? recoveredProbe = null;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            failedArg = failed;
+            var (channel, probe, keyboard) = CreateFreshKeyboard();
+            _ = channel;
+            recoveredKeyboard = keyboard;
+            recoveredProbe = probe;
+            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        try
+        {
+            Assert.True(oldKeyboard.IsChannelAbandoned);
+            runtime.Start();
+            Assert.True(await WaitUntil(() => recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+
+            Assert.Same(oldKeyboard, failedArg);
+            Assert.NotSame(oldKeyboard, recoveredKeyboard);
+            Assert.Equal(openBefore, oldChannel.OpenCalls);
+            Assert.Equal(featureBefore, oldChannel.FeatureCalls);
+            Assert.Equal(writeBefore, oldChannel.WriteCalls);
+            Assert.False(oldChannel.IsOpen);
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            recoveredProbe?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Runtime_RecoveryExhausted_StopsRetryingWithoutLogSpam()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            return null;
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+        oldChannel.FailWrites = true;
+
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 5, 3000));
+        await Task.Delay(150);
+        Assert.Equal(5, Volatile.Read(ref recoverCalls));
+        var delaySnapshot = delays.ToArray();
+        Assert.Equal(new[]
+        {
+            TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8),
+            TimeSpan.FromSeconds(16), TimeSpan.FromSeconds(30),
+        }, delaySnapshot);
+        int recoveryLogs = Snapshot(logs).Count(l => l.Contains("自动恢复"));
+        Assert.Equal(2, recoveryLogs);
+        await Task.Delay(150);
+        Assert.Equal(recoveryLogs, Snapshot(logs).Count(l => l.Contains("自动恢复")));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_RecoveryConcurrentWithStateCalls_DoesNotDeadlock()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            return null;
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+        oldChannel.FailWrites = true;
+        var pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, oldKeyboard);
+
+        using var cts = new System.Threading.CancellationTokenSource(1000);
+        var token = cts.Token;
+        var tasks = new List<Task>
+        {
+            Task.Run(() =>
+            {
+                double brightness = 0.9;
+                while (!token.IsCancellationRequested)
+                {
+                    brightness = brightness > 0.7 ? 0.5 : 0.9;
+                    var s = runtime.GetStateSnapshot();
+                    s.Brightness = brightness;
+                    runtime.ApplyState(s);
+                    Thread.Sleep(1);
+                }
+            }),
+            Task.Run(() =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    runtime.Trigger(0, true);
+                    runtime.Trigger(0, false);
+                    runtime.ReleaseAll();
+                    runtime.NotifyUserActivity();
+                    Thread.Sleep(1);
+                }
+            }),
+            Task.Run(() =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    runtime.AttachHardware(oldKeyboard, pipeline);
+                    Thread.Sleep(50);
+                }
+            }),
+        };
+        var all = Task.WhenAll(tasks);
+        Assert.True(await Task.WhenAny(all, Task.Delay(5000)) == all, "恢复并发压测超时，疑似死锁");
+        await all;
+        Assert.True(Volatile.Read(ref recoverCalls) >= 1);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_AudioRecording_FollowsAudioLayerVisibility()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var audio = new SwitchableAudio();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Audio = audio,
+            FrameDemand = () => false,
+            Log = _ => { },
+        });
+        Assert.False(audio.IsRecording);
+        Assert.Equal(0, audio.StartCalls);
+        Assert.Equal(0, audio.StopCalls);
+
+        var visible = runtime.GetStateSnapshot();
+        visible.Layers.Add(new LayerState { Id = "music", Effect = AudioVizEffect.EffectId, Visible = true });
+        runtime.ApplyState(visible);
+        Assert.True(audio.IsRecording);
+        Assert.Equal(1, audio.StartCalls);
+        Assert.Equal(0, audio.StopCalls);
+
+        var hidden = runtime.GetStateSnapshot();
+        hidden.Layers.First(l => l.Id == "music").Visible = false;
+        runtime.ApplyState(hidden);
+        Assert.False(audio.IsRecording);
+        Assert.Equal(1, audio.StopCalls);
+
+        var shown = runtime.GetStateSnapshot();
+        shown.Layers.First(l => l.Id == "music").Visible = true;
+        runtime.ApplyState(shown);
+        Assert.True(audio.IsRecording);
+        Assert.Equal(2, audio.StartCalls);
+
+        var removed = runtime.GetStateSnapshot();
+        removed.Layers.RemoveAll(l => l.Effect == AudioVizEffect.EffectId);
+        runtime.ApplyState(removed);
+        Assert.False(audio.IsRecording);
+        Assert.Equal(2, audio.StopCalls);
+    }
+
+    [Fact]
+    public async Task Server_StartAsync_ExposesLoopbackUrlAndReleasesPortOnStop()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        Assert.StartsWith("http://127.0.0.1:", server.Url);
+        int port = new Uri(server.Url).Port;
+        Assert.InRange(port, 1, 65535);
+
+        using var http = new HttpClient();
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            string body = await resp.Content.ReadAsStringAsync();
+            Assert.Contains("\"state\"", body);
+        }
+        using (var socket = new ClientWebSocket())
+        {
+            string wsUrl = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=test-token";
+            await socket.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
+            Assert.Equal(WebSocketState.Open, socket.State);
+            socket.Abort();
+        }
+
+        await server.StopAsync();
+        bool rebound = false;
+        for (int attempt = 0; attempt < 20 && !rebound; attempt++)
+        {
+            try
+            {
+                using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, port);
+                probe.Start();
+                probe.Stop();
+                rebound = true;
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                await Task.Delay(50);
+            }
+        }
+        Assert.True(rebound, $"端口 {port} 在 StopAsync 后未释放");
+    }
+
+    private sealed class SwitchableAudio : IAudioSpectrumSource, IAudioCaptureControl
+    {
+        public int BandCount => 16;
+        public bool IsRecording { get; private set; }
+        public int StartCalls { get; private set; }
+        public int StopCalls { get; private set; }
+
+        public void StartRecording()
+        {
+            StartCalls++;
+            IsRecording = true;
+        }
+
+        public void StopRecording()
+        {
+            StopCalls++;
+            IsRecording = false;
+        }
+
+        public void ReadSpectrum(Span<float> bands) => bands.Clear();
     }
 }

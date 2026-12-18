@@ -17,6 +17,30 @@ public class EnginePolicyTests
     }
 
     [Fact]
+    public void AudioConsumersActive_TracksVisibleAudioLayers()
+    {
+        var engine = new LightingEngine(TestLayouts.Generic(), new StubAudio());
+        var state = State(AudioVizEffect.EffectId);
+        engine.ApplyState(state);
+        Assert.True(engine.AudioConsumersActive);
+
+        state.Layers[0].Visible = false;
+        engine.ApplyState(state);
+        Assert.False(engine.AudioConsumersActive);
+
+        state.Layers[0].Visible = true;
+        state.Layers[0].Effect = WaveEffect.EffectId;
+        engine.ApplyState(state);
+        Assert.False(engine.AudioConsumersActive);
+
+        state.Layers.Add(new LayerState { Id = "bg", Effect = "static", Visible = true });
+        state.Layers[0].Effect = AudioVizEffect.EffectId;
+        state.Layers[0].Visible = false;
+        engine.ApplyState(state);
+        Assert.False(engine.AudioConsumersActive);
+    }
+
+    [Fact]
     public void PowerSave_TakesMinOfEveryCap()
     {
         var state = State(WaveEffect.EffectId);

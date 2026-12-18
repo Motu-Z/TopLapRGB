@@ -5,6 +5,8 @@ using TopLapRgb.Platform.Windows;
 
 namespace TopLapRgb.Host;
 
+public sealed record HardwareRecoveryResult(TongfangKeyboard Keyboard, TongfangOutputPipeline Pipeline);
+
 public sealed class TopLapRgbRuntimeOptions
 {
     public required KeyboardLayout Layout { get; init; }
@@ -22,6 +24,7 @@ public sealed class TopLapRgbRuntimeOptions
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
+    public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
 }
 
 /// <summary>无头运行时：管理引擎、帧循环、硬件与信号源安全交接，不依赖 ASP.NET Core。</summary>
@@ -29,6 +32,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 {
     private const double PollIntervalSeconds = 0.25;
     private const double MaxScheduleLagIntervals = 2.0;
+    private const int MaxRecoveryAttempts = 5;
+    private static readonly TimeSpan[] RecoveryBackoff =
+    [
+        TimeSpan.FromSeconds(2),
+        TimeSpan.FromSeconds(4),
+        TimeSpan.FromSeconds(8),
+        TimeSpan.FromSeconds(16),
+        TimeSpan.FromSeconds(30),
+    ];
 
     private readonly KeyboardLayout _layout;
     private readonly LightingEngine _engine;
@@ -42,10 +54,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly List<IDisposable> _hotkeySubscriptions = new();
     private WmiAcpiKeyEventSource? _ownedKeySource;
     private readonly Func<bool>? _frameDemand;
+    private readonly Func<TongfangKeyboard?, HardwareRecoveryResult?>? _hardwareRecoverer;
+    private readonly IAudioCaptureControl? _audioControl;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
     private readonly object _gate = new(); // 仅内存态：状态、引擎、帧缓冲、调度标志
     private readonly object _hwGate = new(); // 仅硬件：键盘/管线启停与帧写入
+    private readonly object _audioGate = new(); // 串行化音频采集启停
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _loopCts = new();
     private readonly FrameBudgetSampler _frameBudget = new();
@@ -60,6 +75,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _hardwareFaulted; // _hwGate
     private bool _startFailLogged; // _hwGate
     private bool _softwareOutput; // _hwGate
+    private bool _recoveryNeeded; // _hwGate
+    private bool _recoveryRunning; // _hwGate
+    private Task? _recoveryTask; // _hwGate
+    private int _hardwareGeneration; // _hwGate，宿主显式 Attach/Detach 时递增
     private volatile RunMode _runModeSnapshot;
     private bool _stopping;
     private bool _idleActive;
@@ -86,17 +105,21 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _idle = options.Idle;
         if (options.Log != null) Log += options.Log;
         _frameDemand = options.FrameDemand;
+        _hardwareRecoverer = options.HardwareRecoverer;
+        _audioControl = options.Audio as IAudioCaptureControl;
         if (_power != null) _state.PowerEnv = _power.Current;
         NormalizeState(_state);
         _runModeSnapshot = _state.RunMode;
         _engine = new LightingEngine(_layout, options.Audio, options.Screen, options.Telemetry);
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
+        SyncAudioRecording();
     }
 
     public KeyboardLayout Layout => _layout;
     public IFirmwareController Firmware => _firmware;
     public IReadOnlyList<LightEffect> Effects { get; } = EffectCatalog.CreateAll();
+    internal Func<TimeSpan, CancellationToken, Task>? RecoveryDelay { get; set; }
 
     public event Action<ReadOnlyMemory<RgbColor>>? FrameRendered;
     public event Action<LightingState>? StateChanged;
@@ -145,8 +168,35 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             changed = CloneState(_state);
         }
         if (modeChanged) ApplyHardwareMode(mode);
+        SyncAudioRecording();
         RequestWake();
         StateChanged?.Invoke(changed);
+    }
+
+    private void SyncAudioRecording()
+    {
+        var control = _audioControl;
+        if (control == null) return;
+        lock (_audioGate)
+        {
+            bool active;
+            lock (_gate) active = _engine.AudioConsumersActive;
+            try
+            {
+                if (active)
+                {
+                    if (!control.IsRecording) control.StartRecording();
+                }
+                else if (control.IsRecording)
+                {
+                    control.StopRecording();
+                }
+            }
+            catch (Exception ex)
+            {
+                Report("音频采集切换失败：" + ex.GetType().Name + " " + ex.Message);
+            }
+        }
     }
 
     public void Trigger(int led, bool pressed)
@@ -200,6 +250,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _pipeline = null;
             _hardwareFaulted = false;
             _startFailLogged = false;
+            _recoveryNeeded = false;
+            _hardwareGeneration++;
         }
         FlushReports(reports);
         RequestWake();
@@ -216,6 +268,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _hardwareSuspended = false;
             _hardwareFaulted = false;
             _startFailLogged = false;
+            _recoveryNeeded = false;
+            _hardwareGeneration++;
         }
         if (mode == RunMode.ActiveSoftware) RequestFrameNow();
         else RequestWake();
@@ -236,6 +290,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
         if (_rawInput != null) _rawInput.KeyChanged -= OnRawKeyChanged;
         await StopHotkeysAsync().ConfigureAwait(false);
+        Task? recovery;
+        lock (_hwGate) recovery = _recoveryTask;
+        if (recovery != null)
+        {
+            try { await recovery.ConfigureAwait(false); }
+            catch { }
+        }
         StopHardware(handBack: true);
         _loopCts.Dispose();
         _wake.Dispose();
@@ -410,8 +471,18 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void SubmitHardware()
     {
         List<string>? reports = null;
-        lock (_hwGate) SubmitHardwareLocked(ref reports);
+        bool startRecovery = false;
+        lock (_hwGate)
+        {
+            SubmitHardwareLocked(ref reports);
+            if (_recoveryNeeded)
+            {
+                _recoveryNeeded = false;
+                startRecovery = true;
+            }
+        }
         FlushReports(reports);
+        if (startRecovery) StartRecovery();
     }
 
     private void SubmitHardwareLocked(ref List<string>? reports)
@@ -460,7 +531,112 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void StopHardwareWithoutHandBackLocked()
     {
         _hardwareFaulted = true;
+        if (_hardwareRecoverer != null && !_recoveryRunning) _recoveryNeeded = true;
         SetSoftwareOutputLocked(false);
+    }
+
+    private void StartRecovery()
+    {
+        if (_hardwareRecoverer == null) return;
+        var token = _loopCts.Token;
+        if (token.IsCancellationRequested) return;
+        lock (_hwGate)
+        {
+            if (_recoveryRunning || token.IsCancellationRequested) return;
+            _recoveryRunning = true;
+            _recoveryTask = Task.Run(() => RecoveryLoopAsync(token), CancellationToken.None);
+        }
+    }
+
+    private async Task RecoveryLoopAsync(CancellationToken token)
+    {
+        try
+        {
+            int startGeneration;
+            lock (_hwGate) startGeneration = _hardwareGeneration;
+            Report("硬件输出故障，启动自动恢复");
+            string? lastError = null;
+            bool exhausted = true;
+            for (int attempt = 0; attempt < MaxRecoveryAttempts; attempt++)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    exhausted = false;
+                    break;
+                }
+                await DelayRecoveryAsync(RecoveryBackoff[Math.Min(attempt, RecoveryBackoff.Length - 1)], token).ConfigureAwait(false);
+                if (token.IsCancellationRequested)
+                {
+                    exhausted = false;
+                    break;
+                }
+                TongfangKeyboard? previous;
+                lock (_hwGate)
+                {
+                    if (_hardwareSuspended || startGeneration != _hardwareGeneration)
+                    {
+                        exhausted = false;
+                        return;
+                    }
+                    previous = _keyboard;
+                }
+                HardwareRecoveryResult? result = null;
+                try
+                {
+                    result = _hardwareRecoverer!(previous);
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex.GetType().Name + " " + ex.Message;
+                }
+                if (result is { Keyboard: not null, Pipeline: not null })
+                {
+                    bool accepted = false;
+                    TongfangKeyboard? replaced = null;
+                    lock (_hwGate)
+                    {
+                        if (!token.IsCancellationRequested && !_hardwareSuspended && startGeneration == _hardwareGeneration)
+                        {
+                            replaced = _keyboard;
+                            _keyboard = result.Keyboard;
+                            _pipeline = result.Pipeline;
+                            _hardwareFaulted = false;
+                            _startFailLogged = false;
+                            _recoveryNeeded = false;
+                            accepted = true;
+                        }
+                    }
+                    if (!accepted)
+                    {
+                        result.Keyboard.Dispose();
+                        exhausted = false;
+                        return;
+                    }
+                    if (!ReferenceEquals(replaced, result.Keyboard)) replaced?.Dispose();
+                    Report("硬件已恢复");
+                    RunMode mode;
+                    lock (_gate) mode = _state.RunMode;
+                    if (mode == RunMode.ActiveSoftware) RequestFrameNow();
+                    else RequestWake();
+                    return;
+                }
+            }
+            if (exhausted && !token.IsCancellationRequested)
+                Report($"硬件自动恢复失败（已尝试 {MaxRecoveryAttempts} 次），保留故障态" + (lastError != null ? "：" + lastError : ""));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            lock (_hwGate) _recoveryRunning = false;
+        }
+    }
+
+    private Task DelayRecoveryAsync(TimeSpan delay, CancellationToken token)
+    {
+        var custom = RecoveryDelay;
+        return custom != null ? custom(delay, token) : Task.Delay(delay, token);
     }
 
     private void ApplyHardwareMode(RunMode mode)
@@ -612,6 +788,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
         ApplyState(next);
         List<string>? reports = null;
+        bool startRecovery = false;
         lock (_hwGate)
         {
             if (_runModeSnapshot == RunMode.ActiveSoftware && _keyboard != null
@@ -623,9 +800,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     else AddReport(ref reports, "ACPI 热键后重进软件流失败");
                 }
             }
+            if (_recoveryNeeded)
+            {
+                _recoveryNeeded = false;
+                startRecovery = true;
+            }
         }
         RequestFrameNow();
         FlushReports(reports);
+        if (startRecovery) StartRecovery();
         Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
     }
 

@@ -89,65 +89,194 @@ public static class SpectrumAnalyzer
     }
 }
 
-public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IDisposable
+internal interface ILoopbackCaptureDevice : IDisposable
 {
+    string DeviceId { get; }
+    NAudio.Wave.WaveFormat Format { get; }
+    event EventHandler<NAudio.Wave.WaveInEventArgs>? DataAvailable;
+    void StartRecording();
+    void StopRecording();
+}
+
+internal interface ILoopbackCaptureFactory : IDisposable
+{
+    string GetDefaultDeviceId();
+    ILoopbackCaptureDevice CreateDefault();
+}
+
+internal sealed class WasapiLoopbackCaptureFactory : ILoopbackCaptureFactory
+{
+    private readonly NAudio.CoreAudioApi.MMDeviceEnumerator _enumerator = new();
+
+    public string GetDefaultDeviceId()
+    {
+        using var device = _enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+        return device.ID;
+    }
+
+    public ILoopbackCaptureDevice CreateDefault()
+    {
+        var device = _enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+        try
+        {
+            var capture = new NAudio.Wave.WasapiLoopbackCapture(device);
+            return new WasapiLoopbackCaptureDevice(device, capture);
+        }
+        catch
+        {
+            device.Dispose();
+            throw;
+        }
+    }
+
+    public void Dispose() => _enumerator.Dispose();
+}
+
+internal sealed class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevice
+{
+    private readonly NAudio.CoreAudioApi.MMDevice _device;
     private readonly NAudio.Wave.WasapiLoopbackCapture _capture;
-    private readonly object _sync = new();
+
+    public WasapiLoopbackCaptureDevice(NAudio.CoreAudioApi.MMDevice device, NAudio.Wave.WasapiLoopbackCapture capture)
+    {
+        _device = device;
+        _capture = capture;
+    }
+
+    public string DeviceId => _device.ID;
+    public NAudio.Wave.WaveFormat Format => _capture.WaveFormat;
+
+    public event EventHandler<NAudio.Wave.WaveInEventArgs>? DataAvailable
+    {
+        add => _capture.DataAvailable += value;
+        remove => _capture.DataAvailable -= value;
+    }
+
+    public void StartRecording() => _capture.StartRecording();
+
+    public void StopRecording()
+    {
+        try { _capture.StopRecording(); }
+        catch { }
+    }
+
+    public void Dispose()
+    {
+        // 先释放 capture 再释放设备，避免捕获线程仍引用设备。
+        try { _capture.Dispose(); }
+        finally { _device.Dispose(); }
+    }
+}
+
+public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCaptureControl, IDisposable
+{
+    private const int DeviceCheckIntervalMs = 3000;
+
+    private readonly ILoopbackCaptureFactory _factory;
+    private readonly int _deviceCheckIntervalMs;
+    private readonly object _sync = new(); // 频段缓冲交换
+    private readonly object _captureGate = new(); // capture 生命周期与设备检测（回调线程不获取）
     private readonly float[] _ring = new float[SpectrumAnalyzer.FftSize];
     private readonly float[] _linear = new float[SpectrumAnalyzer.FftSize];
     private readonly float[][] _bandBuffers = [new float[SpectrumAnalyzer.BandCount], new float[SpectrumAnalyzer.BandCount]];
+    private ILoopbackCaptureDevice? _capture;
+    private string _deviceId = "";
     private int _ringWrite;
     private int _ringCount;
     private int _front = 1;
-    private readonly int _sampleRate;
-    private readonly int _channels;
-    private readonly bool _isFloat;
-    private readonly int _bytesPerSample;
+    private int _sampleRate;
+    private int _channels;
+    private bool _isFloat;
+    private int _bytesPerSample;
+    private long _nextDeviceCheckMs;
+    private volatile bool _recording;
     private volatile bool _disposed;
 
-    private WasapiLoopbackAudioSource(NAudio.Wave.WasapiLoopbackCapture capture)
+    internal WasapiLoopbackAudioSource(ILoopbackCaptureFactory factory, ILoopbackCaptureDevice capture, int deviceCheckIntervalMs = DeviceCheckIntervalMs)
     {
-        _capture = capture;
-        _sampleRate = capture.WaveFormat.SampleRate;
-        _channels = capture.WaveFormat.Channels;
-        _isFloat = capture.WaveFormat.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat && capture.WaveFormat.BitsPerSample == 32;
-        _bytesPerSample = capture.WaveFormat.BitsPerSample / 8;
-        _capture.DataAvailable += OnDataAvailable;
+        _factory = factory;
+        _deviceCheckIntervalMs = deviceCheckIntervalMs;
+        AttachCaptureLocked(capture);
     }
 
     public int BandCount => SpectrumAnalyzer.BandCount;
+    public bool IsRecording => _recording;
 
     public static bool TryCreate(out WasapiLoopbackAudioSource? source, out string? error)
     {
         source = null;
         error = null;
+        WasapiLoopbackCaptureFactory? factory = null;
+        WasapiLoopbackAudioSource? created = null;
         try
         {
-            using var enumerator = new NAudio.CoreAudioApi.MMDeviceEnumerator();
-            var device = enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
-            var capture = new NAudio.Wave.WasapiLoopbackCapture(device);
-            var format = capture.WaveFormat;
-            bool supported = format.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32
-                || format.Encoding == NAudio.Wave.WaveFormatEncoding.Pcm && format.BitsPerSample == 16;
-            if (!supported || format.Channels <= 0 || format.SampleRate <= 0)
+            factory = new WasapiLoopbackCaptureFactory();
+            var capture = factory.CreateDefault();
+            var format = capture.Format;
+            if (!IsSupportedFormat(format))
             {
                 error = $"不支持的环回采样格式：{format.Encoding} {format.BitsPerSample}bit {format.SampleRate}Hz";
                 capture.Dispose();
+                factory.Dispose();
                 return false;
             }
-            source = new WasapiLoopbackAudioSource(capture);
-            capture.StartRecording();
+            created = new WasapiLoopbackAudioSource(factory, capture, DeviceCheckIntervalMs);
+            created.StartRecording();
+            source = created;
             return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
+            if (created != null) created.Dispose();
+            else factory?.Dispose();
             return false;
+        }
+    }
+
+    private static bool IsSupportedFormat(NAudio.Wave.WaveFormat format) =>
+        (format.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32
+         || format.Encoding == NAudio.Wave.WaveFormatEncoding.Pcm && format.BitsPerSample == 16)
+        && format.Channels > 0 && format.SampleRate > 0;
+
+    public void StartRecording()
+    {
+        lock (_captureGate)
+        {
+            if (_disposed || _recording) return;
+            _nextDeviceCheckMs = Environment.TickCount64 + _deviceCheckIntervalMs;
+            string? defaultId = null;
+            try { defaultId = _factory.GetDefaultDeviceId(); }
+            catch { }
+            if (_capture == null || (defaultId != null && defaultId != _deviceId))
+            {
+                RebuildCaptureLocked();
+                return;
+            }
+            _recording = true;
+            try { _capture.StartRecording(); }
+            catch { _recording = false; }
+        }
+    }
+
+    public void StopRecording()
+    {
+        lock (_captureGate)
+        {
+            if (_disposed) return;
+            if (_recording)
+            {
+                _recording = false;
+                try { _capture?.StopRecording(); }
+                catch { }
+            }
+            ResetBuffersLocked();
         }
     }
 
     public void ReadSpectrum(Span<float> bands)
     {
+        CheckDeviceChange();
         lock (_sync)
         {
             var front = _bandBuffers[_front];
@@ -157,9 +286,93 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IDisposabl
         }
     }
 
+    private void CheckDeviceChange()
+    {
+        if (_disposed || !_recording) return;
+        lock (_captureGate)
+        {
+            if (_disposed || !_recording) return;
+            long now = Environment.TickCount64;
+            if (now < _nextDeviceCheckMs) return;
+            _nextDeviceCheckMs = now + _deviceCheckIntervalMs;
+            string currentId;
+            try { currentId = _factory.GetDefaultDeviceId(); }
+            catch { return; }
+            if (currentId == _deviceId) return;
+            RebuildCaptureLocked();
+        }
+    }
+
+    private void RebuildCaptureLocked()
+    {
+        DetachCaptureLocked();
+        ILoopbackCaptureDevice? next = null;
+        try
+        {
+            next = _factory.CreateDefault();
+            if (!IsSupportedFormat(next.Format))
+            {
+                next.Dispose();
+                return;
+            }
+            AttachCaptureLocked(next);
+            next = null;
+            var capture = _capture!;
+            _recording = true;
+            try { capture.StartRecording(); }
+            catch { _recording = false; }
+        }
+        catch
+        {
+            next?.Dispose();
+        }
+    }
+
+    private void AttachCaptureLocked(ILoopbackCaptureDevice capture)
+    {
+        var format = capture.Format;
+        _capture = capture;
+        _deviceId = capture.DeviceId;
+        _sampleRate = format.SampleRate;
+        _channels = format.Channels;
+        _isFloat = format.Encoding == NAudio.Wave.WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32;
+        _bytesPerSample = format.BitsPerSample / 8;
+        ResetBuffersLocked();
+        capture.DataAvailable += OnDataAvailable;
+    }
+
+    private void DetachCaptureLocked()
+    {
+        _recording = false;
+        var capture = _capture;
+        _capture = null;
+        if (capture != null)
+        {
+            capture.DataAvailable -= OnDataAvailable;
+            try { capture.StopRecording(); }
+            catch { }
+            try { capture.Dispose(); }
+            catch { }
+        }
+        ResetBuffersLocked();
+    }
+
+    private void ResetBuffersLocked()
+    {
+        lock (_sync)
+        {
+            Array.Clear(_ring);
+            Array.Clear(_bandBuffers[0]);
+            Array.Clear(_bandBuffers[1]);
+            _ringWrite = 0;
+            _ringCount = 0;
+            _front = 1;
+        }
+    }
+
     private void OnDataAvailable(object? sender, NAudio.Wave.WaveInEventArgs e)
     {
-        if (_disposed || e.BytesRecorded <= 0) return;
+        if (_disposed || !_recording || e.BytesRecorded <= 0) return;
         int frameBytes = _bytesPerSample * _channels;
         if (frameBytes <= 0) return;
         int offset = 0;
@@ -194,10 +407,12 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IDisposabl
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _capture.DataAvailable -= OnDataAvailable;
-        try { _capture.StopRecording(); } catch { }
-        _capture.Dispose();
+        lock (_captureGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            DetachCaptureLocked();
+            _factory.Dispose();
+        }
     }
 }

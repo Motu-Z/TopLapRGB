@@ -39,6 +39,7 @@ public sealed class AudioVizEffect : LightEffect
     public override string Id => EffectId;
     public override string Name => "音频律动";
     public override string MinCap => "4zone";
+    public override bool RequiresAudio => true;
     public override IReadOnlyList<ParamDef> Schema => Defs;
 
     public override void Configure(ParamReader p)

@@ -14,6 +14,13 @@ public interface IAudioSpectrumSource
     void ReadSpectrum(Span<float> bands);
 }
 
+public interface IAudioCaptureControl
+{
+    bool IsRecording { get; }
+    void StartRecording();
+    void StopRecording();
+}
+
 public interface IScreenSampleSource
 {
     int Columns { get; }

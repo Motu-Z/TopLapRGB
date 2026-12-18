@@ -17,6 +17,12 @@ public sealed record HidDeviceDescriptor(
         $"VID={VendorId:X4} PID={ProductId:X4} page=0x{UsagePage:X4} usage=0x{Usage:X4} iface={InterfaceNumber} out={OutputReportLength} feature={FeatureReportLength}";
 }
 
+/// <summary>通道健康状态：IsAbandoned 为永久墓碑，之后不得复用，只能销毁重建。</summary>
+public interface IHidChannelHealth
+{
+    bool IsAbandoned { get; }
+}
+
 public interface IHidChannel : IDisposable
 {
     HidDeviceDescriptor Descriptor { get; }
@@ -28,7 +34,7 @@ public interface IHidChannel : IDisposable
     bool Write(byte[] report);
 }
 
-public sealed class HidChannel : IHidChannel
+public sealed class HidChannel : IHidChannel, IHidChannelHealth
 {
     private const uint GenericRead = 0x80000000;
     private const uint GenericWrite = 0x40000000;

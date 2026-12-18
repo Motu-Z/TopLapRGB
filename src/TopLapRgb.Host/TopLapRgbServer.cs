@@ -34,6 +34,7 @@ public sealed class TopLapRgbServerOptions
     public RawInputKeyboard? RawInput { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
+    public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Action<LightingState>? StateChanged { get; init; }
     public Action<string>? Log { get; init; }
     public string? Token { get; init; }
@@ -87,6 +88,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Hotkeys = options.Hotkeys,
             Log = Report,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
+            HardwareRecoverer = options.HardwareRecoverer,
         });
         _runtime.FrameRendered += OnFrameRendered;
         if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
@@ -100,7 +102,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        var builder = WebApplication.CreateBuilder();
+        var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
         var app = builder.Build();

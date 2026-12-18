@@ -71,6 +71,20 @@ var server = new TopLapRgbServer(new TopLapRgbServerOptions
     RawInput = rawInput,
     Hotkeys = hotkeys,
     Log = msg => Console.WriteLine(msg),
+    HardwareRecoverer = failed =>
+    {
+        // 已持有单写者租约，直接重探测；新实例接管后由运行时释放旧实例。
+        var recoveredProbe = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
+        if (recoveredProbe.Keyboard is not { } recoveredKeyboard)
+        {
+            recoveredProbe.Dispose();
+            return null;
+        }
+        probe = recoveredProbe;
+        keyboard = recoveredKeyboard;
+        pipeline = new TongfangOutputPipeline(layout, recoveredProbe.LedCapability, recoveredKeyboard);
+        return new HardwareRecoveryResult(recoveredKeyboard, pipeline);
+    },
 });
 
 var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

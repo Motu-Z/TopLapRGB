@@ -5,15 +5,20 @@ using Xunit;
 
 namespace TopLapRgb.Tests;
 
-internal sealed class FakeHidChannel : IHidChannel
+internal sealed class FakeHidChannel : IHidChannel, IHidChannelHealth
 {
     private readonly object _writesLock = new();
+    private int _writeCalls;
 
     public FakeHidChannel(HidDeviceDescriptor? descriptor = null) => Descriptor = descriptor ?? TongfangTestData.Descriptor();
 
     public HidDeviceDescriptor Descriptor { get; }
     public bool IsOpen { get; private set; }
     public int LastError { get; private set; }
+    public bool IsAbandoned { get; set; }
+    public int OpenCalls { get; private set; }
+    public int WriteCalls => Volatile.Read(ref _writeCalls);
+    public int FeatureCalls => Volatile.Read(ref _featureCalls);
     public Queue<byte[]> FeatureResponses { get; } = new();
     public List<byte[]> FeatureWrites { get; } = new();
     public List<byte[]> OutputWrites { get; } = new();
@@ -35,14 +40,16 @@ internal sealed class FakeHidChannel : IHidChannel
 
     public bool Open()
     {
+        OpenCalls++;
+        if (IsAbandoned) return false;
         IsOpen = true;
         return true;
     }
 
     public bool SetFeature(byte[] report)
     {
-        _featureCalls++;
-        if (!IsOpen || FailFeatures || (FailFeatureOnCall > 0 && _featureCalls >= FailFeatureOnCall)) return false;
+        Interlocked.Increment(ref _featureCalls);
+        if (!IsOpen || IsAbandoned || FailFeatures || (FailFeatureOnCall > 0 && _featureCalls >= FailFeatureOnCall)) return false;
         lock (_writesLock) FeatureWrites.Add(report.ToArray());
         return true;
     }
@@ -50,7 +57,7 @@ internal sealed class FakeHidChannel : IHidChannel
     public bool GetFeature(byte[] report)
     {
         FeatureReadLengths.Add(report.Length);
-        if (!IsOpen || FeatureResponses.Count == 0) return false;
+        if (!IsOpen || IsAbandoned || FeatureResponses.Count == 0) return false;
         Array.Clear(report);
         FeatureResponses.Dequeue().CopyTo(report, 0);
         return true;
@@ -58,7 +65,8 @@ internal sealed class FakeHidChannel : IHidChannel
 
     public bool Write(byte[] report)
     {
-        if (!IsOpen || FailWrites) return false;
+        Interlocked.Increment(ref _writeCalls);
+        if (!IsOpen || IsAbandoned || FailWrites) return false;
         lock (_writesLock) OutputWrites.Add(report.ToArray());
         return true;
     }
@@ -1078,6 +1086,104 @@ public class TongfangDeviceTests
         {
             try { File.Delete(filePath); } catch { }
         }
+    }
+
+    [Fact]
+    public void RefreshFirmwareLighting_InvalidResponsesPauseIoAfterThreshold()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = new FakeHidChannel(descriptor);
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        for (int i = 0; i < 20; i++) channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 11, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        int featureBefore = channel.FeatureCalls;
+        int readBefore = channel.FeatureReadLengths.Count;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 20; i++) Assert.False(keyboard.RefreshFirmwareLighting());
+        sw.Stop();
+
+        Assert.True(sw.ElapsedMilliseconds < 500);
+        Assert.Equal(3, channel.FeatureCalls - featureBefore);
+        Assert.Equal(3, channel.FeatureReadLengths.Count - readBefore);
+        Assert.False(keyboard.Faulted);
+    }
+
+    [Fact]
+    public void RefreshFirmwareLighting_ValidResponseResetsFailureCount()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = new FakeHidChannel(descriptor);
+        var valid = new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 };
+        var invalid = new byte[] { 0, 0x88, 2, 3, 11, 25, 8, 2, 0 };
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue(valid);
+        channel.FeatureResponses.Enqueue(invalid);
+        channel.FeatureResponses.Enqueue(invalid);
+        channel.FeatureResponses.Enqueue(valid);
+        channel.FeatureResponses.Enqueue(invalid);
+        channel.FeatureResponses.Enqueue(invalid);
+        channel.FeatureResponses.Enqueue(valid);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        int featureBefore = channel.FeatureCalls;
+
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.True(keyboard.RefreshFirmwareLighting());
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.True(keyboard.RefreshFirmwareLighting());
+
+        Assert.Equal(6, channel.FeatureCalls - featureBefore);
+        Assert.False(keyboard.Faulted);
+    }
+
+    [Fact]
+    public void RefreshFirmwareLighting_IoFailureStillFaults()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        channel.FailFeatures = true;
+
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.True(keyboard.Faulted);
+    }
+
+    [Fact]
+    public void AbandonedChannel_KeyboardRefusesIoAndReportsAbandoned()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        int featureCalls = channel.FeatureCalls;
+        int writeCalls = channel.WriteCalls;
+        int openCalls = channel.OpenCalls;
+
+        channel.IsAbandoned = true;
+        Assert.True(keyboard.IsChannelAbandoned);
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+        Assert.True(keyboard.Faulted);
+        Assert.False(keyboard.BeginSoftwareStreaming());
+        Assert.False(keyboard.ReenterSoftwareStreaming());
+        Assert.False(keyboard.RefreshFirmwareLighting());
+        Assert.False(keyboard.HandBackToFirmware());
+        Assert.False(keyboard.HandBackBestEffort());
+
+        Assert.Equal(featureCalls, channel.FeatureCalls);
+        Assert.Equal(writeCalls, channel.WriteCalls);
+        Assert.Equal(openCalls, channel.OpenCalls);
     }
 }
 

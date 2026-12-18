@@ -118,6 +118,85 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void WasapiAudioSource_PauseStopsCaptureAndClearsSpectrum()
+    {
+        var capture = new FakeLoopbackCapture("device-a");
+        var factory = new FakeLoopbackCaptureFactory("device-a");
+        using var source = new WasapiLoopbackAudioSource(factory, capture, 0);
+        source.StartRecording();
+        Assert.True(source.IsRecording);
+        Assert.Equal(1, capture.StartCalls);
+
+        capture.RaiseData();
+        var bands = new float[source.BandCount];
+        source.ReadSpectrum(bands);
+        Assert.Contains(bands, b => b > 0f);
+
+        source.StopRecording();
+        Assert.False(source.IsRecording);
+        Assert.Equal(1, capture.StopCalls);
+
+        source.ReadSpectrum(bands);
+        Assert.All(bands, b => Assert.Equal(0f, b));
+        capture.RaiseData();
+        source.ReadSpectrum(bands);
+        Assert.All(bands, b => Assert.Equal(0f, b));
+
+        source.StartRecording();
+        Assert.True(source.IsRecording);
+        Assert.Equal(2, capture.StartCalls);
+    }
+
+    [Fact]
+    public void WasapiAudioSource_DefaultDeviceChange_RebuildsCapture()
+    {
+        var oldCapture = new FakeLoopbackCapture("device-a");
+        var newCapture = new FakeLoopbackCapture("device-b");
+        var factory = new FakeLoopbackCaptureFactory("device-a");
+        factory.Pending.Enqueue(newCapture);
+        var source = new WasapiLoopbackAudioSource(factory, oldCapture, 0);
+        source.StartRecording();
+        Assert.Equal(1, oldCapture.StartCalls);
+
+        factory.CurrentDeviceId = "device-b";
+        var bands = new float[source.BandCount];
+        source.ReadSpectrum(bands);
+
+        Assert.Equal(1, oldCapture.StopCalls);
+        Assert.Equal(1, oldCapture.DisposeCalls);
+        Assert.Equal(1, newCapture.StartCalls);
+        Assert.True(source.IsRecording);
+        Assert.Equal(0, factory.DisposeCalls);
+
+        newCapture.RaiseData();
+        source.ReadSpectrum(bands);
+        Assert.Contains(bands, b => b > 0f);
+
+        source.Dispose();
+        Assert.Equal(1, newCapture.DisposeCalls);
+        Assert.Equal(1, factory.DisposeCalls);
+    }
+
+    [Fact]
+    public void WasapiAudioSource_Dispose_IsIdempotent()
+    {
+        var capture = new FakeLoopbackCapture("device-a");
+        var factory = new FakeLoopbackCaptureFactory("device-a");
+        var source = new WasapiLoopbackAudioSource(factory, capture, 0);
+        source.StartRecording();
+
+        source.Dispose();
+        source.Dispose();
+
+        Assert.Equal(1, capture.StopCalls);
+        Assert.Equal(1, capture.DisposeCalls);
+        Assert.Equal(1, factory.DisposeCalls);
+        source.StartRecording();
+        Assert.False(source.IsRecording);
+        Assert.Equal(1, capture.StartCalls);
+    }
+
+    [Fact]
     [Trait("Category", "Hardware")]
     public async Task RealHardware_WmiAcpiKeyEventSource_StartsAndStopsPromptly()
     {
@@ -158,5 +237,51 @@ public class WindowsPlatformTests
                 screen!.Sample(grid);
             }
         }
+    }
+
+    private sealed class FakeLoopbackCapture : ILoopbackCaptureDevice
+    {
+        private readonly byte[] _sampleBytes;
+
+        public FakeLoopbackCapture(string deviceId)
+        {
+            DeviceId = deviceId;
+            _sampleBytes = BitConverter.GetBytes(0.5f);
+        }
+
+        public string DeviceId { get; }
+        public NAudio.Wave.WaveFormat Format { get; } = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+        public event EventHandler<NAudio.Wave.WaveInEventArgs>? DataAvailable;
+        public int StartCalls { get; private set; }
+        public int StopCalls { get; private set; }
+        public int DisposeCalls { get; private set; }
+
+        public void StartRecording() => StartCalls++;
+        public void StopRecording() => StopCalls++;
+        public void Dispose() => DisposeCalls++;
+
+        public void RaiseData(int frames = 512)
+        {
+            var buffer = new byte[frames * Format.Channels * 4];
+            for (int i = 0; i < frames * Format.Channels; i++)
+                Buffer.BlockCopy(_sampleBytes, 0, buffer, i * 4, 4);
+            DataAvailable?.Invoke(this, new NAudio.Wave.WaveInEventArgs(buffer, buffer.Length));
+        }
+    }
+
+    private sealed class FakeLoopbackCaptureFactory : ILoopbackCaptureFactory
+    {
+        public FakeLoopbackCaptureFactory(string deviceId) => CurrentDeviceId = deviceId;
+
+        public string CurrentDeviceId { get; set; }
+        public Queue<FakeLoopbackCapture> Pending { get; } = new();
+        public int DisposeCalls { get; private set; }
+
+        public string GetDefaultDeviceId() => CurrentDeviceId;
+
+        public ILoopbackCaptureDevice CreateDefault() =>
+            Pending.Count > 0 ? Pending.Dequeue() : throw new InvalidOperationException("没有待创建的捕获实例");
+
+        public void Dispose() => DisposeCalls++;
     }
 }

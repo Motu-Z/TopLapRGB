@@ -28,6 +28,7 @@ public abstract class LightEffect
     public abstract string Id { get; }
     public abstract string Name { get; }
     public virtual string MinCap => "perkey";
+    public virtual bool RequiresAudio => false;
     public abstract IReadOnlyList<ParamDef> Schema { get; }
 
     public abstract void Configure(ParamReader p);
