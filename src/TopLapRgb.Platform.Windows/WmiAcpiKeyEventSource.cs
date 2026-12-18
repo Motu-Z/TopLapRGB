@@ -218,6 +218,10 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
                 code = Convert.ToInt32(propDyn.Value);
                 return 1;
             }
+            catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80043001))
+            {
+                return 0;
+            }
             catch (Exception ex)
             {
                 LastError = ex.GetType().Name + " " + ex.Message;

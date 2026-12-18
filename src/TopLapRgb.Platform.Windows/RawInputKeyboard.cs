@@ -6,6 +6,7 @@ namespace TopLapRgb.Platform.Windows;
 public sealed class RawInputKeyboard : IDisposable
 {
     private const int WmInput = 0x00FF;
+    private const int WmDestroy = 0x0002;
     private const int WmClose = 0x0010;
     private const uint RidInput = 0x10000003;
     private const uint RiKeyBreak = 0x0001;
@@ -110,6 +111,7 @@ public sealed class RawInputKeyboard : IDisposable
     private IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (msg == WmInput) HandleRawInput(lParam);
+        if (msg == WmDestroy) PostQuitMessage(0);
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 
@@ -243,6 +245,9 @@ public sealed class RawInputKeyboard : IDisposable
 
     [DllImport("user32.dll")]
     private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern void PostQuitMessage(int nExitCode);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? moduleName);

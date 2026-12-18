@@ -83,6 +83,16 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void RawInputKeyboard_DisposeExitsPromptly()
+    {
+        using var raw = new RawInputKeyboard(TestLayouts.Generic());
+        Assert.True(raw.Start(), raw.LastError);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        raw.Dispose();
+        Assert.True(sw.ElapsedMilliseconds < 500, $"dispose took {sw.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
     [Trait("Category", "Hardware")]
     public async Task RealHardware_WmiAcpiKeyEventSource_StartsAndStopsPromptly()
     {
