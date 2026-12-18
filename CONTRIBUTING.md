@@ -28,7 +28,7 @@ dotnet build TopLapRGB.sln -c Debug
 
 ## 验证要求
 
-提交前确认 Debug 与 Release 均 0 警告 0 错误，`dotnet test TopLapRGB.sln` 全过。涉及硬件路径的改动请附真机回读结果；涉及第三方代码或参考实现借鉴时同步更新 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)。
+提交前确认 Debug 与 Release 均 0 警告 0 错误，`dotnet test TopLapRGB.sln` 全过。涉及硬件路径的改动请附真机回读结果；涉及第三方代码或参考实现借鉴时遵守许可证边界，仅移植思路与协议语义，不复制受限源码。
 
 ## 新机型适配
 
