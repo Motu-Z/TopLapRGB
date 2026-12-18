@@ -4,11 +4,9 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
     <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
     <ProjectReference Include="..\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
     <ProjectReference Include="..\TopLapRgb.Host\TopLapRgb.Host.csproj" />
-    <EmbeddedResource Include="wwwroot\**\*" LogicalName="TopLapRgb.Playground.wwwroot.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
