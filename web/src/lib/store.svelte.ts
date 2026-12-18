@@ -668,15 +668,17 @@ class AppStore {
   toggleMaskKey(idx: number): void {
     const l = this.selectedLayer;
     if (!l) return;
-    if (l.mask === null) {
-      l.mask = new Set(this.keys.map((k) => k.idx));
-      l.mask.delete(idx);
-    } else if (l.mask.has(idx)) {
-      l.mask.delete(idx);
+    const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
+    if (next.has(idx)) {
+      next.delete(idx);
     } else {
-      l.mask.add(idx);
-      if (l.mask.size === this.keys.length) l.mask = null;
+      next.add(idx);
+      if (next.size === this.keys.length) {
+        l.mask = null;
+        return;
+      }
     }
+    l.mask = next;
   }
 
   toggleZoneMask(zone: number): void {
@@ -684,15 +686,13 @@ class AppStore {
     if (!l) return;
     const ids = this.keys.filter((k) => k.zone === zone).map((k) => k.idx);
     if (!ids.length) return;
-    if (l.mask === null) {
-      l.mask = new Set(this.keys.map((k) => k.idx));
-    }
-    const allOn = ids.every((i) => l.mask!.has(i));
+    const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
+    const allOn = ids.every((i) => next.has(i));
     for (const i of ids) {
-      if (allOn) l.mask.delete(i);
-      else l.mask.add(i);
+      if (allOn) next.delete(i);
+      else next.add(i);
     }
-    if (l.mask.size === this.keys.length) l.mask = null;
+    l.mask = next.size === this.keys.length ? null : next;
   }
 
   zoneOn(zone: number): boolean {
@@ -746,7 +746,6 @@ class AppStore {
       const st = data.state;
       if (!st || typeof st !== 'object' || Array.isArray(st)) return false;
       if (!Array.isArray(st.layers) || !st.layers.length) return false;
-      this.suppressSave = true;
       this.applyWire(st as Partial<LightingState>, true);
       this.scheduleSave();
       return true;
@@ -769,7 +768,6 @@ class AppStore {
       mask: null,
       keyColors: {},
     };
-    this.suppressSave = true;
     this.applyWire({
       hwCap: this.hwCap,
       runMode: 'ActiveSoftware',

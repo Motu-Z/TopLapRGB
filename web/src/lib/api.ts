@@ -63,7 +63,7 @@ export function createSocket(handlers: SocketHandlers): () => void {
 
   const open = () => {
     if (closed) return;
-    const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+    const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?token=' + encodeURIComponent(token);
     const ws = new WebSocket(url);
     socket = ws;
     ws.binaryType = 'arraybuffer';
