@@ -196,6 +196,15 @@ public class HostRuntimeTests
         return state;
     }
 
+    private static LightingState WaveLayerState(int targetFps, int idleTimeoutSeconds)
+    {
+        var state = DefaultState.Create();
+        state.RunMode = RunMode.ActiveSoftware;
+        state.TargetFps = targetFps;
+        state.IdleTimeoutSeconds = idleTimeoutSeconds;
+        return state;
+    }
+
     private sealed class FakeAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposable
     {
         private readonly object _gate = new();
@@ -1028,7 +1037,7 @@ public class HostRuntimeTests
         using var _ = probe;
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
-        await using var runtime = CreateRuntime(layout, StaticLayerState(30, 0), keyboard, () => true, logs);
+        await using var runtime = CreateRuntime(layout, WaveLayerState(30, 0), keyboard, () => true, logs);
         int frames = 0;
         runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
         runtime.Start();
@@ -1042,14 +1051,14 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public async Task Runtime_IdleStaticLayer_ThrottlesRenderingUntilActivity()
+    public async Task Runtime_IdleWaveLayer_ThrottlesRenderingUntilActivity()
     {
         using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
         using var _ = probe;
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
-        await using var runtime = CreateRuntime(layout, StaticLayerState(15, 1), keyboard, () => true, logs);
+        await using var runtime = CreateRuntime(layout, WaveLayerState(15, 1), keyboard, () => true, logs);
         int frames = 0;
         runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
         runtime.Start();
@@ -1068,6 +1077,33 @@ public class HostRuntimeTests
         await Task.Delay(1000);
         int resumed = Volatile.Read(ref frames) - resumeBaseline;
         Assert.InRange(resumed, 10, 20);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_StaticFrame_EmitsOnceAndSkipsUnchangedHardwareWrites()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var layout = TestLayouts.Generic();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(layout, StaticLayerState(30, 0), keyboard, () => true, logs);
+        int frames = 0;
+        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        await Task.Delay(300);
+        Assert.Equal(1, Volatile.Read(ref frames));
+        int outputWrites = channel.SnapshotOutputWrites().Length;
+        await Task.Delay(300);
+        Assert.Equal(1, Volatile.Read(ref frames));
+        Assert.Equal(outputWrites, channel.SnapshotOutputWrites().Length);
+
+        var same = runtime.GetStateSnapshot();
+        runtime.ApplyState(same);
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) >= 2, 2000));
         await runtime.StopAsync();
     }
 
@@ -1144,7 +1180,7 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var state = StaticLayerState(15, 0);
+        var state = WaveLayerState(15, 0);
         var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
         using var oldProbeScope = oldProbe;
         var logs = new List<string>();
@@ -1206,7 +1242,7 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var state = StaticLayerState(15, 0);
+        var state = WaveLayerState(15, 0);
         var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
         using var oldProbeScope = oldProbe;
         oldChannel.IsAbandoned = true;
@@ -1254,7 +1290,7 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var state = StaticLayerState(15, 0);
+        var state = WaveLayerState(15, 0);
         var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
         using var oldProbeScope = oldProbe;
         var logs = new List<string>();
@@ -1292,7 +1328,7 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var state = StaticLayerState(15, 0);
+        var state = WaveLayerState(15, 0);
         var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
         using var oldProbeScope = oldProbe;
         var logs = new List<string>();
@@ -1838,6 +1874,52 @@ public class HostRuntimeTests
         }
         ws.Abort();
         await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_StatePersistAsync_CoalescesAndFlushesFinalStateOnStop()
+    {
+        var persisted = new List<LightingState>();
+        var firstEntered = new ManualResetEventSlim(false);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Log = _ => { },
+            StatePersistAsync = async (state, token) =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    firstEntered.Set();
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                lock (persisted) persisted.Add(state);
+            },
+        });
+        var first = runtime.GetStateSnapshot();
+        first.Brightness = 0.4;
+        runtime.ApplyState(first);
+        Assert.True(firstEntered.Wait(2000));
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var second = runtime.GetStateSnapshot();
+        second.Brightness = 0.6;
+        runtime.ApplyState(second);
+        sw.Stop();
+        Assert.True(sw.ElapsedMilliseconds < 100, $"落盘阻塞时 ApplyState 耗时 {sw.ElapsedMilliseconds}ms");
+
+        var third = runtime.GetStateSnapshot();
+        third.Brightness = 0.8;
+        runtime.ApplyState(third);
+        release.SetResult(true);
+        await runtime.StopAsync();
+        lock (persisted)
+        {
+            Assert.NotEmpty(persisted);
+            Assert.Equal(0.8, persisted[^1].Brightness, 6);
+        }
     }
 
     [Fact]

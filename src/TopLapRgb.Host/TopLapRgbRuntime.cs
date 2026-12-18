@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows;
@@ -25,6 +26,7 @@ public sealed class TopLapRgbRuntimeOptions
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
     public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
 }
 
 /// <summary>无头运行时：管理引擎、帧循环、硬件与信号源安全交接，不依赖 ASP.NET Core。</summary>
@@ -33,6 +35,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private const double PollIntervalSeconds = 0.25;
     private const double MaxScheduleLagIntervals = 2.0;
     private const int MaxRecoveryAttempts = 5;
+    private const int StatePersistShutdownTimeoutMs = 2000;
     private static readonly TimeSpan[] RecoveryBackoff =
     [
         TimeSpan.FromSeconds(2),
@@ -59,6 +62,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly IAudioCaptureControl? _audioControl;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
+    private readonly RgbColor[] _lastFrame;
+    private readonly Channel<LightingState>? _statePersist;
+    private readonly Task? _statePersistTask;
+    private readonly CancellationTokenSource? _persistCts;
     private readonly object _gate = new(); // 仅内存态：状态、引擎、帧缓冲、调度标志
     private readonly object _hwGate = new(); // 仅硬件：键盘/管线启停与帧写入
     private readonly object _audioGate = new(); // 串行化音频采集启停
@@ -75,7 +82,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _hardwareSuspended; // _hwGate
     private bool _hardwareFaulted; // _hwGate
     private bool _startFailLogged; // _hwGate
-    private bool _softwareOutput; // _hwGate
+    private volatile bool _softwareOutput; // _hwGate 写；帧循环无锁只读，用于判定软件流尚未建立
     private bool _recoveryNeeded; // _hwGate
     private bool _recoveryRunning; // _hwGate
     private Task? _recoveryTask; // _hwGate
@@ -85,6 +92,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _idleActive;
     private LightingState? _idleSnapshot;
     private int _frameNowRequested;
+    private int _hardwareEpoch; // 附加/卸载/恢复重建时递增
+    private int _lastHardwareEpoch; // _gate
+    private bool _hasLastFrame; // _gate
+    private bool _forceFrame; // _gate，一次性强制下发
+    private bool _demandActive; // _gate
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
@@ -116,6 +128,20 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _engine = new LightingEngine(_layout, options.Audio, options.Screen, options.Telemetry);
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
+        _lastFrame = new RgbColor[_layout.Leds.Length];
+        if (options.StatePersistAsync is { } persist)
+        {
+            _statePersist = Channel.CreateUnbounded<LightingState>(new UnboundedChannelOptions
+            {
+                SingleReader = true,
+                SingleWriter = false,
+                AllowSynchronousContinuations = false,
+            });
+            _persistCts = new CancellationTokenSource();
+            var reader = _statePersist.Reader;
+            var token = _persistCts.Token;
+            _statePersistTask = Task.Run(() => PersistStateLoopAsync(reader, persist, token));
+        }
         SyncAudioRecording();
     }
 
@@ -189,8 +215,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
         if (modeChanged) ApplyHardwareMode(mode);
         SyncAudioRecording();
-        RequestWake();
+        RequestFrameNow();
         StateChanged?.Invoke(changed);
+        EnqueueStatePersist(changed);
     }
 
     private void SyncAudioRecording()
@@ -272,6 +299,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _startFailLogged = false;
             _recoveryNeeded = false;
             _hardwareGeneration++;
+            Interlocked.Increment(ref _hardwareEpoch);
         }
         FlushReports(reports);
         RequestWake();
@@ -290,6 +318,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _startFailLogged = false;
             _recoveryNeeded = false;
             _hardwareGeneration++;
+            Interlocked.Increment(ref _hardwareEpoch);
         }
         if (mode == RunMode.ActiveSoftware) RequestFrameNow();
         else RequestWake();
@@ -318,6 +347,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             catch { }
         }
         StopHardware(handBack: true);
+        await DrainStatePersistAsync().ConfigureAwait(false);
         _loopCts.Dispose();
         _wake.Dispose();
         _hotkeyGate.Dispose();
@@ -377,7 +407,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             }
             if (polledState != null)
             {
+                RequestFrameNow();
                 StateChanged?.Invoke(polledState);
+                EnqueueStatePersist(polledState);
                 StateDirty?.Invoke("power");
             }
             now = _clock.Elapsed.TotalSeconds;
@@ -403,7 +435,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 Interlocked.Exchange(ref _frameNowRequested, 0);
                 _nextFrame = 0;
+                _forceFrame = true;
             }
+            bool demandEdge = demand && !_demandActive;
+            _demandActive = demand;
+            if (demandEdge) _forceFrame = true;
             bool hasHardwareOutput = hardwareReady && _state.RunMode == RunMode.ActiveSoftware;
             if (!hasSink && !hasHardwareOutput)
             {
@@ -423,8 +459,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 _nextFrame = 0;
                 // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
                 _engine.Render(now, _frame);
+                _frame.AsSpan().CopyTo(_lastFrame);
+                _hasLastFrame = true;
+                _forceFrame = false;
                 submit = hasHardwareOutput;
                 emit = hasSink;
+                if (submit) _lastHardwareEpoch = Volatile.Read(ref _hardwareEpoch);
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
             }
             else
@@ -461,20 +501,32 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 }
                 frameStartMs = _clock.Elapsed.TotalMilliseconds;
                 _engine.Render(now, _frame);
-                submit = hasHardwareOutput;
-                emit = hasSink;
+                bool changed = !_hasLastFrame || !_frame.AsSpan().SequenceEqual(_lastFrame);
+                if (changed)
+                {
+                    _frame.AsSpan().CopyTo(_lastFrame);
+                    _hasLastFrame = true;
+                }
+                int hardwareEpoch = Volatile.Read(ref _hardwareEpoch);
+                bool hardwareForced = hasHardwareOutput
+                    && (!_softwareOutput || hardwareEpoch != _lastHardwareEpoch);
+                bool forced = _forceFrame || hardwareForced;
+                _forceFrame = false;
+                if (changed || forced)
+                {
+                    submit = hasHardwareOutput;
+                    emit = hasSink;
+                    if (submit) _lastHardwareEpoch = hardwareEpoch;
+                }
                 recorded = true;
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
             }
         }
 
-        if (submit || emit)
-        {
-            if (submit) SubmitHardware();
-            if (recorded) frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
-            // FrameRendered 同步消费：回调返回前帧循环不会覆写 _frame。
-            if (emit) FrameRendered?.Invoke(_frame.AsMemory());
-        }
+        if (submit) SubmitHardware();
+        if (recorded) frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
+        // FrameRendered 同步消费：回调返回前帧循环不会覆写 _frame。
+        if (emit) FrameRendered?.Invoke(_frame.AsMemory());
         if (recorded)
         {
             _frameBudget.Record(now, frameMs, hasSink);
@@ -537,6 +589,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     }
                     return;
                 }
+                SetSoftwareOutputLocked(true);
+            }
+            else if (!_softwareOutput)
+            {
                 SetSoftwareOutputLocked(true);
             }
             if (!_pipeline.Submit(_frame))
@@ -628,6 +684,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                             _hardwareFaulted = false;
                             _startFailLogged = false;
                             _recoveryNeeded = false;
+                            Interlocked.Increment(ref _hardwareEpoch);
                             accepted = true;
                         }
                     }
@@ -752,6 +809,66 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         Interlocked.Exchange(ref _frameNowRequested, 1);
         RequestWake();
+    }
+
+    private void EnqueueStatePersist(LightingState state)
+    {
+        var channel = _statePersist;
+        if (channel != null) channel.Writer.TryWrite(CloneState(state));
+    }
+
+    private async Task PersistStateLoopAsync(ChannelReader<LightingState> reader,
+        Func<LightingState, CancellationToken, Task> persist, CancellationToken token)
+    {
+        try
+        {
+            while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
+            {
+                if (!reader.TryRead(out var state)) continue;
+                while (reader.TryRead(out var newer)) state = newer;
+                try
+                {
+                    await persist(state, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    Report("状态落盘失败：" + ex.GetType().Name + " " + ex.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Report("状态落盘任务异常：" + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
+    private async Task DrainStatePersistAsync()
+    {
+        var task = _statePersistTask;
+        if (task == null) return;
+        _statePersist!.Writer.TryComplete();
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromMilliseconds(StatePersistShutdownTimeoutMs)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _persistCts?.Cancel();
+            Report("状态落盘关闭超时，已取消等待");
+            return;
+        }
+        catch (Exception ex)
+        {
+            Report("状态落盘任务异常：" + ex.GetType().Name + " " + ex.Message);
+        }
+        if (task.IsCompleted) _persistCts?.Dispose();
     }
 
     private void StartHotkeys()

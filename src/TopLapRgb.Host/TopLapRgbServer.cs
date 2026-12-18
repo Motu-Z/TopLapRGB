@@ -38,6 +38,7 @@ public sealed class TopLapRgbServerOptions
     public string? LeaseWarning { get; init; }
     public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Action<LightingState>? StateChanged { get; init; }
+    public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
     public string? Token { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
@@ -60,6 +61,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private readonly bool _serveUi;
     private readonly List<WsClient> _clients = new();
     private readonly object _gate = new();
+    private readonly RgbColor[] _latestFrame;
+    private bool _hasLatestFrame;
     private WebApplication? _app;
     private string _url = "";
     private int _clientCount;
@@ -72,6 +75,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
             : options.Token;
         _tokenBytes = Encoding.UTF8.GetBytes(_token);
+        _latestFrame = new RgbColor[options.Layout.Leds.Length];
         _log = options.Log;
         _serveUi = options.ServeEmbeddedUi;
         _runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
@@ -92,6 +96,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Log = Report,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
             HardwareRecoverer = options.HardwareRecoverer,
+            StatePersistAsync = options.StatePersistAsync,
         });
         _runtime.FrameRendered += OnFrameRendered;
         _runtime.StateDirty += OnStateDirty;
@@ -377,6 +382,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 stopping = _stopping;
                 if (!stopping)
                 {
+                    if (_hasLatestFrame) client.CopyFrame(_latestFrame);
                     _clients.Add(client);
                     Interlocked.Increment(ref _clientCount);
                 }
@@ -386,6 +392,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 await socket.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, null, CancellationToken.None).ConfigureAwait(false);
                 return;
             }
+            client.Kick();
             _runtime.NotifyUserActivity();
             var pump = client.RunAsync(RemoveClient);
             var buffer = new byte[512];
@@ -429,8 +436,11 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         WsClient[] targets;
         lock (_gate)
         {
+            ReadOnlySpan<RgbColor> pixels = frame.Span;
+            pixels.CopyTo(_latestFrame);
+            _hasLatestFrame = true;
             if (_clients.Count == 0) return;
-            foreach (var client in _clients) client.CopyFrame(frame.Span);
+            foreach (var client in _clients) client.CopyFrame(pixels);
             targets = _clients.ToArray();
         }
         foreach (var client in targets) client.Kick();
