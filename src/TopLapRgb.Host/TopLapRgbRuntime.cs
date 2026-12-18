@@ -49,9 +49,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly GlobalIdleMonitor? _idle;
     private readonly RawInputKeyboard? _rawInput;
     private readonly IAcpiKeyEventSource? _injectedKeySource;
-    private readonly HotkeyConfig? _hotkeyConfig;
-    private readonly Dictionary<int, HotkeyAction> _hotkeyActions = new();
+    private volatile HotkeyConfig? _hotkeyConfig;
+    private volatile Dictionary<int, HotkeyAction> _hotkeyActions = new();
     private readonly List<IDisposable> _hotkeySubscriptions = new();
+    private readonly SemaphoreSlim _hotkeyGate = new(1, 1);
     private WmiAcpiKeyEventSource? _ownedKeySource;
     private readonly Func<bool>? _frameDemand;
     private readonly Func<TongfangKeyboard?, HardwareRecoveryResult?>? _hardwareRecoverer;
@@ -95,11 +96,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _rawInput = options.RawInput;
         _injectedKeySource = options.AcpiKeyEvents;
         var hotkeyConfig = options.Hotkeys?.Normalize();
-        _hotkeyConfig = hotkeyConfig is { Enabled: true } ? hotkeyConfig : null;
-        if (_hotkeyConfig != null)
+        _hotkeyConfig = hotkeyConfig;
+        if (hotkeyConfig is { Enabled: true })
         {
-            foreach (var binding in _hotkeyConfig.Bindings!)
-                _hotkeyActions.TryAdd(binding.Code, binding.Action);
+            var actions = new Dictionary<int, HotkeyAction>();
+            foreach (var binding in hotkeyConfig.Bindings ?? [])
+                actions.TryAdd(binding.Code, binding.Action);
+            _hotkeyActions = actions;
         }
         _power = options.Power;
         _idle = options.Idle;
@@ -123,8 +126,25 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     public event Action<ReadOnlyMemory<RgbColor>>? FrameRendered;
     public event Action<LightingState>? StateChanged;
+    public event Action<string>? StateDirty;
     public event Action<bool>? SoftwareOutputChanged;
     public event Action<string>? Log;
+
+    public bool HardwareAttached
+    {
+        get
+        {
+            lock (_hwGate) return _keyboard != null && _pipeline != null;
+        }
+    }
+
+    public bool HardwareFaulted
+    {
+        get
+        {
+            lock (_hwGate) return _hardwareFaulted;
+        }
+    }
 
     public LightingState GetStateSnapshot()
     {
@@ -300,6 +320,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         StopHardware(handBack: true);
         _loopCts.Dispose();
         _wake.Dispose();
+        _hotkeyGate.Dispose();
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
@@ -354,7 +375,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     }
                 }
             }
-            if (polledState != null) StateChanged?.Invoke(polledState);
+            if (polledState != null)
+            {
+                StateChanged?.Invoke(polledState);
+                StateDirty?.Invoke("power");
+            }
             now = _clock.Elapsed.TotalSeconds;
         }
 
@@ -731,7 +756,22 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void StartHotkeys()
     {
-        if (_hotkeyConfig == null || _hotkeyActions.Count == 0) return;
+        _hotkeyGate.Wait();
+        try
+        {
+            StartHotkeysCore();
+        }
+        finally
+        {
+            _hotkeyGate.Release();
+        }
+    }
+
+    private void StartHotkeysCore()
+    {
+        var config = _hotkeyConfig;
+        var actions = _hotkeyActions;
+        if (config is not { Enabled: true } || actions.Count == 0) return;
         IAcpiKeyEventSource source;
         if (_injectedKeySource != null)
         {
@@ -743,7 +783,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _ownedKeySource = owned;
             source = owned;
         }
-        foreach (int code in _hotkeyActions.Keys)
+        foreach (int code in actions.Keys)
         {
             try { _hotkeySubscriptions.Add(source.Subscribe(code, HandleAcpiKeyCode)); }
             catch (Exception ex)
@@ -754,7 +794,54 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (_ownedKeySource != null) _ownedKeySource.Start();
     }
 
+    public HotkeyConfig GetHotkeys() => _hotkeyConfig ?? new HotkeyConfig
+    {
+        Enabled = false,
+        BrightnessStepPercent = HotkeyConfig.DefaultBrightnessStepPercent,
+        Bindings = [],
+    };
+
+    public async Task<HotkeyConfig> ApplyHotkeysAsync(HotkeyConfig? config)
+    {
+        var normalized = (config ?? HotkeyConfig.CreateDefault()).Normalize();
+        await _hotkeyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopHotkeysCoreAsync().ConfigureAwait(false);
+            var actions = new Dictionary<int, HotkeyAction>();
+            if (normalized.Enabled)
+            {
+                foreach (var binding in normalized.Bindings ?? [])
+                    actions[binding.Code] = binding.Action;
+            }
+            _hotkeyConfig = normalized;
+            _hotkeyActions = actions;
+            if (!_stopping) StartHotkeysCore();
+        }
+        finally
+        {
+            _hotkeyGate.Release();
+        }
+        Report(normalized.Enabled
+            ? $"热键配置已更新：启用 {normalized.Bindings?.Count ?? 0} 项，步长 {normalized.BrightnessStepPercent}%"
+            : "热键配置已更新：已关闭");
+        return normalized;
+    }
+
     private async Task StopHotkeysAsync()
+    {
+        await _hotkeyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await StopHotkeysCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _hotkeyGate.Release();
+        }
+    }
+
+    private async Task StopHotkeysCoreAsync()
     {
         foreach (var subscription in _hotkeySubscriptions)
         {
@@ -765,7 +852,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         var owned = _ownedKeySource;
         if (owned != null)
         {
-            await owned.DisposeAsync().ConfigureAwait(false);
+            try { await owned.DisposeAsync().ConfigureAwait(false); }
+            catch { }
             _ownedKeySource = null;
         }
     }
@@ -810,6 +898,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         FlushReports(reports);
         if (startRecovery) StartRecovery();
         Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
+        StateDirty?.Invoke("hotkey");
     }
 
     internal static int NextBrightnessPercent(int currentPercent, HotkeyAction action, int stepPercent)

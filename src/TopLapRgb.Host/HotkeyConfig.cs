@@ -116,6 +116,32 @@ public static class HotkeyConfigJson
         return JsonSerializer.Serialize(document, LightingJson.Options);
     }
 
+    public static void WriteHotkeysToStateFile(string path, HotkeyConfig? hotkeys, Action<string>? log = null)
+    {
+        try
+        {
+            var node = JsonSerializer.SerializeToNode(hotkeys ?? HotkeyConfig.CreateDefault(), LightingJson.Options);
+            System.Text.Json.Nodes.JsonObject root;
+            if (File.Exists(path))
+            {
+                var existing = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path));
+                root = existing as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+            }
+            else
+            {
+                root = new System.Text.Json.Nodes.JsonObject();
+            }
+            root["hotkeys"] = node;
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
+        {
+            log?.Invoke("写入热键配置失败：" + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
     private sealed class StateDocument
     {
         public string LayoutId { get; set; } = "";

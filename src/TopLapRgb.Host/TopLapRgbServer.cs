@@ -34,6 +34,8 @@ public sealed class TopLapRgbServerOptions
     public RawInputKeyboard? RawInput { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
+    public Action<HotkeyConfig>? HotkeysChanged { get; init; }
+    public string? LeaseWarning { get; init; }
     public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Action<LightingState>? StateChanged { get; init; }
     public Action<string>? Log { get; init; }
@@ -46,6 +48,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 {
     private const string ResourcePrefix = "TopLapRgb.Playground.wwwroot.";
     private const int MaxStateBodyBytes = 256 * 1024;
+    private const int MaxControlBodyBytes = 16 * 1024;
 
     private static readonly Lazy<Dictionary<string, string>> ResourceMap = new(BuildResourceMap);
 
@@ -91,6 +94,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             HardwareRecoverer = options.HardwareRecoverer,
         });
         _runtime.FrameRendered += OnFrameRendered;
+        _runtime.StateDirty += OnStateDirty;
+        _runtime.Log += OnRuntimeLog;
         if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
     }
 
@@ -163,6 +168,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         {
             var layout = _runtime.Layout;
             var state = _runtime.GetStateSnapshot();
+            var firmware = _runtime.Firmware.State;
             var payload = new
             {
                 layout = new
@@ -175,7 +181,18 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                     leds = layout.Leds.Select(l => new { index = l.Index, id = l.Id, label = l.Label, x = l.X, y = l.Y, width = l.Width, height = l.Height, zone = l.Zone }),
                 },
                 effects = _runtime.Effects.Select(e => new { id = e.Id, name = e.Name, minCap = e.MinCap, schema = e.Schema }),
-                firmware = _runtime.Firmware.State,
+                firmware,
+                hardwareAttached = _runtime.HardwareAttached,
+                hardwareFaulted = _runtime.HardwareFaulted,
+                leaseWarning = _options.LeaseWarning ?? "",
+                capabilities = new
+                {
+                    audioAvailable = _options.Audio != null,
+                    screenAvailable = _options.Screen != null,
+                    telemetryAvailable = _options.Telemetry != null,
+                    firmwareRead = firmware.CanRead,
+                    firmwarePersist = firmware.CanWritePersist,
+                },
                 state,
             };
             return Results.Text(JsonSerializer.Serialize(payload, LightingJson.Options), "application/json; charset=utf-8");
@@ -233,6 +250,111 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             {
                 return Results.BadRequest();
             }
+        });
+
+        app.MapPost("/api/firmware/preset", async (HttpContext ctx) =>
+        {
+            if (!Authorized(ctx)) return Results.StatusCode(403);
+            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
+                return Results.StatusCode(413);
+            byte[]? body;
+            try
+            {
+                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
+            }
+            catch (InvalidDataException)
+            {
+                return Results.StatusCode(413);
+            }
+            if (body == null) return Results.BadRequest();
+            string? presetId = null;
+            bool persist = false;
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object) return ControlError(400, "invalid_request", "请求体必须是 JSON 对象");
+                if (!doc.RootElement.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
+                    return ControlError(400, "invalid_request", "缺少 presetId");
+                presetId = presetEl.GetString();
+                if (string.IsNullOrWhiteSpace(presetId))
+                    return ControlError(400, "invalid_request", "presetId 不能为空");
+                if (doc.RootElement.TryGetProperty("persist", out var persistEl))
+                {
+                    if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
+                        return ControlError(400, "invalid_request", "persist 必须是布尔值");
+                    persist = persistEl.ValueKind == JsonValueKind.True;
+                }
+            }
+            catch (JsonException)
+            {
+                return ControlError(400, "invalid_request", "请求体不是有效 JSON");
+            }
+
+            var firmware = _runtime.Firmware;
+            var fwState = firmware.State;
+            if (!fwState.Supported || firmware is NullFirmwareController)
+                return ControlError(409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用");
+            if (!fwState.Presets.Any(p => string.Equals(p.Id, presetId, StringComparison.Ordinal)))
+                return ControlError(404, "preset_not_found", $"未知固件预设：{presetId}");
+            if (persist && !fwState.CanWritePersist)
+                return ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档");
+            bool switched;
+            try
+            {
+                switched = firmware.SwitchPreset(presetId, persist);
+            }
+            catch (Exception ex)
+            {
+                return ControlError(500, "switch_failed", $"固件预设切换异常：{ex.GetType().Name} {ex.Message}");
+            }
+            if (!switched)
+                return ControlError(409, "switch_failed", "固件预设切换失败");
+            BroadcastEvent(JsonSerializer.Serialize(new { type = "state-dirty", reason = "preset" }, LightingJson.Options));
+            return Results.Text(JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), "application/json; charset=utf-8");
+        });
+
+        app.MapGet("/api/hotkeys", () =>
+        {
+            var config = _runtime.GetHotkeys();
+            return Results.Text(JsonSerializer.Serialize(config, LightingJson.Options), "application/json; charset=utf-8");
+        });
+
+        app.MapPost("/api/hotkeys", async (HttpContext ctx) =>
+        {
+            if (!Authorized(ctx)) return Results.StatusCode(403);
+            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
+                return Results.StatusCode(413);
+            byte[]? body;
+            try
+            {
+                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
+            }
+            catch (InvalidDataException)
+            {
+                return Results.StatusCode(413);
+            }
+            if (body == null) return Results.BadRequest();
+            HotkeyConfig? config;
+            try
+            {
+                config = JsonSerializer.Deserialize<HotkeyConfig>(body, LightingJson.Options);
+            }
+            catch (JsonException)
+            {
+                return ControlError(400, "invalid_request", "热键配置 JSON 无效");
+            }
+            if (config == null) return ControlError(400, "invalid_request", "热键配置不能为空");
+            HotkeyConfig applied;
+            try
+            {
+                applied = await _runtime.ApplyHotkeysAsync(config).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                return ControlError(500, "hotkey_apply_failed", $"热键配置应用失败：{ex.GetType().Name} {ex.Message}");
+            }
+            _options.HotkeysChanged?.Invoke(applied);
+            return Results.Text(JsonSerializer.Serialize(applied, LightingJson.Options), "application/json; charset=utf-8");
         });
 
         app.Map("/ws", async (HttpContext ctx) =>
@@ -314,6 +436,58 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         foreach (var client in targets) client.Kick();
     }
 
+    private void OnStateDirty(string reason) =>
+        BroadcastEvent(JsonSerializer.Serialize(new { type = "state-dirty", reason }, LightingJson.Options));
+
+    private void OnRuntimeLog(string line)
+    {
+        string message = line.StartsWith("[toplaprgb] ", StringComparison.Ordinal) ? line[12..] : line;
+        if (message.Length == 0) return;
+        if (!message.Contains("硬件", StringComparison.Ordinal) && !message.Contains("固件", StringComparison.Ordinal)
+            && !message.Contains("ACPI 热键", StringComparison.Ordinal) && !message.Contains("音频", StringComparison.Ordinal)) return;
+        string? level;
+        if (message.Contains("已恢复", StringComparison.Ordinal)) level = "info";
+        else if (message.Contains("失败", StringComparison.Ordinal) || message.Contains("异常", StringComparison.Ordinal)
+            || message.Contains("故障", StringComparison.Ordinal) || message.Contains("已失效", StringComparison.Ordinal))
+            level = message.Contains("写入失败", StringComparison.Ordinal) || message.Contains("写入异常", StringComparison.Ordinal)
+                || message.Contains("自动恢复失败", StringComparison.Ordinal) ? "error" : "warn";
+        else level = null;
+        if (level == null) return;
+        BroadcastEvent(JsonSerializer.Serialize(new { type = "hw-event", level, message }, LightingJson.Options));
+    }
+
+    private void BroadcastEvent(string json)
+    {
+        byte[] text = Encoding.UTF8.GetBytes(json);
+        var payload = new byte[text.Length + 1];
+        payload[0] = 0x02;
+        Buffer.BlockCopy(text, 0, payload, 1, text.Length);
+        WsClient[] targets;
+        lock (_gate)
+        {
+            if (_clients.Count == 0) return;
+            foreach (var client in _clients) client.EnqueueEvent(payload);
+            targets = _clients.ToArray();
+        }
+        foreach (var client in targets) client.Kick();
+    }
+
+    private static async Task<byte[]?> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        int read;
+        while ((read = await request.Body.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + read > maxBytes) throw new InvalidDataException();
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.Length == 0 ? null : buffer.ToArray();
+    }
+
+    private static IResult ControlError(int statusCode, string error, string message) =>
+        Results.Json(new { error, message }, LightingJson.Options, statusCode: statusCode);
+
     private void RemoveClient(WsClient client)
     {
         lock (_gate)
@@ -386,28 +560,41 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         private readonly WebSocket _socket;
         private byte[] _front;
         private byte[] _back;
+        private readonly Queue<byte[]> _events = new();
         private readonly object _bufLock = new();
         private readonly SemaphoreSlim _signal = new(0, 1);
+        private bool _frameDirty;
         private int _closed;
 
         public WsClient(WebSocket socket, int ledCount)
         {
             _socket = socket;
-            _front = new byte[ledCount * 3];
-            _back = new byte[ledCount * 3];
+            _front = new byte[1 + ledCount * 3];
+            _back = new byte[1 + ledCount * 3];
+            _front[0] = 0x01;
+            _back[0] = 0x01;
         }
 
         public void CopyFrame(ReadOnlySpan<RgbColor> pixels)
         {
             lock (_bufLock)
             {
-                int o = 0;
+                int o = 1;
                 foreach (var c in pixels)
                 {
                     _back[o++] = c.R;
                     _back[o++] = c.G;
                     _back[o++] = c.B;
                 }
+                _frameDirty = true;
+            }
+        }
+
+        public void EnqueueEvent(byte[] payload)
+        {
+            lock (_bufLock)
+            {
+                if (_events.Count < 64) _events.Enqueue(payload);
             }
         }
 
@@ -434,14 +621,28 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 while (Volatile.Read(ref _closed) == 0)
                 {
                     await _signal.WaitAsync().ConfigureAwait(false);
-                    if (_socket.State != WebSocketState.Open) break;
-                    byte[] payload;
+                    byte[][] events;
+                    byte[]? frame = null;
                     lock (_bufLock)
                     {
-                        (_front, _back) = (_back, _front);
-                        payload = _front;
+                        if (_events.Count > 0)
+                        {
+                            events = _events.ToArray();
+                            _events.Clear();
+                        }
+                        else events = [];
+                        if (_frameDirty)
+                        {
+                            (_front, _back) = (_back, _front);
+                            frame = _front;
+                            _frameDirty = false;
+                        }
                     }
-                    await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    foreach (var payload in events)
+                        await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    if (frame != null)
+                        await _socket.SendAsync(new ArraySegment<byte>(frame), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    if (_socket.State != WebSocketState.Open) break;
                 }
             }
             catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)

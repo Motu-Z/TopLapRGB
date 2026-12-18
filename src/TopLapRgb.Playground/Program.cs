@@ -17,6 +17,7 @@ TongfangProbeResult? probe = null;
 TongfangKeyboard? keyboard = null;
 TongfangOutputPipeline? pipeline = null;
 string? deviceMessage = null;
+string leaseWarning = "";
 if (TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", TimeSpan.FromMilliseconds(200), out deviceLease, out string leaseMessage))
 {
     // 已取得单写者租约：先按标记做一次强杀自愈，再探测/挂载硬件。
@@ -39,6 +40,7 @@ if (TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", TimeSpan.FromM
 else
 {
     deviceMessage = leaseMessage;
+    leaseWarning = leaseMessage;
 }
 
 var state = DefaultState.Create();
@@ -70,6 +72,12 @@ var server = new TopLapRgbServer(new TopLapRgbServerOptions
     Idle = idleMonitor,
     RawInput = rawInput,
     Hotkeys = hotkeys,
+    HotkeysChanged = hk =>
+    {
+        hotkeys = hk;
+        HotkeyConfigJson.WriteHotkeysToStateFile(hotkeyStatePath, hk, msg => Console.WriteLine("[热键] " + msg));
+    },
+    LeaseWarning = leaseWarning,
     Log = msg => Console.WriteLine(msg),
     HardwareRecoverer = failed =>
     {

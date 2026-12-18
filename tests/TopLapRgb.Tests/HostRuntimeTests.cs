@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Core.Effects;
@@ -43,6 +44,36 @@ public class HostRuntimeTests
     private static string[] Snapshot(List<string> logs)
     {
         lock (logs) return [.. logs];
+    }
+
+    private static async Task<byte[]> ReceiveBinaryAsync(ClientWebSocket socket, int timeoutMs)
+    {
+        var buffer = new byte[8192];
+        using var cts = new CancellationTokenSource(timeoutMs);
+        var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cts.Token);
+        Assert.Equal(WebSocketMessageType.Binary, result.MessageType);
+        Assert.True(result.EndOfMessage);
+        return buffer.AsSpan(0, result.Count).ToArray();
+    }
+
+    private static async Task<byte[]> ReceiveUntilAsync(ClientWebSocket socket, Func<byte[], bool> predicate, int timeoutMs)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            int remaining = Math.Max(1, timeoutMs - (int)sw.ElapsedMilliseconds);
+            byte[] msg;
+            try
+            {
+                msg = await ReceiveBinaryAsync(socket, remaining);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            if (predicate(msg)) return msg;
+        }
+        throw new TimeoutException($"未在 {timeoutMs}ms 内收到匹配的 WebSocket 消息");
     }
 
     private static TopLapRgbRuntime CreateRuntime(TongfangKeyboard keyboard, Func<bool> demand, List<bool> events, List<string> logs,
@@ -1413,6 +1444,446 @@ public class HostRuntimeTests
             }
         }
         Assert.True(rebound, $"端口 {port} 在 StopAsync 后未释放");
+    }
+
+    [Fact]
+    public async Task Runtime_ApplyHotkeysAsync_ReconfiguresSubscriptionsAndRaisesStateDirty()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeAcpiKeyEventSource();
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, HotkeyConfig.CreateDefault());
+        var dirty = new List<string>();
+        runtime.StateDirty += reason =>
+        {
+            lock (dirty) dirty.Add(reason);
+        };
+        runtime.Start();
+        int[] defaultCodes = [177, 178];
+        Assert.Equal(defaultCodes, source.SubscribedCodes.OrderBy(c => c).ToArray());
+
+        source.Raise(177);
+        Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
+        lock (dirty) Assert.Contains("hotkey", dirty);
+
+        var applied = await runtime.ApplyHotkeysAsync(new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 10,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 201, Action = HotkeyAction.BrightnessUp },
+            ],
+        });
+        Assert.Equal(10, applied.BrightnessStepPercent);
+        Assert.Equal(10, runtime.GetHotkeys().BrightnessStepPercent);
+        int[] hotkeyCodes = [200, 201];
+        Assert.Equal(hotkeyCodes, runtime.GetHotkeys().Bindings!.Select(b => b.Code).ToArray());
+
+        source.Raise(177);
+        Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(200);
+        Assert.Equal(0.70, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(201);
+        Assert.Equal(0.80, runtime.GetStateSnapshot().Brightness, 6);
+
+        var off = await runtime.ApplyHotkeysAsync(new HotkeyConfig
+        {
+            Enabled = false,
+            BrightnessStepPercent = 10,
+            Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }],
+        });
+        Assert.False(off.Enabled);
+        Assert.False(runtime.GetHotkeys().Enabled);
+        source.Raise(200);
+        Assert.Equal(0.80, runtime.GetStateSnapshot().Brightness, 6);
+        Assert.False(source.Disposed);
+        Assert.Null(runtime.OwnedKeySource);
+
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+    }
+
+    [Fact]
+    public async Task Server_State_ExposesHardwareCapabilitiesAndLeaseWarning()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = null,
+            LeaseWarning = "device busy",
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using var resp = await http.GetAsync(server.Url + "/api/state");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        Assert.True(root.TryGetProperty("layout", out _));
+        Assert.True(root.TryGetProperty("effects", out _));
+        Assert.True(root.TryGetProperty("firmware", out _));
+        Assert.True(root.TryGetProperty("state", out _));
+        Assert.False(root.GetProperty("hardwareAttached").GetBoolean());
+        Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
+        Assert.Equal("device busy", root.GetProperty("leaseWarning").GetString());
+        var caps = root.GetProperty("capabilities");
+        Assert.True(caps.GetProperty("audioAvailable").GetBoolean());
+        Assert.True(caps.GetProperty("screenAvailable").GetBoolean());
+        Assert.False(caps.GetProperty("telemetryAvailable").GetBoolean());
+        Assert.False(caps.GetProperty("firmwareRead").GetBoolean());
+        Assert.False(caps.GetProperty("firmwarePersist").GetBoolean());
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwarePreset_SwitchesAndValidates()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var probeScope = probe;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string presetUrl = server.Url + "/api/firmware/preset";
+
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, presetUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+
+        using (var denied = await PostAsync(null, "{\"presetId\":\"fw-2\"}"))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        using (var ok = await PostAsync("test-token", "{\"presetId\":\"fw-2\",\"persist\":false}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            using var body = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
+            Assert.Equal("fw-2", body.RootElement.GetProperty("presetId").GetString());
+            Assert.False(body.RootElement.GetProperty("persist").GetBoolean());
+        }
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+        Assert.True(channel.SnapshotFeatureWrites().Length > 0);
+
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.True(root.GetProperty("hardwareAttached").GetBoolean());
+            Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
+            Assert.Equal("fw-2", root.GetProperty("firmware").GetProperty("activePreset").GetString());
+            var caps = root.GetProperty("capabilities");
+            Assert.True(caps.GetProperty("firmwareRead").GetBoolean());
+            Assert.True(caps.GetProperty("firmwarePersist").GetBoolean());
+        }
+
+        using (var missing = await PostAsync("test-token", "{\"presetId\":\"fw-999\"}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            using var body = JsonDocument.Parse(await missing.Content.ReadAsStringAsync());
+            Assert.Equal("preset_not_found", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var badJson = await PostAsync("test-token", "{nope"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, badJson.StatusCode);
+            using var body = JsonDocument.Parse(await badJson.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var missingId = await PostAsync("test-token", "{\"persist\":false}"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, missingId.StatusCode);
+            using var body = JsonDocument.Parse(await missingId.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var badType = await PostAsync("test-token", "{\"presetId\":\"fw-2\",\"persist\":\"yes\"}"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, badType.StatusCode);
+            using var body = JsonDocument.Parse(await badType.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        using (var big = await PostAsync("test-token", new string(' ', 16 * 1024 + 1)))
+        {
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
+        }
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwarePreset_WithoutHardware_ReturnsConflict()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/firmware/preset")
+        {
+            Content = new StringContent("{\"presetId\":\"fw-2\",\"persist\":false}", Encoding.UTF8, "application/json"),
+        };
+        req.Headers.Add("X-Token", "test-token");
+        using var resp = await http.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+        using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        Assert.Equal("firmware_unavailable", body.RootElement.GetProperty("error").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("message").GetString()));
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_Hotkeys_GetPost_ReconfiguresRuntimeAndCallback()
+    {
+        var source = new FakeAcpiKeyEventSource();
+        var received = new List<HotkeyConfig>();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            AcpiKeyEvents = source,
+            Hotkeys = HotkeyConfig.CreateDefault(),
+            HotkeysChanged = hk =>
+            {
+                lock (received) received.Add(hk);
+            },
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+
+        using (var get = await http.GetAsync(server.Url + "/api/hotkeys"))
+        {
+            Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+            using var doc = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.True(root.GetProperty("enabled").GetBoolean());
+            Assert.Equal(25, root.GetProperty("brightnessStepPercent").GetInt32());
+            var bindings = root.GetProperty("bindings");
+            Assert.Equal(2, bindings.GetArrayLength());
+            Assert.Equal(177, bindings[0].GetProperty("code").GetInt32());
+            Assert.Equal("brightnessDown", bindings[0].GetProperty("action").GetString());
+            Assert.Equal(178, bindings[1].GetProperty("code").GetInt32());
+            Assert.Equal("brightnessUp", bindings[1].GetProperty("action").GetString());
+        }
+
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/hotkeys")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+
+        using (var denied = await PostAsync(null, "{\"enabled\":true}"))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        const string updated = "{\"enabled\":true,\"brightnessStepPercent\":10,\"bindings\":[{\"code\":200,\"action\":\"brightnessDown\"},{\"code\":201,\"action\":\"brightnessUp\"}]}";
+        using (var ok = await PostAsync("test-token", updated))
+        {
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            using var doc = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
+            Assert.Equal(10, doc.RootElement.GetProperty("brightnessStepPercent").GetInt32());
+            Assert.Equal(200, doc.RootElement.GetProperty("bindings")[0].GetProperty("code").GetInt32());
+            Assert.Equal("brightnessUp", doc.RootElement.GetProperty("bindings")[1].GetProperty("action").GetString());
+        }
+        Assert.Equal(10, server.Runtime.GetHotkeys().BrightnessStepPercent);
+        lock (received)
+        {
+            Assert.Single(received);
+            Assert.Equal(10, received[0].BrightnessStepPercent);
+        }
+
+        source.Raise(177);
+        Assert.Equal(1.0, server.Runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(200);
+        Assert.Equal(0.9, server.Runtime.GetStateSnapshot().Brightness, 6);
+
+        using (var bad = await PostAsync("test-token", "{\"enabled\":true,\"brightnessStepPercent\":10,\"bindings\":[{\"code\":200,\"action\":\"explode\"}]}"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            using var body = JsonDocument.Parse(await bad.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", body.RootElement.GetProperty("error").GetString());
+        }
+        Assert.Equal(10, server.Runtime.GetHotkeys().BrightnessStepPercent);
+        using (var big = await PostAsync("test-token", new string(' ', 16 * 1024 + 1)))
+        {
+            Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
+        }
+
+        using (var disabled = await PostAsync("test-token", "{\"enabled\":false,\"brightnessStepPercent\":10,\"bindings\":[{\"code\":200,\"action\":\"brightnessDown\"}]}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, disabled.StatusCode);
+            using var doc = JsonDocument.Parse(await disabled.Content.ReadAsStringAsync());
+            Assert.False(doc.RootElement.GetProperty("enabled").GetBoolean());
+        }
+        source.Raise(200);
+        Assert.Equal(0.9, server.Runtime.GetStateSnapshot().Brightness, 6);
+        lock (received) Assert.Equal(2, received.Count);
+
+        using (var get = await http.GetAsync(server.Url + "/api/hotkeys"))
+        {
+            using var doc = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
+            Assert.False(doc.RootElement.GetProperty("enabled").GetBoolean());
+            Assert.Single(doc.RootElement.GetProperty("bindings").EnumerateArray());
+        }
+        await server.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+    }
+
+    [Fact]
+    public async Task Server_WebSocket_SendsTypedFramesAndStateDirtyEvent()
+    {
+        var source = new FakeAcpiKeyEventSource();
+        var layout = TestLayouts.Generic();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            AcpiKeyEvents = source,
+            Hotkeys = HotkeyConfig.CreateDefault(),
+        });
+        await server.StartAsync();
+        using var ws = new ClientWebSocket();
+        string wsUrl = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=test-token";
+        await ws.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
+
+        byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
+        Assert.Equal(1 + layout.Leds.Length * 3, frame.Length);
+
+        source.Raise(177);
+        Assert.Equal(0.75, server.Runtime.GetStateSnapshot().Brightness, 6);
+        byte[] evt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            string json = Encoding.UTF8.GetString(m, 1, m.Length - 1);
+            return json.Contains("\"state-dirty\"", StringComparison.Ordinal);
+        }, 3000);
+        using (var doc = JsonDocument.Parse(Encoding.UTF8.GetString(evt, 1, evt.Length - 1)))
+        {
+            Assert.Equal("state-dirty", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal("hotkey", doc.RootElement.GetProperty("reason").GetString());
+        }
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_WebSocket_SendsHardwareErrorEvent()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var probeScope = probe;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        using var ws = new ClientWebSocket();
+        string wsUrl = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=test-token";
+        await ws.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
+        byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
+        Assert.Equal(1 + layout.Leds.Length * 3, frame.Length);
+
+        channel.FailWrites = true;
+        byte[] evt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            string json = Encoding.UTF8.GetString(m, 1, m.Length - 1);
+            return json.Contains("\"hw-event\"", StringComparison.Ordinal);
+        }, 4000);
+        using (var doc = JsonDocument.Parse(Encoding.UTF8.GetString(evt, 1, evt.Length - 1)))
+        {
+            Assert.Equal("hw-event", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal("error", doc.RootElement.GetProperty("level").GetString());
+            Assert.Contains("写入失败", doc.RootElement.GetProperty("message").GetString() ?? "");
+        }
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public void HotkeyConfigJson_WriteToStateFile_PreservesExistingFieldsAndRoundTrips()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-hotkey-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var config = new HotkeyConfig
+            {
+                Enabled = true,
+                BrightnessStepPercent = 10,
+                Bindings =
+                [
+                    new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown },
+                    new HotkeyBinding { Code = 201, Action = HotkeyAction.BrightnessUp },
+                ],
+            };
+            var logs = new List<string>();
+            string nested = Path.Combine(dir, "sub", "state.json");
+            HotkeyConfigJson.WriteHotkeysToStateFile(nested, config, logs.Add);
+            Assert.True(File.Exists(nested));
+            var read = HotkeyConfigJson.ReadFromStateFile(nested, logs.Add);
+            Assert.Equal(10, read.BrightnessStepPercent);
+            Assert.Equal(2, read.Bindings!.Count);
+            Assert.Equal(200, read.Bindings[0].Code);
+            Assert.Equal(HotkeyAction.BrightnessUp, read.Bindings[1].Action);
+
+            string existing = Path.Combine(dir, "existing.json");
+            File.WriteAllText(existing, "{\"layoutId\":\"generic\",\"state\":{\"brightness\":0.4}}");
+            HotkeyConfigJson.WriteHotkeysToStateFile(existing, config, logs.Add);
+            using (var doc = JsonDocument.Parse(File.ReadAllText(existing)))
+            {
+                Assert.Equal("generic", doc.RootElement.GetProperty("layoutId").GetString());
+                Assert.Equal(0.4, doc.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
+                Assert.Equal(10, doc.RootElement.GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+            }
+            var reread = HotkeyConfigJson.ReadFromStateFile(existing);
+            Assert.Equal(200, reread.Bindings![0].Code);
+            Assert.Equal(HotkeyAction.BrightnessUp, reread.Bindings[1].Action);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
     private sealed class SwitchableAudio : IAudioSpectrumSource, IAudioCaptureControl
