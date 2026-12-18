@@ -1,5 +1,4 @@
 <script lang="ts">
-  import OfflineIcon from '@iconify/svelte/dist/OfflineIcon.svelte';
   import { FX_ICONS } from '../lib/fx-icons';
   import { EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf } from '../lib/meta';
   import { store } from '../lib/store.svelte';
@@ -35,6 +34,7 @@
     {#each list as fx (fx.id)}
       {@const active = store.selectedLayer?.fxId === fx.id}
       {@const name = fxName(fx)}
+      {@const icon = FX_ICONS[fx.id]}
       <div
         class="card entry-card"
         class:is-selected={active}
@@ -45,8 +45,8 @@
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.applyEffectToSelected(fx.id); } }}
       >
         <span class="entry-swatch" style="background-image:{effectGradient(fx)}" aria-hidden="true">
-          {#if FX_ICONS[fx.id]}
-            <OfflineIcon icon={FX_ICONS[fx.id]} width={22} height={22} />
+          {#if icon}
+            <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
           {/if}
         </span>
         <div class="entry-copy">

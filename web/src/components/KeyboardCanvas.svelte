@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { CANVAS_W } from '../lib/keyboard';
-  import { getFrame } from '../lib/frame';
-  import { hexToRgb } from '../lib/effects';
+  import { getFrame, getSeq } from '../lib/frame';
   import { store } from '../lib/store.svelte';
   import type { KeyGeom } from '../lib/types';
 
@@ -112,6 +111,7 @@
     if (!cv || !ctx) return;
     let raf = 0;
     let lastAt = 0;
+    let lastKey = '';
 
     const drawAvatar = (colors: [number, number, number][], dark: boolean) => {
       ctx.clearRect(0, 0, 440, 440);
@@ -135,7 +135,7 @@
       }
     };
 
-    const drawBoard = (colors: [number, number, number][], dark: boolean, frame: Uint8Array | null) => {
+    const drawBoard = (dark: boolean, frame: Uint8Array | null) => {
       const W = cv.width;
       const H = cv.height;
       ctx.clearRect(0, 0, W, H);
@@ -144,7 +144,6 @@
       const modeNow = store.boardMode;
       const layer = store.selectedLayer;
       const mask = modeNow === 'mask' && layer && layer.mask !== null ? layer.mask : null;
-      const baseColor = layer?.params?.color || '#ffffff';
       const offBase: [number, number, number] = dark ? [30, 38, 52] : [224, 232, 237];
 
       for (let i = 0; i < keys.length; i++) {
@@ -154,10 +153,7 @@
         let g = 0;
         let b = 0;
         let lit = 1;
-        if (modeNow === 'paint' && layer) {
-          const hex = layer.keyColors?.[String(k.idx)] || baseColor;
-          [r, g, b] = hexToRgb(hex);
-        } else if (frame && frame.length >= (k.idx + 1) * 3) {
+        if (frame && frame.length >= (k.idx + 1) * 3) {
           const o = k.idx * 3;
           r = frame[o];
           g = frame[o + 1];
@@ -199,7 +195,7 @@
           ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillStyle = (modeNow === 'paint' || lit > 0.55) && luma > 152 ? 'rgba(28, 36, 48, 0.74)' : 'rgba(244, 248, 252, 0.86)';
+          ctx.fillStyle = lit > 0.55 && luma > 152 ? 'rgba(28, 36, 48, 0.74)' : 'rgba(244, 248, 252, 0.86)';
           ctx.fillText(k.label, k.cx, k.cy + 0.5, rect.w * 0.9);
         }
       }
@@ -218,17 +214,23 @@
       lastAt = now;
       const dark = store.isDark();
       const frame = getFrame();
-      const colors: [number, number, number][] = [];
-      for (const k of store.keys) {
-        if (frame && frame.length >= (k.idx + 1) * 3) {
-          const o = k.idx * 3;
-          colors[k.idx] = [frame[o], frame[o + 1], frame[o + 2]];
-        } else {
-          colors[k.idx] = [0, 0, 0];
+      const key = `${getSeq()}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      if (mode === 'avatar') {
+        const colors: [number, number, number][] = [];
+        for (const k of store.keys) {
+          if (frame && frame.length >= (k.idx + 1) * 3) {
+            const o = k.idx * 3;
+            colors[k.idx] = [frame[o], frame[o + 1], frame[o + 2]];
+          } else {
+            colors[k.idx] = [0, 0, 0];
+          }
         }
+        drawAvatar(colors, dark);
+      } else {
+        drawBoard(dark, frame);
       }
-      if (mode === 'avatar') drawAvatar(colors, dark);
-      else drawBoard(colors, dark, frame);
     };
     raf = requestAnimationFrame(loop);
     return () => {

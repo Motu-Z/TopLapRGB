@@ -79,6 +79,27 @@ export interface FirmwareState {
   presets: FirmwarePreset[];
 }
 
+export interface Capabilities {
+  audioAvailable: boolean;
+  screenAvailable: boolean;
+  telemetryAvailable: boolean;
+  firmwareRead: boolean;
+  firmwarePersist: boolean;
+}
+
+export type HotkeyAction = 'brightnessDown' | 'brightnessUp';
+
+export interface HotkeyBinding {
+  code: number;
+  action: HotkeyAction;
+}
+
+export interface HotkeyConfig {
+  enabled: boolean;
+  brightnessStepPercent: number;
+  bindings: HotkeyBinding[];
+}
+
 export interface WireLayerState {
   id: string;
   effect: string;
@@ -112,6 +133,10 @@ export interface Bootstrap {
   effects: EffectDef[];
   firmware: FirmwareState;
   state: LightingState;
+  hardwareAttached?: boolean;
+  hardwareFaulted?: boolean;
+  leaseWarning?: string;
+  capabilities?: Capabilities;
 }
 
 /* UI layer model (numeric id, normalized blend names, Set mask). */

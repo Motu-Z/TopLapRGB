@@ -10,13 +10,13 @@
 | --- | --- | --- | --- | --- |
 | KI-01 | Blocked | B-03 | 软件接管期间用亮度快捷键会退回固件接管。已落地配置驱动热键（默认 177/178、25% 档）；`WmiAcpiKeyEventSource.WaitNext` 已识别 `0x80043001` 超时并返回 0，不再触发指数退避丢键。 | 待双模式真机复验 Fn 亮度键（含 F6/F7 固件接管行为）。 |
 | KI-02 | WIP | B-01 | 关浏览器 1.5s 后停写并交还固件的 `FrameDemand` 耦合已修复（2026-12-18）：`FrameDemand` 现仅控制 WS 帧广播，硬件输出只跟随 RunMode/Idle/Suspend/故障；`LightingState` 默认 `ActiveSoftware` 原样暴露且落盘仍未改。 | 剩余：评估默认 RunMode 与落盘策略；待真机确认关浏览器后灯效持续。 |
-| KI-03 | Open | 蓝图 §6.2 | 固件持久化预设没有写入入口（`TongfangKeyboard.cs:205-233` 已有接口，但 `TopLapRgbServer.cs` 无对应路由）。 | 新增 `POST /api/firmware/preset` 并接入前端设置页。 |
+| KI-03 | WIP | 蓝图 §6.2 | 已新增 `POST /api/firmware/preset`（调用 `TongfangKeyboard.SwitchPreset`，不可用/未知预设/持久化不支持返回明确错误码）并接入设置页固件预设下拉；契约测试通过，待真机验证预设切换。 | 剩余：真机复验预设写入与持久化（TF-04 固件参数编辑器后续推进）。 |
 | KI-04 | Open | — | 4zone / 1zone 键盘缺少 `ITongfangZoneSink` 实际实现。 | 按协议补齐区域写通道并真机验证。 |
 | KI-05 | Blocked | B-12 | 真实系统休眠/唤醒未真机验证；MRT `ReacquireHardwareAfterResume` 存在无锁竞态、漏传 `ec: new AcpiDriverEcReader()`，独立版缺失休眠恢复逻辑。 | 宿主生命周期统一加锁并补传 `ec:`；独立版阶段 4 补齐 `PowerModeChanged` 恢复，再做真机休眠实测。 |
-| KI-06 | Open | 蓝图 §6.2 | 音频/抓屏/遥测源不可用时静默清黑，`/api/state` 未暴露可用性。 | 在 `/api/state` 增设 `capabilities` 只读字段并在前端明确提示。 |
+| KI-06 | Fixed | 蓝图 §6.2 | `/api/state` 已增设 `capabilities`（音频/抓屏/遥测源与固件读/持久化可用性）；设置页显示各源状态，独立版缺少对应数据源时灯效列表自动隐藏不可用效果并提示。 | 已闭环；契约测试通过。
 | KI-07 | Open | B-08, B-09 | 强杀进程自愈与租约闭环已落地，但仍有两处边界缺陷：① `HidChannel` 需公开永久墓碑 `IsAbandoned`（严禁在 `Open()` 重置）并在 `lock (_io)` 复用原生缓冲；② `TongfangDeviceLease` 的 `DeleteOnClose` 易引发 `STATUS_DELETE_PENDING` 竞态且循环透传完整超时。 | 按 `B-08` / `B-09` 加固；若固件已被强杀拖成“未知 USB 设备”，软件无法恢复，仍需长按电源键 20~30s 断电泄放。 |
 | KI-08 | Fixed | B-12 | 已修复（2026-12-18，真机验证通过）。根因不是旧流抢写：Windows `IOCTL_HID_GET_FEATURE` 对该键盘 9 字节 Feature 报告返回 `returned=8`（payload 长度，首字节 report ID 不回写），`HidChannel.FeatureIo` 既未清零输出缓冲区（残留首字节 `0x98`），又按 `returned < outLength` 判短读失败，导致握手在任意进程内都失败。已改 `HidChannel` 先清零输出缓冲、接受 `returned∈(0,outLength]` 并拷贝整块缓冲；MRT 探测前置旧流门控 true + 150ms 静默（失败恢复 false）保留。真机日志 `逐键 HID 固件 0x22`，`/api/state` `hwCap=PerKey`、`runMode=ActiveSoftware`、`firmware.supported=true`，WS 断开后无交还、硬件保持。 | 已闭环；注意既有 `TongfangHardwareTests` 在 `Keyboard==null` 时只断言 `FirmwareSupported=false`，会掩盖握手失败，后续可改为强制断言成功。 |
-| KI-09 | WIP | 前端 P0/P1 | 遮罩原生 `Set` 变异导致第 2 次点击失联已修复（`toggleMaskKey`/`toggleZoneMask` 改为整体重赋新 `Set`，2026-12-18）；`importJson`/`resetDefaults` 多余 `suppressSave` 已删；`/ws` 已带 `?token=` 且后端校验。仍未处理：`Header.svelte:24-37` 未消费 `firmware.supported=false`，未挂硬件仍显示“已连接”。 | 剩余：按冻结契约消费固件/硬件状态与提示。 |
+| KI-09 | Fixed | 前端 P0/P1 | 遮罩原生 `Set` 失联与 `importJson`/`resetDefaults` 多余 `suppressSave` 已修复；`Header` 现消费 `firmware.supported`/`hardwareAttached`/`hardwareFaulted`/`leaseWarning`/`sync`，区分虚拟预览、硬件在线与硬件故障；`/ws` 首字节 `0x01`/`0x02` 区分像素帧与 `state-dirty`/`hw-event` 事件，前端增量拉取状态并显示告警；设置页接入热键配置与固件预设。 | 已闭环；前端构建通过，待浏览器端复验交互。 |
 | KI-10 | Blocked | B-02 | 默认创建点（Playground 与 MRT 宿主）已改用按需 `GdiScreenSampleSource`（96×54 缩略、9×4 区域均值、100ms 节流、无后台线程，2026-12-18）；`DxgiScreenSampleSource` 保留但不再默认创建，未开屏效无抓屏开销。 | 待真机确认 MRT GPU 3D 占用归零；后续可选：DXGI 高速通道异步初始化、HDR 退避与 `ACCESS_LOST` 重建。 |
 | KI-11 | Fixed | B-12 后续 | 已修复并真机验证（2026-12-18）：MRT 宿主挂载 TopLapRGB（逐键 HID 固件 0x22）后，`MechrevoService.SetLightEffect` 的键盘主题（`"Keyboard/"` 前缀）与 `KeyboardRgb.StartMode` 均在 `LegacyLightingGate.DisableLegacyKeyboardRendering` 为真时早退；前者静默返回 `true`，后者不建旧帧线程。复验日志（16:04 起）挂载后 `SetLightEffect(Keyboard/Ctrl`、`[hid-fx] start(mode=39)`、`SetEffectALL`/`nv_save:SAVE` 均为 0，`/api/state` 为 `runMode=ActiveSoftware`、`hwCap=PerKey`、`firmware.supported/canRead/canWritePersist=true`；非键盘灯区（`HidLightbar_Logo`）重放正常。 | 已闭环；遗留：`RestartMode` 的 `StopEffectInternal(false)` 前置停帧副作用仍在（早退发生在 `StartMode` 入口），归入后续仲裁器收口（B3）。 |
 
@@ -32,7 +32,7 @@
 * **B-15**（低风险减负已完成 2026-12-18）：`TopLapRgbServer` 改用 `WebApplication.CreateSlimBuilder()`，保留 `UseWebSockets`、路由与静态资源端点，仍仅监听 `IPAddress.Loopback:0`；`StartAsync` 立即启动并提供 `Url` 的宿主契约未变，Kestrel 完全懒启动需单独评估 MRT/Playground 依赖，列为后续项。
 * **B-11**（已完成 2026-12-18）：`LightEffect.RequiresAudio` 默认 `false`，仅 `AudioVizEffect` 为 `true`；`LightingEngine.AudioConsumersActive` 按可见图层统计音频消费；`TopLapRgbRuntime` 经 `IAudioCaptureControl` 启停音频采集，`WasapiLoopbackAudioSource` 支持暂停/恢复清缓冲与 3 秒低频默认设备变化重建。
 * **B-19**：工程部分已修复（2026-12-18）——删除 `Playground.csproj` 重复 `FrameworkReference` 与重复 `wwwroot` 嵌入，资源仅在 `Host.dll` 嵌入一份；`Host` 反向引用 `Playground` 的依赖倒挂仍待后续收归。
-* **布局/灯效**：`generic-ansi-102.json` 键帽 `label` 错位、`ScreenAmbientEffect` `byte` 精度平滑不收敛、`ZoneDownsampler` 忽略 `LedPoint.Zone`、`Reactive`/`Ripple` `_count` 只增不减。
+* **布局/灯效**（已修复 2026-12-18）：`generic-ansi-102.json` 两行字母键 `label` 错位已修正（`id`/坐标不变）；`ScreenAmbientEffect` 改为浮点累计平滑；`ZoneDownsampler` 按 `LedPoint.Zone` 分桶并在线性光下平均；`Reactive`/`Ripple` 脉冲计数随过期递减并在释放/超时后归零；`AudioViz` 按 40Hz–16kHz 对数频段边界映射柱位。
 
 ## 后续规划（TF-01 ~ TF-09）
 

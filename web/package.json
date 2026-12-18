@@ -10,15 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@iconify/svelte": "^4.2.0",
     "svelte": "^5.33.0"
   },
   "devDependencies": {
-    "@iconify-json/lucide": "1.2.167",
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
-    "autoprefixer": "^10.4.20",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.17",
     "vite": "^6.3.5"
   }
 }

@@ -1,8 +1,4 @@
-﻿@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-/* TopLapRGB design system ported from the reference demo (iqwq.com-aligned). */
+﻿/* TopLapRGB design system ported from the reference demo (iqwq.com-aligned). */
 /* ===== Narrow-screen collapsible sections (<=1080px) ===== */
 .sec-collapse-btn {
   display: none;
@@ -785,30 +781,7 @@ input[type="range"].md-slider::-moz-range-thumb {
   transform: translateX(20px);
 }
 
-/* Coloris circular swatch */
-.clr-field {
-  display: inline-block;
-  inline-size: 30px;
-  block-size: 30px;
-  color: transparent;
-  vertical-align: middle;
-  flex: none;
-}
-.clr-field button {
-  inline-size: 100%;
-  block-size: 100%;
-  inset-inline-end: 0;
-  border-radius: 999px;
-  border: 0;
-  cursor: pointer;
-}
-.clr-field button::after {
-  border-radius: 999px;
-  box-shadow: inset 0 0 0 1px rgba(32, 39, 56, 0.22);
-}
-:root[data-theme="dark"] .clr-field button::after {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
-}
+/* Native circular color input */
 .color-input {
   inline-size: 30px;
   block-size: 30px;
@@ -816,11 +789,41 @@ input[type="range"].md-slider::-moz-range-thumb {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: transparent;
-  caret-color: transparent;
-  font-size: 0;
   cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  overflow: hidden;
+  flex: none;
 }
+.color-input::-webkit-color-swatch-wrapper { padding: 0; }
+.color-input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(32, 39, 56, 0.22);
+}
+:root[data-theme="dark"] .color-input::-webkit-color-swatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.color-input::-moz-color-swatch { border: 0; border-radius: 999px; }
+
+/* Settings form controls */
+.settings-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-select {
+  height: 30px;
+  max-width: 220px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+.settings-select:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* =====================================================================
    Main View Switching

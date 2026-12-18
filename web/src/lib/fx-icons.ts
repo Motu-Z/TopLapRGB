@@ -1,4 +1,4 @@
-// Icons from Lucide (https://lucide.dev, ISC License) via @iconify-json/lucide.
+// Icons from Lucide (https://lucide.dev, ISC License).
 // Only the 20 effect glyphs are bundled so the gallery renders offline with zero network.
 export type BundledIcon = { body: string; width: number; height: number };
 

@@ -26,7 +26,7 @@
               <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
             </div>
             <span class="console-brush" hidden={store.boardMode !== 'paint'}>
-              <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" bind:value={store.brush} aria-label={store.t('brushColor')} />
+              <input type="color" class="color-input" bind:value={store.brush} aria-label={store.t('brushColor')} />
               <button type="button" class="icon-btn" aria-pressed={store.erase} title={store.t('eraser')} onclick={() => store.erase = !store.erase}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 20H20M4.6 15.4l6.3-6.3a2 2 0 0 1 2.8 0l4.6 4.6a2 2 0 0 1 0 2.8L14.6 20H9.9l-5.3-5.3a2 2 0 0 1 0-2.8z"/></svg>
               </button>

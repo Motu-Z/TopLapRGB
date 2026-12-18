@@ -1,11 +1,11 @@
 import { CAP_RANK, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, initToken, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, initToken, postFirmwarePreset, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
 import { setFrame } from './frame';
 import type {
-  BatteryMode, BlendMode, BoardMode, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
-  GlobalState, HardwareCap, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
+  BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
+  GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
   ParamDef, PowerEnv, PowerSource, RunMode, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
 
@@ -160,6 +160,24 @@ class AppStore {
   layout = $state<Layout | null>(null);
   effects = $state<EffectDef[]>([]);
   firmware = $state<FirmwareState | null>(null);
+  hardwareAttached = $state(false);
+  hardwareFaulted = $state(false);
+  leaseWarning = $state('');
+  capabilities = $state<Capabilities>({
+    audioAvailable: false,
+    screenAvailable: false,
+    telemetryAvailable: false,
+    firmwareRead: false,
+    firmwarePersist: false,
+  });
+  hotkeys = $state<HotkeyConfig>({
+    enabled: true,
+    brightnessStepPercent: 25,
+    bindings: [
+      { code: 177, action: 'brightnessDown' },
+      { code: 178, action: 'brightnessUp' },
+    ],
+  });
   keys = $state<KeyGeom[]>([]);
   canvasH = $state(506);
 
@@ -312,7 +330,16 @@ class AppStore {
 
   isEffectSupported(fx: EffectDef | null | undefined): boolean {
     if (!fx) return false;
+    if (!this.effectAvailable(fx)) return false;
     return (CAP_RANK[fx.minCap] ?? 3) <= (CAP_RANK[this.hwCap] ?? 3);
+  }
+
+  effectAvailable(fx: EffectDef | null | undefined): boolean {
+    if (!fx) return false;
+    if (fx.id === 'screen-ambient') return this.capabilities.screenAvailable;
+    if (fx.id === 'audio-viz') return this.capabilities.audioAvailable;
+    if (fx.id === 'sys-telemetry') return this.capabilities.telemetryAvailable;
+    return true;
   }
 
   supports(minCap: string | null | undefined): boolean {
@@ -446,7 +473,7 @@ class AppStore {
       const b = await fetchBootstrap();
       this.layout = b.layout;
       this.effects = normalizeEffects(b.effects || []);
-      this.firmware = b.firmware;
+      this.applyServerMeta(b);
       const built = buildKeys(b.layout);
       this.keys = built.keys;
       this.canvasH = built.height;
@@ -455,6 +482,7 @@ class AppStore {
       this.ready = true;
       this.startTracking();
       this.connectSocket();
+      void this.refreshHotkeys();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.error = msg;
@@ -462,13 +490,135 @@ class AppStore {
     }
   }
 
+  private applyServerMeta(b: Bootstrap): void {
+    this.firmware = b.firmware;
+    this.hardwareAttached = b.hardwareAttached ?? !!b.firmware?.supported;
+    this.hardwareFaulted = b.hardwareFaulted ?? false;
+    this.leaseWarning = typeof b.leaseWarning === 'string' ? b.leaseWarning : '';
+    this.capabilities = b.capabilities ?? {
+      audioAvailable: true,
+      screenAvailable: true,
+      telemetryAvailable: true,
+      firmwareRead: !!b.firmware?.canRead,
+      firmwarePersist: !!b.firmware?.canWritePersist,
+    };
+  }
+
   private connectSocket(): void {
     this.closeSocket?.();
+    let connectedOnce = false;
     this.closeSocket = createSocket({
-      frame: (f) => setFrame(f.buffer as ArrayBuffer),
-      online: (on) => { this.online = on; },
+      frame: (f) => setFrame(f),
+      event: (payload) => this.handleSocketEvent(payload),
+      online: (on) => {
+        this.online = on;
+        if (on) {
+          if (connectedOnce) void this.pullState();
+          connectedOnce = true;
+        }
+      },
       fps: (n) => { if (this.wsFps !== n) this.wsFps = n; },
     });
+  }
+
+  private handleSocketEvent(payload: Uint8Array): void {
+    let msg: { type?: string; reason?: string; level?: string; message?: string };
+    try {
+      msg = JSON.parse(new TextDecoder().decode(payload));
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'state-dirty') {
+      void this.pullState();
+    } else if (msg.type === 'hw-event' && typeof msg.message === 'string' && msg.message) {
+      this.toast(msg.message);
+    }
+  }
+
+  private async pullState(): Promise<void> {
+    if (!this.ready) return;
+    try {
+      const b = await fetchBootstrap();
+      this.applyServerMeta(b);
+      if (this.sync === 'ok') this.applyServerScalars(b.state);
+    } catch {
+      /* 网络抖动或旧服务端无该字段时忽略 */
+    }
+  }
+
+  private applyServerScalars(st: Partial<LightingState>): void {
+    const num = (v: unknown, def: number): number => {
+      const n = typeof v === 'number' ? v : Number(v);
+      return Number.isFinite(n) ? n : def;
+    };
+    const hwCap: HwCap = st.hwCap === 'FourZone' || st.hwCap === 'OneZone' || st.hwCap === 'PerKey' ? st.hwCap : 'PerKey';
+    const runMode: RunMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
+    const powerEnv: PowerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
+    const brightness = clamp(num(st.brightness, 1), 0, 1);
+    const targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
+    const globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
+    const useGlobalInput = st.useGlobalInput !== false;
+    const idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
+    const dcPolicy: DcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
+    const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
+    const dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
+    const dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
+    const changed = this.hwCap !== hwCap || this.runMode !== runMode || this.powerEnv !== powerEnv
+      || this.brightness !== brightness || this.targetFps !== targetFps || this.globalSpeedScale !== globalSpeedScale
+      || this.useGlobalInput !== useGlobalInput || this.idleTimeoutSeconds !== idleTimeoutSeconds
+      || this.dcPolicy !== dcPolicy || this.dcMaxFps !== dcMaxFps || this.dcBrightnessCap !== dcBrightnessCap
+      || this.dcSpeedScale !== dcSpeedScale;
+    if (!changed) return;
+    this.suppressSave = true;
+    this.hwCap = hwCap;
+    this.runMode = runMode;
+    this.powerEnv = powerEnv;
+    this.brightness = brightness;
+    this.targetFps = targetFps;
+    this.globalSpeedScale = globalSpeedScale;
+    this.useGlobalInput = useGlobalInput;
+    this.idleTimeoutSeconds = idleTimeoutSeconds;
+    this.dcPolicy = dcPolicy;
+    this.dcMaxFps = dcMaxFps;
+    this.dcBrightnessCap = dcBrightnessCap;
+    this.dcSpeedScale = dcSpeedScale;
+    this._fpsCustom = !FPS_PRESETS.includes(targetFps);
+    this._idleCustom = !IDLE_PRESETS.includes(idleTimeoutSeconds);
+  }
+
+  private async refreshHotkeys(): Promise<void> {
+    try {
+      this.hotkeys = await fetchHotkeys();
+    } catch {
+      /* 旧服务端无该路由时保留默认配置 */
+    }
+  }
+
+  async saveHotkeys(next: HotkeyConfig): Promise<string | null> {
+    const prev = this.hotkeys;
+    this.hotkeys = next;
+    try {
+      this.hotkeys = await postHotkeys(next);
+      return null;
+    } catch (e) {
+      this.hotkeys = prev;
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    }
+  }
+
+  async switchFirmwarePreset(presetId: string, persist = false): Promise<string | null> {
+    try {
+      await postFirmwarePreset(presetId, persist);
+      await this.pullState();
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    }
   }
 
   private startTracking(): void {
@@ -663,6 +813,7 @@ class AppStore {
       }
       l.mask = total > 0 && next.size === total ? null : next;
     }
+    this.paintVersion++;
   }
 
   toggleMaskKey(idx: number): void {
@@ -675,10 +826,12 @@ class AppStore {
       next.add(idx);
       if (next.size === this.keys.length) {
         l.mask = null;
+        this.paintVersion++;
         return;
       }
     }
     l.mask = next;
+    this.paintVersion++;
   }
 
   toggleZoneMask(zone: number): void {
@@ -693,6 +846,7 @@ class AppStore {
       else next.add(i);
     }
     l.mask = next.size === this.keys.length ? null : next;
+    this.paintVersion++;
   }
 
   zoneOn(zone: number): boolean {

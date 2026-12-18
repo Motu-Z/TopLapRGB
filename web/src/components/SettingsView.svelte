@@ -1,8 +1,13 @@
 <script lang="ts">
   import { store } from '../lib/store.svelte';
+  import type { HotkeyConfig } from '../lib/types';
 
   let fileInput = $state<HTMLInputElement>();
   let statusMsg = $state('');
+  let presetMsg = $state('');
+  let presetBusy = $state(false);
+  let hotkeyMsg = $state('');
+  let hotkeyBusy = $state(false);
 
   const capLabel = $derived(
     store.detected.cap === 'perkey' ? store.t('capPerKey')
@@ -27,6 +32,53 @@
       : store.t('batNormal')
   );
   const fw = $derived(store.firmware);
+  const caps = $derived(store.capabilities);
+  const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
+  const missingSources = $derived(!caps.audioAvailable || !caps.screenAvailable || !caps.telemetryAvailable);
+  const presetAvailable = $derived(!!fw?.supported && (fw?.presets?.length ?? 0) > 0);
+
+  function normalizeStep(raw: number): number {
+    const v = Number.isFinite(raw) ? Math.round(raw) : 25;
+    return Math.max(1, Math.min(100, v));
+  }
+
+  async function applyPreset(e: Event) {
+    const presetId = (e.currentTarget as HTMLSelectElement).value;
+    if (!presetId || presetId === store.firmware?.activePreset || presetBusy) return;
+    presetBusy = true;
+    presetMsg = '';
+    const err = await store.switchFirmwarePreset(presetId, false);
+    presetBusy = false;
+    if (err) presetMsg = store.t('fwPresetFailed') + err;
+  }
+
+  async function commitHotkeys(next: HotkeyConfig) {
+    if (hotkeyBusy) return;
+    hotkeyBusy = true;
+    hotkeyMsg = '';
+    const err = await store.saveHotkeys(next);
+    hotkeyBusy = false;
+    if (err) hotkeyMsg = err;
+  }
+
+  function toggleHotkeys() {
+    if (hotkeyBusy) return;
+    void commitHotkeys({ ...store.hotkeys, bindings: hotkeyBindings, enabled: !store.hotkeys.enabled });
+  }
+
+  function setStep(e: Event) {
+    const inp = e.currentTarget as HTMLInputElement;
+    const next = normalizeStep(Number(inp.value));
+    inp.value = String(next);
+    if (next === store.hotkeys.brightnessStepPercent) return;
+    void commitHotkeys({ ...store.hotkeys, bindings: hotkeyBindings, brightnessStepPercent: next });
+  }
+
+  function setBindingAction(index: number, e: Event) {
+    const action = (e.currentTarget as HTMLSelectElement).value === 'brightnessUp' ? 'brightnessUp' : 'brightnessDown';
+    const bindings = hotkeyBindings.map((b, i) => (i === index ? { ...b, action } : b));
+    void commitHotkeys({ ...store.hotkeys, bindings });
+  }
 
   function handleExport() {
     const blob = new Blob([store.exportJson()], { type: 'application/json' });
@@ -95,9 +147,72 @@
         <div class="settings-kv-row"><span class="k">{store.t('gFwSupported')}</span><span class="v">{fw?.supported ? (store.lang === 'en' ? 'Connected' : '已连接') : (store.lang === 'en' ? 'Not attached' : '未接入')}</span></div>
         <div class="settings-kv-row"><span class="k">{store.t('gFwRead')}</span><span class="v">{fw?.canRead ? '✓' : '—'}</span></div>
         <div class="settings-kv-row"><span class="k">{store.t('gFwPersist')}</span><span class="v">{fw?.canWritePersist ? '✓' : '—'}</span></div>
-        <div class="settings-kv-row"><span class="k">{store.t('gFwPreset')}</span><span class="v">{fw?.activePreset || '—'}</span></div>
+        <div class="settings-kv-row">
+          <span class="k">{store.t('gFwPreset')}</span>
+          {#if presetAvailable}
+            <span class="settings-control">
+              <select class="settings-select" value={fw?.activePreset ?? ''} disabled={presetBusy} aria-label={store.t('gFwPreset')} onchange={applyPreset}>
+                {#if !fw?.activePreset}
+                  <option value="">—</option>
+                {/if}
+                {#each fw?.presets ?? [] as p (p.id)}
+                  <option value={p.id}>{p.name} ({p.id})</option>
+                {/each}
+              </select>
+            </span>
+          {:else}
+            <span class="v">{fw?.activePreset || '—'}</span>
+          {/if}
+        </div>
       </div>
+      {#if !presetAvailable}
+        <p class="fw-note">{store.t('fwPresetUnavailable')}</p>
+      {/if}
       <p class="settings-hint">{store.t('setFwHint')}</p>
+      <p class="settings-inline-status">{presetMsg}</p>
+    </div>
+
+    <div class="card about-card">
+      <h2>{store.t('setHotkeyTitle')}</h2>
+      <div class="settings-kv">
+        <div class="settings-kv-row">
+          <span class="k">{store.t('setHotkeyEnable')}</span>
+          <button type="button" class="md-switch" role="switch" aria-checked={store.hotkeys.enabled} aria-label={store.t('setHotkeyEnable')} disabled={hotkeyBusy} onclick={toggleHotkeys}></button>
+        </div>
+        <div class="settings-kv-row">
+          <span class="k">{store.t('setHotkeyStep')}</span>
+          <span class="settings-control">
+            <input type="number" class="num-input" min="1" max="100" step="1" value={store.hotkeys.brightnessStepPercent} disabled={hotkeyBusy} aria-label={store.t('setHotkeyStep')} onchange={setStep} />
+            <span>%</span>
+          </span>
+        </div>
+        {#each hotkeyBindings as b, i (b.code)}
+          <div class="settings-kv-row">
+            <span class="k">ACPI {b.code}</span>
+            <select class="settings-select" value={b.action} disabled={hotkeyBusy} aria-label={`ACPI ${b.code}`} onchange={(e) => setBindingAction(i, e)}>
+              <option value="brightnessDown">{store.t('hotkeyActionDown')}</option>
+              <option value="brightnessUp">{store.t('hotkeyActionUp')}</option>
+            </select>
+          </div>
+        {/each}
+      </div>
+      <p class="settings-hint">{store.t('setHotkeyHint')}</p>
+      <p class="settings-inline-status">{hotkeyMsg}</p>
+    </div>
+
+    <div class="card about-card">
+      <h2>{store.t('setSignalTitle')}</h2>
+      <div class="settings-kv">
+        <div class="settings-kv-row"><span class="k">{store.t('capAudio')}</span><span class="v">{caps.audioAvailable ? store.t('capAvailable') : store.t('capUnavailable')}</span></div>
+        <div class="settings-kv-row"><span class="k">{store.t('capScreen')}</span><span class="v">{caps.screenAvailable ? store.t('capAvailable') : store.t('capUnavailable')}</span></div>
+        <div class="settings-kv-row"><span class="k">{store.t('capTelemetry')}</span><span class="v">{caps.telemetryAvailable ? store.t('capAvailable') : store.t('capUnavailable')}</span></div>
+        <div class="settings-kv-row"><span class="k">{store.t('capFirmwareRead')}</span><span class="v">{caps.firmwareRead ? store.t('capAvailable') : store.t('capUnavailable')}</span></div>
+        <div class="settings-kv-row"><span class="k">{store.t('capFirmwarePersist')}</span><span class="v">{caps.firmwarePersist ? store.t('capAvailable') : store.t('capUnavailable')}</span></div>
+      </div>
+      {#if missingSources}
+        <p class="fw-note">{store.t('fxUnavailableNotice')}</p>
+      {/if}
+      <p class="settings-hint">{store.t('setSignalHint')}</p>
     </div>
 
     <div class="card about-card">

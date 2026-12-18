@@ -6,6 +6,8 @@
   let presetName = $state('');
   let saving = $state(false);
 
+  const builtinPresets = $derived(BUILTIN_PRESETS.filter((p) => store.isEffectSupported(store.effectOf(p.effect))));
+
   function loadBuiltin(p: (typeof BUILTIN_PRESETS)[number]) {
     store.applyBuiltinPreset(p);
     store.setView('console');
@@ -47,7 +49,7 @@
       <h2 class="sec-heading">{store.t('presetHeading')}</h2>
     </div>
     <div class="preset-grid">
-      {#each BUILTIN_PRESETS as p (p.id)}
+      {#each builtinPresets as p (p.id)}
         {@const fx = store.effectOf(p.effect)}
         <button type="button" class="card preset-card" onclick={() => loadBuiltin(p)}>
           <span class="preset-swatch" style="background-image:{effectGradient(fx)}"></span>

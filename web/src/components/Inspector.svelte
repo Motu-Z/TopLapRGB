@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import { BLEND_MODES, EFFECT_NAME_EN, defaultParams, fmtNum, isPerKeyStyle, PALETTE_FALLBACK, PALETTE_MAX, PALETTE_MIN } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
-  import { syncColoris } from '../lib/coloris';
   import { store } from '../lib/store.svelte';
   import type { LayerState, ParamDef } from '../lib/types';
 
@@ -21,15 +19,6 @@
       : (store.lang === 'en' ? `${layer.mask.size} / ${totalKeys} keys` : `${layer.mask.size} / ${totalKeys} 键`)
   );
   const pctStyle = (val: number, min: number, max: number) => `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
-
-  $effect(() => {
-    layer?.fxId;
-    layer?.params?.style;
-    layer?.params?.colorMode;
-    layer?.params?.palette;
-    store.themePref;
-    tick().then(() => syncColoris(store.isDark()));
-  });
 
   function setParam(key: string, value: string) {
     if (!layer) return;
@@ -114,7 +103,7 @@
     <div class="insp-row">
       <span class="insp-label">{label}</span>
       <div class="insp-control">
-        <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" value={val} aria-label={label} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
+        <input type="color" class="color-input" value={val} aria-label={label} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
       </div>
     </div>
   {:else if def.kind === 'palette'}
@@ -126,7 +115,7 @@
       <div class="palette-row">
         {#each pal as c, i}
           <span class="swatch-chip">
-            <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" value={c} aria-label={`${label} ${i + 1}`} oninput={(e) => updatePaletteColor(def.key, i, (e.currentTarget as HTMLInputElement).value)} />
+            <input type="color" class="color-input" value={c} aria-label={`${label} ${i + 1}`} oninput={(e) => updatePaletteColor(def.key, i, (e.currentTarget as HTMLInputElement).value)} />
             {#if pal.length > min}
               <button type="button" class="swatch-remove" aria-label={store.lang === 'en' ? 'Remove color' : '删除颜色'} onclick={() => delPaletteColor(def.key, i, def)}>×</button>
             {/if}
@@ -197,7 +186,7 @@
         <div class="insp-row">
           <span class="insp-label">{store.t('brushColor')}</span>
           <div class="insp-control">
-            <input type="text" class="color-input" data-coloris inputmode="none" autocomplete="off" bind:value={store.brush} aria-label={store.t('brushColor')} />
+            <input type="color" class="color-input" bind:value={store.brush} aria-label={store.t('brushColor')} />
           </div>
         </div>
         <div class="insp-row">

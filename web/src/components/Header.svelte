@@ -1,6 +1,5 @@
 <script lang="ts">
   import { store } from '../lib/store.svelte';
-  import { syncColoris } from '../lib/coloris';
   import type { BatteryMode, ThemePref, UIRunMode, ViewId } from '../lib/types';
 
   let drawerEl = $state<HTMLDialogElement>();
@@ -21,19 +20,31 @@
   const modeLabel = $derived(
     isIdle ? store.t('connIdle') : store.global.outputMode === 'firmware' ? store.t('connFw') : store.t('connOn')
   );
+  const virtualPreview = $derived(!store.hardwareAttached || !store.firmware?.supported);
   const writeFailed = $derived(store.sync === 'error');
   const syncing = $derived(store.sync === 'pending' || store.sync === 'saving');
   const linkLost = $derived(store.ready && !store.online);
-  // Status pill: red when a save was rejected, amber while syncing or when the socket dropped,
-  // green only when the backend accepted the latest state.
+  // Status pill: virtual preview without compatible hardware, error on write/hardware fault,
+  // amber while syncing or when the socket dropped, green only when hardware output is online.
   const connLabel = $derived(
-    writeFailed ? store.t('connFail') : linkLost ? store.t('connLost') : syncing ? store.t('connSync') : modeLabel
+    writeFailed ? store.t('connFail')
+      : store.hardwareFaulted ? store.t('connHwFault')
+      : linkLost ? store.t('connLost')
+      : syncing ? store.t('connSync')
+      : virtualPreview ? store.t('connVirtual')
+      : modeLabel
   );
   const dotClass = $derived(
-    writeFailed ? 'is-error' : linkLost || syncing ? 'is-warn' : isIdle ? 'is-off' : isDc ? 'is-dc' : ''
+    writeFailed || store.hardwareFaulted ? 'is-error'
+      : linkLost || syncing ? 'is-warn'
+      : virtualPreview || isIdle ? 'is-off'
+      : isDc ? 'is-dc' : ''
   );
   const statusTitle = $derived(
-    writeFailed ? `${store.t('connFail')}${store.syncError ? `：${store.syncError}` : ''}` : modeLabel
+    writeFailed ? `${store.t('connFail')}${store.syncError ? `：${store.syncError}` : ''}`
+      : store.hardwareFaulted ? (store.leaseWarning ? `${store.t('connHwFault')}：${store.leaseWarning}` : store.t('statusHwFaultTitle'))
+      : virtualPreview ? (store.leaseWarning ? `${store.t('statusLeasePrefix')}${store.leaseWarning}` : store.t('statusVirtualTitle'))
+      : modeLabel
   );
 
   function pickNav(v: ViewId) {
@@ -42,7 +53,6 @@
   }
   function pickTheme(p: ThemePref) {
     store.setThemePref(p);
-    syncColoris(store.isDark());
     if (themeEl) themeEl.open = false;
   }
   function pickLang(l: 'zh' | 'en') {
@@ -85,7 +95,7 @@
       <span class="brand-status" title={statusTitle}>
         <span class="status-dot {dotClass}" aria-hidden="true"></span>
         <span>
-          {connLabel}{#if !writeFailed && !linkLost}<span class="status-extra">{isIdle ? ` · ${powerLabel}` : ` · ${store.effectiveFps} FPS · ${powerLabel}`}</span>{/if}
+          {connLabel}{#if !writeFailed && !store.hardwareFaulted && !linkLost && !virtualPreview}<span class="status-extra">{isIdle ? ` · ${powerLabel}` : ` · ${store.effectiveFps} FPS · ${powerLabel}`}</span>{/if}
         </span>
       </span>
     </div>
