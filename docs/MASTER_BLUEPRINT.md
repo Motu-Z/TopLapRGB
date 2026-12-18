@@ -238,19 +238,19 @@
 
 ### 阶段 1：止血与必现 Bug（立改，收益最高）
 
-* [ ] **B-01**：`FrameDemand` 仅控 WS 广播（MRT 先核实 `LegacyLightingGate` 时机）；Kestrel 改 `CreateSlimBuilder()` + 按需懒启动。
-* [ ] **前端 P0/P1**：`store.svelte.ts:668-696` 遮罩增删改为重赋 `new Set(l.mask)` 或 `SvelteSet<number>`；去掉 `importJson`/`resetDefaults` 多余 `suppressSave = true`。
-* [ ] **B-03 / B-04**：`WmiAcpiKeyEventSource` 忽略 `0x80043001` 超时；`RawInputKeyboard.WindowProc` 处理 `WM_DESTROY` 调 `PostQuitMessage(0)`。
-* [ ] **B-06 / B-13 / B-14**：`ApplyState` 保护后端 `PowerEnv`/`HwCap` 并钳位 `Dc*`；修 `TopLapRgbServer` 锁内 sync-over-async、`localhost` 403、端口后缀、`FixedTimeEquals`、`Cache-Control: no-store`、`/ws` 校验（前端 `api.ts` 同步带 `?token=`）；合并 3 份重复 `JsonOpts`。
-* [ ] **B-19 / 布局修正**：消除 `Host`/`Playground` 重复嵌入 `wwwroot/` 与重复 `FrameworkReference`；修复 `generic-ansi-102.json:326-384, 464-514` 错位 `label`。
+* [ ] **B-01**：`FrameDemand` 仅控 WS 广播与 `CreateSlimBuilder()` 已完成；Kestrel 完全懒启动未做（需评估 `Url` 宿主契约）。
+* [ ] **前端 P0/P1**：遮罩 `Set` 变异与 `importJson`/`resetDefaults` 多余 `suppressSave` 已修复；`Header.svelte` 未消费 `firmware.supported=false`，未挂硬件仍显示已连接。
+* [x] **B-03 / B-04**：`WmiAcpiKeyEventSource` 忽略 `0x80043001` 超时；`RawInputKeyboard.WindowProc` 处理 `WM_DESTROY` 调 `PostQuitMessage(0)`。
+* [x] **B-06 / B-13 / B-14**：`ApplyState` 保护只读字段与钳位、`TopLapRgbServer` 安全加固（sync-over-async、`localhost`、端口、`FixedTimeEquals`、no-store、`/ws` 校验）、3 份重复 `JsonOpts` 合并，均已完成。
+* [ ] **B-19 / 布局修正**：`Host`/`Playground` 重复嵌入与重复 `FrameworkReference` 已消除；`Host` 反向引用 `Playground` 的依赖倒挂、`generic-ansi-102.json` 错位 `label` 未修。
 
 ### 阶段 2：真降耗与真稳定（改后需本地 Windows 真机复测）
 
-* [ ] **B-02**：接宿主现成 `ScreenAmbientCapture.cs`（GDI 极小区域均值）作默认屏幕源并按需启停；DXGI 改可选高速通道（后台异步初始化 + HDR 跳过 + `ACCESS_LOST` 重建 + 释放竞态修复）。
-* [ ] **B-11**：`WasapiLoopbackAudioSource` 按需启停 + `MMDevice` 字段随 `Dispose()` 释放 + 切设备重连。
-* [ ] **B-05**：`TopLapRgbRuntime` 拆双锁零嵌套（`_gate` 纯内存 / `_hwGate` 纯 HID）+ `Channel<LightingState>` 异步合并落盘 + 固定间隔累加对齐（默认 **15 FPS**，`15/24/30/自定义`）+ 空闲降频至 `250ms–500ms` + `SequenceEqual` 帧脏检测。
-* [ ] **B-07 / B-08 / B-09 / B-10**：`HidChannel` 公开永久墓碑 `IsAbandoned`（`Open()` 遇 `true` 直接返回 `false`）+ `lock (_io)` 复用原生缓冲/`OVERLAPPED`/`Event`（遇 `Unreclaimed` 清零放弃）；`TongfangDeviceLease` 去 `DeleteOnClose` + 剩余超时；`0x88` 无效解析退避隔离；`WM_DEVICECHANGE` 退避重建新实例。
-* [ ] **B-12**：MRT `Initialize`/`Shutdown`/`ReacquireHardwareAfterResume` 统一加锁、补传 `ec:`、理顺 **KI-08** 旧灯效门控、缓存遥测模式。
+* [ ] **B-02**：默认屏幕源已改为按需 `GdiScreenSampleSource`（96×54、100ms 节流、无后台线程）；DXGI 可选高速通道（异步初始化 + HDR 退避 + `ACCESS_LOST` 重建）未做。
+* [x] **B-11**：`LightEffect.RequiresAudio` + `LightingEngine.AudioConsumersActive` 按需启停 `IAudioCaptureControl`；WASAPI 支持暂停/恢复、清缓冲、3 秒低频默认设备变化重建，`MMDevice` 随 `Dispose()` 释放。
+* [ ] **B-05**：双锁零嵌套（`_gate` 内存 / `_hwGate` 硬件）、固定间隔累加对齐、空闲降频至 250ms、事件移出锁外已完成；`Channel<LightingState>` 异步合并落盘（MRT `PersistState`）与 `SequenceEqual` 帧脏检测未做。
+* [ ] **B-07 / B-08 / B-09 / B-10**：永久墓碑 `IsAbandoned`（`Open()` 早退）、租约去 `DeleteOnClose` + 剩余超时、`0x88` 无效解析退避、注入式 `HardwareRecoverer` 指数退避重建已完成；`lock (_io)` 复用原生缓冲/`OVERLAPPED`/`Event`、`WM_DEVICECHANGE` 即时触发未做。
+* [ ] **B-12**：MRT `Initialize`/`Shutdown`/`ReacquireHardwareAfterResume` 统一加锁、补传 `ec:`、理顺 **KI-08** 旧灯效门控、缓存遥测模式；KI-08 门控已修复并真机验证。
 
 ### 阶段 3：瘦身前端依赖、补全控制台契约与收敛 9 类灯效
 
