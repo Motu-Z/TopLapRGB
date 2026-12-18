@@ -17,7 +17,9 @@ public sealed class ScreenAmbientEffect : LightEffect
     ];
 
     private RgbColor[]? _grid;
-    private RgbColor[]? _smooth;
+    private float[]? _smoothR;
+    private float[]? _smoothG;
+    private float[]? _smoothB;
     private int _style;
     private float _smoothing = 0.5f;
     private float _saturation = 1f;
@@ -104,9 +106,16 @@ public sealed class ScreenAmbientEffect : LightEffect
         src.Sample(_grid);
 
         var leds = ctx.Leds;
-        if (_smooth == null || _smooth.Length != leds.Length) _smooth = new RgbColor[leds.Length];
+        if (_smoothR == null || _smoothR.Length != leds.Length)
+        {
+            _smoothR = new float[leds.Length];
+            _smoothG = new float[leds.Length];
+            _smoothB = new float[leds.Length];
+        }
+        var sr = _smoothR;
+        var sg = _smoothG!;
+        var sb = _smoothB!;
         var grid = _grid.AsSpan();
-        var smooth = _smooth;
         float a = ctx.Dt > 0f ? 1f - MathF.Exp(-ctx.Dt * (2f + (1f - _smoothing) * 18f)) : 1f;
 
         if (_style == 0)
@@ -115,19 +124,14 @@ public sealed class ScreenAmbientEffect : LightEffect
             {
                 int gx = Math.Clamp((int)(leds[i].X * cols), 0, cols - 1);
                 int gy = Math.Clamp((int)(leds[i].Y * rows), 0, rows - 1);
-                var target = Adjust(grid[gy * cols + gx]);
-                smooth[i] = RgbColor.Lerp(smooth[i], target, a);
-                frame[i] = smooth[i] with { A = 255 };
+                frame[i] = Smooth(i, Adjust(grid[gy * cols + gx]), a, sr, sg, sb);
             }
         }
         else if (_style == 1)
         {
             var target = Adjust(Average(grid, cols, rows, 0, 0, cols - 1, rows - 1));
             for (int i = 0; i < leds.Length; i++)
-            {
-                smooth[i] = RgbColor.Lerp(smooth[i], target, a);
-                frame[i] = smooth[i] with { A = 255 };
-            }
+                frame[i] = Smooth(i, target, a, sr, sg, sb);
         }
         else
         {
@@ -139,10 +143,19 @@ public sealed class ScreenAmbientEffect : LightEffect
                 float dx = leds[i].X - 0.5f, dy = leds[i].Y - 0.5f;
                 float dist = MathF.Min(1f, MathF.Sqrt(dx * dx + dy * dy) * 1.7f);
                 float level = 0.25f + 0.75f * (1f - dist);
-                var target = Adjust(RgbColor.Scale(center, level));
-                smooth[i] = RgbColor.Lerp(smooth[i], target, a);
-                frame[i] = smooth[i] with { A = 255 };
+                frame[i] = Smooth(i, Adjust(RgbColor.Scale(center, level)), a, sr, sg, sb);
             }
         }
+    }
+
+    private static RgbColor Smooth(int index, RgbColor target, float a, float[] sr, float[] sg, float[] sb)
+    {
+        float r = sr[index] + (target.R - sr[index]) * a;
+        float g = sg[index] + (target.G - sg[index]) * a;
+        float b = sb[index] + (target.B - sb[index]) * a;
+        sr[index] = r;
+        sg[index] = g;
+        sb[index] = b;
+        return new RgbColor(RgbColor.ToByte(r), RgbColor.ToByte(g), RgbColor.ToByte(b), 255);
     }
 }

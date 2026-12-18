@@ -324,63 +324,63 @@
         },
         {
           "id": "W",
-          "label": "R",
+          "label": "W",
           "x": 2.5,
           "w": 1,
           "zone": 0
         },
         {
           "id": "E",
-          "label": "S",
+          "label": "E",
           "x": 3.5,
           "w": 1,
           "zone": 0
         },
         {
           "id": "R",
-          "label": "T",
+          "label": "R",
           "x": 4.5,
           "w": 1,
           "zone": 0
         },
         {
           "id": "T",
-          "label": "U",
+          "label": "T",
           "x": 5.5,
           "w": 1,
           "zone": 1
         },
         {
           "id": "Y",
-          "label": "V",
+          "label": "Y",
           "x": 6.5,
           "w": 1,
           "zone": 1
         },
         {
           "id": "U",
-          "label": "W",
+          "label": "U",
           "x": 7.5,
           "w": 1,
           "zone": 1
         },
         {
           "id": "I",
-          "label": "X",
+          "label": "I",
           "x": 8.5,
           "w": 1,
           "zone": 1
         },
         {
           "id": "O",
-          "label": "Y",
+          "label": "O",
           "x": 9.5,
           "w": 1,
           "zone": 1
         },
         {
           "id": "P",
-          "label": "Z",
+          "label": "P",
           "x": 10.5,
           "w": 1,
           "zone": 2
@@ -462,56 +462,56 @@
         },
         {
           "id": "S",
-          "label": "B",
+          "label": "S",
           "x": 2.75,
           "w": 1,
           "zone": 0
         },
         {
           "id": "D",
-          "label": "C",
+          "label": "D",
           "x": 3.75,
           "w": 1,
           "zone": 0
         },
         {
           "id": "F",
-          "label": "D",
+          "label": "F",
           "x": 4.75,
           "w": 1,
           "zone": 0
         },
         {
           "id": "G",
-          "label": "E",
+          "label": "G",
           "x": 5.75,
           "w": 1,
           "zone": 1
         },
         {
           "id": "H",
-          "label": "F",
+          "label": "H",
           "x": 6.75,
           "w": 1,
           "zone": 1
         },
         {
           "id": "J",
-          "label": "G",
+          "label": "J",
           "x": 7.75,
           "w": 1,
           "zone": 1
         },
         {
           "id": "K",
-          "label": "H",
+          "label": "K",
           "x": 8.75,
           "w": 1,
           "zone": 1
         },
         {
           "id": "L",
-          "label": "I",
+          "label": "L",
           "x": 9.75,
           "w": 1,
           "zone": 1

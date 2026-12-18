@@ -20,6 +20,8 @@ public sealed class AudioVizEffect : LightEffect
 
     private const int MaxBands = 64;
     private const int Bars = 14;
+    private const float MinHz = 40f;
+    private const float MaxHz = 16000f;
     private readonly float[] _spectrum = new float[MaxBands];
     private readonly float[] _bands = new float[MaxBands];
     private RgbColor _low = RgbColor.FromHex("#00e5ff");
@@ -110,7 +112,8 @@ public sealed class AudioVizEffect : LightEffect
             {
                 float pos = _style == 0 ? l.X : MathF.Abs(l.X - 0.5f) * 2f;
                 int bar = Math.Clamp((int)(pos * Bars), 0, Bars - 1);
-                int band = Math.Clamp((int)((float)bar / Bars * bands), 0, bands - 1);
+                float barT = Bars > 1 ? bar / (float)(Bars - 1) : 0f;
+                int band = BandAtLogPosition(barT, bands);
                 float v = _bands[band];
                 float h = 1f - (l.Y - l.Height * 0.5f);
                 level = h <= v * 1.04f ? 0.55f + 0.45f * v : 0f;
@@ -119,7 +122,7 @@ public sealed class AudioVizEffect : LightEffect
             }
             else if (_style == 2)
             {
-                int band = Math.Clamp((int)(l.X * bands), 0, bands - 1);
+                int band = BandAtLogPosition(l.X, bands);
                 level = _beat * (0.35f + 0.65f * _energy) + _bands[band] * 0.25f;
                 col = RgbColor.Lerp(_low, _high, Math.Clamp(_beat, 0f, 1f));
             }
@@ -132,5 +135,19 @@ public sealed class AudioVizEffect : LightEffect
             level = Math.Clamp(level, 0f, 1f);
             frame[i] = level > 0.015f ? RgbColor.Scale(col, level) with { A = 255 } : bg;
         }
+    }
+
+    // 与 SpectrumAnalyzer 的 40Hz–16kHz 对数频段边界保持一致。
+    private static int BandAtLogPosition(float t, int bands)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        float ratio = MaxHz / MinHz;
+        float freq = MinHz * MathF.Pow(ratio, t);
+        for (int b = 1; b < bands; b++)
+        {
+            float edge = MinHz * MathF.Pow(ratio, b / (float)bands);
+            if (freq < edge) return b - 1;
+        }
+        return bands - 1;
     }
 }

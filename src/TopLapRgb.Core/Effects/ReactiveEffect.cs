@@ -32,6 +32,7 @@ public sealed class ReactiveEffect : LightEffect
         public bool Pressed;
         public bool Released;
         public bool Dead;
+        public bool Active;
         public float Slot;
     }
 
@@ -65,24 +66,25 @@ public sealed class ReactiveEffect : LightEffect
     {
         if (_retrigger == 1)
         {
-            for (int i = 0; i < _count; i++)
+            for (int i = 0; i < Capacity; i++)
             {
-                if (_pulses[i].Dead) continue;
-                if (_pulses[i].Led == ledIndex || (_style == 2 && _pulses[i].Zone == zone))
-                    _pulses[i].Dead = true;
+                ref var pulse = ref _pulses[i];
+                if (!pulse.Active || pulse.Dead) continue;
+                if (pulse.Led == ledIndex || (_style == 2 && pulse.Zone == zone))
+                    pulse.Dead = true;
             }
         }
-        _pulses[_next] = new Pulse { Led = ledIndex, Zone = zone, X = x, Y = y, PressTime = time, Pressed = true, Slot = _seq++ };
+        if (!_pulses[_next].Active) _count++;
+        _pulses[_next] = new Pulse { Led = ledIndex, Zone = zone, X = x, Y = y, PressTime = time, Pressed = true, Active = true, Slot = _seq++ };
         _next = (_next + 1) % Capacity;
-        if (_count < Capacity) _count++;
     }
 
     public override void Release(int ledIndex, double time)
     {
-        for (int i = 0; i < _count; i++)
+        for (int i = 0; i < Capacity; i++)
         {
             ref var p = ref _pulses[i];
-            if (p.Dead || !p.Pressed || p.Led != ledIndex) continue;
+            if (!p.Active || p.Dead || !p.Pressed || p.Led != ledIndex) continue;
             p.Pressed = false;
             if (!p.Released)
             {
@@ -94,10 +96,10 @@ public sealed class ReactiveEffect : LightEffect
 
     public override void ReleaseAll()
     {
-        for (int i = 0; i < _count; i++)
+        for (int i = 0; i < Capacity; i++)
         {
             ref var p = ref _pulses[i];
-            if (p.Dead || !p.Pressed) continue;
+            if (!p.Active || p.Dead || !p.Pressed) continue;
             p.Pressed = false;
             if (!p.Released)
             {
@@ -111,6 +113,31 @@ public sealed class ReactiveEffect : LightEffect
     {
         _count = 0;
         _next = 0;
+        Array.Clear(_pulses);
+    }
+
+    private void Prune(double now, float rate)
+    {
+        for (int i = 0; i < Capacity; i++)
+        {
+            ref var pulse = ref _pulses[i];
+            if (!pulse.Active || IsAlive(pulse, now, rate)) continue;
+            pulse.Active = false;
+            pulse.Dead = true;
+            _count--;
+        }
+    }
+
+    private bool IsAlive(in Pulse pulse, double now, float rate)
+    {
+        if (pulse.Dead) return false;
+        if (_hold && pulse.Pressed) return true;
+        double start = _hold && pulse.Released ? pulse.ReleaseTime : pulse.PressTime;
+        double age = now - start;
+        if (age < -0.001) return true;
+        if (age < 0) age = 0;
+        if (age > 8) return false;
+        return MathF.Exp(-(float)age * rate) >= 0.01f;
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -119,13 +146,14 @@ public sealed class ReactiveEffect : LightEffect
         var leds = ctx.Leds;
         if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
         else frame.Clear();
+        float rate = 0.6f + Math.Clamp(_speed, 1f, 10f) * 0.45f;
+        Prune(_now, rate);
         if (_count == 0) return;
 
-        float rate = 0.6f + Math.Clamp(_speed, 1f, 10f) * 0.45f;
-        for (int p = 0; p < _count; p++)
+        for (int p = 0; p < Capacity; p++)
         {
             var pulse = _pulses[p];
-            if (pulse.Dead) continue;
+            if (!pulse.Active || pulse.Dead) continue;
             float level;
             if (_hold && pulse.Pressed)
             {

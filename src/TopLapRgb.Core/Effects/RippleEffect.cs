@@ -27,6 +27,7 @@ public sealed class RippleEffect : LightEffect
         public float X, Y;
         public double Start;
         public float Slot;
+        public bool Active;
     }
 
     private readonly Pulse[] _pulses = new Pulse[Capacity];
@@ -56,20 +57,18 @@ public sealed class RippleEffect : LightEffect
     {
         if (_retrigger == 1)
         {
-            for (int i = 0; i < _count; i++)
+            for (int i = 0; i < Capacity; i++)
             {
-                if (_pulses[i].Led == ledIndex)
-                {
-                    _pulses[i].Start = time;
-                    _pulses[i].X = x;
-                    _pulses[i].Y = y;
-                    return;
-                }
+                if (!_pulses[i].Active || _pulses[i].Led != ledIndex) continue;
+                _pulses[i].Start = time;
+                _pulses[i].X = x;
+                _pulses[i].Y = y;
+                return;
             }
         }
-        _pulses[_next] = new Pulse { Led = ledIndex, X = x, Y = y, Start = time, Slot = _seq++ };
+        if (!_pulses[_next].Active) _count++;
+        _pulses[_next] = new Pulse { Led = ledIndex, X = x, Y = y, Start = time, Slot = _seq++, Active = true };
         _next = (_next + 1) % Capacity;
-        if (_count < Capacity) _count++;
     }
 
     public override void Release(int ledIndex, double time) { }
@@ -80,6 +79,7 @@ public sealed class RippleEffect : LightEffect
     {
         _count = 0;
         _next = 0;
+        Array.Clear(_pulses);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -87,16 +87,28 @@ public sealed class RippleEffect : LightEffect
         var leds = ctx.Leds;
         if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
         else frame.Clear();
-        if (_count == 0) return;
 
         float expand = 0.12f + Math.Clamp(_speed, 1f, 10f) * 0.075f;
         float maxR = _style == 0 ? 0.85f : 1.05f;
         float width = _width;
-        for (int p = 0; p < _count; p++)
+        for (int i = 0; i < Capacity; i++)
+        {
+            ref var slot = ref _pulses[i];
+            if (!slot.Active) continue;
+            double age = ctx.Time - slot.Start;
+            if (age > 6 || age * expand > maxR)
+            {
+                slot.Active = false;
+                _count--;
+            }
+        }
+        if (_count == 0) return;
+        for (int p = 0; p < Capacity; p++)
         {
             var pulse = _pulses[p];
+            if (!pulse.Active) continue;
             double age = ctx.Time - pulse.Start;
-            if (age < 0 || age > 6) continue;
+            if (age < 0) continue;
             float radius = (float)age * expand;
             if (radius > maxR) continue;
             float fade = 1f - radius / maxR;
