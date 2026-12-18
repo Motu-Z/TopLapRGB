@@ -99,7 +99,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private Task? _recoveryTask; // _hwGate
     private int _hardwareGeneration; // _hwGate，宿主显式 Attach/Detach 时递增
     private volatile RunMode _runModeSnapshot;
-    private bool _stopping;
+    private volatile bool _stopping;
     private bool _idleActive;
     private LightingState? _idleSnapshot;
     private int _frameNowRequested;
@@ -219,6 +219,16 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             if (frame == null) return FirmwareOperationStatus.Failed;
             return ExecuteFirmwareWrite(() => writer.SaveStaticFrame(frame, persist), "save");
         }
+    }
+
+    public void NotifyHardwareChanged()
+    {
+        lock (_hwGate)
+        {
+            if (_stopping || _hardwareRecoverer == null || _hardwareSuspended || _recoveryRunning) return;
+            _recoveryNeeded = true;
+        }
+        RequestWake();
     }
 
     private byte[]? SnapshotSoftwareFrame()
@@ -499,6 +509,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool RunCycle(ref double nextPoll, out double delaySeconds)
     {
         delaySeconds = PollIntervalSeconds;
+        TryStartRecovery();
         double now = _clock.Elapsed.TotalSeconds;
 
         if (now >= nextPoll)
@@ -666,18 +677,23 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void SubmitHardware()
     {
         List<string>? reports = null;
-        bool startRecovery = false;
         lock (_hwGate)
         {
             SubmitHardwareLocked(ref reports);
-            if (_recoveryNeeded)
-            {
-                _recoveryNeeded = false;
-                startRecovery = true;
-            }
         }
         FlushReports(reports);
-        if (startRecovery) StartRecovery();
+        TryStartRecovery();
+    }
+
+    private void TryStartRecovery()
+    {
+        bool start;
+        lock (_hwGate)
+        {
+            start = _recoveryNeeded;
+            _recoveryNeeded = false;
+        }
+        if (start) StartRecovery();
     }
 
     private void SubmitHardwareLocked(ref List<string>? reports)

@@ -54,6 +54,21 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void ArrivalDebounceWindow_CoalescesArrivalsWithinWindow()
+    {
+        var window = new ArrivalDebounceWindow(300);
+        window.Record(1000);
+        Assert.Equal(300, window.Remaining(1000));
+        Assert.Equal(200, window.Remaining(1100));
+        window.Record(1150);
+        Assert.Equal(300, window.Remaining(1150));
+        Assert.Equal(250, window.Remaining(1200));
+        Assert.Equal(50, window.Remaining(1400));
+        Assert.Equal(0, window.Remaining(1450));
+        Assert.Equal(0, window.Remaining(2000));
+    }
+
+    [Fact]
     public void SpectrumAnalyzer_PeaksAtToneFrequencyBand()
     {
         const int sampleRate = 48000;

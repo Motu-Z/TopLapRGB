@@ -64,6 +64,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private readonly RgbColor[] _latestFrame;
     private bool _hasLatestFrame;
     private WebApplication? _app;
+    private HidDeviceChangeMonitor? _deviceChanges;
     private string _url = "";
     private int _clientCount;
     private bool _stopping;
@@ -122,7 +123,22 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         await app.StartAsync(cancellationToken).ConfigureAwait(false);
         _url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
         _runtime.Start();
+        StartDeviceChangeMonitor();
         Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Keyboard != null ? "user" : "none")}");
+    }
+
+    private void StartDeviceChangeMonitor()
+    {
+        if (_options.HardwareRecoverer == null) return;
+        var monitor = new HidDeviceChangeMonitor();
+        monitor.DeviceArrived += _runtime.NotifyHardwareChanged;
+        if (monitor.Start())
+        {
+            _deviceChanges = monitor;
+            return;
+        }
+        Report("设备热插拔监听不可用：" + monitor.LastError);
+        monitor.Dispose();
     }
 
     public void SuspendOutput() => _runtime.SuspendOutput();
@@ -136,6 +152,9 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             if (_stopping) return;
             _stopping = true;
         }
+        var deviceChanges = _deviceChanges;
+        _deviceChanges = null;
+        deviceChanges?.Dispose();
         await _runtime.StopAsync().ConfigureAwait(false);
         WsClient[] clients;
         lock (_gate)

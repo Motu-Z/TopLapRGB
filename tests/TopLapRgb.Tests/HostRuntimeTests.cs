@@ -1390,6 +1390,107 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_NotifyHardwareChanged_TriggersRecoveryOnce()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        _ = oldChannel;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        TongfangKeyboard? recoveredKeyboard = null;
+        TongfangProbeResult? recoveredProbe = null;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            var (channel, probe, keyboard) = CreateFreshKeyboard();
+            _ = channel;
+            recoveredKeyboard = keyboard;
+            recoveredProbe = probe;
+            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        var firstDelayEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDelay = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int delayCalls = 0;
+        runtime.RecoveryDelay = async (delay, token) =>
+        {
+            lock (delays) delays.Add(delay);
+            if (Interlocked.Increment(ref delayCalls) == 1)
+            {
+                firstDelayEntered.TrySetResult(true);
+                await releaseFirstDelay.Task.WaitAsync(token).ConfigureAwait(false);
+            }
+        };
+        try
+        {
+            runtime.Start();
+            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+
+            runtime.NotifyHardwareChanged();
+            Assert.True(await WaitUntil(() => firstDelayEntered.Task.IsCompleted, 2000));
+            Parallel.For(0, 8, _ => runtime.NotifyHardwareChanged());
+            releaseFirstDelay.TrySetResult(true);
+
+            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
+                && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+            await Task.Delay(150);
+            Assert.Equal(1, Volatile.Read(ref recoverCalls));
+            Assert.Equal(TimeSpan.FromSeconds(2), delays[0]);
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            recoveredProbe?.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Runtime_NotifyHardwareChanged_WithoutRecovererOrAfterStop_IsIgnored()
+    {
+        var logs = new List<string>();
+        var layout = TestLayouts.Generic();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            Log = msg =>
+            {
+                lock (logs) logs.Add(msg);
+            },
+        });
+        runtime.Start();
+        runtime.NotifyHardwareChanged();
+        await Task.Delay(100);
+        await runtime.StopAsync();
+        runtime.NotifyHardwareChanged();
+
+        int recoverCalls = 0;
+        await using var stopped = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = DefaultState.Create(),
+            HardwareRecoverer = _ =>
+            {
+                Interlocked.Increment(ref recoverCalls);
+                return null;
+            },
+        });
+        stopped.Start();
+        await stopped.StopAsync();
+        stopped.NotifyHardwareChanged();
+        await Task.Delay(100);
+        Assert.Equal(0, recoverCalls);
+        string[] snapshot;
+        lock (logs) snapshot = logs.ToArray();
+        Assert.DoesNotContain(snapshot, l => l.Contains("自动恢复"));
+    }
+
+    [Fact]
     public async Task Runtime_AudioRecording_FollowsAudioLayerVisibility()
     {
         var layout = TestLayouts.Generic();
