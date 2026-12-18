@@ -67,6 +67,41 @@ internal sealed class FakeHidNative : IHidNative
     public int GetLastWin32Error() => _lastError;
 }
 
+internal sealed class FakeHidInspectNative : IHidInspectNative
+{
+    public List<uint> Accesses { get; } = new();
+    public bool RejectReadWrite { get; set; }
+    public bool FailIdentity { get; set; }
+    public bool FailCaps { get; set; }
+
+    public SafeFileHandle Open(string path, uint access)
+    {
+        Accesses.Add(access);
+        return access == 0 || !RejectReadWrite
+            ? new SafeFileHandle((IntPtr)0x1234, ownsHandle: false)
+            : new SafeFileHandle(new IntPtr(-1), ownsHandle: false);
+    }
+
+    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId)
+    {
+        vendorId = FailIdentity ? (ushort)0 : (ushort)0x048D;
+        productId = FailIdentity ? (ushort)0 : (ushort)0x6001;
+        return !FailIdentity;
+    }
+
+    public bool TryGetCaps(SafeFileHandle handle, out Native.HidpCaps caps)
+    {
+        caps = FailCaps ? default : new Native.HidpCaps
+        {
+            UsagePage = 0xFF03,
+            Usage = 1,
+            OutputReportByteLength = 65,
+            FeatureReportByteLength = 9,
+        };
+        return !FailCaps;
+    }
+}
+
 public class HidChannelTests
 {
     private static HidChannel Create(FakeHidNative native) =>
@@ -86,7 +121,7 @@ public class HidChannelTests
         sw.Stop();
 
         Assert.True(sw.ElapsedMilliseconds < 1000, $"elapsed {sw.ElapsedMilliseconds}ms");
-        Assert.Equal(1460, channel.LastError);
+        Assert.Equal(5, channel.LastError);
         Assert.Empty(native.FreedOverlaps);
         Assert.Empty(native.FreedBuffers);
         Assert.Empty(native.ClosedEvents);
@@ -165,6 +200,48 @@ public class HidChannelTests
         using var channel = Create(native);
         Assert.True(channel.GetFeature(new byte[9]));
         Assert.Equal(0, channel.LastError);
+    }
+
+    [Fact]
+    public void Write_WhenCancelFailsWithoutErrorCode_FallsBackToTimeoutAndLeaksResources()
+    {
+        var native = new FakeHidNative
+        {
+            WriteFileResult = false, WriteFileError = 997,
+            CancelResult = false, CancelError = 0,
+        };
+        using var channel = Create(native);
+        Assert.False(channel.Write(new byte[65]));
+        Assert.Equal(1460, channel.LastError);
+        Assert.Empty(native.FreedOverlaps);
+        Assert.Empty(native.FreedBuffers);
+        Assert.Empty(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void TryInspect_WhenReadWriteOpenFails_FallsBackToZeroAccessAndReturnsDescriptor()
+    {
+        var native = new FakeHidInspectNative { RejectReadWrite = true };
+        string path = @"\\?\hid#vid_048d&pid_6001&mi_01#7&1234&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+
+        Assert.True(HidEnumerator.TryInspect(path, 0x048D, native, out var descriptor));
+        Assert.Equal([0xC0000000u, 0u], native.Accesses);
+        Assert.Equal((ushort)0x048D, descriptor.VendorId);
+        Assert.Equal((ushort)0x6001, descriptor.ProductId);
+        Assert.Equal((ushort)0xFF03, descriptor.UsagePage);
+        Assert.Equal((ushort)1, descriptor.Usage);
+        Assert.Equal(1, descriptor.InterfaceNumber);
+        Assert.Equal((ushort)65, descriptor.OutputReportLength);
+        Assert.Equal((ushort)9, descriptor.FeatureReportLength);
+        Assert.Equal(path, descriptor.Path);
+    }
+
+    [Fact]
+    public void TryInspect_WhenReadWriteOpenSucceeds_UsesSingleOpen()
+    {
+        var native = new FakeHidInspectNative { RejectReadWrite = false };
+        Assert.True(HidEnumerator.TryInspect(@"\\?\hid#vid_048d&pid_6001&mi_00#test", 0, native, out _));
+        Assert.Equal([0xC0000000u], native.Accesses);
     }
 
     [Fact]

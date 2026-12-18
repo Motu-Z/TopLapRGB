@@ -36,10 +36,10 @@ public interface IHidChannel : IDisposable
 
 public sealed class HidChannel : IHidChannel, IHidChannelHealth
 {
-    private const uint GenericRead = 0x80000000;
-    private const uint GenericWrite = 0x40000000;
-    private const uint FileShareReadWrite = 3;
-    private const uint OpenExisting = 3;
+    internal const uint GenericRead = 0x80000000;
+    internal const uint GenericWrite = 0x40000000;
+    internal const uint FileShareReadWrite = 3;
+    internal const uint OpenExisting = 3;
     private const uint FileFlagOverlapped = 0x40000000;
     private const int ErrorIoPending = 997;
     private const int ErrorIoIncomplete = 996;
@@ -292,7 +292,7 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
     {
         // 取消是否成功都不影响结论：必须有界等到 IRP 终结才能释放资源。
         transferred = 0;
-        _native.CancelIoEx(handle, ov);
+        int cancelError = _native.CancelIoEx(handle, ov) ? 0 : _native.GetLastWin32Error();
         for (int i = 0; i < CancelDrainSlices; i++)
         {
             if (_native.WaitForSingleObject(evt, CancelDrainSliceMs) != WaitObject0) continue;
@@ -301,7 +301,7 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             if (err is ErrorIoIncomplete or ErrorIoPending) continue;
             return IoResult.CompletedFailed;
         }
-        LastError = ErrorTimeout;
+        LastError = cancelError != 0 ? cancelError : ErrorTimeout;
         return IoResult.Unreclaimed;
     }
 
@@ -365,6 +365,49 @@ internal sealed class NativeHid : IHidNative
     public int GetLastWin32Error() => Marshal.GetLastWin32Error();
 }
 
+internal interface IHidInspectNative
+{
+    SafeFileHandle Open(string path, uint access);
+    bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId);
+    bool TryGetCaps(SafeFileHandle handle, out Native.HidpCaps caps);
+}
+
+internal sealed class NativeHidInspect : IHidInspectNative
+{
+    internal static readonly NativeHidInspect Instance = new();
+
+    public SafeFileHandle Open(string path, uint access) =>
+        Native.CreateFileW(path, access, HidChannel.FileShareReadWrite, IntPtr.Zero, HidChannel.OpenExisting, 0, IntPtr.Zero);
+
+    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId)
+    {
+        var attributes = new Native.HidAttributes { Size = (uint)Marshal.SizeOf<Native.HidAttributes>() };
+        if (!Native.HidD_GetAttributes(handle, ref attributes))
+        {
+            vendorId = 0;
+            productId = 0;
+            return false;
+        }
+        vendorId = attributes.VendorId;
+        productId = attributes.ProductId;
+        return true;
+    }
+
+    public bool TryGetCaps(SafeFileHandle handle, out Native.HidpCaps caps)
+    {
+        caps = default;
+        if (!Native.HidD_GetPreparsedData(handle, out IntPtr preparsed)) return false;
+        try
+        {
+            return Native.HidP_GetCaps(preparsed, out caps) == 0x00110000;
+        }
+        finally
+        {
+            Native.HidD_FreePreparsedData(preparsed);
+        }
+    }
+}
+
 public static class HidEnumerator
 {
     private static readonly Guid HidInterfaceGuid = new(0x4D1E55B2, 0xF16F, 0x11CF, 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30);
@@ -390,7 +433,7 @@ public static class HidEnumerator
                 IntPtr detail = Marshal.AllocHGlobal((int)required);
                 try
                 {
-                    Marshal.WriteInt32(detail, 0, IntPtr.Size == 8 ? 8 : 5);
+                    Marshal.WriteInt32(detail, 0, Native.DeviceInterfaceDetailCbSize);
                     if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref data, detail, required, out _, IntPtr.Zero)) continue;
                     string path = Marshal.PtrToStringUni(detail + 4) ?? "";
                     if (TryInspect(path, vendorId, out var descriptor)) result.Add(descriptor);
@@ -408,27 +451,30 @@ public static class HidEnumerator
         return result;
     }
 
-    private static bool TryInspect(string path, ushort vendorFilter, out HidDeviceDescriptor descriptor)
+    private static bool TryInspect(string path, ushort vendorFilter, out HidDeviceDescriptor descriptor) =>
+        TryInspect(path, vendorFilter, NativeHidInspect.Instance, out descriptor);
+
+    internal static bool TryInspect(string path, ushort vendorFilter, IHidInspectNative native, out HidDeviceDescriptor descriptor)
     {
         descriptor = null!;
         int iface = ParseInterface(path);
-        using var handle = Native.CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        using var handle = OpenInspectHandle(path, native);
         if (handle.IsInvalid) return false;
-        var attributes = new Native.HidAttributes { Size = (uint)Marshal.SizeOf<Native.HidAttributes>() };
-        if (!Native.HidD_GetAttributes(handle, ref attributes)) return false;
-        if (vendorFilter != 0 && attributes.VendorId != vendorFilter) return false;
-        if (!Native.HidD_GetPreparsedData(handle, out IntPtr preparsed)) return false;
-        try
-        {
-            if (Native.HidP_GetCaps(preparsed, out var caps) != 0x00110000) return false;
-            descriptor = new HidDeviceDescriptor(attributes.VendorId, attributes.ProductId, caps.UsagePage, caps.Usage,
-                iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path);
-            return true;
-        }
-        finally
-        {
-            Native.HidD_FreePreparsedData(preparsed);
-        }
+        if (!native.TryGetIdentity(handle, out ushort vendorId, out ushort productId)) return false;
+        if (vendorFilter != 0 && vendorId != vendorFilter) return false;
+        if (!native.TryGetCaps(handle, out Native.HidpCaps caps)) return false;
+        descriptor = new HidDeviceDescriptor(vendorId, productId, caps.UsagePage, caps.Usage,
+            iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path);
+        return true;
+    }
+
+    private static SafeFileHandle OpenInspectHandle(string path, IHidInspectNative native)
+    {
+        var handle = native.Open(path, HidChannel.GenericRead | HidChannel.GenericWrite);
+        if (!handle.IsInvalid) return handle;
+        handle.Dispose();
+        // 受写保护设备拒绝读写打开；0 访问仅查询元数据即可拿到属性与能力。
+        return native.Open(path, 0);
     }
 
     private static int ParseInterface(string path)
@@ -449,6 +495,9 @@ public static class HidEnumerator
 
 internal static class Native
 {
+    // SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize：x64 为 8，x86 Unicode 为 6（ANSI 才为 5）。
+    internal static readonly int DeviceInterfaceDetailCbSize = IntPtr.Size == 8 ? 8 : 6;
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeOverlapped
     {
