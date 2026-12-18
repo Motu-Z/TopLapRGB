@@ -14,20 +14,20 @@ body:
     id: keyboard
     attributes:
       label: 键盘信息
-      placeholder: 已知 VID/PID、逐键 / 区域、固件版本
+      placeholder: 已知 VID/PID、逐键 / 4区 / 1区、固件版本（若已知）
     validations:
       required: false
   - type: textarea
     id: probe
     attributes:
-      label: 探测信息
-      description: HID 接口、UsagePage、按键坐标等，可附探测输出
+      label: 探测信息（可选）
+      description: 若已采集 HID 接口、UsagePage 或探测输出可粘贴于此（规划中的 `toplaprgb diag` 工具上线后可一键导出）
     validations:
       required: false
   - type: textarea
     id: layout
     attributes:
-      label: 布局草稿
+      label: 布局草稿（可选）
       description: 若已有 layouts JSON 草稿，可贴在此处或随 PR 提交
     validations:
       required: false
@@ -36,5 +36,5 @@ body:
     attributes:
       label: 贡献意向
       options:
-        - label: 我愿意提交布局与驱动适配器（参见 DEVICE_ADAPTER_GUIDE.md）
+        - label: 我愿意提交布局与驱动适配器（参见 docs/DEVICE_ADAPTER_GUIDE.md）
           required: false

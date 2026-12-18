@@ -1,10 +1,31 @@
-# 构建产物
+# 构建与依赖
 bin/
 obj/
 publish/
 TestResults/
 coverage/
+node_modules/
 *.coverage
+
+# 本地协作、Agent 配置与临时文件（不入库）
+.tmp/
+.workbuddy/
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.claude/
+.cursor/
+.windsurf/
+.aider*
+.gemini/
+.codex/
+.continue/
+docs/local/
+docs/archive/
+docs/README.md
+docs/HANDOFF_*.md
+docs/RESEARCH_PLAN_*.md
+docs/handoff/
 
 # IDE 与编辑器
 .vs/
@@ -14,24 +35,10 @@ coverage/
 *.suo
 *.userprefs
 
-# 本地协作资料（不入库）
-.tmp/
-.workbuddy/
-docs/local/
-AGENTS.md
-docs/HANDOFF_*.md
-docs/RESEARCH_PLAN_*.md
-docs/handoff/
-
-# 前端依赖
-node_modules/
-
-# 本地运行产物
+# 运行产物与系统文件
 *.log
 *.dmp
 *.pcap
 *.pcapng
-
-# 系统文件
 .DS_Store
 Thumbs.db
