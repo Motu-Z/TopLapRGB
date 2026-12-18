@@ -83,6 +83,31 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void GdiScreenSampleSource_CreatesGridAndSamplesWithoutThrowing()
+    {
+        Assert.False(GdiScreenSampleSource.TryCreate(out var invalid, out string? invalidError, 0, 4));
+        Assert.Null(invalid);
+        Assert.False(string.IsNullOrEmpty(invalidError));
+
+        if (GdiScreenSampleSource.TryCreate(out var source, out string? error, 9, 4))
+        {
+            using (source!)
+            {
+                Assert.Equal(9, source!.Columns);
+                Assert.Equal(4, source.Rows);
+                var grid = new RgbColor[36];
+                source.Sample(grid);
+                source.Sample(grid);
+            }
+        }
+        else
+        {
+            Assert.Null(source);
+            Assert.False(string.IsNullOrEmpty(error));
+        }
+    }
+
+    [Fact]
     public void RawInputKeyboard_DisposeExitsPromptly()
     {
         using var raw = new RawInputKeyboard(TestLayouts.Generic());

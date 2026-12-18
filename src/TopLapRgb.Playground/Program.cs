@@ -7,7 +7,7 @@ using TopLapRgb.Platform.Windows;
 var layout = KeyboardLayout.LoadFile(FindLayoutFile(args));
 
 WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
-DxgiScreenSampleSource.TryCreate(out var screenSource, out string? screenError, 9, 4);
+GdiScreenSampleSource.TryCreate(out var screenSource, out string? screenError, 9, 4);
 var powerMonitor = new SystemPowerStatusMonitor();
 var idleMonitor = new GlobalIdleMonitor();
 using var rawInput = new RawInputKeyboard(layout);
