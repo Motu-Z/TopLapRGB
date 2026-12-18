@@ -56,6 +56,15 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
     private readonly IHidNative _native;
     private SafeFileHandle? _handle;
     private bool _abandoned;
+    private IntPtr _outBuffer;
+    private int _outBufferCapacity;
+    private IntPtr _featInBuffer;
+    private int _featInBufferCapacity;
+    private IntPtr _featOutBuffer;
+    private int _featOutBufferCapacity;
+    private IntPtr _evt;
+    private IntPtr _ov;
+    private byte[]? _zeroBuffer;
 
     public HidChannel(HidDeviceDescriptor descriptor) : this(descriptor, NativeHid.Instance) { }
 
@@ -123,21 +132,20 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             var handle = _handle;
             if (handle == null || _abandoned) return false;
             int length = report.Length;
-            IntPtr buffer = _native.AllocBuffer(length);
-            IntPtr evt = _native.CreateEvent();
-            IntPtr ov = _native.AllocOverlapped();
-            if (buffer == IntPtr.Zero || evt == IntPtr.Zero || ov == IntPtr.Zero)
+            if (!EnsureBuffer(ref _outBuffer, ref _outBufferCapacity, length) || !EnsureEventAndOverlapped())
             {
-                if (ov != IntPtr.Zero) _native.FreeOverlapped(ov);
-                if (buffer != IntPtr.Zero) _native.FreeBuffer(buffer);
-                if (evt != IntPtr.Zero) _native.CloseHandle(evt);
                 LastError = _native.GetLastWin32Error();
                 return false;
             }
+            IntPtr buffer = _outBuffer;
+            IntPtr evt = _evt;
+            IntPtr ov = _ov;
             IoResult outcome = IoResult.Unreclaimed;
             try
             {
                 _native.CopyToBuffer(report, buffer, length);
+                _native.ResetEvent(evt);
+                _native.ResetOverlapped(ov);
                 _native.SetOverlappedEvent(ov, evt);
                 bool ok = _native.WriteFile(handle, buffer, (uint)length, out uint written, ov);
                 if (!ok)
@@ -173,17 +181,8 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             }
             finally
             {
-                // 只有确认 IRP 已终结才释放；放弃时故意泄漏，避免内核继续引用已释放内存。
-                if (outcome == IoResult.Unreclaimed)
-                {
-                    _abandoned = true;
-                }
-                else
-                {
-                    _native.CloseHandle(evt);
-                    _native.FreeOverlapped(ov);
-                    _native.FreeBuffer(buffer);
-                }
+                // 只有确认 IRP 已终结才保留复用；放弃时故意泄漏并清空字段，避免内核继续引用。
+                if (outcome == IoResult.Unreclaimed) AbandonReusedLocked();
             }
         }
     }
@@ -196,26 +195,29 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             if (handle == null || _abandoned) return false;
             int inLength = input?.Length ?? 0;
             int outLength = output?.Length ?? 0;
-            IntPtr inBuffer = inLength > 0 ? _native.AllocBuffer(inLength) : IntPtr.Zero;
-            IntPtr outBuffer = outLength > 0 ? _native.AllocBuffer(outLength) : IntPtr.Zero;
-            IntPtr evt = _native.CreateEvent();
-            IntPtr ov = _native.AllocOverlapped();
-            if ((inLength > 0 && inBuffer == IntPtr.Zero) || (outLength > 0 && outBuffer == IntPtr.Zero)
-                || evt == IntPtr.Zero || ov == IntPtr.Zero)
+            if ((inLength > 0 && !EnsureBuffer(ref _featInBuffer, ref _featInBufferCapacity, inLength))
+                || (outLength > 0 && !EnsureBuffer(ref _featOutBuffer, ref _featOutBufferCapacity, outLength))
+                || !EnsureEventAndOverlapped())
             {
-                if (ov != IntPtr.Zero) _native.FreeOverlapped(ov);
-                if (inBuffer != IntPtr.Zero) _native.FreeBuffer(inBuffer);
-                if (outBuffer != IntPtr.Zero) _native.FreeBuffer(outBuffer);
-                if (evt != IntPtr.Zero) _native.CloseHandle(evt);
                 LastError = _native.GetLastWin32Error();
                 return false;
             }
+            IntPtr inBuffer = inLength > 0 ? _featInBuffer : IntPtr.Zero;
+            IntPtr outBuffer = outLength > 0 ? _featOutBuffer : IntPtr.Zero;
+            IntPtr evt = _evt;
+            IntPtr ov = _ov;
             IoResult outcome = IoResult.Unreclaimed;
             try
             {
                 if (inBuffer != IntPtr.Zero) _native.CopyToBuffer(input!, inBuffer, inLength);
                 // 部分 HID 驱动不回写 report ID 首字节，payload 从偏移 1 起，先清零避免残留。
-                if (outBuffer != IntPtr.Zero) _native.CopyToBuffer(new byte[outLength], outBuffer, outLength);
+                if (outBuffer != IntPtr.Zero)
+                {
+                    if (_zeroBuffer == null || _zeroBuffer.Length < outLength) _zeroBuffer = new byte[outLength];
+                    _native.CopyToBuffer(_zeroBuffer, outBuffer, outLength);
+                }
+                _native.ResetEvent(evt);
+                _native.ResetOverlapped(ov);
                 _native.SetOverlappedEvent(ov, evt);
                 bool ok = _native.DeviceIoControl(handle, code, inBuffer, (uint)inLength, outBuffer, (uint)outLength, out uint returned, ov);
                 if (!ok)
@@ -256,19 +258,42 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             }
             finally
             {
-                if (outcome == IoResult.Unreclaimed)
-                {
-                    _abandoned = true;
-                }
-                else
-                {
-                    _native.CloseHandle(evt);
-                    _native.FreeOverlapped(ov);
-                    if (inBuffer != IntPtr.Zero) _native.FreeBuffer(inBuffer);
-                    if (outBuffer != IntPtr.Zero) _native.FreeBuffer(outBuffer);
-                }
+                if (outcome == IoResult.Unreclaimed) AbandonReusedLocked();
             }
         }
+    }
+
+    private bool EnsureBuffer(ref IntPtr buffer, ref int capacity, int size)
+    {
+        if (size <= 0) return true;
+        if (buffer != IntPtr.Zero && capacity >= size) return true;
+        IntPtr next = _native.AllocBuffer(size);
+        if (next == IntPtr.Zero) return false;
+        if (buffer != IntPtr.Zero) _native.FreeBuffer(buffer);
+        buffer = next;
+        capacity = size;
+        return true;
+    }
+
+    private bool EnsureEventAndOverlapped()
+    {
+        if (_evt == IntPtr.Zero) _evt = _native.CreateEvent();
+        if (_evt == IntPtr.Zero) return false;
+        if (_ov == IntPtr.Zero) _ov = _native.AllocOverlapped();
+        return _ov != IntPtr.Zero;
+    }
+
+    private void AbandonReusedLocked()
+    {
+        _abandoned = true;
+        _outBuffer = IntPtr.Zero;
+        _outBufferCapacity = 0;
+        _featInBuffer = IntPtr.Zero;
+        _featInBufferCapacity = 0;
+        _featOutBuffer = IntPtr.Zero;
+        _featOutBufferCapacity = 0;
+        _evt = IntPtr.Zero;
+        _ov = IntPtr.Zero;
     }
 
     private enum IoResult { CompletedOk, CompletedFailed, Unreclaimed }
@@ -309,8 +334,41 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
     {
         lock (_io)
         {
+            if (!_abandoned) ReleaseReusedLocked();
             _handle?.Dispose();
             _handle = null;
+        }
+    }
+
+    private void ReleaseReusedLocked()
+    {
+        if (_outBuffer != IntPtr.Zero)
+        {
+            _native.FreeBuffer(_outBuffer);
+            _outBuffer = IntPtr.Zero;
+            _outBufferCapacity = 0;
+        }
+        if (_featInBuffer != IntPtr.Zero)
+        {
+            _native.FreeBuffer(_featInBuffer);
+            _featInBuffer = IntPtr.Zero;
+            _featInBufferCapacity = 0;
+        }
+        if (_featOutBuffer != IntPtr.Zero)
+        {
+            _native.FreeBuffer(_featOutBuffer);
+            _featOutBuffer = IntPtr.Zero;
+            _featOutBufferCapacity = 0;
+        }
+        if (_evt != IntPtr.Zero)
+        {
+            _native.CloseHandle(_evt);
+            _evt = IntPtr.Zero;
+        }
+        if (_ov != IntPtr.Zero)
+        {
+            _native.FreeOverlapped(_ov);
+            _ov = IntPtr.Zero;
         }
     }
 }
@@ -318,6 +376,7 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
 internal interface IHidNative
 {
     IntPtr CreateEvent();
+    void ResetEvent(IntPtr handle);
     bool CloseHandle(IntPtr handle);
     uint WaitForSingleObject(IntPtr handle, uint milliseconds);
     bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
@@ -328,6 +387,7 @@ internal interface IHidNative
     void FreeBuffer(IntPtr buffer);
     IntPtr AllocOverlapped();
     void FreeOverlapped(IntPtr overlapped);
+    void ResetOverlapped(IntPtr overlapped);
     void SetOverlappedEvent(IntPtr overlapped, IntPtr evt);
     void CopyToBuffer(byte[] source, IntPtr dest, int length);
     void CopyFromBuffer(IntPtr source, byte[] dest, int length);
@@ -339,6 +399,7 @@ internal sealed class NativeHid : IHidNative
     internal static readonly NativeHid Instance = new();
 
     public IntPtr CreateEvent() => Native.CreateEventW(IntPtr.Zero, false, false, null);
+    public void ResetEvent(IntPtr handle) => Native.ResetEvent(handle);
     public bool CloseHandle(IntPtr handle) => Native.CloseHandle(handle);
     public uint WaitForSingleObject(IntPtr handle, uint milliseconds) => Native.WaitForSingleObject(handle, milliseconds);
     public bool CancelIoEx(SafeFileHandle file, IntPtr overlapped) => Native.CancelIoEx(file, overlapped);
@@ -354,6 +415,7 @@ internal sealed class NativeHid : IHidNative
         return pointer;
     }
     public void FreeOverlapped(IntPtr overlapped) => Marshal.FreeHGlobal(overlapped);
+    public void ResetOverlapped(IntPtr overlapped) => Marshal.StructureToPtr(default(Native.NativeOverlapped), overlapped, false);
     public void SetOverlappedEvent(IntPtr overlapped, IntPtr evt)
     {
         var native = default(Native.NativeOverlapped);
@@ -577,6 +639,9 @@ internal static class Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern IntPtr CreateEventW(IntPtr security, bool manualReset, bool initialState, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool ResetEvent(IntPtr handle);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool CloseHandle(IntPtr handle);
