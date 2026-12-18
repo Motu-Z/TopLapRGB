@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -50,6 +51,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private readonly TopLapRgbRuntime _runtime;
     private readonly TopLapRgbServerOptions _options;
     private readonly string _token;
+    private readonly byte[] _tokenBytes;
     private readonly Action<string>? _log;
     private readonly bool _serveUi;
     private readonly List<WsClient> _clients = new();
@@ -65,6 +67,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         _token = string.IsNullOrWhiteSpace(options.Token)
             ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
             : options.Token;
+        _tokenBytes = Encoding.UTF8.GetBytes(_token);
         _log = options.Log;
         _serveUi = options.ServeEmbeddedUi;
         _runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
@@ -145,11 +148,13 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     private void MapRoutes(WebApplication app)
     {
-        app.MapGet("/", () =>
+        app.MapGet("/", (HttpContext ctx) =>
         {
             if (!_serveUi) return Results.NotFound();
             var index = LoadText("index.html")?.Replace("__TOKEN__", _token);
-            return index == null ? Results.NotFound() : Results.Text(index, "text/html; charset=utf-8");
+            if (index == null) return Results.NotFound();
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            return Results.Text(index, "text/html; charset=utf-8");
         });
 
         app.MapGet("/api/state", () =>
@@ -171,7 +176,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 firmware = _runtime.Firmware.State,
                 state,
             };
-            return Results.Text(JsonSerializer.Serialize(payload, JsonOpts), "application/json; charset=utf-8");
+            return Results.Text(JsonSerializer.Serialize(payload, LightingJson.Options), "application/json; charset=utf-8");
         });
 
         app.MapPost("/api/state", async (HttpContext ctx) =>
@@ -190,7 +195,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                     buffer.Write(chunk, 0, read);
                 }
                 buffer.Position = 0;
-                var next = await JsonSerializer.DeserializeAsync<LightingState>(buffer, JsonOpts).ConfigureAwait(false);
+                var next = await JsonSerializer.DeserializeAsync<LightingState>(buffer, LightingJson.Options).ConfigureAwait(false);
                 if (next == null) return Results.BadRequest();
                 next.Layers ??= new List<LayerState>();
                 next.Layers = next.Layers.Where(l => l != null).ToList();
@@ -230,6 +235,11 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
         app.Map("/ws", async (HttpContext ctx) =>
         {
+            if (!AuthorizedOrigin(ctx) || !TokenMatches(ctx.Request.Query["token"].ToString()))
+            {
+                ctx.Response.StatusCode = 403;
+                return;
+            }
             if (!ctx.WebSockets.IsWebSocketRequest)
             {
                 ctx.Response.StatusCode = 400;
@@ -237,15 +247,20 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
             var client = new WsClient(socket, _runtime.Layout.Leds.Length);
+            bool stopping;
             lock (_gate)
             {
-                if (_stopping)
+                stopping = _stopping;
+                if (!stopping)
                 {
-                    socket.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, null, CancellationToken.None).GetAwaiter().GetResult();
-                    return;
+                    _clients.Add(client);
+                    Interlocked.Increment(ref _clientCount);
                 }
-                _clients.Add(client);
-                Interlocked.Increment(ref _clientCount);
+            }
+            if (stopping)
+            {
+                await socket.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, null, CancellationToken.None).ConfigureAwait(false);
+                return;
             }
             _runtime.NotifyUserActivity();
             var pump = client.RunAsync(RemoveClient);
@@ -307,13 +322,20 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     private bool Authorized(HttpContext ctx)
     {
-        if (!ctx.Request.Headers.TryGetValue("X-Token", out var value) || value != _token) return false;
+        if (!TokenMatches(ctx.Request.Headers["X-Token"].ToString())) return false;
+        return AuthorizedOrigin(ctx);
+    }
+
+    private bool TokenMatches(string supplied) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied), _tokenBytes);
+
+    private static bool AuthorizedOrigin(HttpContext ctx)
+    {
         string origin = ctx.Request.Headers.Origin.ToString();
         if (string.IsNullOrEmpty(origin)) return true;
-        string host = ctx.Request.Host.Value ?? "";
         return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
-            && uri.Host == "127.0.0.1"
-            && host.EndsWith(":" + uri.Port, StringComparison.Ordinal);
+            && (uri.Host == "127.0.0.1" || uri.Host == "localhost")
+            && ctx.Request.Host.Port == uri.Port;
     }
 
     private void Report(string message) => _log?.Invoke(message.StartsWith("[toplaprgb]", StringComparison.Ordinal) ? message : "[toplaprgb] " + message);
@@ -355,20 +377,6 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         ".woff" => "font/woff",
         ".json" => "application/json; charset=utf-8",
         _ => "application/octet-stream",
-    };
-
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters =
-        {
-            new JsonStringEnumConverter<HwCapability>(),
-            new JsonStringEnumConverter<RunMode>(),
-            new JsonStringEnumConverter<PowerEnv>(),
-            new JsonStringEnumConverter<DcPolicy>(),
-            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
-        },
     };
 
     private sealed class WsClient

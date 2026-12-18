@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.WebSockets;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
@@ -159,7 +160,7 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public async Task Runtime_TakesOverOnlyWithConsoleDemand_AndHandsBackAfterClose()
+    public async Task Runtime_NoConsoleDemand_KeepsHardwareRenderingWithoutBroadcast()
     {
         using var marker = new TempMarkerScope();
         var (channel, probe, keyboard) = CreateKeyboard();
@@ -168,25 +169,27 @@ public class HostRuntimeTests
         var events = new List<bool>();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        int broadcast = 0;
+        runtime.FrameRendered += _ => Interlocked.Increment(ref broadcast);
         runtime.Start();
 
-        await Task.Delay(250);
-        Assert.False(keyboard.SoftwareStreaming);
-        Assert.DoesNotContain(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
-
-        Volatile.Write(ref demand, 1);
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         Assert.Contains(true, Snapshot(events));
+        Assert.True(await WaitUntil(() => channel.SnapshotOutputWrites().Length > 0, 2000));
+        Assert.Contains(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        Assert.Equal(0, Volatile.Read(ref broadcast));
 
-        Volatile.Write(ref demand, 0);
-        int mark = channel.SnapshotFeatureWrites().Length;
-        await Task.Delay(300);
+        await Task.Delay(1800);
         Assert.True(keyboard.SoftwareStreaming);
-        Assert.True(await WaitUntil(() => !keyboard.SoftwareStreaming, 3000));
-        Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
-        Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
-        Assert.DoesNotContain(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        Assert.Equal(0, Volatile.Read(ref broadcast));
+
+        Volatile.Write(ref demand, 1);
+        Assert.True(await WaitUntil(() => Volatile.Read(ref broadcast) > 0, 2000));
+
         await runtime.StopAsync();
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Contains(false, Snapshot(events));
+        Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
     }
 
     [Fact]
@@ -689,6 +692,110 @@ public class HostRuntimeTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, bigResp.StatusCode);
         Assert.Equal(0.5, server.Runtime.GetStateSnapshot().Brightness, 6);
         await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_OriginCheck_AllowsLoopbackAndLocalhost_RejectsOtherOrigins()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        int port = new Uri(server.Url).Port;
+        using var http = new HttpClient();
+        string url = server.Url + "/api/state";
+
+        async Task<HttpStatusCode> PostAsync(string? token, string? origin)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent("{\"brightness\":0.5}", System.Text.Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.TryAddWithoutValidation("X-Token", token);
+            if (origin != null) req.Headers.TryAddWithoutValidation("Origin", origin);
+            using var resp = await http.SendAsync(req);
+            return resp.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("test-token", $"http://127.0.0.1:{port}"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync("test-token", $"http://localhost:{port}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://127.0.0.1:{port + 1}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://localhost:{port + 1}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://evil.example:{port}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("wrong-token", null));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(null, null));
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_GetIndex_InjectsTokenWithNoStore()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using var resp = await http.GetAsync(server.Url + "/");
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.Contains("no-store", resp.Headers.CacheControl?.ToString() ?? "");
+        string html = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("name=\"token\" content=\"test-token\"", html);
+        Assert.DoesNotContain("__TOKEN__", html);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_WebSocket_RequiresQueryToken()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        string wsBase = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws";
+
+        using (var rejected = new ClientWebSocket())
+        {
+            await Assert.ThrowsAsync<WebSocketException>(() =>
+                rejected.ConnectAsync(new Uri(wsBase), CancellationToken.None));
+        }
+        using (var wrong = new ClientWebSocket())
+        {
+            await Assert.ThrowsAsync<WebSocketException>(() =>
+                wrong.ConnectAsync(new Uri(wsBase + "?token=wrong-token"), CancellationToken.None));
+        }
+        using (var accepted = new ClientWebSocket())
+        {
+            await accepted.ConnectAsync(new Uri(wsBase + "?token=test-token"), CancellationToken.None);
+            Assert.Equal(WebSocketState.Open, accepted.State);
+            accepted.Abort();
+        }
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public void LightingJson_SharedOptions_PreserveConverterContract()
+    {
+        Assert.Equal(5, LightingJson.Options.Converters.Count);
+        Assert.Equal(JsonNamingPolicy.CamelCase, LightingJson.Options.PropertyNamingPolicy);
+        Assert.True(LightingJson.Options.PropertyNameCaseInsensitive);
+        var state = new LightingState { RunMode = RunMode.Idle, DcPolicy = DcPolicy.PowerSave };
+        string json = JsonSerializer.Serialize(state, LightingJson.Options);
+        Assert.Contains("\"runMode\":\"Idle\"", json);
+        Assert.Contains("\"dcPolicy\":\"PowerSave\"", json);
+        var hotkeys = new HotkeyConfig { Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }] };
+        string doc = HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys);
+        Assert.Contains("\"action\":\"brightnessDown\"", doc);
     }
 
     [Fact]

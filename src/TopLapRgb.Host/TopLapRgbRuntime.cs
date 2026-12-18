@@ -50,11 +50,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private TongfangKeyboard? _keyboard;
     private TongfangOutputPipeline? _pipeline;
     private Task? _loopTask;
-    private const double DemandHandBackDelaySeconds = 1.5;
     private double _nextFrame;
     private double _nextPoll;
-    private double _demandLostAt = -1;
-    private bool _wasDemand;
     private bool _hardwareSuspended;
     private bool _hardwareFaulted;
     private bool _startFailLogged;
@@ -244,39 +241,26 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                             }
                         }
                     }
+                    // FrameDemand 仅控制 WS 广播；硬件输出只跟随 RunMode/Idle/Suspend/故障。
                     bool demand = _frameDemand == null || _frameDemand();
-                    if (!demand)
+                    bool hasSink = demand && FrameRendered != null;
+                    bool hasHardware = _keyboard != null && _pipeline != null
+                        && !_hardwareSuspended && !_hardwareFaulted && _state.RunMode == RunMode.ActiveSoftware;
+                    if (!hasSink && !hasHardware)
                     {
-                        _wasDemand = false;
-                        if (_softwareOutput || (_keyboard?.SoftwareStreaming ?? false))
-                        {
-                            if (_demandLostAt < 0) _demandLostAt = now;
-                            else if (now - _demandLostAt >= DemandHandBackDelaySeconds) StopHardwareLocked(handBack: true);
-                        }
                         _nextFrame = 0;
                         continue;
                     }
-                    if (!_wasDemand)
-                    {
-                        _wasDemand = true;
-                        _hardwareFaulted = false;
-                        _startFailLogged = false;
-                        _nextFrame = 0;
-                    }
-                    bool hasSink = FrameRendered != null;
-                    bool hasHardware = _keyboard != null && _pipeline != null
-                        && !_hardwareSuspended && !_hardwareFaulted && _state.RunMode == RunMode.ActiveSoftware;
                     if (_engine.IsIdleAt(now))
                     {
                         if (_idleActive) continue;
                         _idleActive = true;
                         _idleSnapshot = CloneState(_state);
                         _nextFrame = 0;
-                        if (!hasSink && !hasHardware) continue;
                         // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
                         _engine.Render(now, _frame);
                         if (hasHardware) SubmitHardwareLocked();
-                        FrameRendered?.Invoke(_frame.AsMemory());
+                        if (hasSink) FrameRendered?.Invoke(_frame.AsMemory());
                         continue;
                     }
                     if (_idleActive)
@@ -293,11 +277,6 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         }
                         _nextFrame = 0;
                     }
-                    if (!hasSink && !hasHardware)
-                    {
-                        _nextFrame = 0;
-                        continue;
-                    }
                     if (now < _nextFrame) continue;
                     double interval = 1.0 / Math.Max(1, _engine.EffectiveFps);
                     _nextFrame = now + interval;
@@ -305,7 +284,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     _engine.Render(now, _frame);
                     if (hasHardware) SubmitHardwareLocked();
                     double frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
-                    FrameRendered?.Invoke(_frame.AsMemory());
+                    if (hasSink) FrameRendered?.Invoke(_frame.AsMemory());
                     _frameBudget.Record(now, frameMs, hasSink);
                     string? budgetReport = _frameBudget.TakeReport(now, force: false);
                     if (budgetReport != null) Report(budgetReport);
@@ -367,7 +346,6 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void StopHardwareNoHandBackLocked()
     {
         _hardwareFaulted = true;
-        _demandLostAt = -1;
         SetSoftwareOutput(false);
     }
 
@@ -386,7 +364,6 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void StopHardwareLocked(bool handBack)
     {
-        _demandLostAt = -1;
         bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
         if (_keyboard != null && wasStreaming)
         {
@@ -475,8 +452,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             var next = CloneState(_state);
             next.Brightness = nextPercent / 100.0;
             ApplyState(next);
-            bool demand = _frameDemand == null || _frameDemand();
-            if (demand && _state.RunMode == RunMode.ActiveSoftware && _keyboard != null
+            if (_state.RunMode == RunMode.ActiveSoftware && _keyboard != null
                 && _keyboard.SoftwareStreaming && !_hardwareSuspended && !_hardwareFaulted)
             {
                 if (!_keyboard.ReenterSoftwareStreaming())

@@ -55,20 +55,6 @@ public sealed class HotkeyConfig
 
 public static class HotkeyConfigJson
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters =
-        {
-            new JsonStringEnumConverter<HwCapability>(),
-            new JsonStringEnumConverter<RunMode>(),
-            new JsonStringEnumConverter<PowerEnv>(),
-            new JsonStringEnumConverter<DcPolicy>(),
-            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
-        },
-    };
-
     /// <summary>从状态文件读取 hotkeys 节点；缺失或损坏回退默认，不抛异常。</summary>
     public static HotkeyConfig ReadFromStateFile(string path, Action<string>? log = null)
     {
@@ -104,7 +90,7 @@ public static class HotkeyConfigJson
     {
         try
         {
-            var config = node.ValueKind == JsonValueKind.Object ? node.Deserialize<HotkeyConfig>(Options) : null;
+            var config = node.ValueKind == JsonValueKind.Object ? node.Deserialize<HotkeyConfig>(LightingJson.Options) : null;
             if (config == null)
             {
                 log?.Invoke("热键配置无效，使用默认值");
@@ -127,7 +113,7 @@ public static class HotkeyConfigJson
             State = state,
             Hotkeys = hotkeys ?? HotkeyConfig.CreateDefault(),
         };
-        return JsonSerializer.Serialize(document, Options);
+        return JsonSerializer.Serialize(document, LightingJson.Options);
     }
 
     private sealed class StateDocument
