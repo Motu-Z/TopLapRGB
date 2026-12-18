@@ -198,6 +198,8 @@ public sealed class HidChannel : IHidChannel
             try
             {
                 if (inBuffer != IntPtr.Zero) _native.CopyToBuffer(input!, inBuffer, inLength);
+                // 部分 HID 驱动不回写 report ID 首字节，payload 从偏移 1 起，先清零避免残留。
+                if (outBuffer != IntPtr.Zero) _native.CopyToBuffer(new byte[outLength], outBuffer, outLength);
                 _native.SetOverlappedEvent(ov, evt);
                 bool ok = _native.DeviceIoControl(handle, code, inBuffer, (uint)inLength, outBuffer, (uint)outLength, out uint returned, ov);
                 if (!ok)
@@ -224,8 +226,10 @@ public sealed class HidChannel : IHidChannel
                 }
                 if (output != null)
                 {
-                    if (returned < (uint)outLength)
+                    // 部分 HID 驱动只回报 payload 长度且不回写 report ID，不能要求 returned 等于请求长度。
+                    if (returned == 0 || returned > (uint)outLength)
                     {
+                        LastError = returned == 0 ? ErrorIoIncomplete : _native.GetLastWin32Error();
                         outcome = IoResult.CompletedFailed;
                         return false;
                     }

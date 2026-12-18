@@ -17,6 +17,7 @@ internal sealed class FakeHidChannel : IHidChannel
     public Queue<byte[]> FeatureResponses { get; } = new();
     public List<byte[]> FeatureWrites { get; } = new();
     public List<byte[]> OutputWrites { get; } = new();
+    public List<int> FeatureReadLengths { get; } = new();
     public bool FailWrites { get; set; }
     public bool FailFeatures { get; set; }
     public int FailFeatureOnCall { get; set; } = -1;
@@ -48,6 +49,7 @@ internal sealed class FakeHidChannel : IHidChannel
 
     public bool GetFeature(byte[] report)
     {
+        FeatureReadLengths.Add(report.Length);
         if (!IsOpen || FeatureResponses.Count == 0) return false;
         Array.Clear(report);
         FeatureResponses.Dequeue().CopyTo(report, 0);
@@ -120,6 +122,229 @@ public class TongfangProtocolTests
         var temporary = FirmwareCodec.BuildCustomFrameWrites(frame, 100, persist: false);
         Assert.Equal(0, temporary[2].Data[8]);
         Assert.Throws<ArgumentException>(() => FirmwareCodec.BuildCustomFrameWrites(new byte[511], 100, false));
+    }
+}
+
+public class TongfangCompatibilityTests
+{
+    [Fact]
+    public void TryParseHandshake_BaselineShortFirstIndexAndWideResponses_Succeed()
+    {
+        Assert.True(FirmwareCodec.TryParseHandshake([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0], out byte baseline));
+        Assert.Equal(0x22, baseline);
+
+        Assert.True(FirmwareCodec.TryParseHandshake([0, 0x80, 0x14, 0, 0, 0, 0, 0], out byte shortPayload));
+        Assert.Equal(0x14, shortPayload);
+
+        Assert.True(FirmwareCodec.TryParseHandshake([0x80, 0x16, 0, 0, 0, 0, 0, 0], out byte firstIndex));
+        Assert.Equal(0x16, firstIndex);
+
+        Assert.True(FirmwareCodec.TryParseHandshake([1, 0x80, 0x20, 0, 0, 0, 0, 0, 0], out byte echoedId));
+        Assert.Equal(0x20, echoedId);
+
+        var wide = new byte[16];
+        wide[1] = 0x80;
+        wide[2] = 0x12;
+        Assert.True(FirmwareCodec.TryParseHandshake(wide, out byte wideVersion));
+        Assert.Equal(0x12, wideVersion);
+    }
+
+    [Fact]
+    public void TryParseHandshake_RejectsMissingCommandInvalidVersionAndShortInput()
+    {
+        Assert.False(FirmwareCodec.TryParseHandshake([0, 0x81, 0x22, 0, 0, 0, 0, 0, 0], out _));
+        Assert.False(FirmwareCodec.TryParseHandshake([0, 0x80, 0, 0, 0, 0, 0, 0, 0], out _));
+        Assert.False(FirmwareCodec.TryParseHandshake([0, 0x80, 0xFF, 0, 0, 0, 0, 0, 0], out _));
+        Assert.False(FirmwareCodec.TryParseHandshake([0, 0x80], out _));
+        Assert.False(FirmwareCodec.TryParseHandshake([0x80], out _));
+        Assert.False(FirmwareCodec.TryParseHandshake([0, 0, 0x80, 0x22, 0, 0, 0, 0, 0], out _));
+    }
+
+    [Fact]
+    public void ParseLighting_BaselineFieldsUnchanged()
+    {
+        var lighting = FirmwareCodec.ParseLighting([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        Assert.True(lighting.Valid);
+        Assert.Equal(2, lighting.ModeKind);
+        Assert.Equal(3, lighting.EffectCode);
+        Assert.Equal(5, lighting.Speed);
+        Assert.Equal(50, lighting.Brightness);
+        Assert.Equal(2, lighting.DirectionByte);
+        Assert.Equal(5, lighting.RawSpeedByte);
+        Assert.Equal(25, lighting.RawBrightnessByte);
+    }
+
+    [Fact]
+    public void ParseLighting_AcceptsFirstIndexEchoedReportIdAndWideBuffer()
+    {
+        var firstIndex = FirmwareCodec.ParseLighting([0x88, 2, 3, 5, 25, 8, 2]);
+        Assert.True(firstIndex.Valid);
+        Assert.Equal(3, firstIndex.EffectCode);
+        Assert.Equal(50, firstIndex.Brightness);
+
+        var echoedId = FirmwareCodec.ParseLighting([1, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        Assert.True(echoedId.Valid);
+        Assert.Equal(3, echoedId.EffectCode);
+        Assert.Equal(2, echoedId.DirectionByte);
+
+        var wide = new byte[16];
+        wide[0] = 1;
+        wide[1] = 0x88;
+        wide[2] = 2;
+        wide[3] = 3;
+        wide[4] = 5;
+        wide[5] = 25;
+        wide[6] = 8;
+        wide[7] = 2;
+        var wideLighting = FirmwareCodec.ParseLighting(wide);
+        Assert.True(wideLighting.Valid);
+        Assert.Equal(3, wideLighting.EffectCode);
+    }
+
+    [Fact]
+    public void ParseLighting_ModeOneAndInvalidInputs()
+    {
+        var modeOne = FirmwareCodec.ParseLighting([1, 0x88, 1, 0, 0, 0, 0, 0, 0]);
+        Assert.True(modeOne.Valid);
+        Assert.Equal(1, modeOne.ModeKind);
+
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x89, 2, 3, 5, 25, 8, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 3, 5, 25, 8]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 0, 5, 25, 8, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 255, 5, 25, 8, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 3, 11, 25, 8, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 3, 5, 101, 8, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 3, 5, 25, 10, 2, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 2, 2, 5, 25, 8, 5, 0]).Valid);
+        Assert.False(FirmwareCodec.ParseLighting([0, 0x88, 3, 3, 5, 25, 8, 2, 0]).Valid);
+    }
+
+    [Fact]
+    public void FeatureRequests_UseRequestedLengthAndKeepBaselineBytes()
+    {
+        Assert.Equal(new byte[] { 0, 0x80, 0, 0, 0, 0, 0, 0, 0 }, FirmwareCodec.HandshakeRequest());
+        Assert.Equal(new byte[] { 0, 0x88, 0, 0, 0, 0, 0, 0, 0 }, FirmwareCodec.ReadLightingRequest());
+
+        foreach (int length in new[] { 8, 9, 16 })
+        {
+            var handshake = FirmwareCodec.HandshakeRequest(length);
+            Assert.Equal(length, handshake.Length);
+            Assert.Equal(0, handshake[0]);
+            Assert.Equal(0x80, handshake[1]);
+            Assert.All(handshake[2..], b => Assert.Equal(0, b));
+
+            var lighting = FirmwareCodec.ReadLightingRequest(length);
+            Assert.Equal(length, lighting.Length);
+            Assert.Equal(0, lighting[0]);
+            Assert.Equal(0x88, lighting[1]);
+            Assert.All(lighting[2..], b => Assert.Equal(0, b));
+        }
+
+        var custom = FirmwareCodec.FeatureRequest(0x12, 8);
+        Assert.Equal(8, custom.Length);
+        Assert.Equal(0, custom[0]);
+        Assert.Equal(0x12, custom[1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirmwareCodec.FeatureRequest(0x12, 1));
+    }
+
+    [Fact]
+    public void Enumeration_AcceptsBoundedFeatureReportLengthAndPrefersNineBytes()
+    {
+        var nine = TongfangTestData.Descriptor(featureLen: 9);
+        var sixteen = TongfangTestData.Descriptor(featureLen: 16);
+        var narrow = TongfangTestData.Descriptor(featureLen: 4);
+
+        Assert.Null(HidKeyboardScoring.ExclusionReason(nine.VendorId, nine.ProductId, nine.UsagePage, nine.Usage, nine.FeatureReportLength));
+        Assert.Null(HidKeyboardScoring.ExclusionReason(sixteen.VendorId, sixteen.ProductId, sixteen.UsagePage, sixteen.Usage, sixteen.FeatureReportLength));
+        Assert.NotNull(HidKeyboardScoring.ExclusionReason(narrow.VendorId, narrow.ProductId, narrow.UsagePage, narrow.Usage, narrow.FeatureReportLength));
+
+        Assert.True(HidKeyboardScoring.IsPerKeyCandidate(sixteen));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(narrow));
+        Assert.True(HidKeyboardScoring.Score(nine.ProductId, nine.UsagePage, nine.InterfaceNumber, nine.OutputReportLength, nine.FeatureReportLength)
+            > HidKeyboardScoring.Score(sixteen.ProductId, sixteen.UsagePage, sixteen.InterfaceNumber, sixteen.OutputReportLength, sixteen.FeatureReportLength));
+
+        var channels = TongfangTestData.Channels(nine, sixteen);
+        Assert.Equal(2, channels.PerKeyCandidates.Count);
+        Assert.Equal(9, channels.PerKeyCandidates[0].FeatureReportLength);
+        Assert.Equal(16, channels.PerKeyCandidates[1].FeatureReportLength);
+    }
+
+    [Fact]
+    public void Keyboard_WithSixteenByteFeatureReport_UsesDescriptorLengthAndEchoedReportId()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = TongfangTestData.Descriptor(featureLen: 16);
+        var channel = new FakeHidChannel(descriptor);
+
+        var handshake = new byte[16];
+        handshake[0] = 1;
+        handshake[1] = 0x80;
+        handshake[2] = 0x22;
+        channel.FeatureResponses.Enqueue(handshake);
+
+        var lighting = new byte[16];
+        lighting[0] = 1;
+        lighting[1] = 0x88;
+        lighting[2] = 2;
+        lighting[3] = 3;
+        lighting[4] = 5;
+        lighting[5] = 25;
+        lighting[6] = 8;
+        lighting[7] = 2;
+        channel.FeatureResponses.Enqueue(lighting);
+
+        Assert.True(TongfangKeyboard.TryCreate(channel, TongfangTestData.Channels(descriptor), out var keyboard, out string failure), failure);
+        using var disposable = keyboard!;
+        Assert.Equal(0x22, keyboard!.FirmwareVersion);
+        Assert.True(keyboard.InitialLighting.Valid);
+        Assert.Equal(3, keyboard.InitialLighting.EffectCode);
+        Assert.Equal(50, keyboard.InitialLighting.Brightness);
+
+        var writes = channel.SnapshotFeatureWrites();
+        Assert.Equal(16, writes[0].Length);
+        Assert.Equal(0x80, writes[0][1]);
+        Assert.Equal(16, writes[1].Length);
+        Assert.Equal(0x88, writes[1][1]);
+        Assert.Equal(new[] { 16, 16 }, channel.FeatureReadLengths);
+
+        channel.FeatureResponses.Enqueue(lighting);
+        Assert.True(keyboard.RefreshFirmwareLighting());
+        Assert.Equal(16, channel.FeatureReadLengths[2]);
+    }
+
+    [Fact]
+    public void Keyboard_WithEightByteFeatureReportAndCommandAtIndexZero_Succeeds()
+    {
+        var descriptor = TongfangTestData.Descriptor(featureLen: 8);
+        var channel = new FakeHidChannel(descriptor);
+        channel.FeatureResponses.Enqueue([0x80, 0x14, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue([0x88, 2, 3, 5, 25, 8, 2, 0]);
+
+        Assert.True(TongfangKeyboard.TryCreate(channel, TongfangTestData.Channels(descriptor), out var keyboard, out string failure), failure);
+        using var disposable = keyboard!;
+        Assert.Equal(0x14, keyboard!.FirmwareVersion);
+        Assert.True(keyboard.InitialLighting.Valid);
+        Assert.Equal(3, keyboard.InitialLighting.EffectCode);
+        Assert.Equal(new[] { 8, 8 }, channel.FeatureReadLengths);
+
+        var writes = channel.SnapshotFeatureWrites();
+        Assert.Equal(8, writes[0].Length);
+        Assert.Equal(0x80, writes[0][1]);
+        Assert.Equal(8, writes[1].Length);
+        Assert.Equal(0x88, writes[1][1]);
+    }
+
+    [Fact]
+    public void Keyboard_WithOutOfRangeFeatureReportLength_FailsWithExplicitReason()
+    {
+        var descriptor = TongfangTestData.Descriptor(featureLen: 4);
+        var channel = new FakeHidChannel(descriptor);
+
+        Assert.False(TongfangKeyboard.TryCreate(channel, TongfangTestData.Channels(descriptor), out var keyboard, out string failure));
+        Assert.Null(keyboard);
+        Assert.Contains("Feature 报告长度", failure);
+        Assert.Empty(channel.FeatureWrites);
+        Assert.Empty(channel.FeatureReadLengths);
     }
 }
 

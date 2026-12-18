@@ -157,4 +157,36 @@ public class HidChannelTests
         Assert.Single(native.FreedBuffers);
         Assert.Single(native.ClosedEvents);
     }
+
+    [Fact]
+    public void GetFeature_WhenDriverReturnsPayloadLengthOnly_Succeeds()
+    {
+        var native = new FakeHidNative { IoctlResult = true, Transferred = 8 };
+        using var channel = Create(native);
+        Assert.True(channel.GetFeature(new byte[9]));
+        Assert.Equal(0, channel.LastError);
+    }
+
+    [Fact]
+    public void GetFeature_WhenDriverReturnsZeroBytes_Fails()
+    {
+        var native = new FakeHidNative { IoctlResult = true, Transferred = 0 };
+        using var channel = Create(native);
+        Assert.False(channel.GetFeature(new byte[9]));
+        Assert.Equal(996, channel.LastError);
+        Assert.Single(native.FreedOverlaps);
+        Assert.Single(native.FreedBuffers);
+        Assert.Single(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void GetFeature_WhenDriverReturnsMoreThanBuffer_Fails()
+    {
+        var native = new FakeHidNative { IoctlResult = true, Transferred = 10 };
+        using var channel = Create(native);
+        Assert.False(channel.GetFeature(new byte[9]));
+        Assert.Single(native.FreedOverlaps);
+        Assert.Single(native.FreedBuffers);
+        Assert.Single(native.ClosedEvents);
+    }
 }

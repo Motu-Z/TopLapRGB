@@ -4,7 +4,7 @@
 > **状态标记**：`Open`（待处理）· `WIP`（进行中）· `Fixed`（已修复）· `Blocked`（受阻 / 待真机验证）。  
 > 本页只列当前仍有效的条目；完整根因代码定位、修复契约与四阶段排期见 [`MASTER_BLUEPRINT.md`](./MASTER_BLUEPRINT.md)。已解决问题记入 `CHANGELOG.md`。
 
-## 已知问题（KI-01 ~ KI-10）
+## 已知问题（KI-01 ~ KI-11）
 
 | ID | 状态 | 对应审查编号 | 现象与已核验根因 | 处理方向 |
 | --- | --- | --- | --- | --- |
@@ -15,9 +15,10 @@
 | KI-05 | Blocked | B-12 | 真实系统休眠/唤醒未真机验证；MRT `ReacquireHardwareAfterResume` 存在无锁竞态、漏传 `ec: new AcpiDriverEcReader()`，独立版缺失休眠恢复逻辑。 | 宿主生命周期统一加锁并补传 `ec:`；独立版阶段 4 补齐 `PowerModeChanged` 恢复，再做真机休眠实测。 |
 | KI-06 | Open | 蓝图 §6.2 | 音频/抓屏/遥测源不可用时静默清黑，`/api/state` 未暴露可用性。 | 在 `/api/state` 增设 `capabilities` 只读字段并在前端明确提示。 |
 | KI-07 | Open | B-08, B-09 | 强杀进程自愈与租约闭环已落地，但仍有两处边界缺陷：① `HidChannel` 需公开永久墓碑 `IsAbandoned`（严禁在 `Open()` 重置）并在 `lock (_io)` 复用原生缓冲；② `TongfangDeviceLease` 的 `DeleteOnClose` 易引发 `STATUS_DELETE_PENDING` 竞态且循环透传完整超时。 | 按 `B-08` / `B-09` 加固；若固件已被强杀拖成“未知 USB 设备”，软件无法恢复，仍需长按电源键 20~30s 断电泄放。 |
-| KI-08 | Open | B-12 | MRT 宿主 `TopLapRgbHostService.Initialize` 先置 `DisableLegacyKeyboardRendering = false` 再 `Probe()`，旧 HID 帧流抢写导致握手失败与门控死锁。 | 统一生命周期门禁，探测前停旧流，接管首帧前再置 `true`。 |
+| KI-08 | Fixed | B-12 | 已修复（2026-12-18，真机验证通过）。根因不是旧流抢写：Windows `IOCTL_HID_GET_FEATURE` 对该键盘 9 字节 Feature 报告返回 `returned=8`（payload 长度，首字节 report ID 不回写），`HidChannel.FeatureIo` 既未清零输出缓冲区（残留首字节 `0x98`），又按 `returned < outLength` 判短读失败，导致握手在任意进程内都失败。已改 `HidChannel` 先清零输出缓冲、接受 `returned∈(0,outLength]` 并拷贝整块缓冲；MRT 探测前置旧流门控 true + 150ms 静默（失败恢复 false）保留。真机日志 `逐键 HID 固件 0x22`，`/api/state` `hwCap=PerKey`、`runMode=ActiveSoftware`、`firmware.supported=true`，WS 断开后无交还、硬件保持。 | 已闭环；注意既有 `TongfangHardwareTests` 在 `Keyboard==null` 时只断言 `FirmwareSupported=false`，会掩盖握手失败，后续可改为强制断言成功。 |
 | KI-09 | WIP | 前端 P0/P1 | 遮罩原生 `Set` 变异导致第 2 次点击失联已修复（`toggleMaskKey`/`toggleZoneMask` 改为整体重赋新 `Set`，2026-12-18）；`importJson`/`resetDefaults` 多余 `suppressSave` 已删；`/ws` 已带 `?token=` 且后端校验。仍未处理：`Header.svelte:24-37` 未消费 `firmware.supported=false`，未挂硬件仍显示“已连接”。 | 剩余：按冻结契约消费固件/硬件状态与提示。 |
 | KI-10 | Blocked | B-02 | 默认创建点（Playground 与 MRT 宿主）已改用按需 `GdiScreenSampleSource`（96×54 缩略、9×4 区域均值、100ms 节流、无后台线程，2026-12-18）；`DxgiScreenSampleSource` 保留但不再默认创建，未开屏效无抓屏开销。 | 待真机确认 MRT GPU 3D 占用归零；后续可选：DXGI 高速通道异步初始化、HDR 退避与 `ACCESS_LOST` 重建。 |
+| KI-11 | Open | B-12 后续 | 真机日志（2026-12-18 12:05 复现）显示 TopLapRGB 挂载后 MRT 旧灯效仍在写键盘：① `MechrevoService.SetLightEffect("Keyboard/Ctrl", …)`（`MechrevoService.cs:5333`）未检查 `LegacyLightingGate`，挂载后 0.8s 仍下发 `SetEffectALL … nv_save:SAVE`（欢迎灯效 Rainbow，以及此前 11:59/12:00 多次 Single 白），会把固件切出 `0x33` 并写入 NVRAM；② `KeyboardRgb.StartMode`（`KeyboardRgb.cs:1526`）未检查门控，挂载前已建立的 `_stream` 连接上旧帧线程仍反复 `[hid-fx] start(mode=39)`，与 TopLapRGB 逐键流争抢同一键盘。 | 在 MRT 侧为 `MechrevoService.SetLightEffect`（`Keyboard/Ctrl` 主题）、`KeyboardRgb.StartMode/RestartMode/PlayFirmware` 补 `LegacyLightingGate.DisableLegacyKeyboardRendering` 早退（返回失败/跳过且不落 `nv_save:SAVE`），或挂载时主动关闭旧 `KeyboardRgb` 连接；修完真机复验挂载后日志不再出现 `SetLightEffect(Keyboard/Ctrl` 与 `[hid-fx] start`。 |
 
 ## 审查新增重点条目索引
 

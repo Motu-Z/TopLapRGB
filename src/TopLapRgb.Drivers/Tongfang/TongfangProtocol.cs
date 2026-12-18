@@ -62,9 +62,25 @@ public static class FirmwareCodec
 
     public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x16, 0x20, 0x22];
 
-    public static byte[] HandshakeRequest() => [0, 0x80, 0, 0, 0, 0, 0, 0, 0];
+    private const byte HandshakeCommand = 0x80;
+    private const byte ReadLightingCommand = 0x88;
+    private const int CommandSearchPrefixLength = 2;
 
-    public static byte[] ReadLightingRequest() => [0, 0x88, 0, 0, 0, 0, 0, 0, 0];
+    public static byte[] FeatureRequest(byte command, int reportLength)
+    {
+        if (reportLength < 2) throw new ArgumentOutOfRangeException(nameof(reportLength));
+        var request = new byte[reportLength];
+        request[1] = command;
+        return request;
+    }
+
+    public static byte[] HandshakeRequest() => HandshakeRequest(TongfangIds.FeatureReportLength);
+
+    public static byte[] HandshakeRequest(int reportLength) => FeatureRequest(HandshakeCommand, reportLength);
+
+    public static byte[] ReadLightingRequest() => ReadLightingRequest(TongfangIds.FeatureReportLength);
+
+    public static byte[] ReadLightingRequest(int reportLength) => FeatureRequest(ReadLightingCommand, reportLength);
 
     public static byte[] InitFeature() => [0, 0x12, 0, 3, 0, 0, 0, 0, 0];
 
@@ -75,21 +91,33 @@ public static class FirmwareCodec
     public static bool TryParseHandshake(ReadOnlySpan<byte> response, out byte firmwareVersion)
     {
         firmwareVersion = 0;
-        if (response.Length < 9 || response[0] != 0 || response[1] != 0x80) return false;
-        if (response[2] is 0 or 255) return false;
-        firmwareVersion = response[2];
+        int commandIndex = FindCommandIndex(response, HandshakeCommand);
+        if (commandIndex < 0 || response.Length < commandIndex + 2) return false;
+        byte version = response[commandIndex + 1];
+        if (version is 0 or 255) return false;
+        firmwareVersion = version;
         return true;
     }
 
     public static FirmwareLightingReadback ParseLighting(ReadOnlySpan<byte> response)
     {
-        if (response.Length < 9 || response[0] != 0 || response[1] != 0x88) return FirmwareLightingReadback.Invalid;
-        if (response[2] == 1 && response[3] == 0) return new FirmwareLightingReadback(true, 1, 0, 0, 0, 0);
-        if (response[2] != 2 || response[3] is 0 or 255) return FirmwareLightingReadback.Invalid;
-        if (response[4] > 10 || response[5] > 100 || response[6] > 9) return FirmwareLightingReadback.Invalid;
-        if (!IsWaveDirection(response[3], response[7])) return FirmwareLightingReadback.Invalid;
-        return new FirmwareLightingReadback(true, 2, response[3],
-            SpeedFromByte(response[4]), BrightnessFromByte(response[5]), response[7], response[4], response[5]);
+        int commandIndex = FindCommandIndex(response, ReadLightingCommand);
+        if (commandIndex < 0 || response.Length < commandIndex + 7) return FirmwareLightingReadback.Invalid;
+        var payload = response[(commandIndex + 1)..];
+        if (payload[0] == 1 && payload[1] == 0) return new FirmwareLightingReadback(true, 1, 0, 0, 0, 0);
+        if (payload[0] != 2 || payload[1] is 0 or 255) return FirmwareLightingReadback.Invalid;
+        if (payload[2] > 10 || payload[3] > 100 || payload[4] > 9) return FirmwareLightingReadback.Invalid;
+        if (!IsWaveDirection(payload[1], payload[5])) return FirmwareLightingReadback.Invalid;
+        return new FirmwareLightingReadback(true, 2, payload[1],
+            SpeedFromByte(payload[2]), BrightnessFromByte(payload[3]), payload[5], payload[2], payload[3]);
+    }
+
+    private static int FindCommandIndex(ReadOnlySpan<byte> response, byte command)
+    {
+        int limit = Math.Min(CommandSearchPrefixLength, response.Length);
+        for (int index = 0; index < limit; index++)
+            if (response[index] == command) return index;
+        return -1;
     }
 
     private static bool IsWaveDirection(byte effect, byte direction) =>

@@ -18,7 +18,12 @@ public static class TongfangIds
     public const int FrameSize = 512;
     public const int OutputReportLength = 65;
     public const int FeatureReportLength = 9;
+    public const int MinFeatureReportLength = 8;
+    public const int MaxFeatureReportLength = 64;
     public const int KeyCount = 102;
+
+    public static bool IsSupportedFeatureReportLength(int length) =>
+        length >= MinFeatureReportLength && length <= MaxFeatureReportLength;
 }
 
 public static class HidKeyboardScoring
@@ -38,6 +43,7 @@ public static class HidKeyboardScoring
     public static int Score(ushort productId, ushort usagePage, int interfaceNumber, ushort outputReportLength, ushort featureReportLength)
     {
         if (IsLightingAuxiliary(productId)) return 0;
+        if (!TongfangIds.IsSupportedFeatureReportLength(featureReportLength)) return 0;
         int score = usagePage == TongfangIds.PerKeyUsagePage ? 30 : interfaceNumber == 1 ? 20 : 0;
         if (score == 0) return 0;
         if (IsPerKeyKeyboard(productId)) score += 10;
@@ -53,7 +59,8 @@ public static class HidKeyboardScoring
         if (!IsPerKeyKeyboard(productId)) return "非逐键键盘 PID";
         if (usagePage != TongfangIds.PerKeyUsagePage) return "需要单键 RGB 用途页 FF03";
         if (usage != 1) return "需要用途 0001";
-        if (featureReportLength != TongfangIds.FeatureReportLength) return "需要 9 字节 Feature 报告";
+        if (!TongfangIds.IsSupportedFeatureReportLength(featureReportLength))
+            return $"需要 {TongfangIds.MinFeatureReportLength}–{TongfangIds.MaxFeatureReportLength} 字节 Feature 报告";
         return null;
     }
 }

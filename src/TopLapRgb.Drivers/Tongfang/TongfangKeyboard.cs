@@ -6,6 +6,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 public sealed class TongfangKeyboard : IFirmwareController, IDisposable
 {
     private readonly IHidChannel _channel;
+    private readonly int _featureReportLength;
     private readonly object _gate = new();
     private readonly byte[] _frameFeature;
     private readonly byte[] _frameCommitFeature = FirmwareCodec.EffectFrame(FirmwareCodec.CustomFrameCode, 100, 0, 0, false);
@@ -22,6 +23,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     private TongfangKeyboard(IHidChannel channel, TongfangChannels channels, byte firmwareVersion, FirmwareLightingReadback lighting)
     {
         _channel = channel;
+        _featureReportLength = channel.Descriptor.FeatureReportLength;
         _firmwareVersion = firmwareVersion;
         _initialLighting = lighting;
         _lighting = lighting;
@@ -47,6 +49,12 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     {
         keyboard = null;
         failure = "";
+        int featureReportLength = channel.Descriptor.FeatureReportLength;
+        if (!TongfangIds.IsSupportedFeatureReportLength(featureReportLength))
+        {
+            failure = $"Feature 报告长度 {featureReportLength} 字节不受支持（需 {TongfangIds.MinFeatureReportLength}–{TongfangIds.MaxFeatureReportLength} 字节）";
+            return false;
+        }
         if (!channel.IsOpen && !channel.Open())
         {
             failure = $"无法打开键盘 HID 接口（Win32 {channel.LastError}）";
@@ -57,13 +65,13 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         string lastResponse = "(无响应)";
         for (int attempt = 0; attempt < 3 && !verified; attempt++)
         {
-            if (!channel.SetFeature(FirmwareCodec.HandshakeRequest()))
+            if (!channel.SetFeature(FirmwareCodec.HandshakeRequest(featureReportLength)))
             {
-                failure = "固件握手请求写入失败（Feature Report 被拒绝）";
+                failure = $"固件握手请求写入失败（Feature Report 被拒绝 Win32 {channel.LastError}）";
                 return false;
             }
             Thread.Sleep(1);
-            var response = new byte[TongfangIds.FeatureReportLength];
+            var response = new byte[featureReportLength];
             if (channel.GetFeature(response))
             {
                 lastResponse = Convert.ToHexString(response);
@@ -71,7 +79,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
             }
             else
             {
-                lastResponse = "(无响应)";
+                lastResponse = $"(无响应 Win32 {channel.LastError})";
             }
             if (!verified) Thread.Sleep(20);
         }
@@ -80,13 +88,13 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
             failure = $"固件握手响应未通过验证（非兼容的 ITE 键盘协议）：{lastResponse}";
             return false;
         }
-        if (!channel.SetFeature(FirmwareCodec.ReadLightingRequest()))
+        if (!channel.SetFeature(FirmwareCodec.ReadLightingRequest(featureReportLength)))
         {
             failure = "读取当前固件灯效失败（0x88 请求被拒绝）";
             return false;
         }
         Thread.Sleep(1);
-        var lightingResponse = new byte[TongfangIds.FeatureReportLength];
+        var lightingResponse = new byte[featureReportLength];
         var lighting = channel.GetFeature(lightingResponse) ? FirmwareCodec.ParseLighting(lightingResponse) : FirmwareLightingReadback.Invalid;
         keyboard = new TongfangKeyboard(channel, channels, version, lighting);
         return true;
@@ -179,13 +187,13 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
     private bool RefreshFirmwareLightingLocked()
     {
         if (_faulted) return false;
-        if (!_channel.SetFeature(FirmwareCodec.ReadLightingRequest()))
+        if (!_channel.SetFeature(FirmwareCodec.ReadLightingRequest(_featureReportLength)))
         {
             FaultLocked();
             return false;
         }
         Thread.Sleep(1);
-        var response = new byte[TongfangIds.FeatureReportLength];
+        var response = new byte[_featureReportLength];
         if (!_channel.GetFeature(response))
         {
             FaultLocked();
