@@ -1,28 +1,44 @@
 # 已知问题与后续规划
 
-> 状态标记：Open（待处理）· WIP（进行中）· Fixed（已修复）· Blocked（受阻）。
-> 本页只列当前仍有效的条目；已解决问题记入 `CHANGELOG.md`。
+> **更新日期**：2026-12-18  
+> **状态标记**：`Open`（待处理）· `WIP`（进行中）· `Fixed`（已修复）· `Blocked`（受阻 / 待真机验证）。  
+> 本页只列当前仍有效的条目；完整根因代码定位、修复契约与四阶段排期见 [`MASTER_BLUEPRINT.md`](./MASTER_BLUEPRINT.md)。已解决问题记入 `CHANGELOG.md`。
 
-## 已知问题
+## 已知问题（KI-01 ~ KI-10）
 
-| ID | 状态 | 现象 | 影响 | 处理方向 |
-| :--- | :--- | :--- | :--- | :--- |
-| KI-01 | WIP | 接管（软件帧流）期间用键盘亮度快捷键会退回固件/官方控制台接管，画面停更 | 亮度快捷键走固件/EC 层，使设备离开自定义帧模式；当前不感知也不恢复 | 已改为配置驱动热键（默认 177/178、25% 档）：独立模式自建 WMI 监听，MRT 集成模式转发宿主 ACPI 事件并可禁用；待双模式真机按键复验 |
-| KI-02 | Open | 部分宿主会持久化运行模式为软件接管 | 无客户端连接时靠帧需求门控保证不写硬件，但对外暴露的运行模式与实际输出不一致 | 加载持久化状态时忽略或降级该字段，或不落盘运行模式 |
-| KI-03 | Open | 固件持久化预设没有写入入口 | 驱动已有写入 API，但控制台只读当前预设，无法保存/编辑固件参数 | 增加固件预设面板与写入、回读校验 |
-| KI-04 | Open | 4zone / 1zone 键盘缺少实际区域写通道 | 目前只有探针、降采样与区域输出接口，未实现真实写帧 | 按协议补齐区域写通道并真机验证 |
-| KI-05 | Blocked | 真实系统休眠/唤醒尚未真机验证 | 自动化会话无法自行唤醒机器；代码路径已具备挂起与按帧需求恢复 | 人工休眠→唤醒后检查回读为原生档且控制台可重新接管 |
-| KI-06 | Open | 无音频回环端点时音频可视化输出黑；DXGI 桌面复制不可用时屏幕环境光输出黑 | 环境限制，失败只记日志、不阻塞其它灯效 | 后续在界面给出提示 |
-| KI-07 | Open | 宿主/控制台进程被强杀（TerminateProcess）时来不及交还固件，极端情况下灯控控制器枚举失败（设备管理器显示"未知 USB 设备(设备描述符请求失败)"），灯效消失并可能拖累 USB 输入 | 软件无法再访问灯控，普通重启不解，需关机断电（长按电源键 20~30 秒）泄放后恢复 | 已加跨完整性设备互斥、HID 读写 150ms 有界超时（取消后未确认 IRP 完成即故意泄漏不释放）、写失败即隔离停写、退出同步交还、强杀脏标记自愈（T1，快照取进入软件流时刻、回读无效 fail-closed）、共享目录显式授权标准用户写权限；设备已枚举失败时软件无恢复手段，只能断电泄放 |
+| ID | 状态 | 对应审查编号 | 现象与已核验根因 | 处理方向 |
+| --- | --- | --- | --- | --- |
+| KI-01 | Blocked | B-03 | 软件接管期间用亮度快捷键会退回固件接管。已落地配置驱动热键（默认 177/178、25% 档）；`WmiAcpiKeyEventSource.WaitNext` 已识别 `0x80043001` 超时并返回 0，不再触发指数退避丢键。 | 待双模式真机复验 Fn 亮度键（含 F6/F7 固件接管行为）。 |
+| KI-02 | Open | B-01 | `LightingState.cs:6` 默认 `ActiveSoftware`，`/api/state` 原样暴露且落盘；且关浏览器后 `FrameDemand`（`TopLapRgbServer.cs:85`）会在 1.5s 后停写交还固件。 | `FrameDemand` 仅控制 WS 广播；MRT 集成侧先核实 `LegacyLightingGate` 读取时机后解耦。 |
+| KI-03 | Open | 蓝图 §6.2 | 固件持久化预设没有写入入口（`TongfangKeyboard.cs:205-233` 已有接口，但 `TopLapRgbServer.cs` 无对应路由）。 | 新增 `POST /api/firmware/preset` 并接入前端设置页。 |
+| KI-04 | Open | — | 4zone / 1zone 键盘缺少 `ITongfangZoneSink` 实际实现。 | 按协议补齐区域写通道并真机验证。 |
+| KI-05 | Blocked | B-12 | 真实系统休眠/唤醒未真机验证；MRT `ReacquireHardwareAfterResume` 存在无锁竞态、漏传 `ec: new AcpiDriverEcReader()`，独立版缺失休眠恢复逻辑。 | 宿主生命周期统一加锁并补传 `ec:`；独立版阶段 4 补齐 `PowerModeChanged` 恢复，再做真机休眠实测。 |
+| KI-06 | Open | 蓝图 §6.2 | 音频/抓屏/遥测源不可用时静默清黑，`/api/state` 未暴露可用性。 | 在 `/api/state` 增设 `capabilities` 只读字段并在前端明确提示。 |
+| KI-07 | Open | B-08, B-09 | 强杀进程自愈与租约闭环已落地，但仍有两处边界缺陷：① `HidChannel` 需公开永久墓碑 `IsAbandoned`（严禁在 `Open()` 重置）并在 `lock (_io)` 复用原生缓冲；② `TongfangDeviceLease` 的 `DeleteOnClose` 易引发 `STATUS_DELETE_PENDING` 竞态且循环透传完整超时。 | 按 `B-08` / `B-09` 加固；若固件已被强杀拖成“未知 USB 设备”，软件无法恢复，仍需长按电源键 20~30s 断电泄放。 |
+| KI-08 | Open | B-12 | MRT 宿主 `TopLapRgbHostService.Initialize` 先置 `DisableLegacyKeyboardRendering = false` 再 `Probe()`，旧 HID 帧流抢写导致握手失败与门控死锁。 | 统一生命周期门禁，探测前停旧流，接管首帧前再置 `true`。 |
+| KI-09 | Open | 前端 P0/P1 | 前端 `Header.svelte:24-37` 未消费 `firmware.supported=false`，未挂硬件仍显示绿灯“已连接”；叠加 `store.svelte.ts:668-696` 原生 `Set` 变异导致遮罩第 2 次点击失联。 | 按冻结契约消费 `hardwareAttached`/`hardwareFaulted`/`leaseWarning` 与 `/ws` 首字节帧；修复遮罩 `Set` 响应式。 |
+| KI-10 | Open | B-02 | `TopLapRgbHostService.cs:84` 与 `Program.cs:10` 无条件常驻 D3D11/DXGI，每帧全帧 `CopyResource` + `Map` 却只读 36 个 1×1 单点；另存在 HDR 空转、`ACCESS_LOST` 不重建与 `Dispose()` 竞态。 | 首选复用宿主已有 GDI 极小区域 `StretchBlt(HALFTONE)`（~20KB 内存，内核态区域均值），按需启停；DXGI 仅作可选异步高速通道。 |
 
-## 后续规划
+## 审查新增重点条目索引
+
+以下缺陷已在 [`MASTER_BLUEPRINT.md`](./MASTER_BLUEPRINT.md) §2–§4 完整记录，施工时一并收口：
+
+* **B-04**（已修复 2026-12-18）：`RawInputKeyboard.cs` 缺 `WM_DESTROY -> PostQuitMessage(0)`，`Dispose()` 固定卡 1s 并泄漏线程；已补 `WM_DESTROY` 处理并加退出耗时单测。
+* **B-05**：`TopLapRgbRuntime` 200Hz 固定轮询、锁内同步写盘/写 HID → 改为双锁零嵌套（`_gate`/`_hwGate`）+ 异步合并落盘 + 默认 **15 FPS** 动态等待。
+* **B-06 / B-13 / B-14**：B-06 已修复（2026-12-18）：`ApplyState` 保留只读 `PowerEnv`/`HwCap`、补齐 `Dc*` 钳位、`POST /api/state` 加 256KB 请求体上限并返回 413；`TopLapRgbServer` 锁内 sync-over-async 与 `/ws` 鉴权、合并 3 份重复 `JsonSerializerOptions` 仍待处理。
+* **B-19**：`wwwroot/`（约 232.5KB）在 `Host` 与 `Playground` 重复嵌入两次且依赖方向倒挂；`Playground.csproj:7` 重复引用 `Microsoft.AspNetCore.App`。
+* **布局/灯效**：`generic-ansi-102.json` 键帽 `label` 错位、`ScreenAmbientEffect` `byte` 精度平滑不收敛、`ZoneDownsampler` 忽略 `LedPoint.Zone`、`Reactive`/`Ripple` `_count` 只增不减。
+
+## 后续规划（TF-01 ~ TF-09）
 
 | ID | 状态 | 需求 | 说明 |
-| :--- | :--- | :--- | :--- |
-| TF-01 | WIP | 接管期间接管键盘灯效与亮度快捷键 | 亮度快捷键已由引擎接管并可配置（见 KI-01）；其余快捷键透传/开关待定 |
-| TF-02 | Open | 应用级全局快捷键 | 不依赖控制台页面即可切换灯效、关闭灯效、取消接管、暂停/恢复；需冲突检测与可配置按键 |
-| TF-03 | Open | 扩展更多灯效、布局 JSON 与驱动适配器 | 参见机型适配指南 |
+| --- | --- | --- | --- |
+| TF-01 | WIP | 接管期间接管亮度与灯效快捷键 | 亮度键已接入（见 KI-01）；其余键位透传/开关待定 |
+| TF-02 | Open | 应用级全局快捷键 | 不依赖控制台页面切换灯效/开关/暂停；需冲突检测 |
+| TF-03 | Open | 扩展更多机型布局与驱动适配器 | 详见 [`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md) |
 | TF-04 | Open | 固件参数编辑器与写入界面 | 同 KI-03 |
-| TF-05 | Open | 内嵌 WebView2 控制台 | 当前入口拉起默认浏览器；本体稳定后再做 |
-| TF-06 | Open | 社区机型适配框架 | 布局 JSON + 驱动适配器规范化、贡献说明与样例；让新机型无需改动 Core/Host 即可接入 |
-| TF-07 | WIP | 前端重构与完整交互验收 | 逐键涂色、遮罩拖拽、首页预设、嵌入模式、明暗与色相按计划验收；见贡献说明的前端构建章节 |
+| TF-05 | Open | 内嵌 WebView2 控制台 | 本体稳定后推进，替代拉起默认浏览器 |
+| TF-06 | Open | 社区机型适配框架与诊断工具 | 落地 `devices.json` + `profiles/<model>.json` + `toplaprgb diag` |
+| TF-07 | WIP | Playground 控制台补全与页面推进 | 当前仅控制台页完工，`HomeView`/`AboutView` 为待补完框架（可选将“关于”并入“设置”精简为 3 页） |
+| TF-08 | Open | 独立版 `WinExe` 启动器与系统托盘 | 后端 P1 稳定后推进（静默自启、单实例、完整状态持久化、休眠恢复、滚动日志） |
+| TF-09 | Open | 9 类核心原语收敛与长尾扩展口 | 从 20 个灯效类收敛至 9 类；小游戏/时钟/外接协议本轮不做，仅在 `EffectCatalog` 留 `ILightEffect` 注册口 |
