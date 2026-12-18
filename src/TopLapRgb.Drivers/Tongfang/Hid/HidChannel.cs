@@ -70,11 +70,21 @@ public sealed class HidChannel : IHidChannel
     public bool IsOpen => _handle is { IsInvalid: false };
     public int LastError { get; private set; }
 
+    /// <summary>IRP 未回收后通道永久失效，不可复用；只能销毁重建。</summary>
+    public bool IsAbandoned
+    {
+        get
+        {
+            lock (_io) return _abandoned;
+        }
+    }
+
     public bool Open()
     {
-        LastError = 0;
         lock (_io)
         {
+            if (_abandoned) return false;
+            LastError = 0;
             _handle?.Dispose();
             _handle = OpenHandle(GenericRead | GenericWrite);
             if (_handle.IsInvalid)
