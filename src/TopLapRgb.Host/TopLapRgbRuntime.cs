@@ -119,6 +119,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         lock (_gate)
         {
             NormalizeState(next);
+            // PowerEnv 与 HwCap 由电源/硬件事件驱动，不接受客户端覆盖。
+            next.PowerEnv = _state.PowerEnv;
+            next.HwCap = _state.HwCap;
             bool modeChanged = next.RunMode != _state.RunMode;
             bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
             _state = next;
@@ -520,6 +523,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 120);
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
+        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 120);
+        state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
+        state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
         state.Layers ??= new List<LayerState>();
         state.Layers.RemoveAll(l => l == null);
     }

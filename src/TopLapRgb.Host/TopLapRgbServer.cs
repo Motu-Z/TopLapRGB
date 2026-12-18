@@ -43,6 +43,7 @@ public sealed class TopLapRgbServerOptions
 public sealed class TopLapRgbServer : IAsyncDisposable
 {
     private const string ResourcePrefix = "TopLapRgb.Playground.wwwroot.";
+    private const int MaxStateBodyBytes = 256 * 1024;
 
     private static readonly Lazy<Dictionary<string, string>> ResourceMap = new(BuildResourceMap);
 
@@ -176,9 +177,20 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         app.MapPost("/api/state", async (HttpContext ctx) =>
         {
             if (!Authorized(ctx)) return Results.StatusCode(403);
+            if (ctx.Request.ContentLength is long declared && declared > MaxStateBodyBytes)
+                return Results.StatusCode(413);
             try
             {
-                var next = await JsonSerializer.DeserializeAsync<LightingState>(ctx.Request.Body, JsonOpts).ConfigureAwait(false);
+                using var buffer = new MemoryStream();
+                var chunk = new byte[8192];
+                int read;
+                while ((read = await ctx.Request.Body.ReadAsync(chunk.AsMemory(), ctx.RequestAborted).ConfigureAwait(false)) > 0)
+                {
+                    if (buffer.Length + read > MaxStateBodyBytes) return Results.StatusCode(413);
+                    buffer.Write(chunk, 0, read);
+                }
+                buffer.Position = 0;
+                var next = await JsonSerializer.DeserializeAsync<LightingState>(buffer, JsonOpts).ConfigureAwait(false);
                 if (next == null) return Results.BadRequest();
                 next.Layers ??= new List<LayerState>();
                 next.Layers = next.Layers.Where(l => l != null).ToList();

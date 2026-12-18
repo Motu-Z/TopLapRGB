@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
@@ -612,6 +613,82 @@ public class HostRuntimeTests
         Assert.Equal(10, readBack.BrightnessStepPercent);
         Assert.Equal(201, readBack.Bindings![1].Code);
         Assert.Equal(HotkeyAction.BrightnessUp, readBack.Bindings[1].Action);
+    }
+
+    [Fact]
+    public async Task Runtime_ApplyState_PreservesReadOnlyFieldsAndClampsDcSettings()
+    {
+        var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = new LightingState { PowerEnv = PowerEnv.DC, HwCap = HwCapability.FourZone },
+        });
+        await using (runtime)
+        {
+            runtime.ApplyState(new LightingState
+            {
+                PowerEnv = PowerEnv.AC,
+                HwCap = HwCapability.OneZone,
+                DcMaxFps = 999,
+                DcBrightnessCap = 2,
+                DcSpeedScale = 5,
+            });
+            var snapshot = runtime.GetStateSnapshot();
+            Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
+            Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
+            Assert.Equal(120, snapshot.DcMaxFps);
+            Assert.Equal(1, snapshot.DcBrightnessCap);
+            Assert.Equal(2.0, snapshot.DcSpeedScale);
+
+            runtime.ApplyState(new LightingState
+            {
+                PowerEnv = PowerEnv.AC,
+                HwCap = HwCapability.OneZone,
+                DcMaxFps = 0,
+                DcBrightnessCap = -1,
+                DcSpeedScale = 0.01,
+            });
+            snapshot = runtime.GetStateSnapshot();
+            Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
+            Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
+            Assert.Equal(15, snapshot.DcMaxFps);
+            Assert.Equal(0, snapshot.DcBrightnessCap);
+            Assert.Equal(0.1, snapshot.DcSpeedScale);
+        }
+    }
+
+    [Fact]
+    public async Task Server_PostState_RejectsOversizedBody()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string url = server.Url + "/api/state";
+
+        using var okReq = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent("{\"brightness\":0.5}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        okReq.Headers.Add("X-Token", "test-token");
+        using var okResp = await http.SendAsync(okReq);
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        Assert.Equal(0.5, server.Runtime.GetStateSnapshot().Brightness, 6);
+
+        using var bigReq = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(new string(' ', 256 * 1024 + 1), System.Text.Encoding.UTF8, "application/json"),
+        };
+        bigReq.Headers.Add("X-Token", "test-token");
+        using var bigResp = await http.SendAsync(bigReq);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, bigResp.StatusCode);
+        Assert.Equal(0.5, server.Runtime.GetStateSnapshot().Brightness, 6);
+        await server.StopAsync();
     }
 
     [Fact]
