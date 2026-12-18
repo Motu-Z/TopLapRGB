@@ -346,6 +346,205 @@ public class TongfangCompatibilityTests
         Assert.Empty(channel.FeatureWrites);
         Assert.Empty(channel.FeatureReadLengths);
     }
+
+    [Fact]
+    public void Keyboard_WithInvalidOutputReportLength_FailsWithExplicitReason()
+    {
+        var descriptor = TongfangTestData.Descriptor(outLen: 1);
+        var channel = new FakeHidChannel(descriptor);
+
+        Assert.False(TongfangKeyboard.TryCreate(channel, TongfangTestData.Channels(descriptor), out var keyboard, out string failure));
+        Assert.Null(keyboard);
+        Assert.Contains("Output 报告长度", failure);
+        Assert.Empty(channel.FeatureWrites);
+        Assert.Empty(channel.FeatureReadLengths);
+    }
+
+    [Fact]
+    public void FeatureWrites_UseRequestedLengthAndKeepBaselineBytes()
+    {
+        Assert.Equal(new byte[] { 0, 0x12, 0, 3, 0, 0, 0, 0, 0 }, FirmwareCodec.InitFeature());
+        Assert.Equal(new byte[] { 0, 0x12, 0, 0, 8, 0, 0, 0, 0 }, FirmwareCodec.FrameFeature());
+
+        foreach (int length in new[] { 8, 9, 16 })
+        {
+            var init = FirmwareCodec.InitFeature(length);
+            Assert.Equal(length, init.Length);
+            Assert.Equal(0, init[0]);
+            Assert.Equal(0x12, init[1]);
+            Assert.Equal(0, init[2]);
+            Assert.Equal(3, init[3]);
+            Assert.All(init[4..], b => Assert.Equal(0, b));
+
+            var frame = FirmwareCodec.FrameFeature(length);
+            Assert.Equal(length, frame.Length);
+            Assert.Equal(0, frame[0]);
+            Assert.Equal(0x12, frame[1]);
+            Assert.Equal(8, frame[4]);
+            Assert.All(frame[5..], b => Assert.Equal(0, b));
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirmwareCodec.InitFeature(4));
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirmwareCodec.FrameFeature(4));
+    }
+
+    [Fact]
+    public void EffectWrites_UseRequestedFeatureAndOutputLengths()
+    {
+        var lighting = new FirmwareLightingReadback(true, 2, 3, 5, 50, 2, 5, 25);
+        foreach (int featureLength in new[] { 8, 9, 16 })
+        {
+            var effect = FirmwareCodec.BuildEffectWrites(3, 50, 5, 1, null, persist: true, firmwareVersion: 0x22,
+                featureReportLength: featureLength, outputReportLength: 33);
+            Assert.Equal(10, effect.Count);
+            Assert.All(effect, w => Assert.Equal(w.Output ? 33 : featureLength, w.Data.Length));
+            Assert.Equal(1, effect.Count(w => w.Output));
+            Assert.All(effect[1].Data, b => Assert.Equal(0, b));
+            Assert.Equal(0x12, effect[0].Data[1]);
+            Assert.Equal(0x14, effect[2].Data[1]);
+            Assert.Equal(8, effect[^1].Data[1]);
+            Assert.Equal(3, effect[^1].Data[3]);
+            if (featureLength >= 9) Assert.Equal(1, effect[^1].Data[8]);
+
+            var preserved = FirmwareCodec.BuildPreservedWrites(lighting, null, persist: false, firmwareVersion: 0x22,
+                featureReportLength: featureLength, outputReportLength: 33);
+            Assert.Equal(10, preserved.Count);
+            Assert.All(preserved, w => Assert.Equal(w.Output ? 33 : featureLength, w.Data.Length));
+            Assert.Equal(8, preserved[^1].Data[1]);
+            Assert.Equal(3, preserved[^1].Data[3]);
+        }
+
+        var custom = FirmwareCodec.BuildCustomFrameWrites(TongfangTestData.Frame(), 100, persist: true,
+            featureReportLength: 16, outputReportLength: 33);
+        Assert.Equal(20, custom.Count);
+        Assert.Equal(17, custom.Count(w => w.Output));
+        Assert.All(custom, w => Assert.Equal(w.Output ? 33 : 16, w.Data.Length));
+        Assert.Equal(0x12, custom[3].Data[1]);
+        Assert.Equal(8, custom[3].Data[4]);
+    }
+
+    [Fact]
+    public void SplitChunk_DerivesChunkCountFromOutputReportLength()
+    {
+        Assert.Equal(8, TongfangFrameTransmit.GetChunkCount(65));
+        Assert.Equal(64, TongfangFrameTransmit.GetChunkCount(9));
+        Assert.Equal(32, TongfangFrameTransmit.GetChunkCount(17));
+        Assert.Equal(16, TongfangFrameTransmit.GetChunkCount(33));
+        Assert.Equal(16, TongfangFrameTransmit.GetChunkCount(34));
+        Assert.Equal(1, TongfangFrameTransmit.GetChunkCount(513));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TongfangFrameTransmit.GetChunkCount(1));
+
+        var frame = TongfangTestData.Frame();
+        int outputLength = 34;
+        int chunkCount = TongfangFrameTransmit.GetChunkCount(outputLength);
+        var report = new byte[outputLength];
+        for (int chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++)
+        {
+            TongfangFrameTransmit.SplitChunk(frame, chunkIndex, report, outputLength);
+            int offset = chunkIndex * (outputLength - 1);
+            int take = Math.Min(outputLength - 1, TongfangIds.FrameSize - offset);
+            Assert.Equal(0, report[0]);
+            Assert.Equal(frame.AsSpan(offset, take).ToArray(), report[1..(1 + take)]);
+            Assert.All(report[(1 + take)..], b => Assert.Equal(0, b));
+        }
+        Assert.Throws<ArgumentOutOfRangeException>(() => TongfangFrameTransmit.SplitChunk(frame, chunkCount, report, outputLength));
+        Assert.Throws<ArgumentException>(() => TongfangFrameTransmit.SplitChunk(frame, 0, new byte[33], outputLength));
+
+        var legacyReport = new byte[65];
+        for (int chunkIndex = 0; chunkIndex < 8; chunkIndex++)
+        {
+            TongfangFrameTransmit.SplitChunk(frame, chunkIndex, legacyReport);
+            Assert.Equal(0, legacyReport[0]);
+            Assert.Equal(frame.AsSpan(chunkIndex * 64, 64).ToArray(), legacyReport[1..]);
+        }
+    }
+
+    [Fact]
+    public void BaselineWriteBuilders_MatchExplicitBaselineLengths()
+    {
+        var frame = TongfangTestData.Frame();
+        var lighting = new FirmwareLightingReadback(true, 2, 3, 5, 50, 2, 5, 25);
+
+        AssertSameWrites(FirmwareCodec.BuildEnterSoftwareModeWrites(),
+            FirmwareCodec.BuildEnterSoftwareModeWrites(TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength));
+        AssertSameWrites(FirmwareCodec.BuildCustomFrameWrites(frame, 100, true),
+            FirmwareCodec.BuildCustomFrameWrites(frame, 100, true, TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength));
+        AssertSameWrites(FirmwareCodec.BuildEffectWrites(3, 50, 5, 1, null, true, 0x22),
+            FirmwareCodec.BuildEffectWrites(3, 50, 5, 1, null, true, 0x22, TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength));
+        AssertSameWrites(FirmwareCodec.BuildPreservedWrites(lighting, null, false, 0x22),
+            FirmwareCodec.BuildPreservedWrites(lighting, null, false, 0x22, TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength));
+
+        var enter = FirmwareCodec.BuildEnterSoftwareModeWrites();
+        Assert.Equal(3, enter.Count);
+        Assert.All(enter, w => Assert.Equal(w.Output ? 65 : 9, w.Data.Length));
+        var custom = FirmwareCodec.BuildCustomFrameWrites(frame, 100, true);
+        Assert.Equal(12, custom.Count);
+        Assert.All(custom, w => Assert.Equal(w.Output ? 65 : 9, w.Data.Length));
+        Assert.Equal(new byte[] { 0, 0x12, 0, 3, 0, 0, 0, 0, 0 }, custom[0].Data);
+        Assert.Equal(new byte[] { 0, 0x12, 0, 0, 8, 0, 0, 0, 0 }, custom[3].Data);
+        Assert.Throws<ArgumentOutOfRangeException>(() => FirmwareCodec.BuildEnterSoftwareModeWrites(9, 1));
+    }
+
+    [Fact]
+    public void Keyboard_WithSixteenByteFeatureAndThirtyThreeByteOutput_UsesDescriptorLengthsForWrites()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = TongfangTestData.Descriptor(featureLen: 16, outLen: 33);
+        var channel = new FakeHidChannel(descriptor);
+        var handshake = new byte[16];
+        handshake[1] = 0x80;
+        handshake[2] = 0x22;
+        var lighting = new byte[16];
+        lighting[1] = 0x88;
+        lighting[2] = 2;
+        lighting[3] = 3;
+        lighting[4] = 5;
+        lighting[5] = 25;
+        lighting[6] = 8;
+        lighting[7] = 2;
+        channel.FeatureResponses.Enqueue(handshake);
+        channel.FeatureResponses.Enqueue(lighting);
+        channel.FeatureResponses.Enqueue(lighting);
+
+        Assert.True(TongfangKeyboard.TryCreate(channel, TongfangTestData.Channels(descriptor), out var keyboard, out string failure), failure);
+        using var disposable = keyboard!;
+        Assert.True(keyboard!.BeginSoftwareStreaming());
+        Assert.All(channel.SnapshotFeatureWrites(), w => Assert.Equal(16, w.Length));
+        Assert.All(channel.SnapshotOutputWrites(), w => Assert.Equal(33, w.Length));
+
+        channel.FeatureWrites.Clear();
+        channel.OutputWrites.Clear();
+        var frame = TongfangTestData.Frame();
+        Assert.True(keyboard.WriteSoftwareFrame(frame));
+
+        var features = channel.SnapshotFeatureWrites();
+        Assert.Equal(2, features.Length);
+        Assert.All(features, w => Assert.Equal(16, w.Length));
+        Assert.Equal(0x12, features[0][1]);
+        Assert.Equal(8, features[0][4]);
+        Assert.Equal(51, features[1][3]);
+
+        var outputs = channel.SnapshotOutputWrites();
+        Assert.Equal(16, outputs.Length);
+        var reassembled = new byte[TongfangIds.FrameSize];
+        for (int i = 0; i < outputs.Length; i++)
+        {
+            Assert.Equal(33, outputs[i].Length);
+            Assert.Equal(0, outputs[i][0]);
+            outputs[i].AsSpan(1).CopyTo(reassembled.AsSpan(i * 32));
+        }
+        Assert.Equal(frame, reassembled);
+    }
+
+    private static void AssertSameWrites(List<HidWrite> expected, List<HidWrite> actual)
+    {
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.Equal(expected[i].Output, actual[i].Output);
+            Assert.Equal(expected[i].Data, actual[i].Data);
+        }
+    }
 }
 
 public class TongfangDeviceTests
@@ -913,23 +1112,15 @@ public class TongfangHardwareTests
     {
         if (Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1") return;
         using var result = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
-        if (!result.Found)
-        {
-            Assert.False(result.Capabilities.FirmwareSupported);
-            return;
-        }
+        // 硬件用例必须 fail-closed：枚举或握手未通过直接判失败，避免未接管被当作通过。
+        Assert.True(result.Found);
         Assert.Equal(result.LedCapability, result.Capabilities.Led);
-        if (result.Keyboard != null)
-        {
-            Assert.True(result.Capabilities.FirmwareSupported);
-            Assert.Equal(result.Keyboard.State.Presets.Count, result.Firmware.Presets.Count);
-            Assert.True(result.Keyboard.BeginSoftwareStreaming());
-            Assert.True(result.Keyboard.WriteSoftwareFrame(new byte[TongfangIds.FrameSize]));
-            Assert.True(result.Keyboard.HandBackToFirmware());
-        }
-        else
-        {
-            Assert.False(result.Capabilities.FirmwareSupported);
-        }
+        Assert.NotNull(result.Keyboard);
+        var keyboard = result.Keyboard!;
+        Assert.True(result.Capabilities.FirmwareSupported);
+        Assert.Equal(keyboard.State.Presets.Count, result.Firmware.Presets.Count);
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.WriteSoftwareFrame(new byte[TongfangIds.FrameSize]));
+        Assert.True(keyboard.HandBackToFirmware());
     }
 }

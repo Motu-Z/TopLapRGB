@@ -17,6 +17,7 @@ public static class TongfangIds
     public const ushort LightbarUsage = 2;
     public const int FrameSize = 512;
     public const int OutputReportLength = 65;
+    public const int MinOutputReportLength = 2;
     public const int FeatureReportLength = 9;
     public const int MinFeatureReportLength = 8;
     public const int MaxFeatureReportLength = 64;
@@ -24,6 +25,9 @@ public static class TongfangIds
 
     public static bool IsSupportedFeatureReportLength(int length) =>
         length >= MinFeatureReportLength && length <= MaxFeatureReportLength;
+
+    public static bool IsSupportedOutputReportLength(int length) =>
+        length >= MinOutputReportLength;
 }
 
 public static class HidKeyboardScoring

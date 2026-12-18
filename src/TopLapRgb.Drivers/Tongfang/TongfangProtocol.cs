@@ -64,7 +64,13 @@ public static class FirmwareCodec
 
     private const byte HandshakeCommand = 0x80;
     private const byte ReadLightingCommand = 0x88;
+    private const byte LightingConfigCommand = 0x12;
+    private const byte ColorSlotCommand = 0x14;
+    private const byte EffectFrameCommand = 0x08;
     private const int CommandSearchPrefixLength = 2;
+
+    private static readonly byte[] InitFeatureTemplate = [0, LightingConfigCommand, 0, 3, 0, 0, 0, 0, 0];
+    private static readonly byte[] FrameFeatureTemplate = [0, LightingConfigCommand, 0, 0, 8, 0, 0, 0, 0];
 
     public static byte[] FeatureRequest(byte command, int reportLength)
     {
@@ -82,9 +88,13 @@ public static class FirmwareCodec
 
     public static byte[] ReadLightingRequest(int reportLength) => FeatureRequest(ReadLightingCommand, reportLength);
 
-    public static byte[] InitFeature() => [0, 0x12, 0, 3, 0, 0, 0, 0, 0];
+    public static byte[] InitFeature() => InitFeature(TongfangIds.FeatureReportLength);
 
-    public static byte[] FrameFeature() => [0, 0x12, 0, 0, 8, 0, 0, 0, 0];
+    public static byte[] InitFeature(int featureReportLength) => FitFeatureReport(InitFeatureTemplate, featureReportLength);
+
+    public static byte[] FrameFeature() => FrameFeature(TongfangIds.FeatureReportLength);
+
+    public static byte[] FrameFeature(int featureReportLength) => FitFeatureReport(FrameFeatureTemplate, featureReportLength);
 
     public static byte[] ReadIteCapabilityRequest() => [0, 0xA2, 0, 0, 0, 0, 0, 0, 0];
 
@@ -172,20 +182,28 @@ public static class FirmwareCodec
         _ => 0,
     };
 
-    public static byte[] PreservedEffectFrame(FirmwareLightingReadback lighting, bool persist)
+    public static byte[] PreservedEffectFrame(FirmwareLightingReadback lighting, bool persist) =>
+        PreservedEffectFrame(lighting, persist, TongfangIds.FeatureReportLength);
+
+    public static byte[] PreservedEffectFrame(FirmwareLightingReadback lighting, bool persist, int featureReportLength)
     {
         if (!lighting.HasNativePreset) throw new ArgumentException("没有可保留的固件原生灯效", nameof(lighting));
-        return [0, 8, 2, (byte)lighting.EffectCode, (byte)lighting.RawSpeedByte, (byte)lighting.RawBrightnessByte, 8,
-            (byte)lighting.DirectionByte, (byte)(persist ? 1 : 0)];
+        return FitFeatureReport([0, EffectFrameCommand, 2, (byte)lighting.EffectCode, (byte)lighting.RawSpeedByte,
+            (byte)lighting.RawBrightnessByte, 8, (byte)lighting.DirectionByte, (byte)(persist ? 1 : 0)], featureReportLength);
     }
 
-    public static List<HidWrite> BuildPreservedWrites(FirmwareLightingReadback lighting, IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion)
+    public static List<HidWrite> BuildPreservedWrites(FirmwareLightingReadback lighting, IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion) =>
+        BuildPreservedWrites(lighting, colors, persist, firmwareVersion, TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength);
+
+    public static List<HidWrite> BuildPreservedWrites(FirmwareLightingReadback lighting, IReadOnlyList<RgbColor>? colors, bool persist,
+        byte? firmwareVersion, int featureReportLength, int outputReportLength)
     {
+        EnsureSupportedOutputReportLength(outputReportLength);
         var def = Find(lighting.EffectCode) ?? throw new ArgumentException("未知固件效果码", nameof(lighting));
         var writes = new List<HidWrite>
         {
-            new(false, InitFeature()),
-            new(true, new byte[65]),
+            new(false, InitFeature(featureReportLength)),
+            new(true, new byte[outputReportLength]),
         };
         if (def.Color != FirmwareColorBehavior.None)
         {
@@ -194,20 +212,24 @@ public static class FirmwareCodec
             {
                 var color = def.Color == FirmwareColorBehavior.Single ? palette[0] : palette[Math.Min(slot - 1, palette.Count - 1)];
                 color = DeviceColor(color, firmwareVersion);
-                writes.Add(new HidWrite(false, [0, 0x14, 0, (byte)slot, color.R, color.G, color.B, 0, (byte)(persist ? 1 : 0)]));
+                writes.Add(new HidWrite(false, ColorSlotFrame(slot, color, persist, featureReportLength)));
             }
         }
-        writes.Add(new HidWrite(false, PreservedEffectFrame(lighting, persist)));
+        writes.Add(new HidWrite(false, PreservedEffectFrame(lighting, persist, featureReportLength)));
         return writes;
     }
 
-    public static byte[] EffectFrame(int code, int brightness, int speed, int direction, bool persist)
+    public static byte[] EffectFrame(int code, int brightness, int speed, int direction, bool persist) =>
+        EffectFrame(code, brightness, speed, direction, persist, TongfangIds.FeatureReportLength);
+
+    public static byte[] EffectFrame(int code, int brightness, int speed, int direction, bool persist, int featureReportLength)
     {
         var def = Find(code) ?? throw new ArgumentOutOfRangeException(nameof(code));
-        if (code == CustomFrameCode)
-            return [0, 8, 2, (byte)code, 0, BrightnessByte(brightness), 0, 0, (byte)(persist ? 1 : 0)];
-        return [0, 8, 2, (byte)code, SpeedByte(speed), BrightnessByte(brightness), 8,
-            (byte)NormalizeDirection(def.Direction, direction), (byte)(persist ? 1 : 0)];
+        byte[] frame = code == CustomFrameCode
+            ? [0, EffectFrameCommand, 2, (byte)code, 0, BrightnessByte(brightness), 0, 0, (byte)(persist ? 1 : 0)]
+            : [0, EffectFrameCommand, 2, (byte)code, SpeedByte(speed), BrightnessByte(brightness), 8,
+                (byte)NormalizeDirection(def.Direction, direction), (byte)(persist ? 1 : 0)];
+        return FitFeatureReport(frame, featureReportLength);
     }
 
     public static RgbColor DeviceColor(RgbColor color, byte? firmwareVersion)
@@ -225,14 +247,20 @@ public static class FirmwareCodec
     }
 
     public static List<HidWrite> BuildEffectWrites(int code, int brightness, int speed, int direction,
-        IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion)
+        IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion) =>
+        BuildEffectWrites(code, brightness, speed, direction, colors, persist, firmwareVersion,
+            TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength);
+
+    public static List<HidWrite> BuildEffectWrites(int code, int brightness, int speed, int direction,
+        IReadOnlyList<RgbColor>? colors, bool persist, byte? firmwareVersion, int featureReportLength, int outputReportLength)
     {
+        EnsureSupportedOutputReportLength(outputReportLength);
         var def = Find(code) ?? throw new ArgumentOutOfRangeException(nameof(code));
         if (code == CustomFrameCode) throw new ArgumentException("自定义画面请使用 BuildCustomFrameWrites", nameof(code));
         var writes = new List<HidWrite>
         {
-            new(false, InitFeature()),
-            new(true, new byte[65]),
+            new(false, InitFeature(featureReportLength)),
+            new(true, new byte[outputReportLength]),
         };
         if (def.Color != FirmwareColorBehavior.None)
         {
@@ -241,47 +269,102 @@ public static class FirmwareCodec
             {
                 var color = def.Color == FirmwareColorBehavior.Single ? palette[0] : palette[Math.Min(slot - 1, palette.Count - 1)];
                 color = DeviceColor(color, firmwareVersion);
-                writes.Add(new HidWrite(false, [0, 0x14, 0, (byte)slot, color.R, color.G, color.B, 0, (byte)(persist ? 1 : 0)]));
+                writes.Add(new HidWrite(false, ColorSlotFrame(slot, color, persist, featureReportLength)));
             }
         }
-        writes.Add(new HidWrite(false, EffectFrame(code, brightness, speed, direction, persist)));
+        writes.Add(new HidWrite(false, EffectFrame(code, brightness, speed, direction, persist, featureReportLength)));
         return writes;
     }
 
-    public static List<HidWrite> BuildCustomFrameWrites(ReadOnlySpan<byte> frame512, int brightness, bool persist)
+    public static List<HidWrite> BuildCustomFrameWrites(ReadOnlySpan<byte> frame512, int brightness, bool persist) =>
+        BuildCustomFrameWrites(frame512, brightness, persist, TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength);
+
+    public static List<HidWrite> BuildCustomFrameWrites(ReadOnlySpan<byte> frame512, int brightness, bool persist,
+        int featureReportLength, int outputReportLength)
     {
         if (frame512.Length != TongfangIds.FrameSize) throw new ArgumentException("自定义画面帧长度必须为 512", nameof(frame512));
-        var writes = new List<HidWrite>(12)
+        EnsureSupportedOutputReportLength(outputReportLength);
+        int chunkCount = TongfangFrameTransmit.GetChunkCount(outputReportLength);
+        var writes = new List<HidWrite>(4 + chunkCount)
         {
-            new(false, InitFeature()),
-            new(true, new byte[65]),
-            new(false, EffectFrame(CustomFrameCode, brightness, 0, 0, persist)),
-            new(false, FrameFeature()),
+            new(false, InitFeature(featureReportLength)),
+            new(true, new byte[outputReportLength]),
+            new(false, EffectFrame(CustomFrameCode, brightness, 0, 0, persist, featureReportLength)),
+            new(false, FrameFeature(featureReportLength)),
         };
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < chunkCount; i++)
         {
-            var chunk = new byte[65];
-            frame512.Slice(i * 64, 64).CopyTo(chunk.AsSpan(1));
+            var chunk = new byte[outputReportLength];
+            TongfangFrameTransmit.SplitChunk(frame512, i, chunk, outputReportLength);
             writes.Add(new HidWrite(true, chunk));
         }
         return writes;
     }
 
     public static List<HidWrite> BuildEnterSoftwareModeWrites() =>
-    [
-        new(false, InitFeature()),
-        new(true, new byte[65]),
-        new(false, EffectFrame(CustomFrameCode, 100, 0, 0, false)),
-    ];
+        BuildEnterSoftwareModeWrites(TongfangIds.FeatureReportLength, TongfangIds.OutputReportLength);
+
+    public static List<HidWrite> BuildEnterSoftwareModeWrites(int featureReportLength, int outputReportLength)
+    {
+        EnsureSupportedOutputReportLength(outputReportLength);
+        return
+        [
+            new(false, InitFeature(featureReportLength)),
+            new(true, new byte[outputReportLength]),
+            new(false, EffectFrame(CustomFrameCode, 100, 0, 0, false, featureReportLength)),
+        ];
+    }
+
+    private static byte[] ColorSlotFrame(int slot, RgbColor color, bool persist, int featureReportLength) =>
+        FitFeatureReport([0, ColorSlotCommand, 0, (byte)slot, color.R, color.G, color.B, 0, (byte)(persist ? 1 : 0)], featureReportLength);
+
+    private static byte[] FitFeatureReport(ReadOnlySpan<byte> template, int featureReportLength)
+    {
+        if (!TongfangIds.IsSupportedFeatureReportLength(featureReportLength))
+            throw new ArgumentOutOfRangeException(nameof(featureReportLength));
+        var report = new byte[featureReportLength];
+        template[..Math.Min(template.Length, featureReportLength)].CopyTo(report);
+        return report;
+    }
+
+    private static void EnsureSupportedOutputReportLength(int outputReportLength)
+    {
+        if (!TongfangIds.IsSupportedOutputReportLength(outputReportLength))
+            throw new ArgumentOutOfRangeException(nameof(outputReportLength));
+    }
 }
 
 public static class TongfangFrameTransmit
 {
     public static byte[] FrameFeature() => FirmwareCodec.FrameFeature();
 
-    public static void SplitChunk(ReadOnlySpan<byte> frame512, int chunkIndex, Span<byte> report65)
+    public static byte[] FrameFeature(int featureReportLength) => FirmwareCodec.FrameFeature(featureReportLength);
+
+    public static int GetChunkCount(int outputReportLength)
     {
-        report65.Clear();
-        frame512.Slice(chunkIndex * 64, 64).CopyTo(report65[1..]);
+        if (!TongfangIds.IsSupportedOutputReportLength(outputReportLength))
+            throw new ArgumentOutOfRangeException(nameof(outputReportLength));
+        int payloadLength = outputReportLength - 1;
+        return (TongfangIds.FrameSize + payloadLength - 1) / payloadLength;
+    }
+
+    public static void SplitChunk(ReadOnlySpan<byte> frame512, int chunkIndex, Span<byte> report65) =>
+        SplitChunk(frame512, chunkIndex, report65, TongfangIds.OutputReportLength);
+
+    public static void SplitChunk(ReadOnlySpan<byte> frame512, int chunkIndex, Span<byte> report, int outputReportLength)
+    {
+        if (!TongfangIds.IsSupportedOutputReportLength(outputReportLength))
+            throw new ArgumentOutOfRangeException(nameof(outputReportLength));
+        if (report.Length < outputReportLength)
+            throw new ArgumentException("Output 报告缓冲区小于报告长度", nameof(report));
+        if (frame512.Length != TongfangIds.FrameSize)
+            throw new ArgumentException("自定义画面帧长度必须为 512", nameof(frame512));
+        if (chunkIndex < 0 || chunkIndex >= GetChunkCount(outputReportLength))
+            throw new ArgumentOutOfRangeException(nameof(chunkIndex));
+        int payloadLength = outputReportLength - 1;
+        int offset = chunkIndex * payloadLength;
+        int available = Math.Min(payloadLength, TongfangIds.FrameSize - offset);
+        report.Clear();
+        frame512.Slice(offset, available).CopyTo(report[1..(1 + available)]);
     }
 }
