@@ -214,6 +214,7 @@ class AppStore {
   private saveSeq = 0;
   private chain: Promise<void> = Promise.resolve();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
+  private effectParamCache: Record<string, Record<string, string>> = {};
 
   constructor() {
     this.buildAdapters();
@@ -742,8 +743,10 @@ class AppStore {
     const fx = this.effectOf(fxId);
     const l = this.selectedLayer;
     if (!fx || !l || !this.isEffectSupported(fx)) return;
+    this.effectParamCache[l.fxId] = { ...l.params };
     l.fxId = fx.id;
-    l.params = defaultParams(fx);
+    const cached = this.effectParamCache[fx.id];
+    l.params = cached ? { ...cached } : defaultParams(fx);
     l.mask = null;
     l.keyColors = {};
     this.paintVersion++;
@@ -791,6 +794,7 @@ class AppStore {
   resetLayer(layer: LayerState): void {
     const fx = this.effectOf(layer.fxId);
     layer.params = defaultParams(fx);
+    this.effectParamCache[layer.fxId] = { ...layer.params };
     layer.mask = null;
     layer.keyColors = {};
     this.paintVersion++;
