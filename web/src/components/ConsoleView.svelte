@@ -6,6 +6,27 @@
   import { store } from '../lib/store.svelte';
 
   let boardCollapsed = $state(false);
+  let sideEl = $state<HTMLElement>();
+  let sideDocked = $state(false);
+
+  $effect(() => {
+    const el = sideEl;
+    if (!el) return;
+    const barHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-height')) || 0;
+    const gap = 20;
+    const sync = () => {
+      sideDocked = window.innerWidth >= 1180 && el.scrollHeight + barHeight + 24 + gap <= window.innerHeight;
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    window.addEventListener('resize', sync);
+    sync();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', sync);
+    };
+  });
 </script>
 
 <section class="console-stage">
@@ -49,7 +70,7 @@
       <LayerStack />
     </div>
 
-    <aside class="console-side" aria-label="灯效调节">
+    <aside class="console-side" class:is-docked={sideDocked} aria-label="灯效调节" bind:this={sideEl}>
       <Inspector />
     </aside>
   </div>

@@ -956,12 +956,9 @@ main {
 }
 @media (min-width: 1180px) {
   .console-inner { grid-template-columns: minmax(0, 1fr) 372px; }
-  .console-side {
+  .console-side.is-docked {
     position: sticky;
     top: calc(var(--bar-height) + 24px);
-    max-height: calc(100dvh - var(--bar-height) - 44px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
 }
 .console-main {
