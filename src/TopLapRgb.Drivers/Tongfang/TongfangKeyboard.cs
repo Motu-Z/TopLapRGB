@@ -252,11 +252,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IDisposable
         _readbackFailureCount = 0;
         _readbackPausedUntil = 0;
         _lighting = parsed;
-        _state = _state with
-        {
-            CanRead = true,
-            ActivePreset = IsRetainedNativePreset(parsed) ? FirmwareCodec.PresetId(parsed.EffectCode) : null,
-        };
+        // 回读仅供模式标记使用，不改写显式固件操作维护的 ActivePreset。
+        _state = _state with { CanRead = true };
         return true;
     }
 
