@@ -19,6 +19,10 @@ const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', fi
 
 const FPS_PRESETS = [15, 30, 60];
 const IDLE_PRESETS = [0, 10, 180];
+
+type ScalarFields = Pick<LightingState,
+  'hwCap' | 'runMode' | 'powerEnv' | 'brightness' | 'targetFps' | 'globalSpeedScale'
+  | 'useGlobalInput' | 'idleTimeoutSeconds' | 'dcPolicy' | 'dcMaxFps' | 'dcBrightnessCap' | 'dcSpeedScale'>;
 const PRESET_KEY = 'toplaprgb.presets';
 const PRESET_BAK_KEY = 'toplaprgb.presets.bak';
 const SKIP_KEY = 'toplaprgb.skipHome';
@@ -212,9 +216,25 @@ class AppStore {
   private closeSocket: (() => void) | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private saveSeq = 0;
+  private pullSeq = 0;
   private chain: Promise<void> = Promise.resolve();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private effectParamCache: Record<string, Record<string, string>> = {};
+  // 服务端已确认的标量值；本地值与之一致才允许被 /api/state 回显覆盖。
+  private confirmedScalars: ScalarFields = {
+    hwCap: 'PerKey',
+    runMode: 'ActiveSoftware',
+    powerEnv: 'AC',
+    brightness: 1,
+    targetFps: 15,
+    globalSpeedScale: 1,
+    useGlobalInput: true,
+    idleTimeoutSeconds: 0,
+    dcPolicy: 'Normal',
+    dcMaxFps: 15,
+    dcBrightnessCap: 0.5,
+    dcSpeedScale: 0.7,
+  };
 
   constructor() {
     this.buildAdapters();
@@ -480,6 +500,7 @@ class AppStore {
       this.canvasH = built.height;
       this.suppressSave = true;
       this.applyWire(b.state);
+      this.confirmedScalars = this.readScalars();
       this.ready = true;
       this.startTracking();
       this.connectSocket();
@@ -539,13 +560,32 @@ class AppStore {
 
   private async pullState(): Promise<void> {
     if (!this.ready) return;
+    const seq = ++this.pullSeq;
     try {
       const b = await fetchBootstrap();
+      if (seq !== this.pullSeq) return;
       this.applyServerMeta(b);
-      if (this.sync === 'ok') this.applyServerScalars(b.state);
+      this.applyServerScalars(b.state);
     } catch {
       /* 网络抖动或旧服务端无该字段时忽略 */
     }
+  }
+
+  private readScalars(): ScalarFields {
+    return {
+      hwCap: this.hwCap,
+      runMode: this.runMode,
+      powerEnv: this.powerEnv,
+      brightness: this.brightness,
+      targetFps: this.targetFps,
+      globalSpeedScale: this.globalSpeedScale,
+      useGlobalInput: this.useGlobalInput,
+      idleTimeoutSeconds: this.idleTimeoutSeconds,
+      dcPolicy: this.dcPolicy,
+      dcMaxFps: this.dcMaxFps,
+      dcBrightnessCap: this.dcBrightnessCap,
+      dcSpeedScale: this.dcSpeedScale,
+    };
   }
 
   private applyServerScalars(st: Partial<LightingState>): void {
@@ -565,27 +605,79 @@ class AppStore {
     const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
     const dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
     const dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
-    const changed = this.hwCap !== hwCap || this.runMode !== runMode || this.powerEnv !== powerEnv
-      || this.brightness !== brightness || this.targetFps !== targetFps || this.globalSpeedScale !== globalSpeedScale
-      || this.useGlobalInput !== useGlobalInput || this.idleTimeoutSeconds !== idleTimeoutSeconds
-      || this.dcPolicy !== dcPolicy || this.dcMaxFps !== dcMaxFps || this.dcBrightnessCap !== dcBrightnessCap
-      || this.dcSpeedScale !== dcSpeedScale;
+
+    const c = this.confirmedScalars;
+    const takeRunMode = this.runMode === c.runMode;
+    const takeBrightness = this.brightness === c.brightness;
+    const takeTargetFps = this.targetFps === c.targetFps;
+    const takeGlobalSpeedScale = this.globalSpeedScale === c.globalSpeedScale;
+    const takeUseGlobalInput = this.useGlobalInput === c.useGlobalInput;
+    const takeIdleTimeout = this.idleTimeoutSeconds === c.idleTimeoutSeconds;
+    const takeDcPolicy = this.dcPolicy === c.dcPolicy;
+    const takeDcMaxFps = this.dcMaxFps === c.dcMaxFps;
+    const takeDcBrightnessCap = this.dcBrightnessCap === c.dcBrightnessCap;
+    const takeDcSpeedScale = this.dcSpeedScale === c.dcSpeedScale;
+
+    const next = {
+      runMode: takeRunMode ? runMode : this.runMode,
+      brightness: takeBrightness ? brightness : this.brightness,
+      targetFps: takeTargetFps ? targetFps : this.targetFps,
+      globalSpeedScale: takeGlobalSpeedScale ? globalSpeedScale : this.globalSpeedScale,
+      useGlobalInput: takeUseGlobalInput ? useGlobalInput : this.useGlobalInput,
+      idleTimeoutSeconds: takeIdleTimeout ? idleTimeoutSeconds : this.idleTimeoutSeconds,
+      dcPolicy: takeDcPolicy ? dcPolicy : this.dcPolicy,
+      dcMaxFps: takeDcMaxFps ? dcMaxFps : this.dcMaxFps,
+      dcBrightnessCap: takeDcBrightnessCap ? dcBrightnessCap : this.dcBrightnessCap,
+      dcSpeedScale: takeDcSpeedScale ? dcSpeedScale : this.dcSpeedScale,
+    };
+    const changed = this.hwCap !== hwCap || this.powerEnv !== powerEnv
+      || this.runMode !== next.runMode || this.brightness !== next.brightness || this.targetFps !== next.targetFps
+      || this.globalSpeedScale !== next.globalSpeedScale || this.useGlobalInput !== next.useGlobalInput
+      || this.idleTimeoutSeconds !== next.idleTimeoutSeconds || this.dcPolicy !== next.dcPolicy
+      || this.dcMaxFps !== next.dcMaxFps || this.dcBrightnessCap !== next.dcBrightnessCap
+      || this.dcSpeedScale !== next.dcSpeedScale;
     if (!changed) return;
     this.suppressSave = true;
     this.hwCap = hwCap;
-    this.runMode = runMode;
     this.powerEnv = powerEnv;
-    this.brightness = brightness;
-    this.targetFps = targetFps;
-    this.globalSpeedScale = globalSpeedScale;
-    this.useGlobalInput = useGlobalInput;
-    this.idleTimeoutSeconds = idleTimeoutSeconds;
-    this.dcPolicy = dcPolicy;
-    this.dcMaxFps = dcMaxFps;
-    this.dcBrightnessCap = dcBrightnessCap;
-    this.dcSpeedScale = dcSpeedScale;
-    this._fpsCustom = !FPS_PRESETS.includes(targetFps);
-    this._idleCustom = !IDLE_PRESETS.includes(idleTimeoutSeconds);
+    this.runMode = next.runMode;
+    this.brightness = next.brightness;
+    this.targetFps = next.targetFps;
+    this.globalSpeedScale = next.globalSpeedScale;
+    this.useGlobalInput = next.useGlobalInput;
+    this.idleTimeoutSeconds = next.idleTimeoutSeconds;
+    this.dcPolicy = next.dcPolicy;
+    this.dcMaxFps = next.dcMaxFps;
+    this.dcBrightnessCap = next.dcBrightnessCap;
+    this.dcSpeedScale = next.dcSpeedScale;
+    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
+    this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
+    c.hwCap = hwCap;
+    c.powerEnv = powerEnv;
+    if (takeRunMode) c.runMode = runMode;
+    if (takeBrightness) c.brightness = brightness;
+    if (takeTargetFps) c.targetFps = targetFps;
+    if (takeGlobalSpeedScale) c.globalSpeedScale = globalSpeedScale;
+    if (takeUseGlobalInput) c.useGlobalInput = useGlobalInput;
+    if (takeIdleTimeout) c.idleTimeoutSeconds = idleTimeoutSeconds;
+    if (takeDcPolicy) c.dcPolicy = dcPolicy;
+    if (takeDcMaxFps) c.dcMaxFps = dcMaxFps;
+    if (takeDcBrightnessCap) c.dcBrightnessCap = dcBrightnessCap;
+    if (takeDcSpeedScale) c.dcSpeedScale = dcSpeedScale;
+  }
+
+  private confirmSaved(snapshot: LightingState): void {
+    const c = this.confirmedScalars;
+    c.runMode = snapshot.runMode;
+    c.brightness = snapshot.brightness;
+    c.targetFps = snapshot.targetFps;
+    c.globalSpeedScale = snapshot.globalSpeedScale;
+    c.useGlobalInput = snapshot.useGlobalInput;
+    c.idleTimeoutSeconds = snapshot.idleTimeoutSeconds;
+    c.dcPolicy = snapshot.dcPolicy;
+    c.dcMaxFps = snapshot.dcMaxFps;
+    c.dcBrightnessCap = snapshot.dcBrightnessCap;
+    c.dcSpeedScale = snapshot.dcSpeedScale;
   }
 
   private async refreshHotkeys(): Promise<void> {
@@ -669,6 +761,7 @@ class AppStore {
     this.chain = this.chain.then(async () => {
       try {
         await postState(snapshot);
+        this.confirmSaved(snapshot);
         if (seq === this.saveSeq) {
           this.sync = 'ok';
           this.syncError = '';
