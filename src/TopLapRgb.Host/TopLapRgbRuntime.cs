@@ -27,6 +27,9 @@ public sealed class TopLapRgbRuntimeOptions
 /// <summary>无头运行时：管理引擎、帧循环、硬件与信号源安全交接，不依赖 ASP.NET Core。</summary>
 public sealed class TopLapRgbRuntime : IAsyncDisposable
 {
+    private const double PollIntervalSeconds = 0.25;
+    private const double MaxScheduleLagIntervals = 2.0;
+
     private readonly KeyboardLayout _layout;
     private readonly LightingEngine _engine;
     private readonly IFirmwareController _firmware;
@@ -41,24 +44,27 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly Func<bool>? _frameDemand;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
-    private readonly object _gate = new();
+    private readonly object _gate = new(); // 仅内存态：状态、引擎、帧缓冲、调度标志
+    private readonly object _hwGate = new(); // 仅硬件：键盘/管线启停与帧写入
+    private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _loopCts = new();
     private readonly FrameBudgetSampler _frameBudget = new();
     private readonly PowerStateDebouncer _powerDebounce = new(8.0);
 
     private LightingState _state;
-    private TongfangKeyboard? _keyboard;
-    private TongfangOutputPipeline? _pipeline;
+    private TongfangKeyboard? _keyboard; // _hwGate
+    private TongfangOutputPipeline? _pipeline; // _hwGate
     private Task? _loopTask;
     private double _nextFrame;
-    private double _nextPoll;
-    private bool _hardwareSuspended;
-    private bool _hardwareFaulted;
-    private bool _startFailLogged;
-    private bool _softwareOutput;
+    private bool _hardwareSuspended; // _hwGate
+    private bool _hardwareFaulted; // _hwGate
+    private bool _startFailLogged; // _hwGate
+    private bool _softwareOutput; // _hwGate
+    private volatile RunMode _runModeSnapshot;
     private bool _stopping;
     private bool _idleActive;
     private LightingState? _idleSnapshot;
+    private int _frameNowRequested;
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
@@ -82,6 +88,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _frameDemand = options.FrameDemand;
         if (_power != null) _state.PowerEnv = _power.Current;
         NormalizeState(_state);
+        _runModeSnapshot = _state.RunMode;
         _engine = new LightingEngine(_layout, options.Audio, options.Screen, options.Telemetry);
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
@@ -106,30 +113,40 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (_rawInput != null) _rawInput.KeyChanged += OnRawKeyChanged;
         StartHotkeys();
         _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
-        Log?.Invoke($"runtime layout={_layout.Id} hardware={(_keyboard != null ? "user" : "none")}");
+        bool hasHardware;
+        lock (_hwGate) hasHardware = _keyboard != null;
+        Log?.Invoke($"runtime layout={_layout.Id} hardware={(hasHardware ? "user" : "none")}");
+        RequestWake();
     }
 
     internal WmiAcpiKeyEventSource? OwnedKeySource => _ownedKeySource;
 
     public void ApplyState(LightingState next)
     {
+        LightingState changed;
+        bool modeChanged;
+        RunMode mode;
         lock (_gate)
         {
             NormalizeState(next);
             // PowerEnv 与 HwCap 由电源/硬件事件驱动，不接受客户端覆盖。
             next.PowerEnv = _state.PowerEnv;
             next.HwCap = _state.HwCap;
-            bool modeChanged = next.RunMode != _state.RunMode;
+            modeChanged = next.RunMode != _state.RunMode;
             bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
             _state = next;
+            _runModeSnapshot = next.RunMode;
             _idleActive = false;
             _idleSnapshot = null;
             _engine.ApplyState(next);
             _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             if (inputDisabled) _engine.ReleaseAll();
-            if (modeChanged) ApplyHardwareModeLocked(next.RunMode);
-            StateChanged?.Invoke(CloneState(_state));
+            mode = next.RunMode;
+            changed = CloneState(_state);
         }
+        if (modeChanged) ApplyHardwareMode(mode);
+        RequestWake();
+        StateChanged?.Invoke(changed);
     }
 
     public void Trigger(int led, bool pressed)
@@ -141,6 +158,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             if (pressed) _engine.Trigger(led, now);
             else _engine.Release(led, now);
         }
+        RequestWake();
     }
 
     public void ReleaseAll()
@@ -150,46 +168,57 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             _engine.ReleaseAll();
         }
+        RequestWake();
     }
 
     public void NotifyUserActivity()
     {
         lock (_gate) _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+        RequestWake();
     }
 
     public void SuspendOutput()
     {
-        lock (_gate)
+        List<string>? reports = null;
+        lock (_hwGate)
         {
             _hardwareSuspended = true;
-            StopHardwareLocked(handBack: true);
+            StopHardwareLocked(handBack: true, ref reports);
         }
+        FlushReports(reports);
+        RequestWake();
     }
 
     public void DetachHardware()
     {
-        lock (_gate)
+        List<string>? reports = null;
+        lock (_hwGate)
         {
-            if (!_hardwareSuspended) StopHardwareLocked(handBack: true);
+            if (!_hardwareSuspended) StopHardwareLocked(handBack: true, ref reports);
             _hardwareSuspended = true;
             _keyboard = null;
             _pipeline = null;
             _hardwareFaulted = false;
             _startFailLogged = false;
         }
+        FlushReports(reports);
+        RequestWake();
     }
 
     public void AttachHardware(TongfangKeyboard? keyboard, TongfangOutputPipeline? pipeline)
     {
-        lock (_gate)
+        RunMode mode;
+        lock (_gate) mode = _state.RunMode;
+        lock (_hwGate)
         {
             _keyboard = keyboard;
             _pipeline = pipeline;
             _hardwareSuspended = false;
             _hardwareFaulted = false;
             _startFailLogged = false;
-            if (_state.RunMode == RunMode.ActiveSoftware) _nextFrame = 0;
         }
+        if (mode == RunMode.ActiveSoftware) RequestFrameNow();
+        else RequestWake();
     }
 
     public async Task StopAsync()
@@ -207,88 +236,24 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
         if (_rawInput != null) _rawInput.KeyChanged -= OnRawKeyChanged;
         await StopHotkeysAsync().ConfigureAwait(false);
-        lock (_gate) StopHardwareLocked(handBack: true);
+        StopHardware(handBack: true);
         _loopCts.Dispose();
+        _wake.Dispose();
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 
     private async Task FrameLoopAsync(CancellationToken token)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(5));
+        double nextPoll = 0;
         try
         {
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            while (!token.IsCancellationRequested)
             {
-                lock (_gate)
-                {
-                    if (_stopping) break;
-                    double now = _clock.Elapsed.TotalSeconds;
-                    if (now >= _nextPoll)
-                    {
-                        _nextPoll = now + 0.25;
-                        if (_idle != null && _idle.Poll()) _engine.NotifyUserActivity(now);
-                        if (_power != null)
-                        {
-                            _power.Poll();
-                            var applied = _powerDebounce.Observe(_power.Current, _state.PowerEnv, now);
-                            if (applied is { } env)
-                            {
-                                _state.PowerEnv = env;
-                                if (_idleSnapshot != null) _idleSnapshot.PowerEnv = env;
-                                _engine.ApplyState(_state);
-                                StateChanged?.Invoke(CloneState(_state));
-                            }
-                        }
-                    }
-                    // FrameDemand 仅控制 WS 广播；硬件输出只跟随 RunMode/Idle/Suspend/故障。
-                    bool demand = _frameDemand == null || _frameDemand();
-                    bool hasSink = demand && FrameRendered != null;
-                    bool hasHardware = _keyboard != null && _pipeline != null
-                        && !_hardwareSuspended && !_hardwareFaulted && _state.RunMode == RunMode.ActiveSoftware;
-                    if (!hasSink && !hasHardware)
-                    {
-                        _nextFrame = 0;
-                        continue;
-                    }
-                    if (_engine.IsIdleAt(now))
-                    {
-                        if (_idleActive) continue;
-                        _idleActive = true;
-                        _idleSnapshot = CloneState(_state);
-                        _nextFrame = 0;
-                        // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
-                        _engine.Render(now, _frame);
-                        if (hasHardware) SubmitHardwareLocked();
-                        if (hasSink) FrameRendered?.Invoke(_frame.AsMemory());
-                        continue;
-                    }
-                    if (_idleActive)
-                    {
-                        _idleActive = false;
-                        var snapshot = _idleSnapshot;
-                        _idleSnapshot = null;
-                        if (snapshot != null)
-                        {
-                            snapshot.PowerEnv = _state.PowerEnv;
-                            _state = snapshot;
-                            _engine.ApplyState(_state);
-                            _engine.NotifyUserActivity(now);
-                        }
-                        _nextFrame = 0;
-                    }
-                    if (now < _nextFrame) continue;
-                    double interval = 1.0 / Math.Max(1, _engine.EffectiveFps);
-                    _nextFrame = now + interval;
-                    double frameStartMs = _clock.Elapsed.TotalMilliseconds;
-                    _engine.Render(now, _frame);
-                    if (hasHardware) SubmitHardwareLocked();
-                    double frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
-                    if (hasSink) FrameRendered?.Invoke(_frame.AsMemory());
-                    _frameBudget.Record(now, frameMs, hasSink);
-                    string? budgetReport = _frameBudget.TakeReport(now, force: false);
-                    if (budgetReport != null) Report(budgetReport);
-                }
+                if (!RunCycle(ref nextPoll, out double delaySeconds)) break;
+                int delayMs = (int)Math.Ceiling(delaySeconds * 1000);
+                if (delayMs < 1) delayMs = 1;
+                await _wake.WaitAsync(delayMs, token).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -301,14 +266,163 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
     }
 
-    private void SubmitHardwareLocked()
+    private bool RunCycle(ref double nextPoll, out double delaySeconds)
+    {
+        delaySeconds = PollIntervalSeconds;
+        double now = _clock.Elapsed.TotalSeconds;
+
+        if (now >= nextPoll)
+        {
+            nextPoll = now + PollIntervalSeconds;
+            bool activity = _idle != null && _idle.Poll();
+            if (_power != null) _power.Poll();
+            LightingState? polledState = null;
+            lock (_gate)
+            {
+                if (_stopping) return false;
+                if (activity) _engine.NotifyUserActivity(now);
+                if (_power != null)
+                {
+                    var applied = _powerDebounce.Observe(_power.Current, _state.PowerEnv, now);
+                    if (applied is { } env)
+                    {
+                        _state.PowerEnv = env;
+                        if (_idleSnapshot != null) _idleSnapshot.PowerEnv = env;
+                        _engine.ApplyState(_state);
+                        polledState = CloneState(_state);
+                    }
+                }
+            }
+            if (polledState != null) StateChanged?.Invoke(polledState);
+            now = _clock.Elapsed.TotalSeconds;
+        }
+
+        bool demand = _frameDemand == null || _frameDemand();
+        bool hasSink = demand && FrameRendered != null;
+        bool hardwareReady;
+        lock (_hwGate)
+        {
+            hardwareReady = _keyboard != null && _pipeline != null && !_hardwareSuspended && !_hardwareFaulted;
+        }
+
+        bool submit = false;
+        bool emit = false;
+        bool recorded = false;
+        double frameStartMs = 0;
+        double frameMs = 0;
+        lock (_gate)
+        {
+            if (_stopping) return false;
+            if (Volatile.Read(ref _frameNowRequested) != 0)
+            {
+                Interlocked.Exchange(ref _frameNowRequested, 0);
+                _nextFrame = 0;
+            }
+            bool hasHardwareOutput = hardwareReady && _state.RunMode == RunMode.ActiveSoftware;
+            if (!hasSink && !hasHardwareOutput)
+            {
+                _nextFrame = 0;
+                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+                return true;
+            }
+            if (_engine.IsIdleAt(now))
+            {
+                if (_idleActive)
+                {
+                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+                    return true;
+                }
+                _idleActive = true;
+                _idleSnapshot = CloneState(_state);
+                _nextFrame = 0;
+                // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
+                _engine.Render(now, _frame);
+                submit = hasHardwareOutput;
+                emit = hasSink;
+                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+            }
+            else
+            {
+                if (_idleActive)
+                {
+                    _idleActive = false;
+                    var snapshot = _idleSnapshot;
+                    _idleSnapshot = null;
+                    if (snapshot != null)
+                    {
+                        snapshot.PowerEnv = _state.PowerEnv;
+                        _state = snapshot;
+                        _runModeSnapshot = _state.RunMode;
+                        _engine.ApplyState(_state);
+                        _engine.NotifyUserActivity(now);
+                    }
+                    _nextFrame = 0;
+                }
+                if (_nextFrame > 0 && now < _nextFrame)
+                {
+                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
+                    return true;
+                }
+                double interval = 1.0 / Math.Max(1, _engine.EffectiveFps);
+                if (_nextFrame > 0)
+                {
+                    _nextFrame += interval;
+                    if (_nextFrame < now - MaxScheduleLagIntervals * interval) _nextFrame = now + interval;
+                }
+                else
+                {
+                    _nextFrame = now + interval;
+                }
+                frameStartMs = _clock.Elapsed.TotalMilliseconds;
+                _engine.Render(now, _frame);
+                submit = hasHardwareOutput;
+                emit = hasSink;
+                recorded = true;
+                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
+            }
+        }
+
+        if (submit || emit)
+        {
+            if (submit) SubmitHardware();
+            if (recorded) frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
+            // FrameRendered 同步消费：回调返回前帧循环不会覆写 _frame。
+            if (emit) FrameRendered?.Invoke(_frame.AsMemory());
+        }
+        if (recorded)
+        {
+            _frameBudget.Record(now, frameMs, hasSink);
+            string? budgetReport = _frameBudget.TakeReport(now, force: false);
+            if (budgetReport != null) Report(budgetReport);
+        }
+        return true;
+    }
+
+    private double ComputeDelay(double now, double nextPoll, bool pollOnly)
+    {
+        double wakeAt = nextPoll;
+        if (!pollOnly && _nextFrame > 0 && _nextFrame < wakeAt) wakeAt = _nextFrame;
+        double delay = wakeAt - now;
+        if (delay < 0.001) return 0.001;
+        return delay > PollIntervalSeconds ? PollIntervalSeconds : delay;
+    }
+
+    private void SubmitHardware()
+    {
+        List<string>? reports = null;
+        lock (_hwGate) SubmitHardwareLocked(ref reports);
+        FlushReports(reports);
+    }
+
+    private void SubmitHardwareLocked(ref List<string>? reports)
     {
         if (_keyboard == null || _pipeline == null) return;
+        if (_runModeSnapshot != RunMode.ActiveSoftware || _hardwareSuspended || _hardwareFaulted) return;
         try
         {
             if (_keyboard.Faulted)
             {
-                StopHardwareNoHandBackLocked();
+                StopHardwareWithoutHandBackLocked();
                 return;
             }
             if (!_keyboard.SoftwareStreaming)
@@ -317,66 +431,84 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 {
                     if (_keyboard.Faulted)
                     {
-                        StopHardwareNoHandBackLocked();
+                        StopHardwareWithoutHandBackLocked();
                         return;
                     }
                     if (!_startFailLogged)
                     {
                         _startFailLogged = true;
-                        Report("进入软件灯效模式失败，硬件输出已跳过");
+                        AddReport(ref reports, "进入软件灯效模式失败，硬件输出已跳过");
                     }
                     return;
                 }
-                SetSoftwareOutput(true);
+                SetSoftwareOutputLocked(true);
             }
             if (!_pipeline.Submit(_frame))
             {
-                Report("硬件帧写入失败，已停止硬件输出");
-                StopHardwareNoHandBackLocked();
+                AddReport(ref reports, "硬件帧写入失败，已停止硬件输出");
+                StopHardwareWithoutHandBackLocked();
             }
         }
         catch (Exception ex)
         {
-            Report("硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
-            StopHardwareNoHandBackLocked();
+            AddReport(ref reports, "硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
+            StopHardwareWithoutHandBackLocked();
         }
     }
 
     /// <summary>写入失败后立即停写并隔离硬件，不再向可能已卡死的通道补写交还帧。</summary>
-    private void StopHardwareNoHandBackLocked()
+    private void StopHardwareWithoutHandBackLocked()
     {
         _hardwareFaulted = true;
-        SetSoftwareOutput(false);
+        SetSoftwareOutputLocked(false);
     }
 
-    private void ApplyHardwareModeLocked(RunMode mode)
+    private void ApplyHardwareMode(RunMode mode)
     {
-        _hardwareFaulted = false;
-        _startFailLogged = false;
-        if (_keyboard == null || _pipeline == null) return;
-        if (mode == RunMode.ActiveSoftware)
+        List<string>? reports = null;
+        bool frameNow = false;
+        lock (_hwGate)
         {
-            if (!_hardwareSuspended) _nextFrame = 0;
-            return;
+            _hardwareFaulted = false;
+            _startFailLogged = false;
+            if (_keyboard != null && _pipeline != null)
+            {
+                if (mode == RunMode.ActiveSoftware)
+                {
+                    if (!_hardwareSuspended) frameNow = true;
+                }
+                else
+                {
+                    StopHardwareLocked(handBack: true, ref reports);
+                }
+            }
         }
-        StopHardwareLocked(handBack: true);
+        FlushReports(reports);
+        if (frameNow) RequestFrameNow();
     }
 
-    private void StopHardwareLocked(bool handBack)
+    private void StopHardware(bool handBack)
+    {
+        List<string>? reports = null;
+        lock (_hwGate) StopHardwareLocked(handBack, ref reports);
+        FlushReports(reports);
+    }
+
+    private void StopHardwareLocked(bool handBack, ref List<string>? reports)
     {
         bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
         if (_keyboard != null && wasStreaming)
         {
             if (handBack && _keyboard.Faulted)
             {
-                Report("设备通道已失效，跳过交还固件写入");
+                AddReport(ref reports, "设备通道已失效，跳过交还固件写入");
                 handBack = false;
             }
             try
             {
                 if (handBack)
                 {
-                    if (!_keyboard.HandBackToFirmware()) Report("交还固件失败，键盘可能仍处于自定义帧模式");
+                    if (!_keyboard.HandBackToFirmware()) AddReport(ref reports, "交还固件失败，键盘可能仍处于自定义帧模式");
                 }
                 else if (!_keyboard.Faulted)
                 {
@@ -385,17 +517,40 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Report("交还固件异常：" + ex.GetType().Name + " " + ex.Message);
+                AddReport(ref reports, "交还固件异常：" + ex.GetType().Name + " " + ex.Message);
             }
         }
-        SetSoftwareOutput(false);
+        SetSoftwareOutputLocked(false);
     }
 
-    private void SetSoftwareOutput(bool active)
+    // SoftwareOutputChanged 在 _hwGate 内同步触发：必须先于首帧提交（MRT 门控依赖），此时已脱离 _gate。
+    private void SetSoftwareOutputLocked(bool active)
     {
         if (_softwareOutput == active) return;
         _softwareOutput = active;
         SoftwareOutputChanged?.Invoke(active);
+    }
+
+    private static void AddReport(ref List<string>? reports, string message) =>
+        (reports ??= new List<string>()).Add(message);
+
+    private void FlushReports(List<string>? reports)
+    {
+        if (reports == null) return;
+        foreach (string message in reports) Report(message);
+    }
+
+    private void RequestWake()
+    {
+        try { _wake.Release(); }
+        catch (SemaphoreFullException) { }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void RequestFrameNow()
+    {
+        Interlocked.Exchange(ref _frameNowRequested, 1);
+        RequestWake();
     }
 
     private void StartHotkeys()
@@ -444,26 +599,34 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (!_hotkeyActions.TryGetValue(code, out var action)) return;
         var config = _hotkeyConfig;
         if (config == null) return;
+        int currentPercent;
+        int nextPercent;
+        LightingState next;
         lock (_gate)
         {
             if (_stopping) return;
-            int currentPercent = (int)Math.Round(Math.Clamp(_state.Brightness, 0, 1) * 100);
-            int nextPercent = NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
-            var next = CloneState(_state);
+            currentPercent = (int)Math.Round(Math.Clamp(_state.Brightness, 0, 1) * 100);
+            nextPercent = NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
+            next = CloneState(_state);
             next.Brightness = nextPercent / 100.0;
-            ApplyState(next);
-            if (_state.RunMode == RunMode.ActiveSoftware && _keyboard != null
+        }
+        ApplyState(next);
+        List<string>? reports = null;
+        lock (_hwGate)
+        {
+            if (_runModeSnapshot == RunMode.ActiveSoftware && _keyboard != null
                 && _keyboard.SoftwareStreaming && !_hardwareSuspended && !_hardwareFaulted)
             {
                 if (!_keyboard.ReenterSoftwareStreaming())
                 {
-                    if (_keyboard.Faulted) StopHardwareNoHandBackLocked();
-                    else Report("ACPI 热键后重进软件流失败");
+                    if (_keyboard.Faulted) StopHardwareWithoutHandBackLocked();
+                    else AddReport(ref reports, "ACPI 热键后重进软件流失败");
                 }
             }
-            _nextFrame = 0;
-            Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
         }
+        RequestFrameNow();
+        FlushReports(reports);
+        Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
     }
 
     internal static int NextBrightnessPercent(int currentPercent, HotkeyAction action, int stepPercent)
@@ -489,6 +652,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             if (pressed) _engine.Trigger(led, now);
             else _engine.Release(led, now);
         }
+        RequestWake();
     }
 
     private void Report(string message) => Log?.Invoke("[toplaprgb] " + message);

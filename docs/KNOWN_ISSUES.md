@@ -25,7 +25,7 @@
 以下缺陷已在 [`MASTER_BLUEPRINT.md`](./MASTER_BLUEPRINT.md) §2–§4 完整记录，施工时一并收口：
 
 * **B-04**（已修复 2026-12-18）：`RawInputKeyboard.cs` 缺 `WM_DESTROY -> PostQuitMessage(0)`，`Dispose()` 固定卡 1s 并泄漏线程；已补 `WM_DESTROY` 处理并加退出耗时单测。
-* **B-05**：`TopLapRgbRuntime` 200Hz 固定轮询、锁内同步写盘/写 HID → 改为双锁零嵌套（`_gate`/`_hwGate`）+ 异步合并落盘 + 默认 **15 FPS** 动态等待。
+* **B-05**（运行时部分已完成 2026-12-18）：`TopLapRgbRuntime` 已拆双锁零嵌套（`_gate` 纯内存态 / `_hwGate` 纯硬件启停与帧写入）、改按帧间隔动态等待并固定间隔累加对齐、空闲熄屏后降频至 250ms 轮询、`StateChanged` / `FrameRendered` / 日志回调移出锁外。剩余：MRT `PersistState` 改 `Channel<LightingState>` 异步合并落盘、`SequenceEqual` 帧脏检测与低频保活。
 * **B-06 / B-13 / B-14**：B-06、B-14 已修复（2026-12-18）；B-13 已全部完成（2026-12-18）：锁内 sync-over-async、`localhost` 放行、端口严格比较、`FixedTimeEquals`、`GET /` no-store、`/ws` 同源 Origin + `?token=` 校验（前端 `api.ts` 已配合）。
 * **B-15**：`WebApplication.CreateBuilder()` 精简宿主（`CreateSlimBuilder`）与 Kestrel 按需懒启动本批未做，列为后续项。
 * **B-19**：工程部分已修复（2026-12-18）——删除 `Playground.csproj` 重复 `FrameworkReference` 与重复 `wwwroot` 嵌入，资源仅在 `Host.dll` 嵌入一份；`Host` 反向引用 `Playground` 的依赖倒挂仍待后续收归。

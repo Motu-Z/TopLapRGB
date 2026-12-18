@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
+using TopLapRgb.Drivers.Tongfang.Hid;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
 using Xunit;
@@ -71,6 +72,74 @@ public class HostRuntimeTests
             lock (events) events.Add(active);
         };
         return runtime;
+    }
+
+    private sealed class SlowWriteHidChannel : IHidChannel
+    {
+        private readonly FakeHidChannel _inner;
+        private readonly int _writeDelayMs;
+        private readonly ManualResetEventSlim _writeEntered = new(false);
+
+        public SlowWriteHidChannel(FakeHidChannel inner, int writeDelayMs)
+        {
+            _inner = inner;
+            _writeDelayMs = writeDelayMs;
+        }
+
+        public ManualResetEventSlim WriteEntered => _writeEntered;
+        public HidDeviceDescriptor Descriptor => _inner.Descriptor;
+        public bool IsOpen => _inner.IsOpen;
+        public int LastError => _inner.LastError;
+        public bool Open() => _inner.Open();
+        public bool SetFeature(byte[] report) => _inner.SetFeature(report);
+        public bool GetFeature(byte[] report) => _inner.GetFeature(report);
+
+        public bool Write(byte[] report)
+        {
+            _writeEntered.Set();
+            Thread.Sleep(_writeDelayMs);
+            return _inner.Write(report);
+        }
+
+        public void Dispose() => _inner.Dispose();
+    }
+
+    private static TopLapRgbRuntime CreateRuntime(KeyboardLayout layout, LightingState state, TongfangKeyboard keyboard,
+        Func<bool> demand, List<string> logs)
+    {
+        return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Keyboard = keyboard,
+            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = demand,
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+    }
+
+    private static LightingState StaticLayerState(int targetFps, int idleTimeoutSeconds)
+    {
+        var state = DefaultState.Create();
+        state.RunMode = RunMode.ActiveSoftware;
+        state.TargetFps = targetFps;
+        state.IdleTimeoutSeconds = idleTimeoutSeconds;
+        state.Layers =
+        [
+            new LayerState
+            {
+                Id = "l1",
+                Effect = "static",
+                Params = new Dictionary<string, string> { ["color"] = "#ff0000" },
+            },
+        ];
+        return state;
     }
 
     private sealed class FakeAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposable
@@ -823,6 +892,195 @@ public class HostRuntimeTests
         Assert.Equal(features, channel.SnapshotFeatureWrites().Length);
         Assert.Equal(outputs, channel.OutputWrites.Count);
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_SlowHardwareWrite_DoesNotBlockStateAccess()
+    {
+        using var marker = new TempMarkerScope();
+        var inner = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        for (int i = 0; i < 500; i++) inner.FeatureResponses.Enqueue(NativeReadback.ToArray());
+        var channel = new SlowWriteHidChannel(inner, 30);
+        var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        Assert.NotNull(probe.Keyboard);
+        using var probeScope = probe;
+        var keyboard = probe.Keyboard!;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(channel.WriteEntered.Wait(2000));
+
+        var next = runtime.GetStateSnapshot();
+        next.Brightness = 0.5;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        runtime.ApplyState(next);
+        long applyMs = sw.ElapsedMilliseconds;
+        sw.Restart();
+        var snapshot = runtime.GetStateSnapshot();
+        long snapshotMs = sw.ElapsedMilliseconds;
+
+        Assert.True(applyMs < 50, $"慢帧写入期间 ApplyState 耗时 {applyMs}ms");
+        Assert.True(snapshotMs < 50, $"慢帧写入期间 GetStateSnapshot 耗时 {snapshotMs}ms");
+        Assert.Equal(0.5, snapshot.Brightness, 6);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_SlowStateChangedSubscriber_DoesNotBlockFrameLoop()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        int frames = 0;
+        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        int subscriberEntered = 0;
+        var releaseSubscriber = new ManualResetEventSlim(false);
+        runtime.StateChanged += _ =>
+        {
+            Interlocked.Exchange(ref subscriberEntered, 1);
+            releaseSubscriber.Wait(500);
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+
+        var next = runtime.GetStateSnapshot();
+        next.Brightness = 0.4;
+        var applyTask = Task.Run(() => runtime.ApplyState(next));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref subscriberEntered) == 1, 1000));
+        int startCount = Volatile.Read(ref frames);
+        await Task.Delay(300);
+        int during = Volatile.Read(ref frames) - startCount;
+        releaseSubscriber.Set();
+        await applyTask;
+        Assert.True(during >= 2, $"慢 StateChanged 阻塞帧循环：300ms 内仅渲染 {during} 帧");
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_ThirtyFps_SchedulesCloseToTargetRate()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var layout = TestLayouts.Generic();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(layout, StaticLayerState(30, 0), keyboard, () => true, logs);
+        int frames = 0;
+        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        int start = Volatile.Read(ref frames);
+        await Task.Delay(1000);
+        int count = Volatile.Read(ref frames) - start;
+        Assert.InRange(count, 27, 33);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_IdleStaticLayer_ThrottlesRenderingUntilActivity()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var layout = TestLayouts.Generic();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(layout, StaticLayerState(15, 1), keyboard, () => true, logs);
+        int frames = 0;
+        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        await Task.Delay(1300);
+
+        int idleBaseline = Volatile.Read(ref frames);
+        await Task.Delay(1000);
+        int idleDelta = Volatile.Read(ref frames) - idleBaseline;
+        Assert.InRange(idleDelta, 0, 8);
+
+        runtime.NotifyUserActivity();
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > idleBaseline, 1000));
+        int resumeBaseline = Volatile.Read(ref frames);
+        await Task.Delay(1000);
+        int resumed = Volatile.Read(ref frames) - resumeBaseline;
+        Assert.InRange(resumed, 10, 20);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_ConcurrentStateAndHardwareCalls_DoNotDeadlock()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+
+        using var cts = new System.Threading.CancellationTokenSource(1000);
+        var token = cts.Token;
+        var tasks = new List<Task>
+        {
+            Task.Run(() =>
+            {
+                double brightness = 0.9;
+                while (!token.IsCancellationRequested)
+                {
+                    brightness = brightness > 0.7 ? 0.5 : 0.9;
+                    var s = runtime.GetStateSnapshot();
+                    s.Brightness = brightness;
+                    runtime.ApplyState(s);
+                    Thread.Sleep(1);
+                }
+            }),
+            Task.Run(() =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    runtime.Trigger(0, true);
+                    runtime.Trigger(0, false);
+                    runtime.ReleaseAll();
+                    runtime.NotifyUserActivity();
+                    Thread.Sleep(1);
+                }
+            }),
+            Task.Run(() =>
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    var s = runtime.GetStateSnapshot();
+                    Assert.NotNull(s.Layers);
+                    Thread.Sleep(1);
+                }
+            }),
+            Task.Run(() =>
+            {
+                bool active = true;
+                while (!token.IsCancellationRequested)
+                {
+                    active = !active;
+                    var s = runtime.GetStateSnapshot();
+                    s.RunMode = active ? RunMode.ActiveSoftware : RunMode.Idle;
+                    runtime.ApplyState(s);
+                    Thread.Sleep(50);
+                }
+            }),
+        };
+        var all = Task.WhenAll(tasks);
+        Assert.True(await Task.WhenAny(all, Task.Delay(5000)) == all, "并发压测超时，疑似死锁");
+        await all;
         await runtime.StopAsync();
     }
 }
