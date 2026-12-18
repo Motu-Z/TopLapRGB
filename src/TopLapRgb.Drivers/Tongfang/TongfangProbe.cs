@@ -188,7 +188,9 @@ public sealed class TongfangDeviceLease : IDisposable
         {
             if (TryAcquireFile(name, directoryOverride, out FileStream? file, out string? fileError))
             {
-                if (TryAcquireMutex(name, wait, out Mutex? mutex, out string? mutexMessage))
+                TimeSpan remaining = deadline - DateTime.UtcNow;
+                if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+                if (TryAcquireMutex(name, remaining, out Mutex? mutex, out string? mutexMessage))
                 {
                     lease = new TongfangDeviceLease(mutex, file!);
                     return true;
@@ -227,7 +229,8 @@ public sealed class TongfangDeviceLease : IDisposable
         try
         {
             string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16];
-            file = new FileStream(Path.Combine(dir, "lease-" + key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            // 不删除锁文件：句柄随进程退出由 OS 释放，残留的 0 字节文件属正常。
+            file = new FileStream(Path.Combine(dir, "lease-" + key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
             return true;
         }
         catch (IOException)
