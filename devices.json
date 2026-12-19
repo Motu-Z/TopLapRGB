@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "devices": [
+    {
+      "vid": "048D",
+      "pid": "600B",
+      "usage_page": "FF03",
+      "interface_number": 1,
+      "protocol": "hid_8x65",
+      "dmi_board": null,
+      "profile": "tongfang-ansi-101",
+      "status": "experimental"
+    }
+  ]
+}

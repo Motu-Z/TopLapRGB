@@ -81,6 +81,8 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
     public bool RejectReadWrite { get; set; }
     public bool FailIdentity { get; set; }
     public bool FailCaps { get; set; }
+    public ushort VendorId { get; set; } = 0x048D;
+    public ushort ProductId { get; set; } = 0x6001;
 
     public SafeFileHandle Open(string path, uint access)
     {
@@ -92,8 +94,8 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
 
     public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId)
     {
-        vendorId = FailIdentity ? (ushort)0 : (ushort)0x048D;
-        productId = FailIdentity ? (ushort)0 : (ushort)0x6001;
+        vendorId = FailIdentity ? (ushort)0 : VendorId;
+        productId = FailIdentity ? (ushort)0 : ProductId;
         return !FailIdentity;
     }
 
@@ -322,6 +324,16 @@ public class HidChannelTests
         var native = new FakeHidInspectNative { RejectReadWrite = false };
         Assert.True(HidEnumerator.TryInspect(@"\\?\hid#vid_048d&pid_6001&mi_00#test", 0, native, out _));
         Assert.Equal([0xC0000000u], native.Accesses);
+    }
+
+    [Fact]
+    public void TryInspect_VendorFilterZero_AcceptsForeignVendorWhileNonZeroRejects()
+    {
+        var native = new FakeHidInspectNative { VendorId = 0x1234, ProductId = 0x0001 };
+        Assert.False(HidEnumerator.TryInspect(@"\\?\hid#vid_1234&pid_0001&mi_00#test", 0x048D, native, out _));
+        Assert.True(HidEnumerator.TryInspect(@"\\?\hid#vid_1234&pid_0001&mi_00#test", 0, native, out var descriptor));
+        Assert.Equal((ushort)0x1234, descriptor.VendorId);
+        Assert.Equal((ushort)0x0001, descriptor.ProductId);
     }
 
     [Fact]

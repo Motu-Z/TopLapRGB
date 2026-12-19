@@ -476,7 +476,11 @@ public static class HidEnumerator
     private const uint DigcfPresent = 0x02;
     private const uint DigcfDeviceInterface = 0x10;
 
-    public static IReadOnlyList<HidDeviceDescriptor> Enumerate(ushort vendorId)
+    public static IReadOnlyList<HidDeviceDescriptor> Enumerate() => EnumerateCore(0);
+
+    public static IReadOnlyList<HidDeviceDescriptor> Enumerate(ushort vendorId) => EnumerateCore(vendorId);
+
+    private static IReadOnlyList<HidDeviceDescriptor> EnumerateCore(ushort vendorFilter)
     {
         var result = new List<HidDeviceDescriptor>();
         Guid interfaceGuid = HidInterfaceGuid;
@@ -498,7 +502,7 @@ public static class HidEnumerator
                     Marshal.WriteInt32(detail, 0, Native.DeviceInterfaceDetailCbSize);
                     if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref data, detail, required, out _, IntPtr.Zero)) continue;
                     string path = Marshal.PtrToStringUni(detail + 4) ?? "";
-                    if (TryInspect(path, vendorId, out var descriptor)) result.Add(descriptor);
+                    if (TryInspect(path, vendorFilter, out var descriptor)) result.Add(descriptor);
                 }
                 finally
                 {
