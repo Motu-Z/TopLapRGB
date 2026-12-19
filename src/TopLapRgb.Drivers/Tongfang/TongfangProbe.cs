@@ -66,7 +66,7 @@ public static class TongfangProbe
     private const int EcSupportByte2 = 1894;
 
     public static TongfangProbeResult Probe(TongfangChannels? channels = null, IEcByteReader? ec = null, string? biosProject = null,
-        Func<HidDeviceDescriptor, IHidChannel>? openChannel = null)
+        Func<HidDeviceDescriptor, IHidChannel>? openChannel = null, Action<string>? log = null)
     {
         channels ??= TongfangChannelInspector.Inspect(HidEnumerator.Enumerate(TongfangIds.VendorId));
         byte? iteByte = TryReadIteCapabilityByte(channels);
@@ -74,7 +74,7 @@ public static class TongfangProbe
         {
             var descriptor = channels.PerKeyCandidates[0];
             var channel = openChannel != null ? openChannel(descriptor) : new HidChannel(descriptor);
-            if (TongfangKeyboard.TryCreate(channel, channels, out var keyboard, out string failure) && keyboard != null)
+            if (TongfangKeyboard.TryCreate(channel, channels, out var keyboard, out string failure, log) && keyboard != null)
             {
                 string detail = $"逐键 HID {descriptor} · 固件版本 0x{keyboard.FirmwareVersion:X2}";
                 if (iteByte is byte raw)

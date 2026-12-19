@@ -155,7 +155,7 @@ public static class TongfangModeMarker
                     channel = openChannel != null ? openChannel(descriptor) : new HidChannel(descriptor);
                     if (!channel.IsOpen && !channel.Open()) continue;
                     recovery = TongfangKeyboard.CreateForRecovery(channel,
-                        TongfangChannelInspector.Inspect(devices), marker.FirmwareVersion, marker.Lighting);
+                        TongfangChannelInspector.Inspect(devices), marker.FirmwareVersion, marker.Lighting, log);
                     if (!recovery.HandBackBestEffort())
                     {
                         log?.Invoke("自愈：交还写入失败，停止补写并保留标记");

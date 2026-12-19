@@ -150,6 +150,97 @@ public class EffectBehaviorTests
     }
 
     [Fact]
+    public void ReactiveEffect_HoldSameKeyRetriggersKeepSingleHeldPulse()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var effect = Configure(new ReactiveEffect(), new()
+        {
+            ["style"] = "单键消退",
+            ["holdWhilePressed"] = "true",
+            ["speed"] = "5",
+        });
+        var frame = new RgbColor[leds.Length];
+        var p = leds[12];
+        for (int i = 0; i < 100; i++) effect.Trigger(p.Index, p.Zone, p.X, p.Y, i * 0.01);
+        Assert.Equal(1, PulseCount(effect));
+
+        effect.Render(frame, new EffectContext(1.2, 0.05f, leds));
+        Assert.Equal(1, PulseCount(effect));
+        var held = frame[p.Index];
+        Assert.True(Lit(held));
+        effect.Render(frame, new EffectContext(7.5, 0.05f, leds));
+        Assert.Equal(1, PulseCount(effect));
+        Assert.Equal(held, frame[p.Index]);
+
+        effect.Release(p.Index, 7.5);
+        effect.Render(frame, new EffectContext(7.6, 0.05f, leds));
+        Assert.Equal(1, PulseCount(effect));
+        Assert.True(Lit(frame[p.Index]));
+        effect.Render(frame, new EffectContext(16.0, 0.05f, leds));
+        Assert.Equal(0, PulseCount(effect));
+        Assert.Equal(new RgbColor(0, 0, 0, 0), frame[p.Index]);
+    }
+
+    [Fact]
+    public void ReactiveEffect_HoldFullCapacityProtectsPressedKeysAndRejectsExtra()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var effect = Configure(new ReactiveEffect(), new()
+        {
+            ["style"] = "单键消退",
+            ["holdWhilePressed"] = "true",
+            ["retriggerMode"] = "叠加",
+            ["speed"] = "5",
+        });
+        var frame = new RgbColor[leds.Length];
+        for (int i = 0; i < 48; i++)
+        {
+            var p = leds[i];
+            effect.Trigger(p.Index, p.Zone, p.X, p.Y, 0);
+        }
+        var extra = leds[48];
+        effect.Trigger(extra.Index, extra.Zone, extra.X, extra.Y, 0.05);
+        Assert.Equal(48, PulseCount(effect));
+        effect.Render(frame, new EffectContext(0.1, 0.05f, leds));
+        for (int i = 0; i < 48; i++) Assert.True(Lit(frame[leds[i].Index]), $"key {i} should stay lit");
+        Assert.False(Lit(frame[extra.Index]));
+
+        effect.Release(leds[0].Index, 0.2);
+        effect.Trigger(extra.Index, extra.Zone, extra.X, extra.Y, 0.25);
+        Assert.Equal(48, PulseCount(effect));
+        effect.Render(frame, new EffectContext(0.3, 0.05f, leds));
+        Assert.False(Lit(frame[leds[0].Index]));
+        for (int i = 1; i < 48; i++) Assert.True(Lit(frame[leds[i].Index]), $"key {i} should stay lit");
+        Assert.True(Lit(frame[extra.Index]));
+
+        effect.ReleaseAll();
+        effect.Render(frame, new EffectContext(9.0, 0.05f, leds));
+        Assert.Equal(0, PulseCount(effect));
+    }
+
+    [Fact]
+    public void ReactiveEffect_NonHoldRapidRetriggersKeepRingOverwriteBehavior()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var effect = Configure(new ReactiveEffect(), new()
+        {
+            ["style"] = "单键消退",
+            ["holdWhilePressed"] = "false",
+            ["retriggerMode"] = "叠加",
+            ["speed"] = "5",
+        });
+        var frame = new RgbColor[leds.Length];
+        var p = leds[12];
+        for (int i = 0; i < 100; i++) effect.Trigger(p.Index, p.Zone, p.X, p.Y, 0);
+        Assert.Equal(48, PulseCount(effect));
+        effect.Render(frame, new EffectContext(0.1, 0.05f, leds));
+        Assert.True(Lit(frame[p.Index]));
+        effect.Render(frame, new EffectContext(9.0, 0.05f, leds));
+        Assert.Equal(0, PulseCount(effect));
+        Assert.Equal(new RgbColor(0, 0, 0, 0), frame[p.Index]);
+    }
+
+    [Fact]
     public void RippleEffect_PulseCountCapsOnContinuousTriggersAndReturnsToZero()
     {
         var leds = TestLayouts.Generic().Leds;

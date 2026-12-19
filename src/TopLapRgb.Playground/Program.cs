@@ -87,7 +87,7 @@ internal static class Program
         {
             // 已取得单写者租约：先按标记做一次强杀自愈，再探测/挂载硬件。
             TongfangModeMarker.TrySelfHeal(msg => Console.WriteLine("[自愈] " + msg));
-            probe = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
+            probe = TongfangProbe.Probe(ec: new AcpiDriverEcReader(), log: FirmwareLog);
             if (probe.Keyboard != null)
             {
                 keyboard = probe.Keyboard;
@@ -176,7 +176,7 @@ internal static class Program
             HardwareRecoverer = failed =>
             {
                 // 已持有单写者租约，直接重探测；新实例接管后由运行时释放旧实例。
-                var recoveredProbe = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
+                var recoveredProbe = TongfangProbe.Probe(ec: new AcpiDriverEcReader(), log: FirmwareLog);
                 if (recoveredProbe.Keyboard is not { } recoveredKeyboard)
                 {
                     recoveredProbe.Dispose();
@@ -301,6 +301,8 @@ internal static class Program
         }
         return 0;
     }
+
+    private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
 
     private static void HideOwnedConsoleWindow()
     {

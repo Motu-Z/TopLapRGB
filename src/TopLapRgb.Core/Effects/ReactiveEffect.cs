@@ -64,6 +64,14 @@ public sealed class ReactiveEffect : LightEffect
 
     public override void Trigger(int ledIndex, int zone, float x, float y, double time)
     {
+        if (_hold)
+        {
+            for (int i = 0; i < Capacity; i++)
+            {
+                ref var held = ref _pulses[i];
+                if (held.Active && !held.Dead && held.Pressed && held.Led == ledIndex) return;
+            }
+        }
         if (_retrigger == 1)
         {
             for (int i = 0; i < Capacity; i++)
@@ -74,10 +82,37 @@ public sealed class ReactiveEffect : LightEffect
                     pulse.Dead = true;
             }
         }
+        if (_hold)
+        {
+            int slot = FreeHoldSlot(time);
+            if (slot < 0) return;
+            if (!_pulses[slot].Active) _count++;
+            _pulses[slot] = new Pulse { Led = ledIndex, Zone = zone, X = x, Y = y, PressTime = time, Pressed = true, Active = true, Slot = _seq++ };
+            _next = (slot + 1) % Capacity;
+            return;
+        }
         if (!_pulses[_next].Active) _count++;
         _pulses[_next] = new Pulse { Led = ledIndex, Zone = zone, X = x, Y = y, PressTime = time, Pressed = true, Active = true, Slot = _seq++ };
         _next = (_next + 1) % Capacity;
     }
+
+    /// <summary>按住态优先：先取空/过期槽，其次复用已松手消退中的槽；全部仍按住时返回 -1。</summary>
+    private int FreeHoldSlot(double time)
+    {
+        float rate = DecayRate();
+        for (int i = 0; i < Capacity; i++)
+        {
+            ref var pulse = ref _pulses[i];
+            if (!pulse.Active || pulse.Dead || !IsAlive(pulse, time, rate)) return i;
+        }
+        for (int i = 0; i < Capacity; i++)
+        {
+            if (!_pulses[i].Pressed) return i;
+        }
+        return -1;
+    }
+
+    private float DecayRate() => 0.6f + Math.Clamp(_speed, 1f, 10f) * 0.45f;
 
     public override void Release(int ledIndex, double time)
     {
@@ -146,7 +181,7 @@ public sealed class ReactiveEffect : LightEffect
         var leds = ctx.Leds;
         if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
         else frame.Clear();
-        float rate = 0.6f + Math.Clamp(_speed, 1f, 10f) * 0.45f;
+        float rate = DecayRate();
         Prune(_now, rate);
         if (_count == 0) return;
 

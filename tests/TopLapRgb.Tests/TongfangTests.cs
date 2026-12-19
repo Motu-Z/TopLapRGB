@@ -763,24 +763,96 @@ public class TongfangDeviceTests
     }
 
     [Fact]
-    public void Keyboard_SaveStaticFrame_WritesCustomFrameWithPersistAndMarksActivePreset()
+    public void Keyboard_SaveStaticFrame_PersistTrue_HandBackReplaysFullCustomFrame()
     {
         using var marker = new TempMarkerScope();
         var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
         using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
         var keyboard = result.Keyboard!;
         int mark = channel.FeatureWrites.Count;
+        var frame = TongfangTestData.Frame();
 
-        Assert.True(keyboard.SaveStaticFrame(TongfangTestData.Frame(), persist: true));
+        Assert.True(keyboard.SaveStaticFrame(frame, persist: true));
         Assert.Equal("fw-51", keyboard.State.ActivePreset);
         Assert.False(keyboard.SoftwareStreaming);
         Assert.Contains(channel.FeatureWrites.Skip(mark), w => IsEffectFrame(w, 51) && w[8] == 1);
 
-        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 1, 0 });
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 51, 0, 25, 8, 0, 0 });
         int handBackMark = channel.FeatureWrites.Count;
+        int outputMark = channel.OutputWrites.Count;
         Assert.True(keyboard.HandBackToFirmware());
-        Assert.Contains(channel.FeatureWrites.Skip(handBackMark), w => IsEffectFrame(w, 2));
-        Assert.DoesNotContain(channel.FeatureWrites.Skip(handBackMark), w => IsEffectFrame(w, 51));
+        var handback = channel.FeatureWrites.Skip(handBackMark).ToList();
+        Assert.Contains(handback, w => IsEffectFrame(w, 51) && w[8] == 0);
+        Assert.DoesNotContain(handback, w => IsEffectFrame(w, 2) || IsEffectFrame(w, 0));
+        var chunks = channel.OutputWrites.Skip(outputMark).ToList();
+        Assert.Equal(9, chunks.Count);
+        Assert.Equal(new byte[65], chunks[0]);
+        var replayed = chunks.Skip(1).SelectMany(c => c[1..]).ToArray();
+        Assert.Equal(frame, replayed);
+        Assert.Equal("fw-51", keyboard.State.ActivePreset);
+    }
+
+    [Fact]
+    public void Keyboard_SaveStaticFrame_NonPersist_HandBackStillFallsBackToNativePreset()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+
+        Assert.True(keyboard.SaveStaticFrame(TongfangTestData.Frame(), persist: false));
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 1, 0 });
+        int mark = channel.FeatureWrites.Count;
+        Assert.True(keyboard.HandBackToFirmware());
+        var handback = channel.FeatureWrites.Skip(mark).ToList();
+        Assert.Contains(handback, w => IsEffectFrame(w, 2));
+        Assert.DoesNotContain(handback, w => IsEffectFrame(w, 51));
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+    }
+
+    [Fact]
+    public void Keyboard_HandBack_WhenPersistedCustomReplayVerificationFails_FallsBackToNativePresetWithLog()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        var logs = new List<string>();
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel, logs.Add);
+        var keyboard = result.Keyboard!;
+
+        Assert.True(keyboard.SaveStaticFrame(TongfangTestData.Frame(), persist: true));
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 0x33, 0, 0, 0, 0, 0, 0 });
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 1, 0 });
+        int mark = channel.FeatureWrites.Count;
+        Assert.True(keyboard.HandBackToFirmware());
+        var handback = channel.FeatureWrites.Skip(mark).ToList();
+        int replayIndex = handback.FindIndex(w => IsEffectFrame(w, 51) && w[8] == 0);
+        int fallbackIndex = handback.FindIndex(w => IsEffectFrame(w, 2) && w[8] == 0);
+        Assert.True(replayIndex >= 0);
+        Assert.True(fallbackIndex > replayIndex);
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+        Assert.Contains(logs, l => l.Contains("回退默认固件灯效"));
+    }
+
+    [Fact]
+    public void Keyboard_SwitchPreset_PersistTrue_ClearsPersistedCustomFrameMemory()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+
+        Assert.True(keyboard.SaveStaticFrame(TongfangTestData.Frame(), persist: true));
+        Assert.True(keyboard.SwitchPreset("fw-9", persist: true));
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 9, 5, 25, 8, 2, 0 });
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 51, 0, 25, 8, 0, 0 });
+        Assert.True(keyboard.RefreshFirmwareLighting());
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 1, 0 });
+        int mark = channel.FeatureWrites.Count;
+        Assert.True(keyboard.HandBackToFirmware());
+        var handback = channel.FeatureWrites.Skip(mark).ToList();
+        Assert.Contains(handback, w => IsEffectFrame(w, 2));
+        Assert.DoesNotContain(handback, w => IsEffectFrame(w, 51));
         Assert.Equal("fw-2", keyboard.State.ActivePreset);
     }
 
