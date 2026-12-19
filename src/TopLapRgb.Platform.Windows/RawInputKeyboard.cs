@@ -16,6 +16,7 @@ public sealed class RawInputKeyboard : IDisposable
     private const ushort UsageKeyboard = 0x06;
 
     private static readonly IntPtr HwndMessage = new(-3);
+    private static int _classSequence;
     private readonly LayoutResolver _resolver;
     private readonly HashSet<int> _pressed = new();
     private readonly ManualResetEventSlim _ready = new(false);
@@ -50,19 +51,27 @@ public sealed class RawInputKeyboard : IDisposable
 
     private void MessageLoop()
     {
+        string className = "TopLapRgbRawInput_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _classSequence);
+        IntPtr instance = GetModuleHandleW(null);
+        bool registered = false;
         try
         {
-            string className = "TopLapRgbRawInput_" + Environment.ProcessId;
             _proc = WindowProc;
             var wc = new WndClassEx
             {
                 cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
                 lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_proc),
-                hInstance = GetModuleHandleW(null),
+                hInstance = instance,
                 lpszClassName = className,
             };
-            RegisterClassExW(ref wc);
-            _window = CreateWindowExW(0, className, "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, wc.hInstance, IntPtr.Zero);
+            if (RegisterClassExW(ref wc) == 0)
+            {
+                LastError = "RegisterClassExW 失败 Win32 " + Marshal.GetLastWin32Error();
+                _ready.Set();
+                return;
+            }
+            registered = true;
+            _window = CreateWindowExW(0, className, "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, instance, IntPtr.Zero);
             if (_window == IntPtr.Zero)
             {
                 LastError = "CreateWindowEx 失败 Win32 " + Marshal.GetLastWin32Error();
@@ -92,6 +101,7 @@ public sealed class RawInputKeyboard : IDisposable
                 TranslateMessage(ref msg);
                 DispatchMessageW(ref msg);
             }
+            GC.KeepAlive(this);
         }
         catch (Exception ex)
         {
@@ -105,6 +115,7 @@ public sealed class RawInputKeyboard : IDisposable
                 DestroyWindow(_window);
                 _window = IntPtr.Zero;
             }
+            if (registered) UnregisterClassW(className, instance);
         }
     }
 
@@ -215,6 +226,9 @@ public sealed class RawInputKeyboard : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern ushort RegisterClassExW(ref WndClassEx wc);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool UnregisterClassW(string className, IntPtr instance);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
