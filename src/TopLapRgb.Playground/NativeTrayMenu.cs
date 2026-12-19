@@ -1,10 +1,19 @@
 using System.Runtime.InteropServices;
+using TopLapRgb.Core;
 
 namespace TopLapRgb.Playground;
 
 /// <summary>原生托盘菜单：沿用 Zentwik 的 uxtheme 明暗入口，菜单在弹出前定好主题。</summary>
 internal static class NativeTrayMenu
 {
+    public const int CommandOpenConsole = 1;
+    public const int CommandBrightnessBase = 10;
+    public const int CommandModeSoftware = 20;
+    public const int CommandModeFirmware = 21;
+    public const int CommandModeIdle = 22;
+    public const int CommandExit = 4;
+    public static readonly int[] BrightnessPercents = [0, 25, 50, 75, 100];
+
     private const int Windows11Build = 22000;
     private const int ForceDark = 2;
     private const int ForceLight = 3;
@@ -20,7 +29,7 @@ internal static class NativeTrayMenu
 
     private static bool? _appliedDark;
 
-    public static int Show(IntPtr owner, bool darkTaskbar, int activeTier, bool lightingOn)
+    public static int Show(IntPtr owner, bool darkTaskbar, int activeBrightnessTier, RunMode currentMode)
     {
         ApplyTheme(darkTaskbar);
         IntPtr menu = CreatePopupMenu();
@@ -28,23 +37,30 @@ internal static class NativeTrayMenu
 
         try
         {
-            AppendMenuW(menu, MF_STRING, (IntPtr)1, "打开控制台");
+            AppendMenuW(menu, MF_STRING, (IntPtr)CommandOpenConsole, "打开控制台");
 
             IntPtr brightness = CreatePopupMenu();
             if (brightness != IntPtr.Zero)
             {
-                int[] percents = [25, 50, 75, 100];
-                for (int i = 0; i < percents.Length; i++)
+                for (int i = 0; i < BrightnessPercents.Length; i++)
                 {
-                    AppendMenuW(brightness, MF_STRING | (i == activeTier ? MF_CHECKED : 0),
-                        (IntPtr)(10 + i), percents[i] + "%");
+                    AppendMenuW(brightness, MF_STRING | (i == activeBrightnessTier ? MF_CHECKED : 0),
+                        (IntPtr)(CommandBrightnessBase + i), BrightnessPercents[i] + "%");
                 }
-                AppendMenuW(menu, MF_POPUP, brightness, "亮度");
+                AppendMenuW(menu, MF_POPUP, brightness, "全局亮度");
             }
 
-            AppendMenuW(menu, MF_STRING, (IntPtr)3, lightingOn ? "关闭灯效" : "开启灯效");
-            AppendMenuW(menu, MF_STRING, (IntPtr)4, "退出");
-            SetMenuDefaultItem(menu, 1, 0);
+            IntPtr modes = CreatePopupMenu();
+            if (modes != IntPtr.Zero)
+            {
+                AppendModeItem(modes, CommandModeSoftware, "软件", currentMode == RunMode.ActiveSoftware);
+                AppendModeItem(modes, CommandModeFirmware, "固件", currentMode == RunMode.FirmwareNative);
+                AppendModeItem(modes, CommandModeIdle, "空闲", currentMode == RunMode.Idle);
+                AppendMenuW(menu, MF_POPUP, modes, "运行模式");
+            }
+
+            AppendMenuW(menu, MF_STRING, (IntPtr)CommandExit, "退出");
+            SetMenuDefaultItem(menu, (uint)CommandOpenConsole, 0);
 
             GetCursorPos(out POINT point);
             SetForegroundWindow(owner);
@@ -61,6 +77,9 @@ internal static class NativeTrayMenu
             DestroyMenu(menu);
         }
     }
+
+    private static void AppendModeItem(IntPtr menu, int command, string label, bool current) =>
+        AppendMenuW(menu, MF_STRING | (current ? MF_CHECKED : 0), (IntPtr)command, label);
 
     private static void ApplyTheme(bool dark)
     {

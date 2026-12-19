@@ -61,7 +61,7 @@ export const PALETTE_FALLBACK = [
   '#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff', '#b14dff', '#ff2d7a',
 ];
 
-const COLOR_MODES = ['单色', '双色', '多彩'];
+const COLOR_MODES = ['single', 'dual', 'multi'];
 const WAVEFORM_EFFECTS = new Set(['breathing', 'strobe', 'wave', 'color-cycle', 'scan']);
 const SHAPE_FALLOFF_EFFECTS = new Set(['reactive', 'ripple']);
 
@@ -103,13 +103,13 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
     const hasMode = !!rawMode;
     const baseOpts = rawMode?.options && rawMode.options.length ? rawMode.options : [];
     const modes = hasMode
-      ? (baseOpts.includes('单色') ? baseOpts : ['单色', ...baseOpts.filter((o) => COLOR_MODES.includes(o))])
+      ? (baseOpts.includes('single') ? baseOpts : ['single', ...baseOpts.filter((o) => COLOR_MODES.includes(o))])
       : [];
     const schema: ParamDef[] = fx.schema.map((p) => {
       const np: ParamDef = { ...p, options: p.options ? [...p.options] : p.options };
       if (np.key === 'colorMode' && modes.length) np.options = modes;
       if (np.key === 'color') {
-        if (hasMode) np.visibleWhen = { key: 'colorMode', values: modes.filter((m) => m !== '多彩') };
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: modes.filter((m) => m !== 'multi') };
         if (fx.id === 'static') {
           const styleOpts = fx.schema.find((x) => x.key === 'style')?.options || [];
           const solid = styleOpts[0] || '单色';
@@ -118,15 +118,15 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
       }
       if (np.key === 'color2') {
         np.label = '辅色';
-        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['双色'] };
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['dual'] };
       }
       if (np.key === 'palette') {
-        if (hasMode && !np.visibleWhen) np.visibleWhen = { key: 'colorMode', values: ['多彩'] };
+        if (hasMode && !np.visibleWhen) np.visibleWhen = { key: 'colorMode', values: ['multi'] };
       }
       if (np.key === 'paletteLoop') {
         np.label = '调色循环';
         np.options = ['折返平滑', '首尾循环'];
-        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['多彩'] };
+        if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['multi'] };
       }
       if (fx.id === 'color-cycle' && np.key === 'spread' && !np.visibleWhen) {
         np.visibleWhen = { key: 'style', values: ['线性流动', '中心辐射', '定点扩散', 'linear', 'radial', 'expand'] };
@@ -306,7 +306,16 @@ export const EFFECT_NAME_EN: Record<string, string> = {
   heatmap: 'Heatmap', 'screen-ambient': 'Screen Sync', 'audio-viz': 'Audio Viz', 'sys-telemetry': 'Telemetry',
 };
 
+// 稳定内部 ID 的展示文案；其余中文枚举值仍直接走 TERM_EN。
+const TERM_STABLE: Record<string, { zh: string; en: string }> = {
+  single: { zh: '单色', en: 'Single' },
+  dual: { zh: '双色', en: 'Dual' },
+  multi: { zh: '多彩', en: 'Multi' },
+};
+
 export function localizeTerm(text: string, lang: 'zh' | 'en'): string {
+  const stable = TERM_STABLE[text];
+  if (stable) return lang === 'en' ? stable.en : stable.zh;
   if (lang === 'zh') return text;
   return TERM_EN[text] || text;
 }

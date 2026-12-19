@@ -8,10 +8,10 @@ public sealed class BreathingEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#ff6a1a"),
         S.Color("color2", "次色", "#1e6bff"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Enum("style", "样式", Styles, "同步"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
         S.Slider("minBrightness", "谷底亮度", "0.1", 0, 0.5, 0.01),

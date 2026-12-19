@@ -9,10 +9,10 @@ public sealed class VortexEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "顺时针螺旋"),
-        S.Mode(Opts.Color2, "双色"),
+        S.Mode(Opts.Color2, "dual"),
         S.Color("color", "主色", "#00e5ff"),
         S.Color("color2", "次色", "#12204a"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01),
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01),

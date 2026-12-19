@@ -1,16 +1,16 @@
-// 仅用于终止本项目的提权测试实例（MROToolkit / TopLapRGB.Playground）。
+// 仅用于终止本项目的提权测试实例（MROToolkit / TopLapRGB）。
 using System.Diagnostics;
 using System.Globalization;
 
 class Program
 {
-    private static readonly string[] AllowedProcessNames = ["MROToolkit", "TopLapRGB.Playground"];
+    private static readonly string[] AllowedProcessNames = ["MROToolkit", "TopLapRGB"];
 
     static int Main(string[] args)
     {
         if (args.Length == 0)
         {
-            Console.WriteLine("未提供 PID。用法: ElevatedKill <pid> [pid ...]（仅允许 MROToolkit / TopLapRGB.Playground）");
+            Console.WriteLine("未提供 PID。用法: ElevatedKill <pid> [pid ...]（仅允许 MROToolkit / TopLapRGB）");
             return 0;
         }
         foreach (string raw in args)

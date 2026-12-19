@@ -10,10 +10,10 @@ public sealed class WaveEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "单向"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
-        S.Mode(Opts.Color2, "双色"),
+        S.Mode(Opts.Color2, "dual"),
         S.Color("color", "主色", "#ff7a1a"),
         S.Color("color2", "次色", "#12204a"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Direction(),
         S.Slider("wavelength", "波长", "0.6", 0.2, 2, 0.05),

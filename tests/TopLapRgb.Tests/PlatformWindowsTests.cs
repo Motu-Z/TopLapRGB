@@ -331,11 +331,12 @@ public class WindowsPlatformTests
         Assert.Equal([177, 177], routed);
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Hardware")]
     public async Task RealHardware_WmiAcpiKeyEventSource_StartsAndStopsPromptly()
     {
-        if (Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1") return;
+        Skip.If(Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1",
+            "硬件用例需设置 TOPLAPRGB_HW_TEST=1 并接入本机硬件");
 
         await using var source = new WmiAcpiKeyEventSource(_ => { });
         using var subscription = source.Subscribe(178, _ => { });
@@ -346,11 +347,12 @@ public class WindowsPlatformTests
         Assert.True(sw.ElapsedMilliseconds < 2500, $"dispose took {sw.ElapsedMilliseconds} ms");
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Hardware")]
     public void RealHardware_SourcesAndDeviceProbeSmoke()
     {
-        if (Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1") return;
+        Skip.If(Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1",
+            "硬件用例需设置 TOPLAPRGB_HW_TEST=1 并接入本机硬件");
 
         using (var raw = new RawInputKeyboard(TestLayouts.Generic()))
         {

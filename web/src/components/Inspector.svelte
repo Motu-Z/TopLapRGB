@@ -259,17 +259,6 @@
       </section>
     {/if}
 
-    <section class="insp-sec">
-      <h4>{store.t('secOutput')}</h4>
-      <div class="insp-row">
-        <span class="insp-label">{store.t('brightness')}</span>
-        <div class="slider-wrap">
-          <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.outputBrightness} style={pctStyle(store.outputBrightness, 0, 100)} />
-          <span class="slider-val">{store.outputBrightness}%</span>
-        </div>
-      </div>
-    </section>
-
     <details class="insp-fold">
       <summary>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>

@@ -6,6 +6,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 /// <summary>同方键盘租约的厂商兼容适配：仅接受 legacy 名或同方逐键键盘规范键。</summary>
 public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
 {
+    // 同方默认租约键（OS 跨进程标识），保留 TopLapRgb.* 命名，勿删；统一设备键时再改名。
     public const string LegacyLeaseName = "TopLapRgb.Tongfang.Keyboard";
 
     private readonly string _leaseName;

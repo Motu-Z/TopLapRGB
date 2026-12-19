@@ -52,6 +52,8 @@ public sealed class ParamReader
 
     public bool GetBool(string key) => GetString(key) is "true" or "True" or "1";
 
+    public string GetDefault(string key) => _defs.TryGetValue(key, out var d) ? d.Default : "";
+
     public RgbColor GetColor(string key) => RgbColor.FromHex(GetString(key));
 
     public int GetEnum(string key)
@@ -69,10 +71,10 @@ public sealed class ParamReader
 
 internal static class Opts
 {
-    public static readonly string[] Color3 = ["单色", "双色", "多彩"];
-    public static readonly string[] Color2 = ["双色", "多彩"];
-    public static readonly string[] ColorSingleMulti = ["单色", "多彩"];
-    public static readonly string[] ColorSingleDual = ["单色", "双色"];
+    public static readonly string[] Color3 = ["single", "dual", "multi"];
+    public static readonly string[] Color2 = ["dual", "multi"];
+    public static readonly string[] ColorSingleMulti = ["single", "multi"];
+    public static readonly string[] ColorSingleDual = ["single", "dual"];
     public static readonly string[] Loop = ["首尾循环", "折返平滑"];
     public static readonly string[] Retrigger = ["叠加", "重置"];
 }

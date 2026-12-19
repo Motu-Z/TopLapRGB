@@ -9,10 +9,10 @@ public sealed class ReactiveEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "单键消退"),
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "触发色", "#33c8ff"),
         S.Color("color2", "次色", "#ff2d92"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Slider("radius", "扩散半径", "0.07", 0, 0.25, 0.01, S.When("style", "邻近扩散")),
         S.Enum("shape", "扩散形状", Shape.Options, "圆形", v: S.When("style", "邻近扩散")),
         S.Enum("falloff", "衰减曲线", Falloff.Options, "指数"),

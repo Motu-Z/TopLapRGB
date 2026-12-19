@@ -9,10 +9,10 @@ public sealed class MeteorEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "多轨随机"),
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#9fe8ff"),
         S.Color("color2", "次色", "#3b6bff"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Direction(),
         S.Slider("density", "轨道密度", "0.5", 0, 1, 0.05),

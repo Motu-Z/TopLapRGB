@@ -258,7 +258,8 @@ internal sealed class ColorSet
         if (p.Has("color")) C1 = p.GetColor("color");
         if (p.Has("color2")) C2 = p.GetColor("color2");
         string mode = p.GetString("colorMode");
-        Mode = mode.Contains('多') ? 2 : mode.Contains('双') ? 1 : 0;
+        Mode = ParseColorMode(mode);
+        if (Mode < 0) Mode = ParseColorMode(p.GetDefault("colorMode")) is int fallback and >= 0 ? fallback : 0;
         if (hasLoop && p.Has("paletteLoop")) Bounce = p.GetEnum("paletteLoop") == 1;
         if (hasBg && p.Has("bgEnabled"))
         {
@@ -289,4 +290,12 @@ internal sealed class ColorSet
     };
 
     public RgbColor BgOrTransparent() => BgEnabled ? new RgbColor(Bg.R, Bg.G, Bg.B, 255) : RgbColor.Transparent;
+
+    private static int ParseColorMode(string mode) => mode switch
+    {
+        "single" => 0,
+        "dual" => 1,
+        "multi" => 2,
+        _ => -1,
+    };
 }

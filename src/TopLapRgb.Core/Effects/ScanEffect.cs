@@ -10,9 +10,9 @@ public sealed class ScanEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "单向扫掠"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "锯齿波"),
-        S.Mode(Opts.ColorSingleMulti, "单色"),
+        S.Mode(Opts.ColorSingleMulti, "single"),
         S.Color("color", "扫光色", "#00e5ff"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Slider("count", "光带数", "1", 1, 3, 1),
         S.Direction(),

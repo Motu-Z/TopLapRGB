@@ -8,10 +8,10 @@ public sealed class RippleEffect : LightEffect
     [
         S.Enum("shape", "扩散形状", Shape.Options, "圆形"),
         S.Enum("falloff", "衰减曲线", Falloff.Options, "线性"),
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "涟漪色", "#00e5ff"),
         S.Color("color2", "次色", "#ff2d92"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Slider("width", "环宽", "0.05", 0.01, 0.2, 0.01),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
         S.Speed("扩散速度", "0.45"),

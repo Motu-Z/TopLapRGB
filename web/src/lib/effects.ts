@@ -44,9 +44,9 @@ export const effectDefaultsPalette = (fx: EffectDef | null | undefined): string[
 export const layerSwatchPalette = (layer: LayerState, fx?: EffectDef | null): string[] => {
   const p = layer.params || {};
   const fb = effectDefaultsPalette(fx);
-  if (p.colorMode === '单色' && p.color) return [p.color];
-  if (p.colorMode === '双色' && p.color && p.color2) return [p.color, p.color2];
-  if (p.colorMode === '多彩' && p.palette) return parsePalette(p.palette, fb);
+  if (p.colorMode === 'single' && p.color) return [p.color];
+  if (p.colorMode === 'dual' && p.color && p.color2) return [p.color, p.color2];
+  if (p.colorMode === 'multi' && p.palette) return parsePalette(p.palette, fb);
   if (p.palette) return parsePalette(p.palette, fb);
   if (p.color && p.color2) return [p.color, p.color2];
   if (p.color) return [p.color];

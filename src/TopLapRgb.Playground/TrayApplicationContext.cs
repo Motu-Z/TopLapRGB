@@ -14,7 +14,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private const string TrayDarkResourceName = "TopLapRgb.Playground.Assets.tray-on-dark.bin";
     private const string TrayLightResourceName = "TopLapRgb.Playground.Assets.tray-on-light.bin";
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-    private static readonly int[] BrightnessPercents = [25, 50, 75, 100];
 
     private readonly TopLapRgbServer _server;
     private readonly string _consoleUrl;
@@ -109,28 +108,42 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnTrayMouseClick(object? sender, MouseEventArgs e)
     {
+        if (e.Button == MouseButtons.Left)
+        {
+            RunUi(OpenConsole);
+            return;
+        }
         if (e.Button != MouseButtons.Right) return;
         try
         {
             _darkTaskbar = !IsTaskbarLight();
             var state = _server.Runtime.GetStateSnapshot();
             int activeTier = NearestBrightnessTier(state.Brightness);
-            bool lightingOn = state.RunMode != RunMode.Idle;
-            int command = NativeTrayMenu.Show(_themeWindow.Handle, _darkTaskbar, activeTier, lightingOn);
+            int command = NativeTrayMenu.Show(_themeWindow.Handle, _darkTaskbar, activeTier, state.RunMode);
             switch (command)
             {
-                case 1:
+                case NativeTrayMenu.CommandOpenConsole:
                     RunUi(OpenConsole);
                     break;
-                case 10 or 11 or 12 or 13:
-                    int percent = BrightnessPercents[command - 10];
-                    RunUi(() => SetBrightness(percent));
+                case NativeTrayMenu.CommandModeSoftware:
+                    RunUi(() => SetRunMode(RunMode.ActiveSoftware));
                     break;
-                case 3:
-                    RunUi(ToggleLighting);
+                case NativeTrayMenu.CommandModeFirmware:
+                    RunUi(() => SetRunMode(RunMode.FirmwareNative));
                     break;
-                case 4:
+                case NativeTrayMenu.CommandModeIdle:
+                    RunUi(() => SetRunMode(RunMode.Idle));
+                    break;
+                case NativeTrayMenu.CommandExit:
                     _ = OnExitClick();
+                    break;
+                default:
+                    if (command >= NativeTrayMenu.CommandBrightnessBase
+                        && command < NativeTrayMenu.CommandBrightnessBase + NativeTrayMenu.BrightnessPercents.Length)
+                    {
+                        int percent = NativeTrayMenu.BrightnessPercents[command - NativeTrayMenu.CommandBrightnessBase];
+                        RunUi(() => SetBrightness(percent));
+                    }
                     break;
             }
         }
@@ -168,12 +181,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static int NearestBrightnessTier(double brightness)
     {
-        if (brightness <= 0.001) return -1;
         int best = 0;
         double minDelta = double.MaxValue;
-        for (int i = 0; i < BrightnessPercents.Length; i++)
+        for (int i = 0; i < NativeTrayMenu.BrightnessPercents.Length; i++)
         {
-            double delta = Math.Abs(brightness - BrightnessPercents[i] / 100.0);
+            double delta = Math.Abs(brightness - NativeTrayMenu.BrightnessPercents[i] / 100.0);
             if (delta < minDelta)
             {
                 minDelta = delta;
@@ -194,10 +206,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         RefreshStatus();
     }
 
-    private void ToggleLighting()
+    private void SetRunMode(RunMode mode)
     {
         var state = _server.Runtime.GetStateSnapshot();
-        state.RunMode = state.RunMode == RunMode.Idle ? RunMode.ActiveSoftware : RunMode.Idle;
+        if (state.RunMode == mode) return;
+        state.RunMode = mode;
         _server.ApplyState(state);
         RefreshStatus();
     }

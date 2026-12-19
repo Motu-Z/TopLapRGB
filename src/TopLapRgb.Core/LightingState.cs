@@ -46,7 +46,7 @@ public static class DefaultState
                 Params = new Dictionary<string, string>
                 {
                     ["style"] = "单向",
-                    ["colorMode"] = "多彩",
+                    ["colorMode"] = "multi",
                     ["color"] = "#9bc0c9",
                     ["color2"] = "#6f8fd8",
                     ["palette"] = "#e06c75,#76c493,#6ea8d6",

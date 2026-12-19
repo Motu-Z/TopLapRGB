@@ -9,10 +9,10 @@ public sealed class RainEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "竖直雨滴"),
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#4aa8ff"),
         S.Color("color2", "次色", "#9fe8ff"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Direction("60", S.When("style", "斜向骤雨")),
         S.Bool("reverse", "反向", "false"),

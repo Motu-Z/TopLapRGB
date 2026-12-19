@@ -1326,11 +1326,12 @@ internal sealed class RecordingZoneSink : ITongfangZoneSink
 
 public class TongfangHardwareTests
 {
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Hardware")]
     public void RealDevice_ProbeIsSelfConsistent()
     {
-        if (Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1") return;
+        Skip.If(Environment.GetEnvironmentVariable("TOPLAPRGB_HW_TEST") != "1",
+            "硬件用例需设置 TOPLAPRGB_HW_TEST=1 并接入同方键盘");
         using var result = TongfangProbe.Probe(ec: new AcpiDriverEcReader());
         // 硬件用例必须 fail-closed：枚举或握手未通过直接判失败，避免未接管被当作通过。
         Assert.True(result.Found);

@@ -9,10 +9,10 @@ public sealed class MarqueeEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "行序推进"),
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#ffd23f"),
         S.Color("color2", "次色", "#ff7a1a"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Slider("tail", "拖尾长度", "0.12", 0.02, 0.5, 0.01),
         S.Bool("reverse", "反向", "false"),

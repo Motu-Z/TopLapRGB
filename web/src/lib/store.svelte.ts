@@ -24,9 +24,9 @@ const IDLE_PRESETS = [0, 10, 180];
 type ScalarFields = Pick<LightingState,
   'hwCap' | 'runMode' | 'powerEnv' | 'brightness' | 'targetFps' | 'globalSpeedScale'
   | 'useGlobalInput' | 'idleTimeoutSeconds' | 'dcPolicy' | 'dcMaxFps' | 'dcBrightnessCap' | 'dcSpeedScale'>;
-const PRESET_KEY = 'toplaprgb.presets';
-const PRESET_BAK_KEY = 'toplaprgb.presets.bak';
-const SKIP_KEY = 'toplaprgb.skipHome';
+const PRESET_KEY = 'tlr.presets';
+const PRESET_BAK_KEY = 'tlr.presets.bak';
+const SKIP_KEY = 'tlr.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -82,7 +82,7 @@ export interface CustomPreset {
   }[];
 }
 
-export type SettingsTab = 'general' | 'input' | 'firmware' | 'sources' | 'desktop' | 'data' | 'about';
+export type SettingsTab = 'general' | 'input' | 'firmware' | 'sources' | 'data' | 'about';
 export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
 
 export interface GlobalHotkeyBinding {
@@ -103,9 +103,8 @@ export const DEFAULT_GLOBAL_BINDINGS: GlobalHotkeyBinding[] = [
   { combo: 'Ctrl+Shift+F7', action: 'restoreAndNextEffect' },
 ];
 
-const CUSTOM_ZONES_KEY = 'toplaprgb.customZones';
-const GLOBAL_BINDINGS_KEY = 'toplaprgb.globalBindings';
-const PREF_KEY = 'toplaprgb.uiPrefs';
+const CUSTOM_ZONES_KEY = 'tlr.customZones';
+const GLOBAL_BINDINGS_KEY = 'tlr.globalBindings';
 
 export const BUILTIN_PRESETS: BuiltinPreset[] = [
   { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: '单色', color: '#ffd7a8' } }] },
@@ -177,16 +176,12 @@ class AppStore {
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
   private paintSnapshot: Record<string, string> | null = null;
-  screenCaptureMode = $state<'gdi' | 'dxgi' | 'wgc'>('gdi');
-  logLevel = $state<'info' | 'debug' | 'warn' | 'error'>('info');
-  trayEnabled = $state(true);
-  autoStart = $state(false);
   lang = $state<Lang>((() => {
-    try { return localStorage.getItem('topLapLang') === 'en' ? 'en' : 'zh'; } catch { return 'zh'; }
+    try { return localStorage.getItem('tlr.lang') === 'en' ? 'en' : 'zh'; } catch { return 'zh'; }
   })());
   themePref = $state<ThemePref>((() => {
     try {
-      const s = localStorage.getItem('topLapTheme');
+      const s = localStorage.getItem('tlr.theme');
       return s === 'light' || s === 'dark' || s === 'auto' ? s : 'auto';
     } catch { return 'auto'; }
   })());
@@ -530,7 +525,6 @@ class AppStore {
     this.customPresets = readStoredPresets();
     this.customZones = this.readCustomZones();
     this.globalBindings = this.readGlobalBindings();
-    this.readUiPrefs();
     const qv = q.get('view');
     if (qv === 'about') {
       this.view = 'settings';
@@ -876,12 +870,12 @@ class AppStore {
   setLang(l: Lang): void {
     this.lang = l;
     document.documentElement.lang = l === 'en' ? 'en-US' : 'zh-CN';
-    try { localStorage.setItem('topLapLang', l); } catch { /* ignore */ }
+    try { localStorage.setItem('tlr.lang', l); } catch { /* ignore */ }
   }
 
   setThemePref(pref: ThemePref): void {
     this.themePref = pref;
-    try { localStorage.setItem('topLapTheme', pref); } catch { /* ignore */ }
+    try { localStorage.setItem('tlr.theme', pref); } catch { /* ignore */ }
     const resolved = pref === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : pref;
     document.documentElement.dataset.themePreference = pref;
     document.documentElement.dataset.theme = resolved;
@@ -1246,30 +1240,6 @@ class AppStore {
     this.persistGlobalBindings();
   }
 
-  /* ---------- UI preferences (local) ---------- */
-  private readUiPrefs(): void {
-    try {
-      const raw = localStorage.getItem(PREF_KEY);
-      if (!raw) return;
-      const d = JSON.parse(raw);
-      if (d.screenCaptureMode === 'gdi' || d.screenCaptureMode === 'dxgi' || d.screenCaptureMode === 'wgc') this.screenCaptureMode = d.screenCaptureMode;
-      if (d.logLevel === 'info' || d.logLevel === 'debug' || d.logLevel === 'warn' || d.logLevel === 'error') this.logLevel = d.logLevel;
-      if (typeof d.trayEnabled === 'boolean') this.trayEnabled = d.trayEnabled;
-      if (typeof d.autoStart === 'boolean') this.autoStart = d.autoStart;
-    } catch { /* ignore */ }
-  }
-
-  saveUiPrefs(): void {
-    try {
-      localStorage.setItem(PREF_KEY, JSON.stringify({
-        screenCaptureMode: this.screenCaptureMode,
-        logLevel: this.logLevel,
-        trayEnabled: this.trayEnabled,
-        autoStart: this.autoStart,
-      }));
-    } catch { /* ignore */ }
-  }
-
   diagSnapshot(): string {
     return JSON.stringify({
       app: 'TopLapRGB',
@@ -1292,7 +1262,6 @@ class AppStore {
       firmwarePreset: this.firmware?.activePreset ?? null,
       capabilities: this.capabilities,
       online: this.online,
-      logLevel: this.logLevel,
       userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     }, null, 2);
   }

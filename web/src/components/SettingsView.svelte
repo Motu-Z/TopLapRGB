@@ -2,7 +2,7 @@
   import CustomSelect from './CustomSelect.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
-  import type { HotkeyConfig, ThemePref, UIRunMode } from '../lib/types';
+  import type { HotkeyBinding, HotkeyConfig, ThemePref, UIRunMode } from '../lib/types';
   import avatarUrl from '../assets/ZMotu.png';
 
   let fileInput = $state<HTMLInputElement>();
@@ -34,7 +34,6 @@
     { id: 'input', zh: '快捷键与输入', en: 'Hotkeys & Input', icon: 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h2M7 14h10' },
     { id: 'firmware', zh: '固件与硬件', en: 'Firmware & Hardware', icon: 'M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M7 7h10v10H7z' },
     { id: 'sources', zh: '数据源能力', en: 'Data Sources', icon: 'M4 12h4l3-7 4 14 3-7h2' },
-    { id: 'desktop', zh: '桌面与系统', en: 'Desktop & System', icon: 'M4 5h16v11H4zM9 19h6M12 16v3' },
     { id: 'data', zh: '配置与诊断', en: 'Data & Diagnostics', icon: 'M12 3a9 9 0 1 0 9 9M12 8v4l3 2' },
     { id: 'about', zh: '关于与许可', en: 'About & License', icon: 'M12 11v5M12 8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
   ];
@@ -138,7 +137,7 @@
   }
 
   function setBindingAction(index: number, value: string) {
-    const action = value === 'brightnessUp' ? 'brightnessUp' : 'brightnessDown';
+    const action: HotkeyBinding['action'] = value === 'brightnessUp' ? 'brightnessUp' : 'brightnessDown';
     const bindings = hotkeyBindings.map((b, i) => (i === index ? { ...b, action } : b));
     void commitHotkeys({ ...store.hotkeys, bindings });
   }
@@ -447,34 +446,8 @@
 
         <div class="card set-section">
           <h2>{store.lang === 'en' ? 'Screen Capture Backend' : '屏幕采样通道'}</h2>
-          <div class="set-row">
-            <span class="set-label">{store.lang === 'en' ? 'Capture source' : '采样方式'}</span>
-            <div style="width:190px">
-              <CustomSelect
-                compact
-                value={store.screenCaptureMode}
-                ariaLabel={store.lang === 'en' ? 'Capture source' : '采样方式'}
-                options={[
-                  { value: 'gdi', label: store.lang === 'en' ? 'GDI (Default)' : 'GDI（默认）' },
-                  { value: 'dxgi', label: store.lang === 'en' ? 'DXGI (Planned)' : 'DXGI（规划）' },
-                  { value: 'wgc', label: store.lang === 'en' ? 'WGC (Late stage)' : 'WGC（大后期）' },
-                ]}
-                onchange={(v) => { store.screenCaptureMode = v as 'gdi' | 'dxgi' | 'wgc'; store.saveUiPrefs(); }}
-              />
-            </div>
-          </div>
-        </div>
-
-      {:else if store.settingsTab === 'desktop'}
-        <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Tray & Host' : '系统托盘与宿主'}</h2>
-          <div class="set-row">
-            <span class="set-label">{store.lang === 'en' ? 'System tray icon' : '托盘常驻'}</span>
-            <button type="button" class="md-switch" role="switch" aria-checked={store.trayEnabled} aria-label="托盘常驻" onclick={() => { store.trayEnabled = !store.trayEnabled; store.saveUiPrefs(); }}></button>
-          </div>
-          <div class="set-row">
-            <span class="set-label">{store.lang === 'en' ? 'Start with Windows' : '开机静默自启'}</span>
-            <button type="button" class="md-switch" role="switch" aria-checked={store.autoStart} aria-label="开机静默自启" onclick={() => { store.autoStart = !store.autoStart; store.saveUiPrefs(); }}></button>
+          <div class="settings-kv">
+            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Capture source' : '采样方式'}</span><span class="v">GDI</span></div>
           </div>
         </div>
 
@@ -489,24 +462,7 @@
         </div>
 
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Diagnostics, Logs & Feedback' : '诊断、日志与反馈'}</h2>
-          <div class="set-row">
-            <span class="set-label">{store.lang === 'en' ? 'Log level' : '日志记录级别'}</span>
-            <div style="width:150px">
-              <CustomSelect
-                compact
-                value={store.logLevel}
-                ariaLabel={store.lang === 'en' ? 'Log level' : '日志记录级别'}
-                options={[
-                  { value: 'info', label: 'Info' },
-                  { value: 'debug', label: 'Debug' },
-                  { value: 'warn', label: 'Warn' },
-                  { value: 'error', label: 'Error' },
-                ]}
-                onchange={(v) => { store.logLevel = v as 'info' | 'debug' | 'warn' | 'error'; store.saveUiPrefs(); }}
-              />
-            </div>
-          </div>
+          <h2>{store.lang === 'en' ? 'Diagnostics & Feedback' : '诊断与反馈'}</h2>
           <div class="set-row">
             <span class="set-label">{store.lang === 'en' ? 'Diagnostics & feedback' : '诊断与反馈'}</span>
             <div class="set-inline-actions">

@@ -8,10 +8,10 @@ public sealed class StrobeEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Mode(Opts.Color3, "单色"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#ffffff"),
         S.Color("color2", "次色", "#ff3b30"),
-        S.Palette(S.Rainbow, ["多彩"]),
+        S.Palette(S.Rainbow, ["multi"]),
         S.Enum("style", "样式", Styles, "同步频闪"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "方波"),
         S.Slider("dutyCycle", "占空比", "0.5", 0.05, 0.95, 0.05),
