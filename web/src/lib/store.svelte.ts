@@ -1156,7 +1156,7 @@ class AppStore {
     this.paintVersion++;
   }
 
-  /* ---------- frontend global hotkeys (TF-02 preview state) ---------- */
+  /* ---------- application-level global hotkeys ---------- */
   private readGlobalBindings(): GlobalHotkeyBinding[] {
     try {
       const raw = localStorage.getItem(GLOBAL_BINDINGS_KEY);

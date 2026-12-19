@@ -2,15 +2,35 @@
   import { FX_ICONS } from '../lib/fx-icons';
   import { EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf } from '../lib/meta';
   import { store } from '../lib/store.svelte';
-  import type { EffectDef } from '../lib/types';
+  import type { EffectDef, FirmwarePreset } from '../lib/types';
 
   let collapsed = $state(false);
+  let fwBusy = $state(false);
 
+  const FACTORY_GROUP = { id: 'factory', zh: '原厂', en: 'Factory' };
+  const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
+  const fwPresets = $derived(store.firmware?.presets ?? []);
   const supported = $derived(store.effects.filter((fx) => store.isEffectSupported(fx)));
-  const visibleGroups = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((f) => groupOf(f) === g.id)));
+  const softwareGroups = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((f) => groupOf(f) === g.id)));
+  const visibleGroups = $derived(
+    isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
+  );
+  const showFactory = $derived(isFirmwareMode || store.group === 'factory');
   const list = $derived(store.group === 'all' ? supported : supported.filter((f) => groupOf(f) === store.group));
 
   const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
+  const presetTag = (fp: FirmwarePreset) =>
+    fp.id === 'fw-51'
+      ? (store.lang === 'en' ? 'Custom frame · fw-51' : '自定义画面 · fw-51')
+      : (store.lang === 'en' ? `Built-in · ${fp.id}` : `固件内置 · ${fp.id}`);
+
+  async function applyFwPreset(presetId: string) {
+    if (fwBusy) return;
+    fwBusy = true;
+    const err = await store.switchFirmwarePreset(presetId, false);
+    fwBusy = false;
+    if (!err) store.showToast(store.lang === 'en' ? 'Firmware preset applied.' : '已应用固件预设。');
+  }
 </script>
 
 <section class="console-block" class:is-collapsed={collapsed} aria-label={store.t('galleryTitle')}>
@@ -23,48 +43,86 @@
     </div>
     <div class="segmented wrap" role="group" aria-label="灯效分类">
       {#each visibleGroups as g (g.id)}
-        <button type="button" class="seg-pill" class:is-current={store.group === g.id} onclick={() => store.group = g.id}>
+        <button
+          type="button"
+          class="seg-pill"
+          class:is-current={isFirmwareMode ? g.id === 'factory' : store.group === g.id}
+          onclick={() => store.group = g.id}
+        >
           {store.lang === 'en' ? g.en : g.zh}
         </button>
       {/each}
     </div>
   </div>
 
-  <div class="fx-grid">
-    {#each list as fx (fx.id)}
-      {@const active = store.selectedLayer?.fxId === fx.id}
-      {@const name = fxName(fx)}
-      {@const icon = FX_ICONS[fx.id]}
-      <div
-        class="card entry-card"
-        class:is-selected={active}
-        role="button"
-        tabindex="0"
-        title={name}
-        onclick={() => store.applyEffectToSelected(fx.id)}
-        onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.applyEffectToSelected(fx.id); } }}
-      >
-        <span class="entry-swatch" style="background-image:{effectGradient(fx)}" aria-hidden="true">
-          {#if icon}
-            <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
-          {/if}
-        </span>
-        <div class="entry-copy">
-          <h3 class="entry-title">{name}</h3>
-          <p class="entry-meta">{effectDesc(fx, store.lang)}</p>
-        </div>
-        <div class="entry-trailing">
-          <button
-            type="button"
-            class="icon-btn"
-            aria-label={`叠加 ${name}`}
-            title={`叠加为新图层：${name}`}
-            onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
+  {#if showFactory}
+    {#if fwPresets.length}
+      <div class="fx-grid">
+        {#each fwPresets as fp (fp.id)}
+          {@const active = isFirmwareMode && store.firmware?.activePreset === fp.id}
+          <div
+            class="card entry-card"
+            class:is-selected={active}
+            role="button"
+            tabindex="0"
+            title={fp.name}
+            aria-busy={fwBusy}
+            onclick={() => applyFwPreset(fp.id)}
+            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
-        </div>
+            <span class="entry-swatch" style="background-image:linear-gradient(135deg, #9bc0c9, #588a97)" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+                <path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21" />
+              </svg>
+            </span>
+            <div class="entry-copy">
+              <h3 class="entry-title">{fp.name}</h3>
+              <p class="entry-meta">{presetTag(fp)}</p>
+            </div>
+          </div>
+        {/each}
       </div>
-    {/each}
-  </div>
+    {:else}
+      <p class="pp-empty">{store.t('fwPresetUnavailable')}</p>
+    {/if}
+  {:else}
+    <div class="fx-grid">
+      {#each list as fx (fx.id)}
+        {@const active = store.selectedLayer?.fxId === fx.id}
+        {@const name = fxName(fx)}
+        {@const icon = FX_ICONS[fx.id]}
+        <div
+          class="card entry-card"
+          class:is-selected={active}
+          role="button"
+          tabindex="0"
+          title={name}
+          onclick={() => store.applyEffectToSelected(fx.id)}
+          onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.applyEffectToSelected(fx.id); } }}
+        >
+          <span class="entry-swatch" style="background-image:{effectGradient(fx)}" aria-hidden="true">
+            {#if icon}
+              <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
+            {/if}
+          </span>
+          <div class="entry-copy">
+            <h3 class="entry-title">{name}</h3>
+            <p class="entry-meta">{effectDesc(fx, store.lang)}</p>
+          </div>
+          <div class="entry-trailing">
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label={`叠加 ${name}`}
+              title={`叠加为新图层：${name}`}
+              onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
 </section>

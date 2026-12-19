@@ -1,6 +1,8 @@
 <script lang="ts">
   import TrLogo from './TrLogo.svelte';
+  import ReferenceProjects from './ReferenceProjects.svelte';
   import { store } from '../lib/store.svelte';
+  import avatarUrl from '../assets/ZMotu.png';
 
   let aboutOpen = $state(false);
   let aboutEl = $state<HTMLElement>();
@@ -83,10 +85,10 @@
         <div class="wa-col">
           <p class="wa-label">{store.lang === 'en' ? 'MAINTAINER' : '开发者'}</p>
           <div class="wa-author">
-            <div class="wa-avatar" aria-hidden="true">M</div>
+            <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
             <div class="wa-author-meta">
-              <div class="wa-author-name">@Motu-Z</div>
-              <div class="wa-author-sub">{store.lang === 'en' ? 'Creator & maintainer · Apache-2.0' : '作者与维护者 · Apache-2.0'}</div>
+              <div class="wa-author-name">ZMotu</div>
+              <div class="wa-author-sub">{store.lang === 'en' ? 'Creator & maintainer' : '作者与维护者'}</div>
             </div>
           </div>
           <div class="wa-links">
@@ -102,16 +104,7 @@
 
         <div class="wa-col">
           <p class="wa-label">{store.t('aboutCreditsTitle')}</p>
-          <p class="wa-credits">{store.t('aboutCredits')}</p>
-          <div class="wa-oss-list">
-            <span>BetterRGB (MIT)</span>
-            <span>Mechrevo-control-center-linux-main</span>
-            <span>FastLED (Fire2012)</span>
-            <span>Svelte 5</span>
-            <span>Coloris (MIT)</span>
-            <span>NAudio</span>
-            <span>Vortice</span>
-          </div>
+          <ReferenceProjects />
         </div>
       </div>
 

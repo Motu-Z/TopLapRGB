@@ -1,7 +1,9 @@
 <script lang="ts">
   import CustomSelect from './CustomSelect.svelte';
+  import ReferenceProjects from './ReferenceProjects.svelte';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
   import type { HotkeyConfig, ThemePref, UIRunMode } from '../lib/types';
+  import avatarUrl from '../assets/ZMotu.png';
 
   let fileInput = $state<HTMLInputElement>();
   let statusMsg = $state('');
@@ -251,10 +253,7 @@
             </div>
           </div>
           <div class="set-row">
-            <div>
-              <div class="set-label">{store.t('skipHome')}</div>
-              <div class="set-desc">{store.lang === 'en' ? 'Open the console directly on launch.' : '启动时跳过欢迎页，直接进入控制台。'}</div>
-            </div>
+            <span class="set-label">{store.t('skipHome')}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.skipHome} aria-label={store.t('skipHome')} onclick={() => store.setSkipHome(!store.skipHome)}></button>
           </div>
         </div>
@@ -305,17 +304,13 @@
               <button type="button" class="seg-pill" class:is-current={store.global.idleCustom} onclick={() => store.global.idleCustom = true}>{store.t('custom')}</button>
             </div>
           </div>
-          <p class="set-note">{store.lang === 'en' ? 'Default target is 15 FPS; power-save mode caps output at 30 FPS with smooth fade-out on idle.' : '默认目标帧率为 15 FPS；省电策略上限 30 FPS，空闲熄灯带渐暗过渡。'}</p>
         </div>
 
       {:else if store.settingsTab === 'input'}
         <div class="card set-section">
           <h2>{store.lang === 'en' ? 'Keyboard Input & ACPI' : '键盘输入与联动'}</h2>
           <div class="set-row">
-            <div>
-              <div class="set-label">{store.t('gKeyHook')}</div>
-              <div class="set-desc">{store.lang === 'en' ? 'Required for reactive, ripple, and heatmap effects.' : '响应按键、涟漪与热力图等交互灯效。'}</div>
-            </div>
+            <span class="set-label">{store.t('gKeyHook')}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.global.keyHook} aria-label={store.t('gKeyHook')} onclick={() => store.global.keyHook = !store.global.keyHook}></button>
           </div>
           <div class="set-row">
@@ -352,16 +347,15 @@
 
         <div class="card set-section">
           <div class="set-sec-head">
-            <h2>{store.lang === 'en' ? 'Global Shortcuts' : '应用级全局快捷键'}</h2>
+            <h2 title={store.lang === 'en'
+              ? 'Click a shortcut button and press the desired key combination (Esc cancels). Defaults: Toggle lighting Ctrl+Alt+F9, Next effect Ctrl+Alt+F10, Restore software mode Ctrl+Shift+F6, Restore & next effect Ctrl+Shift+F7. Recorded changes and Reset are saved to the backend config.'
+              : '点击键位即可录制新组合键（Esc 取消）。默认映射：开关灯效 Ctrl+Alt+F9、下一灯效 Ctrl+Alt+F10、恢复软件接管 Ctrl+Shift+F6、恢复接管并切换灯效 Ctrl+Shift+F7；录制或恢复默认后写入后端配置。'}>
+              {store.lang === 'en' ? 'Global Shortcuts' : '应用级全局快捷键'}
+            </h2>
             <button type="button" class="set-btn" onclick={() => { store.resetGlobalBindings(); globalHotkeyMsg = store.lang === 'en' ? 'Shortcuts reset.' : '已恢复默认快捷键。'; }}>
               {store.lang === 'en' ? 'Reset' : '恢复默认'}
             </button>
           </div>
-          <p class="set-note" style="margin-top:0;margin-bottom:12px">
-            {store.lang === 'en'
-              ? 'Click a shortcut button and press the desired key combination (Esc cancels). Defaults: Toggle lighting Ctrl+Alt+F9, Next effect Ctrl+Alt+F10, Restore software mode Ctrl+Shift+F6, Restore & next effect Ctrl+Shift+F7. Recorded changes and Reset are saved to the backend config.'
-              : '点击键位即可录制新组合键（Esc 取消）。默认映射：开关灯效 Ctrl+Alt+F9、下一灯效 Ctrl+Alt+F10、恢复软件接管 Ctrl+Shift+F6、恢复接管并切换灯效 Ctrl+Shift+F7；录制或恢复默认后写入后端配置。'}
-          </p>
           {#each store.globalBindings as gb, idx (`${idx}-${gb.action}`)}
             <div class="set-row">
               <div style="width:200px">
@@ -393,10 +387,8 @@
           <div class="settings-kv">
             <div class="settings-kv-row"><span class="k">{store.t('gCap')}</span><span class="v">{capLabel}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('gPower')}</span><span class="v">{powerLabel}</span></div>
-            <div class="settings-kv-row"><span class="k">{store.t('setFwVer')}</span><span class="v">{activePresetLabel}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('setRunMode')}</span><span class="v">{modeText}</span></div>
           </div>
-          <p class="set-note">{store.t('setDetectHint')}</p>
         </div>
 
         <div class="card set-section">
@@ -431,11 +423,6 @@
               <button type="button" class="md-switch" role="switch" aria-checked={savePersist && !!fw?.canWritePersist} aria-label={store.t('fwSavePersist')} disabled={saveBusy || !fw?.canWritePersist} onclick={() => savePersist = !savePersist}></button>
             </div>
           </div>
-          <p class="set-note">
-            {store.lang === 'en'
-              ? 'fw-51 (Custom Frame) is visible in the list and stores a single static frame when written; power-loss behavior is pending hardware verification.'
-              : '列表中可见 fw-51「自定义画面」，写入仅保留当前一帧静态画面（断电重启后行为待实机复验）。'}
-          </p>
           {#if presetMsg}<p class="settings-inline-status">{presetMsg}</p>{/if}
           <div class="settings-actions">
             <button type="button" class="set-btn primary" disabled={saveBusy || !fw?.supported} onclick={saveFirmware}>{store.t('fwSaveAction')}</button>
@@ -461,10 +448,7 @@
         <div class="card set-section">
           <h2>{store.lang === 'en' ? 'Screen Capture Backend' : '屏幕采样通道'}</h2>
           <div class="set-row">
-            <div>
-              <div class="set-label">{store.lang === 'en' ? 'Capture source' : '采样方式'}</div>
-              <div class="set-desc">{store.lang === 'en' ? 'GDI is the low-overhead default. DXGI and WGC are planned.' : 'GDI 为低耗默认；DXGI 规划中；指定窗口/区域与 WGC 为大后期计划。'}</div>
-            </div>
+            <span class="set-label">{store.lang === 'en' ? 'Capture source' : '采样方式'}</span>
             <div style="width:190px">
               <CustomSelect
                 compact
@@ -485,20 +469,13 @@
         <div class="card set-section">
           <h2>{store.lang === 'en' ? 'Tray & Host' : '系统托盘与宿主'}</h2>
           <div class="set-row">
-            <div>
-              <div class="set-label">{store.lang === 'en' ? 'System tray icon' : '托盘常驻'}</div>
-              <div class="set-desc">{store.lang === 'en' ? 'Minimize to the notification area (TF-08).' : '关闭窗口时最小化至系统托盘（TF-08）。'}</div>
-            </div>
+            <span class="set-label">{store.lang === 'en' ? 'System tray icon' : '托盘常驻'}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.trayEnabled} aria-label="托盘常驻" onclick={() => { store.trayEnabled = !store.trayEnabled; store.saveUiPrefs(); }}></button>
           </div>
           <div class="set-row">
-            <div>
-              <div class="set-label">{store.lang === 'en' ? 'Start with Windows' : '开机静默自启'}</div>
-              <div class="set-desc">{store.lang === 'en' ? 'Launch silently to tray after login.' : '登录后自动在后台启动服务。'}</div>
-            </div>
+            <span class="set-label">{store.lang === 'en' ? 'Start with Windows' : '开机静默自启'}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.autoStart} aria-label="开机静默自启" onclick={() => { store.autoStart = !store.autoStart; store.saveUiPrefs(); }}></button>
           </div>
-          <p class="set-note">{store.lang === 'en' ? 'Embedded WebView2 shell is planned in TF-05.' : '内嵌 WebView2 桌面壳将在 TF-05 阶段接入。'}</p>
         </div>
 
       {:else if store.settingsTab === 'data'}
@@ -530,15 +507,18 @@
               />
             </div>
           </div>
-          <div class="settings-actions">
-            <button type="button" class="set-btn" onclick={() => diagOpen = !diagOpen}>
-              {diagOpen ? (store.lang === 'en' ? 'Hide Snapshot' : '收起诊断快照') : (store.lang === 'en' ? 'Preview TopLapRgb.Diag' : '预览诊断快照')}
-            </button>
-            <button type="button" class="set-btn" onclick={copyDiag}>{store.lang === 'en' ? 'Copy JSON' : '复制诊断 JSON'}</button>
-            <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/issues" target="_blank" rel="noreferrer">
-              <span>{store.lang === 'en' ? 'Report Issue' : '提交 Issue'}</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
-            </a>
+          <div class="set-row">
+            <span class="set-label">{store.lang === 'en' ? 'Diagnostics & feedback' : '诊断与反馈'}</span>
+            <div class="set-inline-actions">
+              <button type="button" class="set-btn" onclick={() => diagOpen = !diagOpen}>
+                {diagOpen ? (store.lang === 'en' ? 'Hide Snapshot' : '收起诊断快照') : (store.lang === 'en' ? 'Preview TopLapRgb.Diag' : '预览诊断快照')}
+              </button>
+              <button type="button" class="set-btn" onclick={copyDiag}>{store.lang === 'en' ? 'Copy JSON' : '复制诊断 JSON'}</button>
+              <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/issues" target="_blank" rel="noreferrer">
+                <span>{store.lang === 'en' ? 'Report Issue' : '提交 Issue'}</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+              </a>
+            </div>
           </div>
           {#if diagOpen}
             <pre class="diag-preview">{diagJson}</pre>
@@ -546,9 +526,8 @@
         </div>
 
         <div class="card set-section">
-          <h2>{store.t('resetAllCfg')}</h2>
-          <p class="set-note" style="margin-top:0">{store.lang === 'en' ? 'Restores default layers and global output settings.' : '将图层与输出参数重置为默认状态。'}</p>
-          <div class="settings-actions">
+          <div class="set-sec-head is-tight">
+            <h2>{store.t('resetAllCfg')}</h2>
             <button type="button" class="set-btn danger" onclick={handleReset}>
               {resetConfirm ? (store.lang === 'en' ? 'Confirm Reset' : '确认恢复默认') : store.t('resetAllCfg')}
             </button>
@@ -579,10 +558,10 @@
         <div class="card set-section">
           <h2>{store.lang === 'en' ? 'Maintainer & Community' : '开发者与社区'}</h2>
           <div class="wa-author">
-            <div class="wa-avatar" aria-hidden="true">M</div>
+            <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
             <div class="wa-author-meta">
-              <div class="wa-author-name">@Motu-Z</div>
-              <div class="wa-author-sub">{store.lang === 'en' ? 'Local avatar placeholder (no external requests).' : '本地头像占位，零运行时外网请求。'}</div>
+              <div class="wa-author-name">ZMotu</div>
+              <div class="wa-author-sub">{store.lang === 'en' ? 'Creator & maintainer' : '作者与维护者'}</div>
             </div>
           </div>
           <div class="settings-actions">
@@ -599,16 +578,7 @@
 
         <div class="card set-section">
           <h2>{store.t('aboutCreditsTitle')}</h2>
-          <p class="set-note" style="margin-top:0">{store.t('aboutCredits')}</p>
-          <div class="wa-oss-list" style="margin-top:12px">
-            <span>BetterRGB (MIT)</span>
-            <span>Mechrevo-control-center-linux-main</span>
-            <span>FastLED (Fire2012)</span>
-            <span>Svelte 5</span>
-            <span>Coloris (MIT)</span>
-            <span>NAudio</span>
-            <span>Vortice</span>
-          </div>
+          <ReferenceProjects />
         </div>
       {/if}
     </div>

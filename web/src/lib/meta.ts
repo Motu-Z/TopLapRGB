@@ -93,7 +93,7 @@ export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' 
  * - Color mode always offers 单色/双色/多彩 (backend ColorSet handles 单色 as single color).
  * - 主色 / 辅色 / 调色盘 / 调色循环 only appear for the color modes they actually affect.
  * - 调色循环 keeps the reference order (折返平滑 first, matching backend default).
- * - TF-09 alignment: ensures color-cycle.spread has visibleWhen, and keeps waveform/shape/falloff
+ * - Ensures color-cycle.spread has visibleWhen, and keeps waveform/shape/falloff
  *   aligned without breaking backend contracts when the backend already supplies them.
  */
 export function normalizeEffects(list: EffectDef[]): EffectDef[] {
@@ -134,7 +134,7 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
       return np;
     });
 
-    // Inject TF-09 presentation params only if backend schema doesn't already declare them.
+    // Inject presentation params only if backend schema doesn't already declare them.
     if (WAVEFORM_EFFECTS.has(fx.id) && !schema.some((p) => p.key === 'waveform')) {
       schema.push({
         key: 'waveform',

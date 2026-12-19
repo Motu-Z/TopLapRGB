@@ -1,4 +1,4 @@
-﻿/* TopLapRGB design system ported from the reference demo (iqwq.com-aligned). */
+﻿/* TopLapRGB design system. */
 /* ===== Narrow-screen collapsible sections (<=1080px) ===== */
 .sec-collapse-btn {
   display: none;
@@ -71,6 +71,12 @@
   gap: 10px;
   margin-top: 12px;
 }
+.set-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
 .settings-hint {
   margin-top: 10px;
   font-size: 12.5px;
@@ -95,7 +101,7 @@
 }
 
 /* =====================================================================
-   TopLapRGB Design System — aligned with iqwq.com (reina0721/blog)
+   TopLapRGB Design System
    Calm misty sky-teal accent (#9bc0c9), crisp slate ink, soft elevation.
    ===================================================================== */
 :root {
@@ -108,7 +114,7 @@
   --motion-base: 220ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* Light theme tokens (iqwq.com) */
+  /* Light theme tokens */
   --bg: #fcfdff;
   --surface: #ffffff;
   --surface-card: #fcfdfd;
@@ -229,7 +235,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .skip:focus { left: 12px; }
 
 /* =====================================================================
-   Header Shell (iqwq.com exact layout & popover rhythm)
+   Header Shell (layout & popover rhythm)
    ===================================================================== */
 .site-header {
   position: fixed;
@@ -834,7 +840,7 @@ main {
 .view[hidden] { display: none !important; }
 
 /* =====================================================================
-   Home View (iqwq.com calm centered hero + preset entries)
+   Home View (calm centered hero + preset entries)
    ===================================================================== */
 .home-hero {
   min-height: calc(100dvh - var(--bar-height));
@@ -1238,7 +1244,7 @@ main {
     transition-duration: 0.001ms !important;
   }
 }
-/* ===== v2 additions (matching iqwq.com restraint & tokens) ===== */
+/* ===== v2 additions ===== */
 .brand-wrap {
   display: flex;
   align-items: center;
@@ -1642,13 +1648,14 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
-/* Pure-opacity view transition (no stiff vertical jump) */
+/* View transition: gentle fade + lift */
 .view-enter {
-  animation: viewEnter 220ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
+  animation: viewEnter 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 @keyframes viewEnter {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translateY(14px) scale(0.992); }
+  55% { opacity: 1; }
+  to { opacity: 1; transform: none; }
 }
 
 /* Unified .set-btn pill (identical for <button> and <a>) */
@@ -2017,6 +2024,13 @@ a.set-btn.primary:hover {
   font-size: 18px;
   font-weight: 700;
   flex: none;
+  overflow: hidden;
+}
+.wa-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .wa-author-name {
   font-size: 15.5px;
@@ -2041,17 +2055,43 @@ a.set-btn.primary:hover {
 }
 .wa-oss-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 16px;
   margin-top: 14px;
 }
-.wa-oss-list span {
-  padding: 4px 10px;
-  border-radius: 999px;
+.ref-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ref-group-label {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.ref-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  font-size: 12px;
+  text-decoration: none;
   color: var(--muted);
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+.ref-item:hover {
+  border-color: color-mix(in srgb, var(--accent-strong) 45%, var(--line));
+  background: var(--surface-subtle);
+}
+.ref-name {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .wa-footer {
   display: flex;
@@ -2193,45 +2233,6 @@ a.set-btn.primary:hover {
   max-width: 56ch;
   line-height: 1.55;
 }
-.fw-preset-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.fw-preset-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-.fw-preset-row.is-active {
-  background: var(--accent-container);
-  border-color: color-mix(in srgb, var(--accent-strong) 40%, transparent);
-}
-.fw-preset-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.fw-preset-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.fw-preset-tag {
-  font-size: 12px;
-  color: var(--muted);
-}
-.fw-preset-actions {
-  display: flex;
-  gap: 8px;
-}
-
 /* Paint session badge & controls */
 .paint-session-badge {
   display: inline-flex;
@@ -2393,6 +2394,9 @@ a.set-btn.primary:hover {
 .set-sec-head h2 {
   margin: 0;
 }
+.set-sec-head.is-tight {
+  margin-bottom: 0;
+}
 .set-row {
   display: flex;
   align-items: center;
@@ -2408,17 +2412,6 @@ a.set-btn.primary:hover {
   font-size: 14px;
   font-weight: 500;
   color: var(--ink);
-}
-.set-desc {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--muted);
-}
-.set-note {
-  margin: 14px 0 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--muted);
 }
 .diag-preview {
   margin: 14px 0 0;

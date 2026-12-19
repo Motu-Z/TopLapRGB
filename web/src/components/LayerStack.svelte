@@ -7,12 +7,9 @@
   let presetOpen = $state(false);
   let presetName = $state('');
   let presetWrapEl = $state<HTMLDivElement>();
-  let fwBusy = $state(false);
 
-  const FW_CUSTOM_PRESET_ID = 'fw-51';
   const builtinPresets = $derived(BUILTIN_PRESETS.filter((p) => store.isEffectSupported(store.effectOf(p.effect))));
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
-  const fwPresets = $derived(store.firmware?.presets ?? []);
 
   function onDocClick(e: MouseEvent) {
     if (!presetOpen || !presetWrapEl) return;
@@ -47,22 +44,14 @@
     presetName = '';
     store.showToast(store.lang === 'en' ? 'Preset saved.' : '已保存预设。');
   }
-
-  async function applyFwPreset(presetId: string, persist = false) {
-    if (fwBusy || !presetId) return;
-    fwBusy = true;
-    const err = await store.switchFirmwarePreset(presetId, persist);
-    fwBusy = false;
-    if (!err) store.showToast(persist ? store.t('fwSaveDone') : (store.lang === 'en' ? 'Preview applied.' : '已预览应用。'));
-  }
 </script>
 
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
-<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('modeFirmware') : store.t('layersTitle')}>
+<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? (store.lang === 'en' ? 'Firmware mode' : '固件模式') : store.t('layersTitle')}>
   <div class="console-head">
     <div class="sec-heading-btn">
-      <h2 class="sec-heading">{isFirmwareMode ? store.t('modeFirmware') : store.t('layersTitle')}</h2>
+      <h2 class="sec-heading">{isFirmwareMode ? (store.lang === 'en' ? 'Firmware mode' : '固件模式') : store.t('layersTitle')}</h2>
       <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.lang === 'en' ? 'Toggle section' : '折叠或展开'} onclick={() => collapsed = !collapsed}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -133,40 +122,17 @@
     <div class="card fw-mode-card">
       <div class="fw-mode-head">
         <div>
-          <h3 class="fw-mode-title">{store.lang === 'en' ? 'Firmware native presets' : '固件内置预设'}</h3>
+          <h3 class="fw-mode-title">{store.lang === 'en' ? 'Firmware native mode' : '固件原生模式'}</h3>
           <p class="fw-mode-sub">
             {store.lang === 'en'
-              ? 'Software layer stack is paused while running firmware-native mode.'
-              : '当前为固件原生模式，软件图层栈已暂停。列表可见 fw-51「自定义画面」（写入仅保留当前一帧静态画面，断电重启行为待实机复验）。'}
+              ? 'Software layer stack is paused. Choose a firmware preset under Effects → Factory.'
+              : '软件图层栈已暂停。可在「灯效 → 原厂」中选择固件预设。'}
           </p>
         </div>
         <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>
           {store.lang === 'en' ? 'Switch to Software' : '切回软件接管'}
         </button>
       </div>
-
-      {#if fwPresets.length}
-        <div class="fw-preset-list">
-          {#each fwPresets as fp (fp.id)}
-            <div class="fw-preset-row" class:is-active={store.firmware?.activePreset === fp.id}>
-              <div class="fw-preset-info">
-                <span class="fw-preset-name">{fp.name}</span>
-                <span class="fw-preset-tag">{fp.id === FW_CUSTOM_PRESET_ID ? (store.lang === 'en' ? 'Custom frame · fw-51' : '自定义画面 · fw-51') : (store.lang === 'en' ? `Built-in · ${fp.id}` : `固件内置 · ${fp.id}`)}</span>
-              </div>
-              <div class="fw-preset-actions">
-                <button type="button" class="set-btn" disabled={fwBusy} onclick={() => applyFwPreset(fp.id, false)}>
-                  {store.lang === 'en' ? 'Preview' : '预览应用'}
-                </button>
-                <button type="button" class="set-btn" disabled={fwBusy || !store.firmware?.canWritePersist} onclick={() => applyFwPreset(fp.id, true)}>
-                  {store.lang === 'en' ? 'Save to Firmware' : '保存至固件'}
-                </button>
-              </div>
-            </div>
-          {/each}
-        </div>
-      {:else}
-        <p class="pp-empty">{store.t('fwPresetUnavailable')}</p>
-      {/if}
     </div>
   {:else}
     <div class="layer-list">
