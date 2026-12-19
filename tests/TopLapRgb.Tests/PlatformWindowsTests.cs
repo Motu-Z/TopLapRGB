@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows;
 using Xunit;
@@ -121,6 +123,101 @@ public class WindowsPlatformTests
             Assert.False(string.IsNullOrEmpty(error));
         }
     }
+
+    [Fact]
+    public async Task HidDeviceChangeMonitor_FilterSkipsOtherVendorAndAcceptsTarget()
+    {
+        using var monitor = new HidDeviceChangeMonitor
+        {
+            InterfacePathFilter = path => path.Contains("vid_048d", StringComparison.OrdinalIgnoreCase),
+        };
+        int arrivals = 0;
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.DeviceArrived += () =>
+        {
+            Interlocked.Increment(ref arrivals);
+            first.TrySetResult();
+        };
+        Assert.True(monitor.Start(), monitor.LastError);
+
+        IntPtr other = AllocInterfaceNotification(@"\\?\hid#vid_046d&pid_c52b#1");
+        IntPtr target = AllocInterfaceNotification(@"\\?\hid#vid_048d&pid_600b&mi_01#2");
+        IntPtr nameless = AllocInterfaceNotification("");
+        try
+        {
+            PostDeviceArrival(monitor.WindowHandle, other);
+            await Task.Delay(450);
+            Assert.Equal(0, Volatile.Read(ref arrivals));
+
+            PostDeviceArrival(monitor.WindowHandle, target);
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(1, Volatile.Read(ref arrivals));
+            Assert.Equal(@"\\?\hid#vid_048d&pid_600b&mi_01#2", HidDeviceChangeMonitor.ReadInterfacePath(target));
+
+            // 路径缺失按放行处理并记日志
+            var fallbackLogs = new List<string>();
+            using var rejecting = new HidDeviceChangeMonitor
+            {
+                InterfacePathFilter = _ => false,
+                Log = fallbackLogs.Add,
+            };
+            Assert.True(rejecting.AcceptInterfaceNotification(nameless));
+            Assert.Single(fallbackLogs);
+            Assert.False(rejecting.AcceptInterfaceNotification(other));
+            Assert.False(rejecting.AcceptInterfaceNotification(target));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(other);
+            Marshal.FreeHGlobal(target);
+            Marshal.FreeHGlobal(nameless);
+        }
+    }
+
+    [Fact]
+    public async Task HidDeviceChangeMonitor_WithoutFilter_AcceptsAnyHidArrival()
+    {
+        using var monitor = new HidDeviceChangeMonitor();
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.DeviceArrived += () => arrived.TrySetResult();
+        Assert.True(monitor.Start(), monitor.LastError);
+
+        IntPtr other = AllocInterfaceNotification(@"\\?\hid#vid_046d&pid_c52b#1");
+        try
+        {
+            PostDeviceArrival(monitor.WindowHandle, other);
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(other);
+        }
+    }
+
+    private static IntPtr AllocInterfaceNotification(string path)
+    {
+        const int headerSize = 28; // dbcc_size + dbcc_devicetype + dbcc_reserved + dbcc_classguid
+        byte[] name = Encoding.Unicode.GetBytes(path + "\0");
+        IntPtr ptr = Marshal.AllocHGlobal(headerSize + name.Length);
+        Marshal.WriteInt32(ptr, 0, headerSize + name.Length);
+        Marshal.WriteInt32(ptr, 4, 5);
+        Marshal.WriteInt32(ptr, 8, 0);
+        for (int i = 12; i < headerSize; i++) Marshal.WriteByte(ptr, i, 0);
+        Marshal.Copy(name, 0, IntPtr.Add(ptr, headerSize), name.Length);
+        return ptr;
+    }
+
+    private static void PostDeviceArrival(IntPtr hwnd, IntPtr lParam)
+    {
+        IntPtr result;
+        IntPtr sent = SendMessageTimeoutW(hwnd, 0x0219, new IntPtr(0x8000), lParam, 0x0002, 2000, out result);
+        int error = Marshal.GetLastWin32Error();
+        if (sent == IntPtr.Zero && error != 0)
+            Assert.Fail($"hwnd=0x{hwnd:X} sent=0x{sent:X} result=0x{result:X} error={error}");
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
     [Fact]
     public void RawInputKeyboard_DisposeExitsPromptly()

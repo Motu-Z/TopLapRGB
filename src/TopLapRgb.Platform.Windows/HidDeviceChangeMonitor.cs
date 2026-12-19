@@ -13,9 +13,11 @@ public sealed class HidDeviceChangeMonitor : IDisposable
     private const uint DeviceNotifyWindowHandle = 0x00000000;
     private const uint DebounceMilliseconds = 300;
     private const nuint TimerId = 1;
+    private const int DeviceNameLength = 256;
 
     private static readonly IntPtr HwndMessage = new(-3);
     private static readonly Guid HidInterfaceGuid = new("4d1e55b2-f16f-11cf-88cb-001111000030");
+    private static readonly int DeviceNameOffset = Marshal.OffsetOf<DeviceBroadcastDeviceInterface>(nameof(DeviceBroadcastDeviceInterface.Name)).ToInt32();
     private static int _classSequence;
 
     private readonly object _gate = new();
@@ -30,7 +32,14 @@ public sealed class HidDeviceChangeMonitor : IDisposable
 
     public event Action? DeviceArrived;
 
+    /// <summary>接口路径过滤谓词；返回 false 的设备到达通知被忽略，null 时不过滤。</summary>
+    public Func<string, bool>? InterfacePathFilter { get; set; }
+
+    public Action<string>? Log { get; set; }
+
     public string? LastError { get; private set; }
+
+    internal IntPtr WindowHandle => _window;
 
     public bool Start()
     {
@@ -94,6 +103,7 @@ public sealed class HidDeviceChangeMonitor : IDisposable
                 Size = (uint)Marshal.SizeOf<DeviceBroadcastDeviceInterface>(),
                 DeviceType = DbtDevTypDeviceInterface,
                 ClassGuid = HidInterfaceGuid,
+                Name = "",
             };
             _notification = RegisterDeviceNotificationW(_window, ref filter, DeviceNotifyWindowHandle);
             if (_notification == IntPtr.Zero)
@@ -131,7 +141,8 @@ public sealed class HidDeviceChangeMonitor : IDisposable
     {
         if (msg == WmDeviceChange)
         {
-            if (wParam.ToInt64() == DbtDeviceArrival && IsInterfaceNotification(lParam)) OnDeviceArrival(hwnd);
+            if (wParam.ToInt64() == DbtDeviceArrival && IsInterfaceNotification(lParam) && AcceptInterfaceNotification(lParam))
+                OnDeviceArrival(hwnd);
             return IntPtr.Zero;
         }
         if (msg == WmTimer)
@@ -159,6 +170,34 @@ public sealed class HidDeviceChangeMonitor : IDisposable
         if (lParam == IntPtr.Zero) return false;
         var header = Marshal.PtrToStructure<DeviceBroadcastHeader>(lParam);
         return header.DeviceType == DbtDevTypDeviceInterface;
+    }
+
+    internal bool AcceptInterfaceNotification(IntPtr lParam)
+    {
+        var filter = InterfacePathFilter;
+        if (filter == null) return true;
+        string? path = ReadInterfacePath(lParam);
+        if (string.IsNullOrEmpty(path))
+        {
+            Log?.Invoke("设备到达通知缺少接口路径，按放行处理");
+            return true;
+        }
+        try
+        {
+            if (filter(path)) return true;
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke("设备路径过滤异常，按放行处理：" + ex.GetType().Name + " " + ex.Message);
+            return true;
+        }
+        return false;
+    }
+
+    internal static string? ReadInterfacePath(IntPtr lParam)
+    {
+        // dbcc_name 为变长宽字符串，通知缓冲区按实际长度分配，不能按固定 256 字符结构体整体读取
+        return Marshal.PtrToStringUni(IntPtr.Add(lParam, DeviceNameOffset));
     }
 
     private void OnDeviceArrival(IntPtr hwnd)
@@ -195,13 +234,15 @@ public sealed class HidDeviceChangeMonitor : IDisposable
         public uint Reserved;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DeviceBroadcastDeviceInterface
     {
         public uint Size;
         public uint DeviceType;
         public uint Reserved;
         public Guid ClassGuid;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = DeviceNameLength)]
+        public string? Name;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

@@ -54,6 +54,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         TimeSpan.FromSeconds(16),
         TimeSpan.FromSeconds(30),
     ];
+    private static readonly TimeSpan ArrivalFirstProbeDelay = TimeSpan.FromMilliseconds(150);
 
     private readonly KeyboardLayout _layout;
     private readonly LightingEngine _engine;
@@ -99,6 +100,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _startFailLogged; // _hwGate
     private volatile bool _softwareOutput; // _hwGate 写；帧循环无锁只读，用于判定软件流尚未建立
     private bool _recoveryNeeded; // _hwGate
+    private bool _recoveryImmediate; // _hwGate，设备到达触发的恢复首档用短延迟
     private bool _recoveryRunning; // _hwGate
     private Task? _recoveryTask; // _hwGate
     private int _hardwareGeneration; // _hwGate，宿主显式 Attach/Detach 时递增
@@ -232,6 +234,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         {
             if (_stopping || _hardwareRecoverer == null || _hardwareSuspended || _recoveryRunning) return;
             _recoveryNeeded = true;
+            _recoveryImmediate = true;
         }
         RequestWake();
     }
@@ -444,6 +447,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _hardwareFaulted = false;
             _startFailLogged = false;
             _recoveryNeeded = false;
+            _recoveryImmediate = false;
             _hardwareGeneration++;
             Interlocked.Increment(ref _hardwareEpoch);
         }
@@ -463,6 +467,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _hardwareFaulted = false;
             _startFailLogged = false;
             _recoveryNeeded = false;
+            _recoveryImmediate = false;
             _hardwareGeneration++;
             Interlocked.Increment(ref _hardwareEpoch);
         }
@@ -706,12 +711,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void TryStartRecovery()
     {
         bool start;
+        bool immediate;
         lock (_hwGate)
         {
             start = _recoveryNeeded;
+            immediate = _recoveryImmediate;
             _recoveryNeeded = false;
+            _recoveryImmediate = false;
         }
-        if (start) StartRecovery();
+        if (start) StartRecovery(immediate);
     }
 
     private void SubmitHardwareLocked(ref List<string>? reports)
@@ -768,7 +776,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         SetSoftwareOutputLocked(false);
     }
 
-    private void StartRecovery()
+    private void StartRecovery(bool immediate = false)
     {
         if (_hardwareRecoverer == null) return;
         var token = _loopCts.Token;
@@ -777,11 +785,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         {
             if (_recoveryRunning || token.IsCancellationRequested) return;
             _recoveryRunning = true;
-            _recoveryTask = Task.Run(() => RecoveryLoopAsync(token), CancellationToken.None);
+            _recoveryTask = Task.Run(() => RecoveryLoopAsync(token, immediate), CancellationToken.None);
         }
     }
 
-    private async Task RecoveryLoopAsync(CancellationToken token)
+    private async Task RecoveryLoopAsync(CancellationToken token, bool immediateFirstProbe)
     {
         try
         {
@@ -797,7 +805,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     exhausted = false;
                     break;
                 }
-                await DelayRecoveryAsync(RecoveryBackoff[Math.Min(attempt, RecoveryBackoff.Length - 1)], token).ConfigureAwait(false);
+                // 设备到达触发时首探用短延迟，失败后的退避档位仍从 2s 起
+                int backoffIndex = immediateFirstProbe ? attempt - 1 : attempt;
+                TimeSpan delay = backoffIndex < 0
+                    ? ArrivalFirstProbeDelay
+                    : RecoveryBackoff[Math.Min(backoffIndex, RecoveryBackoff.Length - 1)];
+                await DelayRecoveryAsync(delay, token).ConfigureAwait(false);
                 if (token.IsCancellationRequested)
                 {
                     exhausted = false;
@@ -836,6 +849,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                             _hardwareFaulted = false;
                             _startFailLogged = false;
                             _recoveryNeeded = false;
+                            _recoveryImmediate = false;
                             Interlocked.Increment(ref _hardwareEpoch);
                             accepted = true;
                         }
@@ -1251,6 +1265,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         ApplyState(next);
         List<string>? reports = null;
         bool startRecovery = false;
+        bool immediateRecovery = false;
         lock (_hwGate)
         {
             if (_runModeSnapshot == RunMode.ActiveSoftware && _keyboard != null
@@ -1266,11 +1281,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 _recoveryNeeded = false;
                 startRecovery = true;
+                immediateRecovery = _recoveryImmediate;
+                _recoveryImmediate = false;
             }
         }
         RequestFrameNow();
         FlushReports(reports);
-        if (startRecovery) StartRecovery();
+        if (startRecovery) StartRecovery(immediateRecovery);
         Report(message);
         StateDirty?.Invoke("hotkey");
     }

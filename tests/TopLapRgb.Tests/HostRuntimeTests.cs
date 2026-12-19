@@ -2292,13 +2292,59 @@ public class HostRuntimeTests
                 && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
             await Task.Delay(150);
             Assert.Equal(1, Volatile.Read(ref recoverCalls));
-            Assert.Equal(TimeSpan.FromSeconds(2), delays[0]);
+            Assert.Equal(TimeSpan.FromMilliseconds(150), delays[0]);
             await runtime.StopAsync();
         }
         finally
         {
             recoveredProbe?.Dispose();
         }
+    }
+
+    [Fact]
+    public async Task Runtime_NotifyHardwareChanged_FailureFallsBackToStandardBackoff()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        _ = oldChannel;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            return null;
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+
+        runtime.NotifyHardwareChanged();
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 5, 3000));
+        await Task.Delay(150);
+        Assert.Equal(5, Volatile.Read(ref recoverCalls));
+        var delaySnapshot = delays.ToArray();
+        Assert.Equal(new[]
+        {
+            TimeSpan.FromMilliseconds(150), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4),
+            TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16),
+        }, delaySnapshot);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public void Server_IsTongfangHidPath_MatchesVendorCaseInsensitively()
+    {
+        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_048d&pid_600b&mi_01&col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
+        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#VID_048D&pid_600b#2"));
+        Assert.False(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_046d&pid_c52b&mi_00#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
+        Assert.False(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_048e&pid_600b#2"));
+        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_zzzz&pid_600b#2"));
+        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\usb#other-device"));
     }
 
     [Fact]
