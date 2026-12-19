@@ -2,10 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Exe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
     <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />

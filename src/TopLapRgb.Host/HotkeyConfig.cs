@@ -76,6 +76,57 @@ public static class HotkeyConfigJson
         }
     }
 
+    /// <summary>读取整份状态文档（layoutId/state/hotkeys）；缺失或损坏的节点回退默认值，不抛异常。</summary>
+    public static (LightingState State, HotkeyConfig Hotkeys) ReadStateDocument(string path, Action<string>? log = null)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                log?.Invoke("未找到状态配置，使用默认值");
+                return (DefaultState.Create(), HotkeyConfig.CreateDefault());
+            }
+            string json = File.ReadAllText(path);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return (ReadStateFromElement(root, log), ReadHotkeysFromElement(root, log));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
+        {
+            log?.Invoke("读取状态配置失败，使用默认值：" + ex.GetType().Name + " " + ex.Message);
+            return (DefaultState.Create(), HotkeyConfig.CreateDefault());
+        }
+    }
+
+    private static LightingState ReadStateFromElement(JsonElement root, Action<string>? log)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("state", out var node))
+        {
+            log?.Invoke("灯效状态缺失，使用默认值");
+            return DefaultState.Create();
+        }
+        if (node.ValueKind != JsonValueKind.Object)
+        {
+            log?.Invoke("灯效状态无效，使用默认值");
+            return DefaultState.Create();
+        }
+        try
+        {
+            var state = node.Deserialize<LightingState>(LightingJson.Options);
+            if (state == null)
+            {
+                log?.Invoke("灯效状态无效，使用默认值");
+                return DefaultState.Create();
+            }
+            return state;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+        {
+            log?.Invoke("灯效状态无效，使用默认值：" + ex.Message);
+            return DefaultState.Create();
+        }
+    }
+
     public static HotkeyConfig ReadHotkeysFromElement(JsonElement root, Action<string>? log = null)
     {
         if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("hotkeys", out var node))

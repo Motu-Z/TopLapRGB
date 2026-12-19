@@ -712,6 +712,86 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public void HotkeyConfigJson_ReadStateDocument_RoundTripsAndFallsBack()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-state-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var state = DefaultState.Create();
+            state.Brightness = 0.5;
+            state.RunMode = RunMode.Idle;
+            state.TargetFps = 24;
+            var hotkeys = new HotkeyConfig
+            {
+                Enabled = false,
+                BrightnessStepPercent = 10,
+                Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessUp }],
+            };
+            string path = Path.Combine(dir, "state.json");
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys));
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path);
+            Assert.Equal(0.5, loaded.State.Brightness, 6);
+            Assert.Equal(RunMode.Idle, loaded.State.RunMode);
+            Assert.Equal(24, loaded.State.TargetFps);
+            Assert.Single(loaded.State.Layers);
+            Assert.Equal("wave", loaded.State.Layers[0].Effect);
+            Assert.False(loaded.Hotkeys.Enabled);
+            Assert.Equal(10, loaded.Hotkeys.BrightnessStepPercent);
+            Assert.Equal(200, loaded.Hotkeys.Bindings![0].Code);
+
+            var logs = new List<string>();
+            var missing = HotkeyConfigJson.ReadStateDocument(Path.Combine(dir, "missing.json"), logs.Add);
+            Assert.Equal(1, missing.State.Brightness);
+            Assert.Equal(RunMode.ActiveSoftware, missing.State.RunMode);
+            Assert.Single(missing.State.Layers);
+            Assert.Equal([177, 178], missing.Hotkeys.Bindings!.Select(b => b.Code).ToArray());
+            Assert.NotEmpty(logs);
+
+            string bad = Path.Combine(dir, "bad.json");
+            File.WriteAllText(bad, "{not json");
+            logs.Clear();
+            var fromBad = HotkeyConfigJson.ReadStateDocument(bad, logs.Add);
+            Assert.Single(fromBad.State.Layers);
+            Assert.Equal(25, fromBad.Hotkeys.BrightnessStepPercent);
+            Assert.NotEmpty(logs);
+
+            string noState = Path.Combine(dir, "nostate.json");
+            File.WriteAllText(noState, "{\"layoutId\":\"generic\",\"hotkeys\":{\"enabled\":false,\"brightnessStepPercent\":50,\"bindings\":[{\"code\":300,\"action\":\"brightnessDown\"}]}}");
+            logs.Clear();
+            var fromNoState = HotkeyConfigJson.ReadStateDocument(noState, logs.Add);
+            Assert.Equal("wave", fromNoState.State.Layers[0].Effect);
+            Assert.False(fromNoState.Hotkeys.Enabled);
+            Assert.Equal(50, fromNoState.Hotkeys.BrightnessStepPercent);
+            Assert.Equal(300, fromNoState.Hotkeys.Bindings![0].Code);
+            Assert.NotEmpty(logs);
+
+            string badState = Path.Combine(dir, "badstate.json");
+            File.WriteAllText(badState, "{\"state\":{\"brightness\":\"oops\"}}");
+            logs.Clear();
+            var fromBadState = HotkeyConfigJson.ReadStateDocument(badState, logs.Add);
+            Assert.Equal(1, fromBadState.State.Brightness);
+            Assert.Single(fromBadState.State.Layers);
+            Assert.Equal([177, 178], fromBadState.Hotkeys.Bindings!.Select(b => b.Code).ToArray());
+            Assert.NotEmpty(logs);
+
+            string stateOnly = Path.Combine(dir, "stateonly.json");
+            File.WriteAllText(stateOnly, "{\"state\":{\"brightness\":0.75,\"runMode\":\"Idle\"}}");
+            logs.Clear();
+            var fromStateOnly = HotkeyConfigJson.ReadStateDocument(stateOnly, logs.Add);
+            Assert.Equal(0.75, fromStateOnly.State.Brightness, 6);
+            Assert.Equal(RunMode.Idle, fromStateOnly.State.RunMode);
+            Assert.Equal(25, fromStateOnly.Hotkeys.BrightnessStepPercent);
+            Assert.NotEmpty(logs);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void StateDocumentSerialization_PreservesHotkeysAcrossStateUpdates()
     {
         var hotkeys = new HotkeyConfig

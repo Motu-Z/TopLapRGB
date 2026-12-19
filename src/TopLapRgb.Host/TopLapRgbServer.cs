@@ -141,6 +141,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         monitor.Dispose();
     }
 
+    public void ApplyState(LightingState state) => _runtime.ApplyState(state);
     public void SuspendOutput() => _runtime.SuspendOutput();
     public bool ResumeOutput() => _runtime.ResumeOutput();
     public void DetachHardware() => _runtime.DetachHardware();
