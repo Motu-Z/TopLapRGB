@@ -12,7 +12,7 @@ namespace TopLapRgb.Playground;
 
 internal static class Program
 {
-    private const string SingleInstanceMutexName = @"Local\TopLapRgb.Playground.SingleInstance";
+    private const string SingleInstanceMutexName = @"Local\TopLapRGB.SingleInstance";
     private const int AttachParentProcess = -1;
     private const uint StdOutputHandle = unchecked((uint)-11);
     private const uint StdErrorHandle = unchecked((uint)-12);
