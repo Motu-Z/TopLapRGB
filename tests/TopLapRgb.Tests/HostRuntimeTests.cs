@@ -77,7 +77,7 @@ public class HostRuntimeTests
     }
 
     private static TopLapRgbRuntime CreateRuntime(TongfangKeyboard keyboard, Func<bool> demand, List<bool> events, List<string> logs,
-        IAcpiKeyEventSource? acpiKeys = null, HotkeyConfig? hotkeys = null)
+        IAcpiKeyEventSource? acpiKeys = null, HotkeyConfig? hotkeys = null, IGlobalHotkeySource? globalKeys = null)
     {
         var layout = TestLayouts.Generic();
         var state = DefaultState.Create();
@@ -93,6 +93,7 @@ public class HostRuntimeTests
             Telemetry = new StubTelemetry(),
             FrameDemand = demand,
             AcpiKeyEvents = acpiKeys,
+            GlobalHotkeyEvents = globalKeys,
             Hotkeys = hotkeys,
             Log = m =>
             {
@@ -104,6 +105,97 @@ public class HostRuntimeTests
             lock (events) events.Add(active);
         };
         return runtime;
+    }
+
+    private sealed class FakeGlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposable
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<(int Modifiers, int VirtualKey), Action> _handlers = new();
+        private readonly List<Subscription> _subscriptions = new();
+        private readonly List<(int Modifiers, int VirtualKey)> _attempted = new();
+
+        public HashSet<(int Modifiers, int VirtualKey)> Rejected { get; } = new();
+        public bool Disposed { get; private set; }
+        public int StartCount { get; private set; }
+
+        public (int Modifiers, int VirtualKey)[] AttemptedKeys
+        {
+            get { lock (_gate) return _attempted.ToArray(); }
+        }
+
+        public (int Modifiers, int VirtualKey)[] ActiveKeys
+        {
+            get { lock (_gate) return _handlers.Keys.ToArray(); }
+        }
+
+        public bool AllSubscriptionsDisposed
+        {
+            get { lock (_gate) return _subscriptions.All(s => s.Disposed); }
+        }
+
+        public void Start()
+        {
+            lock (_gate) StartCount++;
+        }
+
+        public IDisposable? Subscribe(int modifiers, int virtualKey, Action handler)
+        {
+            lock (_gate)
+            {
+                var key = (modifiers, virtualKey);
+                _attempted.Add(key);
+                if (Rejected.Contains(key) || _handlers.ContainsKey(key)) return null;
+                _handlers[key] = handler;
+                var subscription = new Subscription(this, key, handler);
+                _subscriptions.Add(subscription);
+                return subscription;
+            }
+        }
+
+        public void Raise(int modifiers, int virtualKey)
+        {
+            Action? handler;
+            lock (_gate) _handlers.TryGetValue((modifiers, virtualKey), out handler);
+            handler?.Invoke();
+        }
+
+        private void Remove((int Modifiers, int VirtualKey) key, Action handler)
+        {
+            lock (_gate)
+            {
+                if (_handlers.TryGetValue(key, out var existing) && existing == handler) _handlers.Remove(key);
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+
+        internal sealed class Subscription : IDisposable
+        {
+            private FakeGlobalHotkeySource? _owner;
+            private readonly Action _handler;
+            private readonly (int Modifiers, int VirtualKey) _key;
+
+            public Subscription(FakeGlobalHotkeySource owner, (int Modifiers, int VirtualKey) key, Action handler)
+            {
+                _owner = owner;
+                _key = key;
+                _handler = handler;
+            }
+
+            public bool Disposed { get; private set; }
+
+            public void Dispose()
+            {
+                var owner = Interlocked.Exchange(ref _owner, null);
+                if (owner == null) return;
+                Disposed = true;
+                owner.Remove(_key, _handler);
+            }
+        }
     }
 
     private sealed class SlowWriteHidChannel : IHidChannel
@@ -619,6 +711,311 @@ public class HostRuntimeTests
         await runtime.StopAsync();
         Assert.True(owned.Disposed);
         Assert.Null(runtime.OwnedKeySource);
+    }
+
+    [Fact]
+    public async Task Runtime_GlobalHotkeys_ToggleLighting_SwitchesRunModeAndKeepsLayers()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeGlobalHotkeySource();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 120, Action = HotkeyAction.ToggleLighting },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, null, hotkeys, source);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        var before = runtime.GetStateSnapshot();
+        Assert.Equal(RunMode.ActiveSoftware, before.RunMode);
+
+        source.Raise(3, 120);
+        var idle = runtime.GetStateSnapshot();
+        Assert.Equal(RunMode.Idle, idle.RunMode);
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Equal(before.Layers.Count, idle.Layers.Count);
+        Assert.Equal(before.Layers[0].Effect, idle.Layers[0].Effect);
+        Assert.Equal(before.Layers[0].Params!.Count, idle.Layers[0].Params!.Count);
+        foreach (var pair in before.Layers[0].Params!) Assert.Equal(pair.Value, idle.Layers[0].Params![pair.Key]);
+        Assert.Equal(1.0, idle.Brightness, 6);
+
+        source.Raise(3, 120);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+
+        var native = runtime.GetStateSnapshot();
+        native.RunMode = RunMode.FirmwareNative;
+        runtime.ApplyState(native);
+        Assert.Equal(RunMode.FirmwareNative, runtime.GetStateSnapshot().RunMode);
+        Assert.False(keyboard.SoftwareStreaming);
+        source.Raise(3, 120);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键：灯效开关"));
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+    }
+
+    [Fact]
+    public async Task Runtime_GlobalHotkeys_NextEffect_CyclesFallsBackAndSkipsWithoutVisibleLayer()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeGlobalHotkeySource();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 121, Action = HotkeyAction.NextEffect },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, null, hotkeys, source);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        var ids = runtime.Effects.Select(e => e.Id).ToArray();
+        int startIndex = Array.IndexOf(ids, "wave");
+        Assert.True(startIndex >= 0);
+        var original = runtime.GetStateSnapshot().Layers[0];
+        int stateDirty = 0;
+        runtime.StateDirty += _ => Interlocked.Increment(ref stateDirty);
+
+        for (int i = 1; i <= ids.Length; i++)
+        {
+            source.Raise(3, 121);
+            var layer = runtime.GetStateSnapshot().Layers[0];
+            Assert.Equal(ids[(startIndex + i) % ids.Length], layer.Effect);
+            Assert.Equal(original.Params!.Count, layer.Params!.Count);
+            foreach (var pair in original.Params!) Assert.Equal(pair.Value, layer.Params![pair.Key]);
+            Assert.Equal(original.Opacity, layer.Opacity);
+            Assert.Equal(original.Blend, layer.Blend);
+        }
+        Assert.Equal(ids.Length, Volatile.Read(ref stateDirty));
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键：切换灯效"));
+
+        var unknown = runtime.GetStateSnapshot();
+        unknown.Layers[0].Effect = "does-not-exist";
+        runtime.ApplyState(unknown);
+        source.Raise(3, 121);
+        Assert.Equal(ids[0], runtime.GetStateSnapshot().Layers[0].Effect);
+
+        var hidden = runtime.GetStateSnapshot();
+        hidden.Layers[0].Visible = false;
+        runtime.ApplyState(hidden);
+        int dirtyBefore = Volatile.Read(ref stateDirty);
+        source.Raise(3, 121);
+        Assert.Equal(ids[0], runtime.GetStateSnapshot().Layers[0].Effect);
+        Assert.False(runtime.GetStateSnapshot().Layers[0].Visible);
+        Assert.Equal(dirtyBefore, Volatile.Read(ref stateDirty));
+        Assert.Contains(Snapshot(logs), l => l.Contains("无可见图层"));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_GlobalHotkeys_ReconfigureConflictAndOwnership()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeGlobalHotkeySource();
+        source.Rejected.Add((3, 122));
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 120, Action = HotkeyAction.ToggleLighting },
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 122, Action = HotkeyAction.NextEffect },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, null, hotkeys, source);
+        runtime.Start();
+        Assert.Equal(1, source.StartCount);
+        Assert.Equal(2, source.AttemptedKeys.Length);
+        Assert.Contains((3, 120), source.ActiveKeys);
+        Assert.DoesNotContain((3, 122), source.ActiveKeys);
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键已注册"));
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键注册失败，已跳过"));
+
+        await runtime.ApplyHotkeysAsync(new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 2, VirtualKey = 77, Action = HotkeyAction.NextEffect },
+            ],
+        });
+        Assert.Equal(2, source.StartCount);
+        Assert.Equal(new[] { (2, 77) }, source.ActiveKeys);
+        Assert.False(source.Disposed);
+        source.Raise(3, 120);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        source.Raise(2, 77);
+        Assert.NotEqual("wave", runtime.GetStateSnapshot().Layers[0].Effect);
+
+        await runtime.ApplyHotkeysAsync(new HotkeyConfig
+        {
+            Enabled = false,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 2, VirtualKey = 77, Action = HotkeyAction.NextEffect },
+            ],
+        });
+        Assert.Empty(source.ActiveKeys);
+        Assert.Equal(2, source.StartCount);
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+        Assert.False(source.Disposed);
+
+        await using (var empty = CreateRuntime(keyboard, () => false, events, logs, null,
+            new HotkeyConfig { Enabled = true, BrightnessStepPercent = 25, Bindings = [], GlobalBindings = [] }))
+        {
+            empty.Start();
+            Assert.Null(empty.OwnedGlobalHotkeySource);
+            Assert.Null(empty.OwnedKeySource);
+            await empty.StopAsync();
+            Assert.Null(empty.OwnedGlobalHotkeySource);
+        }
+    }
+
+    [Fact]
+    public void HotkeyConfig_NormalizeSeparatesAcpiAndGlobalBindings()
+    {
+        var config = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 10,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 178, Action = HotkeyAction.ToggleLighting },
+                new HotkeyBinding { Code = 179, Action = HotkeyAction.BrightnessUp },
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessUp },
+                new HotkeyBinding { Code = 65536, Action = HotkeyAction.BrightnessUp },
+            ],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 76, Action = HotkeyAction.ToggleLighting },
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 76, Action = HotkeyAction.NextEffect },
+                new GlobalHotkeyBinding { Modifiers = 0, VirtualKey = 77, Action = HotkeyAction.ToggleLighting },
+                new GlobalHotkeyBinding { Modifiers = 16, VirtualKey = 78, Action = HotkeyAction.NextEffect },
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 0, Action = HotkeyAction.NextEffect },
+                new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 255, Action = HotkeyAction.NextEffect },
+                new GlobalHotkeyBinding { Modifiers = 5, VirtualKey = 75, Action = HotkeyAction.BrightnessDown },
+                new GlobalHotkeyBinding { Modifiers = 2, VirtualKey = 77, Action = HotkeyAction.NextEffect },
+            ],
+        };
+        var normalized = config.Normalize();
+        Assert.Equal([177, 179], normalized.Bindings!.Select(b => b.Code).ToArray());
+        Assert.Equal([HotkeyAction.BrightnessDown, HotkeyAction.BrightnessUp], normalized.Bindings!.Select(b => b.Action).ToArray());
+        Assert.Equal(2, normalized.GlobalBindings!.Count);
+        Assert.Equal((3, 76, HotkeyAction.ToggleLighting), (normalized.GlobalBindings[0].Modifiers, normalized.GlobalBindings[0].VirtualKey, normalized.GlobalBindings[0].Action));
+        Assert.Equal((2, 77, HotkeyAction.NextEffect), (normalized.GlobalBindings[1].Modifiers, normalized.GlobalBindings[1].VirtualKey, normalized.GlobalBindings[1].Action));
+        Assert.Empty(HotkeyConfig.CreateDefault().GlobalBindings!);
+    }
+
+    [Fact]
+    public void HotkeyConfigJson_GlobalBindings_RoundTripsAndOldConfigDefaultsEmpty()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-global-hotkey-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var state = DefaultState.Create();
+            var hotkeys = new HotkeyConfig
+            {
+                Enabled = true,
+                BrightnessStepPercent = 25,
+                Bindings = [new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown }],
+                GlobalBindings =
+                [
+                    new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 120, Action = HotkeyAction.ToggleLighting },
+                    new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 121, Action = HotkeyAction.NextEffect },
+                ],
+            };
+            string path = Path.Combine(dir, "state.json");
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys));
+            string raw = File.ReadAllText(path);
+            Assert.Contains("\"globalBindings\"", raw);
+            Assert.Contains("\"toggleLighting\"", raw);
+            Assert.Contains("\"nextEffect\"", raw);
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path);
+            Assert.Equal(2, loaded.Hotkeys.GlobalBindings!.Count);
+            Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (loaded.Hotkeys.GlobalBindings[0].Modifiers, loaded.Hotkeys.GlobalBindings[0].VirtualKey, loaded.Hotkeys.GlobalBindings[0].Action));
+            Assert.Equal((3, 121, HotkeyAction.NextEffect), (loaded.Hotkeys.GlobalBindings[1].Modifiers, loaded.Hotkeys.GlobalBindings[1].VirtualKey, loaded.Hotkeys.GlobalBindings[1].Action));
+
+            string legacy = Path.Combine(dir, "legacy.json");
+            File.WriteAllText(legacy, "{\"hotkeys\":{\"enabled\":true,\"brightnessStepPercent\":25,\"bindings\":[{\"code\":177,\"action\":\"brightnessDown\"}]}}");
+            var old = HotkeyConfigJson.ReadFromStateFile(legacy);
+            Assert.Single(old.Bindings!);
+            Assert.NotNull(old.GlobalBindings);
+            Assert.Empty(old.GlobalBindings!);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Server_ParseHotkeyConfigRequest_PreservesGlobalBindingsWhenFieldAbsent()
+    {
+        var current = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown }],
+            GlobalBindings = [new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 120, Action = HotkeyAction.ToggleLighting }],
+        };
+
+        byte[] body = Encoding.UTF8.GetBytes("{\"enabled\":true,\"brightnessStepPercent\":10,\"bindings\":[{\"code\":200,\"action\":\"brightnessDown\"}]}");
+        var parsed = TopLapRgbServer.ParseHotkeyConfigRequest(body, current)!;
+        Assert.Equal(10, parsed.BrightnessStepPercent);
+        Assert.Single(parsed.Bindings!);
+        Assert.Equal(200, parsed.Bindings![0].Code);
+        Assert.Single(parsed.GlobalBindings!);
+        Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (parsed.GlobalBindings![0].Modifiers, parsed.GlobalBindings[0].VirtualKey, parsed.GlobalBindings[0].Action));
+
+        byte[] clearedBody = Encoding.UTF8.GetBytes("{\"enabled\":true,\"brightnessStepPercent\":10,\"bindings\":[],\"globalBindings\":[]}");
+        var cleared = TopLapRgbServer.ParseHotkeyConfigRequest(clearedBody, current)!;
+        Assert.NotNull(cleared.GlobalBindings);
+        Assert.Empty(cleared.GlobalBindings!);
+
+        byte[] upperBody = Encoding.UTF8.GetBytes("{\"enabled\":true,\"brightnessStepPercent\":10,\"GlobalBindings\":[{\"Modifiers\":2,\"VirtualKey\":77,\"Action\":\"nextEffect\"}]}");
+        var fromUpper = TopLapRgbServer.ParseHotkeyConfigRequest(upperBody, current)!;
+        Assert.Single(fromUpper.GlobalBindings!);
+        Assert.Equal((2, 77, HotkeyAction.NextEffect), (fromUpper.GlobalBindings![0].Modifiers, fromUpper.GlobalBindings[0].VirtualKey, fromUpper.GlobalBindings[0].Action));
+
+        Assert.ThrowsAny<JsonException>(() => TopLapRgbServer.ParseHotkeyConfigRequest(Encoding.UTF8.GetBytes("{not json"), current));
+        Assert.ThrowsAny<JsonException>(() => TopLapRgbServer.ParseHotkeyConfigRequest(Encoding.UTF8.GetBytes("{\"enabled\":true,\"bindings\":[{\"code\":1,\"action\":\"explode\"}]}"), current));
+        Assert.Null(TopLapRgbServer.ParseHotkeyConfigRequest(Encoding.UTF8.GetBytes("null"), current));
     }
 
     [Fact]

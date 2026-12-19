@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -178,6 +179,16 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+
+    /// <summary>解析 /api/hotkeys 请求体；根对象未带 globalBindings 时沿用当前全局绑定，显式携带（含空数组）按请求原样应用。</summary>
+    internal static HotkeyConfig? ParseHotkeyConfigRequest(byte[] body, HotkeyConfig current)
+    {
+        var root = JsonNode.Parse(body) as JsonObject;
+        if (root == null) return JsonSerializer.Deserialize<HotkeyConfig>(body, LightingJson.Options);
+        if (!root.Any(p => string.Equals(p.Key, "globalBindings", StringComparison.OrdinalIgnoreCase)))
+            root["globalBindings"] = JsonSerializer.SerializeToNode(current.GlobalBindings ?? [], LightingJson.Options);
+        return root.Deserialize<HotkeyConfig>(LightingJson.Options);
+    }
 
     private void MapRoutes(WebApplication app)
     {
@@ -392,7 +403,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             HotkeyConfig? config;
             try
             {
-                config = JsonSerializer.Deserialize<HotkeyConfig>(body, LightingJson.Options);
+                config = ParseHotkeyConfigRequest(body, _runtime.GetHotkeys());
             }
             catch (JsonException)
             {

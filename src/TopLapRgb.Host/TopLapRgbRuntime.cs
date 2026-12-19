@@ -31,6 +31,7 @@ public sealed class TopLapRgbRuntimeOptions
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
+    public IGlobalHotkeySource? GlobalHotkeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
@@ -61,11 +62,14 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly GlobalIdleMonitor? _idle;
     private readonly RawInputKeyboard? _rawInput;
     private readonly IAcpiKeyEventSource? _injectedKeySource;
+    private readonly IGlobalHotkeySource? _injectedGlobalHotkeySource;
     private volatile HotkeyConfig? _hotkeyConfig;
     private volatile Dictionary<int, HotkeyAction> _hotkeyActions = new();
     private readonly List<IDisposable> _hotkeySubscriptions = new();
+    private readonly List<IDisposable> _globalHotkeySubscriptions = new();
     private readonly SemaphoreSlim _hotkeyGate = new(1, 1);
     private WmiAcpiKeyEventSource? _ownedKeySource;
+    private Win32GlobalHotkeySource? _ownedGlobalHotkeySource;
     private readonly Func<bool>? _frameDemand;
     private readonly Func<TongfangKeyboard?, HardwareRecoveryResult?>? _hardwareRecoverer;
     private readonly IAudioCaptureControl? _audioControl;
@@ -118,6 +122,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _pipeline = options.Pipeline;
         _rawInput = options.RawInput;
         _injectedKeySource = options.AcpiKeyEvents;
+        _injectedGlobalHotkeySource = options.GlobalHotkeyEvents;
         var hotkeyConfig = options.Hotkeys?.Normalize();
         _hotkeyConfig = hotkeyConfig;
         if (hotkeyConfig is { Enabled: true })
@@ -317,6 +322,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     }
 
     internal WmiAcpiKeyEventSource? OwnedKeySource => _ownedKeySource;
+    internal Win32GlobalHotkeySource? OwnedGlobalHotkeySource => _ownedGlobalHotkeySource;
 
     public void ApplyState(LightingState next)
     {
@@ -1043,28 +1049,68 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private void StartHotkeysCore()
     {
         var config = _hotkeyConfig;
+        if (config is not { Enabled: true }) return;
         var actions = _hotkeyActions;
-        if (config is not { Enabled: true } || actions.Count == 0) return;
-        IAcpiKeyEventSource source;
-        if (_injectedKeySource != null)
+        if (actions.Count > 0)
         {
-            source = _injectedKeySource;
+            IAcpiKeyEventSource source;
+            if (_injectedKeySource != null)
+            {
+                source = _injectedKeySource;
+            }
+            else
+            {
+                var owned = new WmiAcpiKeyEventSource(Report);
+                _ownedKeySource = owned;
+                source = owned;
+            }
+            foreach (int code in actions.Keys)
+            {
+                try { _hotkeySubscriptions.Add(source.Subscribe(code, HandleAcpiKeyCode)); }
+                catch (Exception ex)
+                {
+                    Report("订阅 ACPI 热键失败：" + ex.GetType().Name + " " + ex.Message);
+                }
+            }
+            if (_ownedKeySource != null) _ownedKeySource.Start();
+        }
+        var globalBindings = config.GlobalBindings;
+        if (globalBindings is not { Count: > 0 }) return;
+        IGlobalHotkeySource globalSource;
+        if (_injectedGlobalHotkeySource != null)
+        {
+            globalSource = _injectedGlobalHotkeySource;
         }
         else
         {
-            var owned = new WmiAcpiKeyEventSource(Report);
-            _ownedKeySource = owned;
-            source = owned;
+            var owned = new Win32GlobalHotkeySource(Report);
+            _ownedGlobalHotkeySource = owned;
+            globalSource = owned;
         }
-        foreach (int code in actions.Keys)
+        try { globalSource.Start(); }
+        catch (Exception ex)
         {
-            try { _hotkeySubscriptions.Add(source.Subscribe(code, HandleAcpiKeyCode)); }
+            Report("启动全局热键源失败：" + ex.GetType().Name + " " + ex.Message);
+        }
+        foreach (var binding in globalBindings)
+        {
+            var action = binding.Action;
+            try
+            {
+                var subscription = globalSource.Subscribe(binding.Modifiers, binding.VirtualKey, () => HandleGlobalHotkey(action));
+                if (subscription == null)
+                {
+                    Report($"全局热键注册失败，已跳过（modifiers={binding.Modifiers}，vk={binding.VirtualKey}，action={action}）");
+                    continue;
+                }
+                _globalHotkeySubscriptions.Add(subscription);
+                Report($"全局热键已注册（modifiers={binding.Modifiers}，vk={binding.VirtualKey}，action={action}）");
+            }
             catch (Exception ex)
             {
-                Report("订阅 ACPI 热键失败：" + ex.GetType().Name + " " + ex.Message);
+                Report($"订阅全局热键失败（modifiers={binding.Modifiers}，vk={binding.VirtualKey}）：{ex.GetType().Name} {ex.Message}");
             }
         }
-        if (_ownedKeySource != null) _ownedKeySource.Start();
     }
 
     public HotkeyConfig GetHotkeys() => _hotkeyConfig ?? new HotkeyConfig
@@ -1129,6 +1175,19 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             catch { }
             _ownedKeySource = null;
         }
+        foreach (var subscription in _globalHotkeySubscriptions)
+        {
+            try { subscription.Dispose(); }
+            catch { }
+        }
+        _globalHotkeySubscriptions.Clear();
+        var ownedGlobal = _ownedGlobalHotkeySource;
+        if (ownedGlobal != null)
+        {
+            try { await ownedGlobal.DisposeAsync().ConfigureAwait(false); }
+            catch { }
+            _ownedGlobalHotkeySource = null;
+        }
     }
 
     internal void HandleAcpiKeyCode(int code)
@@ -1172,6 +1231,66 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (startRecovery) StartRecovery();
         Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
         StateDirty?.Invoke("hotkey");
+    }
+
+    internal void HandleGlobalHotkey(HotkeyAction action)
+    {
+        bool toggle = action == HotkeyAction.ToggleLighting;
+        if (!toggle && action != HotkeyAction.NextEffect) return;
+        LightingState? next = null;
+        string message;
+        lock (_gate)
+        {
+            if (_stopping) return;
+            var candidate = CloneState(_state);
+            if (toggle)
+            {
+                var previous = candidate.RunMode;
+                candidate.RunMode = previous == RunMode.ActiveSoftware ? RunMode.Idle : RunMode.ActiveSoftware;
+                next = candidate;
+                message = $"全局热键：灯效开关 {previous}→{candidate.RunMode}";
+            }
+            else
+            {
+                var layer = candidate.Layers.Find(l => l.Visible);
+                if (layer == null)
+                {
+                    message = "全局热键：切换灯效跳过（无可见图层）";
+                }
+                else
+                {
+                    string from = layer.Effect;
+                    layer.Effect = NextEffectId(from);
+                    next = candidate;
+                    message = $"全局热键：切换灯效 {from}→{layer.Effect}";
+                }
+            }
+        }
+        if (next == null)
+        {
+            Report(message);
+            return;
+        }
+        ApplyState(next);
+        RequestFrameNow();
+        Report(message);
+        StateDirty?.Invoke("hotkey");
+    }
+
+    private string NextEffectId(string currentEffect)
+    {
+        var effects = Effects;
+        if (effects.Count == 0) return currentEffect;
+        int index = -1;
+        for (int i = 0; i < effects.Count; i++)
+        {
+            if (string.Equals(effects[i].Id, currentEffect, StringComparison.Ordinal))
+            {
+                index = i;
+                break;
+            }
+        }
+        return effects[(index + 1) % effects.Count].Id;
     }
 
     internal static int NextBrightnessPercent(int currentPercent, HotkeyAction action, int stepPercent)

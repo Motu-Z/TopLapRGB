@@ -8,11 +8,20 @@ public enum HotkeyAction
 {
     BrightnessDown,
     BrightnessUp,
+    ToggleLighting,
+    NextEffect,
 }
 
 public sealed class HotkeyBinding
 {
     public int Code { get; set; }
+    public HotkeyAction Action { get; set; }
+}
+
+public sealed class GlobalHotkeyBinding
+{
+    public int Modifiers { get; set; }
+    public int VirtualKey { get; set; }
     public HotkeyAction Action { get; set; }
 }
 
@@ -23,6 +32,7 @@ public sealed class HotkeyConfig
     public bool Enabled { get; set; } = true;
     public int BrightnessStepPercent { get; set; } = DefaultBrightnessStepPercent;
     public List<HotkeyBinding>? Bindings { get; set; } = new();
+    public List<GlobalHotkeyBinding>? GlobalBindings { get; set; } = new();
 
     public static HotkeyConfig CreateDefault() => new()
     {
@@ -33,9 +43,10 @@ public sealed class HotkeyConfig
             new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
             new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
         ],
+        GlobalBindings = [],
     };
 
-    /// <summary>步长限定 1..100，绑定按 code 去重并丢弃非法项。</summary>
+    /// <summary>步长限定 1..100；ACPI 绑定仅亮度动作并按 code 去重，全局绑定仅开关/切灯效、修饰键 1..15、虚拟键 1..254 并按组合去重；非法项丢弃。</summary>
     public HotkeyConfig Normalize()
     {
         int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
@@ -45,11 +56,34 @@ public sealed class HotkeyConfig
         {
             if (binding is null) continue;
             if (binding.Code < 0 || binding.Code > ushort.MaxValue) continue;
-            if (!Enum.IsDefined(binding.Action)) continue;
+            if (binding.Action is not (HotkeyAction.BrightnessDown or HotkeyAction.BrightnessUp)) continue;
             if (!seen.Add(binding.Code)) continue;
             bindings.Add(new HotkeyBinding { Code = binding.Code, Action = binding.Action });
         }
-        return new HotkeyConfig { Enabled = Enabled, BrightnessStepPercent = step, Bindings = bindings };
+        var seenGlobal = new HashSet<(int Modifiers, int VirtualKey)>();
+        var globalBindings = new List<GlobalHotkeyBinding>();
+        foreach (var binding in GlobalBindings ?? [])
+        {
+            if (binding is null) continue;
+            // 修饰键位掩码 MOD_ALT|MOD_CONTROL|MOD_SHIFT|MOD_WIN，禁止 0（单键全局热键易误劫持）。
+            if (binding.Modifiers is < 1 or > 15) continue;
+            if (binding.VirtualKey is < 1 or > 254) continue;
+            if (binding.Action is not (HotkeyAction.ToggleLighting or HotkeyAction.NextEffect)) continue;
+            if (!seenGlobal.Add((binding.Modifiers, binding.VirtualKey))) continue;
+            globalBindings.Add(new GlobalHotkeyBinding
+            {
+                Modifiers = binding.Modifiers,
+                VirtualKey = binding.VirtualKey,
+                Action = binding.Action,
+            });
+        }
+        return new HotkeyConfig
+        {
+            Enabled = Enabled,
+            BrightnessStepPercent = step,
+            Bindings = bindings,
+            GlobalBindings = globalBindings,
+        };
     }
 }
 
