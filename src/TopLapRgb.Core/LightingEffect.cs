@@ -119,8 +119,20 @@ internal static class Fx
         RgbColor.FromHex("#38d996"), RgbColor.FromHex("#4aa8ff"),
     ];
 
-    // cycles per second for speed dial 1..10
-    public static float Rate(float speed) => 0.04f + Math.Clamp(speed, 1f, 10f) * 0.08f;
+    // cycles per second for normalized speed dial 0..1
+    public static float Rate(float speed) => 0.12f + Math.Clamp(speed, 0f, 1f) * 0.72f;
+
+    public static float HueOf(RgbColor c)
+    {
+        float r = c.R / 255f, g = c.G / 255f, b = c.B / 255f;
+        float max = MathF.Max(r, MathF.Max(g, b));
+        float min = MathF.Min(r, MathF.Min(g, b));
+        float d = max - min;
+        if (d < 1e-6f) return 0f;
+        float h = max == r ? ((g - b) / d) % 6f : max == g ? (b - r) / d + 2f : (r - g) / d + 4f;
+        h /= 6f;
+        return h - MathF.Floor(h);
+    }
 
     public static float Frac(float v) => v - MathF.Floor(v);
 
@@ -179,7 +191,6 @@ internal static class Fx
         {
             for (int i = 0; i < fallback.Length && i < dest.Length; i++) dest[n++] = fallback[i];
         }
-        if (n == 1 && dest.Length > 1) dest[n++] = dest[0];
         return Math.Clamp(n, 1, 6);
     }
 
@@ -263,10 +274,10 @@ internal sealed class ColorSet
             PalCount = 0;
             for (int i = 0; i < fallbackPalette.Length && i < 6; i++) Pal[PalCount++] = fallbackPalette[i];
         }
-        if (PalCount < 2)
+        if (PalCount < 1)
         {
-            Pal[1] = PalCount == 1 ? Pal[0] : C2;
-            PalCount = 2;
+            Pal[0] = C2;
+            PalCount = 1;
         }
     }
 

@@ -70,20 +70,40 @@ public sealed class KeyboardLayout
         int zoneCount = zones.Length;
 
         var rowOf = new int[count];
-        var rowStarts = new List<int>();
-        float rowY = 0;
+        int row = -1;
+        float rowTopY = 0;
         for (int i = 0; i < count; i++)
         {
-            float y = Math.Clamp(CoordY(dto, source[i]), 0f, 1f);
-            if (rowStarts.Count == 0 || MathF.Abs(y - rowY) > 0.01f)
+            var key = source[i];
+            float topY = RowAnchorY(dto, key);
+            if (key.Row >= 0)
             {
-                rowStarts.Add(i);
-                rowY = y;
+                if (key.Row > row)
+                {
+                    row = key.Row;
+                    rowTopY = topY;
+                }
             }
-            rowOf[i] = rowStarts.Count - 1;
+            else if (row < 0 || MathF.Abs(topY - rowTopY) > 0.01f)
+            {
+                row++;
+                rowTopY = topY;
+            }
+            rowOf[i] = row;
         }
 
-        int totalRows = rowStarts.Count;
+        int totalRows = row + 1;
+        var rowStart = new int[totalRows];
+        Array.Fill(rowStart, -1);
+        var rowLen = new int[totalRows];
+        var colOf = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            int r = rowOf[i];
+            if (rowStart[r] < 0) rowStart[r] = i;
+            colOf[i] = rowLen[r]++;
+        }
+
         var leds = new LedPoint[count];
         for (int i = 0; i < count; i++)
         {
@@ -92,15 +112,13 @@ public sealed class KeyboardLayout
             float y = Math.Clamp(CoordY(dto, key), 0f, 1f);
             float w = CoordW(dto, key);
             float h = CoordH(dto, key);
-            int row = rowOf[i];
-            int rowStart = rowStarts[row];
-            int rowLen = (row + 1 < totalRows ? rowStarts[row + 1] : count) - rowStart;
+            int r = rowOf[i];
             int zone = key.Zone >= 0
                 ? Math.Clamp(key.Zone, 0, zoneCount - 1)
                 : Math.Clamp((int)(x * zoneCount), 0, zoneCount - 1);
             string id = string.IsNullOrWhiteSpace(key.Id) ? $"k{i:D3}" : key.Id.Trim();
             leds[i] = new LedPoint(i, id, string.IsNullOrWhiteSpace(key.Label) ? $"K{i}" : key.Label,
-                x, y, w, h, zone, row, i - rowStart, totalRows, rowStart, rowLen);
+                x, y, w, h, zone, r, colOf[i], totalRows, rowStart[r], rowLen[r]);
         }
 
         return new KeyboardLayout
@@ -121,6 +139,10 @@ public sealed class KeyboardLayout
 
     private static float CoordY(LayoutDto dto, LedDto key) =>
         IsTopLeft(dto) ? (key.Y + key.Height * 0.5f) / dto.Height : key.Y;
+
+    // 按按键顶边（而非中心）归行，避免加高键（如小键盘 + / Enter）把一行拆成两行。
+    private static float RowAnchorY(LayoutDto dto, LedDto key) =>
+        IsTopLeft(dto) ? key.Y / dto.Height : key.Y;
 
     private static float CoordW(LayoutDto dto, LedDto key) =>
         IsTopLeft(dto) ? key.Width / dto.Width : key.Width > 0 ? key.Width : 1f;
@@ -170,6 +192,7 @@ public sealed class KeyboardLayout
         public float Width { get; set; }
         public float Height { get; set; }
         public int Zone { get; set; } = -1;
+        public int Row { get; set; } = -1;
     }
 
     private sealed class ZoneDto

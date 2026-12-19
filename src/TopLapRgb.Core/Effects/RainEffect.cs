@@ -18,7 +18,7 @@ public sealed class RainEffect : LightEffect
         S.Bool("reverse", "反向", "false"),
         S.Slider("density", "密度", "0.45", 0, 1, 0.05),
         S.Slider("trail", "尾迹长度", "0.18", 0.05, 0.5, 0.01),
-        S.Slider("speed", "速度", "5", 1, 10, 1),
+        S.Speed("速度", "0.45"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -29,7 +29,7 @@ public sealed class RainEffect : LightEffect
     private bool _reverse;
     private float _density = 0.45f;
     private float _trail = 0.18f;
-    private float _speed = 5f;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "雨滴";

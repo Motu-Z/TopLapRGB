@@ -4,11 +4,8 @@ public sealed class RippleEffect : LightEffect
 {
     public const string EffectId = "ripple";
 
-    private static readonly string[] Styles = ["圆形", "十字", "单行扩散", "单列扩散"];
-
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "圆形", v: S.When("style")),
         S.Enum("shape", "扩散形状", Shape.Options, "圆形"),
         S.Enum("falloff", "衰减曲线", Falloff.Options, "线性"),
         S.Mode(Opts.Color3, "单色"),
@@ -17,7 +14,7 @@ public sealed class RippleEffect : LightEffect
         S.Palette(S.Rainbow, ["多彩"]),
         S.Slider("width", "环宽", "0.05", 0.01, 0.2, 0.01),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
-        S.Slider("speed", "扩散速度", "5", 1, 10, 1),
+        S.Speed("扩散速度", "0.45"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -41,7 +38,7 @@ public sealed class RippleEffect : LightEffect
     private FalloffKind _falloff;
     private float _width = 0.05f;
     private int _retrigger;
-    private float _speed = 5f;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "按键涟漪";
@@ -50,17 +47,8 @@ public sealed class RippleEffect : LightEffect
     public override void Configure(ParamReader p)
     {
         _c.Load(p, Fx.Rainbow);
-        int legacyStyle = p.GetEnum("style");
-        _shape = p.HasExplicit("shape")
-            ? Shape.Parse(p.GetString("shape"))
-            : legacyStyle switch
-            {
-                1 => ShapeKind.Cross,
-                2 => ShapeKind.Row,
-                3 => ShapeKind.Column,
-                _ => ShapeKind.Circle,
-            };
-        _falloff = Falloff.Parse(p.GetString("falloff"));
+        _shape = (ShapeKind)p.GetEnum("shape");
+        _falloff = (FalloffKind)p.GetEnum("falloff");
         _width = MathF.Max(0.005f, p.GetFloat("width"));
         _retrigger = p.GetEnum("retriggerMode");
         _speed = p.GetFloat("speed");
@@ -101,7 +89,7 @@ public sealed class RippleEffect : LightEffect
         if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
         else frame.Clear();
 
-        float expand = 0.12f + Math.Clamp(_speed, 1f, 10f) * 0.075f;
+        float expand = 0.12f + Math.Clamp(_speed, 0f, 1f) * 0.75f;
         bool compact = _shape is ShapeKind.Circle or ShapeKind.Diamond or ShapeKind.Square;
         float maxR = compact ? 0.85f : 1.05f;
         float width = _width;

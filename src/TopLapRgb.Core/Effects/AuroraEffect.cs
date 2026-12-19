@@ -13,8 +13,9 @@ public sealed class AuroraEffect : LightEffect
         S.Loop(),
         S.Slider("scale", "纹理密度", "1", 0.2, 3, 0.05, S.When("style", "平滑流动", "云雾渐变", "流沙纹理")),
         S.Slider("tail", "拖尾长度", "0.4", 0.1, 1, 0.05, S.When("style", "单行扩散")),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Speed("速度", "0.35"),
         S.Slider("brightness", "亮度", "1", 0, 1, 0.05),
+        S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];
@@ -23,8 +24,9 @@ public sealed class AuroraEffect : LightEffect
     private int _style;
     private float _scale = 1f;
     private float _tail = 0.4f;
-    private float _speed = 4f;
+    private float _speed = 0.35f;
     private float _brightness = 1f;
+    private float _minBright = 0.05f;
 
     public override string Id => EffectId;
     public override string Name => "极光";
@@ -39,6 +41,7 @@ public sealed class AuroraEffect : LightEffect
         _tail = MathF.Max(0.02f, p.GetFloat("tail"));
         _speed = p.GetFloat("speed");
         _brightness = Math.Clamp(p.GetFloat("brightness"), 0f, 1f);
+        _minBright = Math.Clamp(p.GetFloat("minBright"), 0f, 0.6f);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -54,17 +57,17 @@ public sealed class AuroraEffect : LightEffect
             if (_style == 0)
             {
                 float p = x * _scale * 0.9f + 0.25f * MathF.Sin(y * _scale * 5f + t * 2f) + t * 0.35f;
-                float m = 0.65f + 0.35f * MathF.Sin((x * _scale * 2.2f - y * _scale * 1.7f + t) * MathF.Tau * 0.25f);
+                float m = 0.5f + 0.5f * MathF.Sin((x * _scale * 2.2f - y * _scale * 1.7f + t) * MathF.Tau * 0.25f);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
-                level = m;
+                level = _minBright + (1f - _minBright) * m;
             }
             else if (_style == 1)
             {
                 float warp = 0.55f * MathF.Sin(x * _scale * 3.1f + t * 0.6f) + 0.45f * MathF.Sin(y * _scale * 2.3f - t * 0.45f + 1.3f);
                 float p = (x + y) * 0.25f * _scale + warp * 0.22f + t * 0.12f;
-                float cloud = 0.55f + 0.45f * MathF.Sin((warp + x * _scale) * MathF.Tau * 0.5f);
+                float cloud = 0.5f + 0.5f * MathF.Sin((warp + x * _scale) * MathF.Tau * 0.5f);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
-                level = 0.35f + 0.65f * cloud;
+                level = _minBright + (1f - _minBright) * cloud;
             }
             else if (_style == 2)
             {
@@ -90,7 +93,8 @@ public sealed class AuroraEffect : LightEffect
                 float band = y * _scale * 2.2f - t * 1.6f + wave + 0.08f * MathF.Sin(x * _scale * 11f - t);
                 c = Fx.PaletteAt(_pal, _palCount, band, _bounce);
                 float grain = 0.82f + 0.18f * Fx.Hash(l.Index * 7 + (int)MathF.Floor(t * 12f) * 131);
-                level = grain * (0.72f + 0.28f * MathF.Sin(band * MathF.Tau));
+                float bandLevel = 0.5f + 0.5f * MathF.Sin(band * MathF.Tau);
+                level = grain * (_minBright + (1f - _minBright) * bandLevel);
             }
             frame[i] = RgbColor.Scale(c, level * _brightness);
         }

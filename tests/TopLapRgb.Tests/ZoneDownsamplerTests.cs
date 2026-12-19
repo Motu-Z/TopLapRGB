@@ -112,6 +112,24 @@ public class ZoneDownsamplerTests
     }
 
     [Fact]
+    public void TongfangLayout_GroupsTallKeysAndArrowsIntoSixRows()
+    {
+        var layout = KeyboardLayout.LoadFile(TestLayouts.FindLayoutFile("tongfang-ansi-101.json"));
+        var byId = layout.Leds.ToDictionary(l => l.Id);
+        Assert.Equal(6, layout.Leds[0].Rows);
+        Assert.Equal(0, byId["Esc"].Row);
+        Assert.Equal(1, byId["D1"].Row);
+        Assert.Equal(2, byId["NumPlus"].Row);
+        Assert.Equal(3, byId["Num6"].Row);
+        Assert.Equal(4, byId["NumEnter"].Row);
+        Assert.Equal(5, byId["CtrlL"].Row);
+        Assert.Equal(5, byId["Up"].Row);
+        Assert.Equal(5, byId["Right"].Row);
+        Assert.Equal(12, byId["Right"].Col);
+        Assert.Equal(13, byId["Right"].RowLen);
+    }
+
+    [Fact]
     public void GenericLayout_LetterKeyLabelsMatchIds()
     {
         var layout = TestLayouts.Generic();

@@ -16,7 +16,7 @@ public sealed class MarqueeEffect : LightEffect
         S.Loop(),
         S.Slider("tail", "拖尾长度", "0.12", 0.02, 0.5, 0.01),
         S.Bool("reverse", "反向", "false"),
-        S.Slider("speed", "速度", "5", 1, 10, 1),
+        S.Speed("速度", "0.2"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -25,7 +25,7 @@ public sealed class MarqueeEffect : LightEffect
     private int _style;
     private float _tail = 0.12f;
     private bool _reverse;
-    private float _speed = 5f;
+    private float _speed = 0.2f;
     private float[]? _ring;
     private int _ringN;
 

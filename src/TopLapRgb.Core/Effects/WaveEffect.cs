@@ -4,7 +4,7 @@ public sealed class WaveEffect : LightEffect
 {
     public const string EffectId = "wave";
 
-    private static readonly string[] Styles = ["单向", "双向对冲", "柱状波浪"];
+    private static readonly string[] Styles = ["单向", "双向对冲", "柱状波浪", "海浪拍崖"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -16,18 +16,20 @@ public sealed class WaveEffect : LightEffect
         S.Palette(S.Rainbow, ["多彩"]),
         S.Loop(),
         S.Direction(),
-        S.Bool("reverse", "反向", "false"),
         S.Slider("wavelength", "波长", "0.6", 0.2, 2, 0.05),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Slider("height", "浪高", "0.7", 0.1, 1, 0.05, S.When("style", "柱状波浪", "海浪拍崖")),
+        S.Slider("litWidth", "亮区宽度", "0.35", 0.05, 0.8, 0.01, S.When("style", "柱状波浪", "海浪拍崖")),
+        S.Speed("速度", "0.35"),
     ];
 
     private readonly ColorSet _c = new();
     private int _style;
     private WaveformKind _waveform;
     private float _dir;
-    private bool _reverse;
     private float _wavelength = 0.6f;
-    private float _speed = 4;
+    private float _height = 0.7f;
+    private float _litWidth = 0.35f;
+    private float _speed = 0.35f;
     private float[]? _u;
     private float[]? _uCol;
 
@@ -39,10 +41,11 @@ public sealed class WaveEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _waveform = Waveform.Parse(p.GetString("waveform"));
+        _waveform = (WaveformKind)p.GetEnum("waveform");
         _dir = p.GetFloat("direction");
-        _reverse = p.GetBool("reverse");
         _wavelength = MathF.Max(0.05f, p.GetFloat("wavelength"));
+        _height = Math.Clamp(p.GetFloat("height"), 0.05f, 1f);
+        _litWidth = Math.Clamp(p.GetFloat("litWidth"), 0.05f, 0.95f);
         _speed = p.GetFloat("speed");
     }
 
@@ -74,7 +77,7 @@ public sealed class WaveEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
+        float t = (float)(ctx.Time * Fx.Rate(_speed));
         var leds = ctx.Leds;
         var uArr = _u;
         var uColArr = _uCol;
@@ -84,26 +87,49 @@ public sealed class WaveEffect : LightEffect
             float x = leds[i].X, y = leds[i].Y;
             if (_style == 2)
             {
-                float colX = (MathF.Floor(x * 16f) + 0.5f) / 16f;
-                float uCol = cached ? uColArr![i] : Fx.AngleU(_dir, colX, 0.5f);
+                // 柱状波浪：后浪推前浪，浪峰亮、水面暗，按列量化成柱。
+                float uCol = cached ? uColArr![i] : Fx.AngleU(_dir, (MathF.Floor(x * 16f) + 0.5f) / 16f, 0.5f);
                 float w = EvalWave(uCol / _wavelength - t);
-                float step = MathF.Round(w * 4f) / 4f;
-                frame[i] = RgbColor.Scale(ColorAt(step, uCol), 0.18f + 0.82f * step);
+                float cut = 1f - _litWidth;
+                float crest = Math.Clamp((w - cut) / _litWidth, 0f, 1f);
+                crest = crest * crest * (3f - 2f * crest);
+                float level = 0.05f + 0.95f * _height * crest;
+                frame[i] = RgbColor.Scale(ColorAt(crest, uCol), level);
                 continue;
             }
-            float u = cached ? uArr![i] : Fx.AngleU(_dir, x, y);
+            if (_style == 3)
+            {
+                // 海浪拍崖：高 u 端固定亮区为崖，其余为涌向崖面的浪与浪花。
+                float u = cached ? uArr![i] : Fx.AngleU(_dir, x, y);
+                float cliffStart = 1f - _litWidth;
+                if (u >= cliffStart)
+                {
+                    float edge = (u - cliffStart) / _litWidth;
+                    float level = 0.72f + 0.28f * Math.Clamp(edge, 0f, 1f);
+                    frame[i] = RgbColor.Scale(ColorAt(1f, u), level);
+                    continue;
+                }
+                float w = EvalWave(u / _wavelength - t);
+                float sea = 0.06f + 0.30f * _height * w * w;
+                float shore = Math.Clamp(1f - (cliffStart - u) / MathF.Max(0.08f, _wavelength * 0.6f), 0f, 1f);
+                float crash = shore * (0.35f + 0.65f * w) * _height;
+                float level2 = Math.Clamp(sea + 0.65f * crash, 0f, 1f);
+                frame[i] = RgbColor.Scale(ColorAt(Math.Clamp(w * 0.6f + crash, 0f, 1f), u), level2);
+                continue;
+            }
+            float uu = cached ? uArr![i] : Fx.AngleU(_dir, x, y);
             float wv;
             if (_style == 0)
             {
-                wv = EvalWave(u / _wavelength - t);
+                wv = EvalWave(uu / _wavelength - t);
             }
             else
             {
-                float w1 = EvalWave(u / _wavelength - t);
-                float w2 = EvalWave((1f - u) / _wavelength - t);
+                float w1 = EvalWave(uu / _wavelength - t);
+                float w2 = EvalWave((1f - uu) / _wavelength - t);
                 wv = MathF.Max(w1, w2);
             }
-            frame[i] = ColorAt(wv, u);
+            frame[i] = ColorAt(wv, uu);
         }
     }
 }

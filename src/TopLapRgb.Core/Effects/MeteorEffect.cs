@@ -15,10 +15,9 @@ public sealed class MeteorEffect : LightEffect
         S.Palette(S.Rainbow, ["多彩"]),
         S.Loop(),
         S.Direction(),
-        S.Bool("reverse", "反向", "false"),
         S.Slider("density", "轨道密度", "0.5", 0, 1, 0.05),
         S.Slider("tail", "拖尾长度", "0.2", 0.05, 0.5, 0.01),
-        S.Slider("speed", "速度", "5", 1, 10, 1),
+        S.Speed("速度", "0.45"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -26,10 +25,9 @@ public sealed class MeteorEffect : LightEffect
     private readonly ColorSet _c = new();
     private int _style;
     private float _dir;
-    private bool _reverse;
     private float _density = 0.5f;
     private float _tail = 0.2f;
-    private float _speed = 5f;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "流星";
@@ -40,7 +38,6 @@ public sealed class MeteorEffect : LightEffect
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
         _dir = p.GetFloat("direction");
-        _reverse = p.GetBool("reverse");
         _density = Math.Clamp(p.GetFloat("density"), 0f, 1f);
         _tail = MathF.Max(0.02f, p.GetFloat("tail"));
         _speed = p.GetFloat("speed");
@@ -48,7 +45,7 @@ public sealed class MeteorEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
+        float t = (float)(ctx.Time * Fx.Rate(_speed));
         int lanes = 6 + (int)(_density * 18f);
         var leds = ctx.Leds;
         var bg = _c.BgOrTransparent();

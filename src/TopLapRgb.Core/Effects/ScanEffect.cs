@@ -16,9 +16,8 @@ public sealed class ScanEffect : LightEffect
         S.Loop(),
         S.Slider("count", "光带数", "1", 1, 3, 1),
         S.Direction(),
-        S.Bool("reverse", "反向", "false"),
         S.Slider("width", "扫光宽度", "0.15", 0.03, 0.5, 0.01),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Speed("速度", "0.35"),
         S.Bg(true),
         S.BgColor("#050a12"),
     ];
@@ -28,9 +27,8 @@ public sealed class ScanEffect : LightEffect
     private WaveformKind _waveform;
     private int _count = 1;
     private float _dir;
-    private bool _reverse;
     private float _width = 0.15f;
-    private float _speed = 4f;
+    private float _speed = 0.35f;
 
     public override string Id => EffectId;
     public override string Name => "扫描";
@@ -40,12 +38,9 @@ public sealed class ScanEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _waveform = p.HasExplicit("waveform")
-            ? Waveform.Parse(p.GetString("waveform"))
-            : (_style == 0 ? WaveformKind.Saw : WaveformKind.Sin);
+        _waveform = (WaveformKind)p.GetEnum("waveform");
         _count = Math.Clamp((int)MathF.Round(p.GetFloat("count")), 1, 3);
         _dir = p.GetFloat("direction");
-        _reverse = p.GetBool("reverse");
         _width = MathF.Max(0.01f, p.GetFloat("width"));
         _speed = p.GetFloat("speed");
     }
@@ -64,7 +59,7 @@ public sealed class ScanEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
+        float t = (float)(ctx.Time * Fx.Rate(_speed));
         int beams = _count;
         var leds = ctx.Leds;
         var bg = _c.BgOrTransparent();

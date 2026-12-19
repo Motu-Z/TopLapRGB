@@ -18,7 +18,7 @@ public sealed class ReactiveEffect : LightEffect
         S.Enum("falloff", "衰减曲线", Falloff.Options, "指数"),
         S.Bool("holdWhilePressed", "按住保持常亮", "false"),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
-        S.Slider("speed", "消退速度", "5", 1, 10, 1),
+        S.Speed("消退速度", "0.45"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -50,7 +50,7 @@ public sealed class ReactiveEffect : LightEffect
     private float _radius = 0.07f;
     private bool _hold;
     private int _retrigger;
-    private float _speed = 5f;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "单键触发";
@@ -60,8 +60,8 @@ public sealed class ReactiveEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _shape = Shape.Parse(p.GetString("shape"));
-        _falloff = Falloff.Parse(p.GetString("falloff"));
+        _shape = (ShapeKind)p.GetEnum("shape");
+        _falloff = (FalloffKind)p.GetEnum("falloff");
         _radius = MathF.Max(0f, p.GetFloat("radius"));
         _hold = p.GetBool("holdWhilePressed");
         _retrigger = p.GetEnum("retriggerMode");
@@ -118,7 +118,7 @@ public sealed class ReactiveEffect : LightEffect
         return -1;
     }
 
-    private float DecayRate() => 0.6f + Math.Clamp(_speed, 1f, 10f) * 0.45f;
+    private float DecayRate() => 0.6f + Math.Clamp(_speed, 0f, 1f) * 4.5f;
 
     public override void Release(int ledIndex, double time)
     {

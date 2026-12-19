@@ -53,7 +53,7 @@ public static class DefaultState
                     ["paletteLoop"] = "折返平滑",
                     ["direction"] = "0",
                     ["wavelength"] = "1.2",
-                    ["speed"] = "5",
+                    ["speed"] = "0.45",
                 },
             },
         ],

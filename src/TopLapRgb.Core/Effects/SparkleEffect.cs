@@ -16,7 +16,7 @@ public sealed class SparkleEffect : LightEffect
         S.Loop(),
         S.Slider("density", "星点密度", "0.5", 0, 1, 0.05),
         S.Slider("fadeTime", "余晖时长", "0.8", 0.1, 3, 0.1),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Speed("速度", "0.35"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -25,7 +25,7 @@ public sealed class SparkleEffect : LightEffect
     private int _style;
     private float _density = 0.5f;
     private float _fade = 0.8f;
-    private float _speed = 4f;
+    private float _speed = 0.35f;
 
     public override string Id => EffectId;
     public override string Name => "繁星";
@@ -51,7 +51,7 @@ public sealed class SparkleEffect : LightEffect
     {
         var leds = ctx.Leds;
         var bg = _c.BgOrTransparent();
-        float speedMul = 0.5f + 0.15f * Math.Clamp(_speed, 1f, 10f);
+        float speedMul = 0.65f + 1.35f * Math.Clamp(_speed, 0f, 1f);
         float time = (float)ctx.Time;
         if (_style == 0)
         {
@@ -77,7 +77,7 @@ public sealed class SparkleEffect : LightEffect
         {
             for (int i = 0; i < leds.Length; i++) frame[i] = bg;
             int flies = 2 + (int)(_density * 10f);
-            float slow = (0.35f + 0.12f * Math.Clamp(_speed, 1f, 10f)) * 0.25f;
+            float slow = (0.47f + 1.08f * Math.Clamp(_speed, 0f, 1f)) * 0.25f;
             const float sigma2 = 2f * 0.10f * 0.10f;
             for (int k = 0; k < flies; k++)
             {

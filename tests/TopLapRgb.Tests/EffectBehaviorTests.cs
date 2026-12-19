@@ -36,7 +36,7 @@ public class EffectBehaviorTests
 
         foreach (var effect in new[] { WaveEffect.EffectId, MarqueeEffect.EffectId })
         {
-            var harness = RenderHarness.Create(Single(effect, new() { ["speed"] = "5" }), layout);
+            var harness = RenderHarness.Create(Single(effect, new() { ["speed"] = "0.45" }), layout);
             bool anyLit = harness.Timeline(2.0, 20).Any(frame => frame.Any(Lit));
             Assert.True(anyLit, $"{effect} produced no light.");
         }
@@ -109,7 +109,7 @@ public class EffectBehaviorTests
         {
             ["style"] = "所属区域",
             ["retriggerMode"] = "叠加",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         for (int i = 0; i < 60; i++)
@@ -135,7 +135,7 @@ public class EffectBehaviorTests
         {
             ["style"] = "单键消退",
             ["holdWhilePressed"] = "true",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         var p = leds[40];
@@ -157,7 +157,7 @@ public class EffectBehaviorTests
         {
             ["style"] = "单键消退",
             ["holdWhilePressed"] = "true",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         var p = leds[12];
@@ -190,7 +190,7 @@ public class EffectBehaviorTests
             ["style"] = "单键消退",
             ["holdWhilePressed"] = "true",
             ["retriggerMode"] = "叠加",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         for (int i = 0; i < 48; i++)
@@ -227,7 +227,7 @@ public class EffectBehaviorTests
             ["style"] = "单键消退",
             ["holdWhilePressed"] = "false",
             ["retriggerMode"] = "叠加",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         var p = leds[12];
@@ -246,9 +246,9 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new RippleEffect(), new()
         {
-            ["style"] = "圆形",
+            ["shape"] = "圆形",
             ["retriggerMode"] = "叠加",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
         for (int i = 0; i < 40; i++)

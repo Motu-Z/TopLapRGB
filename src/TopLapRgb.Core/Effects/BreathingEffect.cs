@@ -15,14 +15,14 @@ public sealed class BreathingEffect : LightEffect
         S.Enum("style", "样式", Styles, "同步"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
         S.Slider("minBrightness", "谷底亮度", "0.1", 0, 0.5, 0.01),
-        S.Slider("speed", "速度", "5", 1, 10, 1),
+        S.Speed("速度", "0.45"),
     ];
 
     private readonly ColorSet _c = new();
     private int _style;
     private WaveformKind _waveform;
     private float _min = 0.1f;
-    private float _speed = 5;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "呼吸";
@@ -33,7 +33,7 @@ public sealed class BreathingEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _waveform = Waveform.Parse(p.GetString("waveform"));
+        _waveform = (WaveformKind)p.GetEnum("waveform");
         _min = Math.Clamp(p.GetFloat("minBrightness"), 0f, 0.5f);
         _speed = p.GetFloat("speed");
     }

@@ -31,7 +31,7 @@ public class CompositorTests
         {
             Id = "top",
             Effect = "wave",
-            Params = new() { ["speed"] = "5" },
+            Params = new() { ["speed"] = "0.45" },
             Mask = [0, 1, 2, 40, 77],
         };
         var harness = RenderHarness.Create(TwoLayers(bottom, top));

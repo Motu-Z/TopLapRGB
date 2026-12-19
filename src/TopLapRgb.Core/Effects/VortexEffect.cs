@@ -18,7 +18,8 @@ public sealed class VortexEffect : LightEffect
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01),
         S.Slider("arms", "扇叶数", "2", 1, 4, 1, S.When("style", "顺时针螺旋", "逆时针螺旋")),
         S.Slider("twist", "扭曲度", "0.5", 0.1, 2, 0.05, S.When("style", "顺时针螺旋", "逆时针螺旋")),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Slider("speed", "速度", "0.35", 0, 1, 0.05),
+        S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
         S.Bg(v: S.When("style", "雷达扫描")),
         S.BgColor("#050a12", S.When("style", "雷达扫描")),
     ];
@@ -29,7 +30,8 @@ public sealed class VortexEffect : LightEffect
     private float _cy = 0.5f;
     private float _arms = 2f;
     private float _twist = 0.5f;
-    private float _speed = 4f;
+    private float _speed = 0.35f;
+    private float _minBright = 0.05f;
 
     public override string Id => EffectId;
     public override string Name => "旋涡";
@@ -44,6 +46,7 @@ public sealed class VortexEffect : LightEffect
         _arms = MathF.Max(1f, p.GetFloat("arms"));
         _twist = MathF.Max(0.01f, p.GetFloat("twist"));
         _speed = p.GetFloat("speed");
+        _minBright = Math.Clamp(p.GetFloat("minBright"), 0f, 0.6f);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -81,7 +84,8 @@ public sealed class VortexEffect : LightEffect
             else
             {
                 var col = Fx.PaletteAt(_c.Pal, _c.PalCount, v, _c.Bounce);
-                float level = 0.45f + 0.55f * (0.5f + 0.5f * MathF.Sin(v * MathF.Tau + r * 4f));
+                float level = 0.5f + 0.5f * MathF.Sin(v * MathF.Tau + r * 4f);
+                level = _minBright + (1f - _minBright) * level;
                 frame[i] = RgbColor.Scale(col, level);
             }
         }

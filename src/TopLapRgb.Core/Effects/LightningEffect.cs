@@ -13,7 +13,7 @@ public sealed class LightningEffect : LightEffect
         S.Color("color2", "电弧辅色", "#3b6bff"),
         S.Slider("concurrent", "并发上限", "2", 1, 4, 1, S.When("style", "多道并发")),
         S.Slider("width", "电弧宽度", "0.08", 0.02, 0.2, 0.01),
-        S.Slider("speed", "速度", "6", 1, 10, 1),
+        S.Speed("速度", "0.55"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -25,7 +25,7 @@ public sealed class LightningEffect : LightEffect
     private int _style;
     private int _concurrent = 2;
     private float _width = 0.08f;
-    private float _speed = 6f;
+    private float _speed = 0.55f;
 
     public override string Id => EffectId;
     public override string Name => "闪电";

@@ -10,18 +10,23 @@ public sealed class ColorCycleEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "全盘同步"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "锯齿波"),
+        S.Color("color", "基色", "#2f7bff"),
         S.Slider("saturation", "饱和度", "1", 0.1, 1, 0.05),
         S.Slider("brightness", "明度", "1", 0, 1, 0.05),
         S.Direction(v: S.When("style", "线性流动")),
-        S.Slider("spread", "扩散范围", "0.35", 0, 1, 0.05, S.When("style", "线性流动", "中心辐射", "定点扩散", "linear", "radial", "expand")),
+        S.Slider("spread", "扩散范围", "0.35", 0, 1, 0.05, S.When("style", "线性流动", "中心辐射", "定点扩散")),
         S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01, S.When("style", "中心辐射", "定点扩散")),
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01, S.When("style", "中心辐射", "定点扩散")),
         S.Bool("reverse", "反向", "false"),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Speed("速度", "0.35"),
+        S.Bg(true),
+        S.BgColor("#000000"),
     ];
 
+    private readonly ColorSet _c = new();
     private int _style;
     private WaveformKind _waveform;
+    private float _baseHue;
     private float _saturation = 1f;
     private float _brightness = 1f;
     private float _dir;
@@ -29,7 +34,7 @@ public sealed class ColorCycleEffect : LightEffect
     private float _cx = 0.5f;
     private float _cy = 0.5f;
     private bool _reverse;
-    private float _speed = 4;
+    private float _speed = 0.35f;
 
     public override string Id => EffectId;
     public override string Name => "光谱循环";
@@ -38,8 +43,10 @@ public sealed class ColorCycleEffect : LightEffect
 
     public override void Configure(ParamReader p)
     {
+        _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _waveform = Waveform.Parse(p.GetString("waveform"));
+        _waveform = (WaveformKind)p.GetEnum("waveform");
+        _baseHue = Fx.HueOf(_c.C1);
         _saturation = p.GetFloat("saturation");
         _brightness = p.GetFloat("brightness");
         _dir = p.GetFloat("direction");
@@ -64,8 +71,10 @@ public sealed class ColorCycleEffect : LightEffect
                 3 => t - MathF.Sqrt((x - _cx) * (x - _cx) + (y - _cy) * (y - _cy)) * (1.2f + _spread * 3f),
                 _ => t,
             };
-            float h = Waveform.Eval(_waveform, phase);
-            frame[i] = RgbColor.FromHsv(h, _saturation, _brightness);
+            // 色相连续绕行，波形只调制明暗：方波/缓入缓出不再停在红色，低谷显示可调底色。
+            var col = RgbColor.FromHsv(_baseHue + phase, _saturation, _brightness);
+            float level = Waveform.Eval(_waveform, phase);
+            frame[i] = Fx.Lit(_c, col, level);
         }
     }
 }

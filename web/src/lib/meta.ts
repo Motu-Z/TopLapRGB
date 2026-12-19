@@ -56,7 +56,7 @@ export const groupOf = (fx: EffectDef | null | undefined): string =>
   fx ? EFFECT_GROUP[fx.id] || 'other' : 'other';
 
 export const PALETTE_MAX = 6;
-export const PALETTE_MIN = 2;
+export const PALETTE_MIN = 1;
 export const PALETTE_FALLBACK = [
   '#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff', '#b14dff', '#ff2d7a',
 ];
@@ -181,7 +181,8 @@ export const defaultParams = (fx: EffectDef | null | undefined): Record<string, 
 export const fmtNum = (v: number, step: number): string => {
   if (!Number.isFinite(v)) return '0';
   const dec = step < 0.001 ? 4 : step < 0.01 ? 3 : step < 0.1 ? 2 : step < 1 ? 1 : 0;
-  return v.toFixed(dec).replace(/\.?0+$/, '') || '0';
+  const s = v.toFixed(dec);
+  return dec > 0 ? s.replace(/\.?0+$/, '') || '0' : s;
 };
 
 export function paramVisible(p: ParamDef, params: Record<string, string> | undefined, schema: ParamDef[] | undefined): boolean {
@@ -272,20 +273,20 @@ export function effectGradient(fx: EffectDef | null | undefined): string {
 }
 
 const TERM_EN: Record<string, string> = {
-  样式: 'Style', 主色: 'Color', 次色: 'Color 2', 辅色: 'Color 2', 调色盘: 'Palette', 调色盘循环: 'Palette Loop',
-  调色循环: 'Palette Loop', 波形曲线: 'Waveform', 扩散形状: 'Shape', 衰减曲线: 'Falloff',
+  样式: 'Style', 主色: 'Color', 次色: 'Color 2', 辅色: 'Color 2', 基色: 'Base Color', 调色盘: 'Palette', 调色盘循环: 'Palette Loop',
+  调色循环: 'Palette Loop', 波形曲线: 'Waveform', 扩散形状: 'Shape', 衰减曲线: 'Falloff', 浪高: 'Wave Height', 亮区宽度: 'Lit Width',
   正弦: 'Sine', 三角波: 'Triangle', 方波: 'Square', 锯齿波: 'Sawtooth', 缓入缓出: 'Ease',
   线性: 'Linear', 指数: 'Exponential', 急促: 'Sharp',
   方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 色彩模式: 'Color Mode', 启用底色: 'Background', 底色: 'Background Color',
   亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y',
-  纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
+  纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 暗部亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
   升温灵敏度: 'Sensitivity', 烈度: 'Intensity', 衰减: 'Decay', 并发上限: 'Bolts', 电弧宽度: 'Width', 重触发: 'Retrigger',
   按住保持常亮: 'Hold Pressed', 扩散半径: 'Radius', 环宽: 'Width', 扩散速度: 'Speed', 扫光宽度: 'Width', 光带数: 'Bands',
   轨道密度: 'Density', 密度: 'Density', 尾迹长度: 'Trail', 冷却时长: 'Cooldown', 平滑: 'Smoothing',
   最低亮度: 'Min Bright', 忽略黑边: 'Ignore Black Bars', 增益: 'Gain', 噪声门限: 'Noise Floor', 系统负载色: 'Load Color',
   温度色: 'Temp Color', 状态高亮色: 'Highlight', 高温阈值: 'Temp Max', 低温阈值: 'Temp Min', 低电量阈值: 'Low Battery',
   单色: 'Single', 双色: 'Dual', 多彩: 'Multi', 首尾循环: 'Loop', 折返平滑: 'Ping-Pong', 叠加: 'Overlay', 重置: 'Reset',
-  单向: 'Linear', 双向对冲: 'Mirror', 柱状波浪: 'Bars', 同步: 'Sync', 交替: 'Alt', 同步频闪: 'Sync', 交替闪烁: 'Alt',
+  单向: 'Linear', 双向对冲: 'Mirror', 柱状波浪: 'Bars', 海浪拍崖: 'Cliff', 同步: 'Sync', 交替: 'Alt', 同步频闪: 'Sync', 交替闪烁: 'Alt',
   随机脉冲: 'Random', 全盘同步: 'Sync', 线性流动: 'Linear', 中心辐射: 'Radial', 定点扩散: 'Expand',
   平滑流动: 'Smooth', 云雾渐变: 'Cloud', 单行扩散: 'Row', 流沙纹理: 'Sand', 顺时针螺旋: 'CW', 逆时针螺旋: 'CCW',
   雷达扫描: 'Radar', 行序推进: 'Row', 蛇形折返: 'Snake', 并行交错: 'Interleave', 外框环绕: 'Border',

@@ -88,7 +88,7 @@ public class EnginePolicyTests
     [Fact]
     public void DcPolicyOff_KeepsOnlyStaticLayer()
     {
-        var wave = new LayerState { Id = "w", Effect = WaveEffect.EffectId, Params = new() { ["color"] = "#ffffff", ["color2"] = "#000000", ["speed"] = "5" } };
+        var wave = new LayerState { Id = "w", Effect = WaveEffect.EffectId, Params = new() { ["color"] = "#ffffff", ["color2"] = "#000000", ["speed"] = "0.45" } };
         var bg = new LayerState { Id = "s", Effect = StaticEffect.EffectId, Params = new() { ["color"] = "#404040" } };
         var state = new LightingState { PowerEnv = PowerEnv.DC, DcPolicy = DcPolicy.Off, Layers = [bg, wave] };
         var off = RenderHarness.Create(state).FrameAt(0.7);
@@ -107,7 +107,7 @@ public class EnginePolicyTests
     [Fact]
     public void IncrementalWorldTime_DoesNotJumpWhenSpeedScaleChanges()
     {
-        var state = State(WaveEffect.EffectId, ("speed", "5"));
+        var state = State(WaveEffect.EffectId, ("speed", "0.45"));
         var harness = RenderHarness.Create(state);
         harness.FrameAt(1.0);
         Assert.Equal(1.0, harness.Engine.WorldTime, 6);
@@ -117,7 +117,7 @@ public class EnginePolicyTests
         harness.FrameAt(1.1);
         Assert.Equal(1.05, harness.Engine.WorldTime, 6);
 
-        var reference = RenderHarness.Create(State(WaveEffect.EffectId, ("speed", "5"))).FrameAt(1.05);
+        var reference = RenderHarness.Create(State(WaveEffect.EffectId, ("speed", "0.45"))).FrameAt(1.05);
         Assert.Equal(reference, harness.FrameAt(1.1));
     }
 

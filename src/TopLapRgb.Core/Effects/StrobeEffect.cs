@@ -15,7 +15,7 @@ public sealed class StrobeEffect : LightEffect
         S.Enum("style", "样式", Styles, "同步频闪"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "方波"),
         S.Slider("dutyCycle", "占空比", "0.5", 0.05, 0.95, 0.05),
-        S.Slider("speed", "速度", "5", 1, 10, 1),
+        S.Speed("速度", "0.45"),
         S.Bg(),
         S.BgColor(),
     ];
@@ -24,7 +24,7 @@ public sealed class StrobeEffect : LightEffect
     private int _style;
     private WaveformKind _waveform;
     private float _duty = 0.5f;
-    private float _speed = 5;
+    private float _speed = 0.45f;
 
     public override string Id => EffectId;
     public override string Name => "闪烁";
@@ -34,7 +34,7 @@ public sealed class StrobeEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _waveform = Waveform.Parse(p.GetString("waveform"));
+        _waveform = (WaveformKind)p.GetEnum("waveform");
         _duty = Math.Clamp(p.GetFloat("dutyCycle"), 0.02f, 0.98f);
         _speed = p.GetFloat("speed");
     }

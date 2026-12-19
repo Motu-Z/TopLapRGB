@@ -21,7 +21,7 @@ public class EffectRefactorTests
     }
 
     [Fact]
-    public void LegacyStateWithoutNewParams_MatchesExplicitDefaults()
+    public void DefaultParams_MatchLegacyVisuals()
     {
         var pairs = new (string Effect, Dictionary<string, string> Old, Dictionary<string, string> New)[]
         {
@@ -31,8 +31,6 @@ public class EffectRefactorTests
             ("wave", new() { ["style"] = "柱状波浪" }, new() { ["style"] = "柱状波浪", ["waveform"] = "正弦" }),
             ("color-cycle", new() { ["style"] = "中心辐射" }, new() { ["style"] = "中心辐射", ["waveform"] = "锯齿波" }),
             ("scan", new() { ["style"] = "单向扫掠" }, new() { ["style"] = "单向扫掠", ["waveform"] = "锯齿波" }),
-            ("scan", new() { ["style"] = "往返折返" }, new() { ["style"] = "往返折返", ["waveform"] = "正弦" }),
-            ("scan", new() { ["style"] = "对撞聚散" }, new() { ["style"] = "对撞聚散", ["waveform"] = "正弦" }),
         };
 
         foreach (var (effect, oldParams, newParams) in pairs)
@@ -43,32 +41,22 @@ public class EffectRefactorTests
     }
 
     [Fact]
-    public void LegacyInteractiveState_MatchesExplicitDefaults()
+    public void InteractiveDefaultParams_MatchLegacyVisuals()
     {
         void Setup(RenderHarness h, int led)
         {
             h.Engine.Trigger(led, 0);
         }
 
-        var reactiveOld = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "5" };
-        var reactiveNew = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "5", ["shape"] = "圆形", ["falloff"] = "指数" };
+        var reactiveOld = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "0.45" };
+        var reactiveNew = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "0.45", ["shape"] = "圆形", ["falloff"] = "指数" };
         foreach (double t in new[] { 0.2, 0.9 })
             Assert.Equal(Render("reactive", reactiveOld, t, h => Setup(h, 40)), Render("reactive", reactiveNew, t, h => Setup(h, 40)));
 
-        var rippleCases = new (string Style, string Shape)[]
-        {
-            ("圆形", "圆形"),
-            ("十字", "十字"),
-            ("单行扩散", "单行"),
-            ("单列扩散", "单列"),
-        };
-        foreach (var (style, shape) in rippleCases)
-        {
-            var oldParams = new Dictionary<string, string> { ["style"] = style, ["speed"] = "5" };
-            var newParams = new Dictionary<string, string> { ["style"] = style, ["shape"] = shape, ["falloff"] = "线性", ["speed"] = "5" };
-            foreach (double t in new[] { 0.15, 0.5 })
-                Assert.Equal(Render("ripple", oldParams, t, h => Setup(h, 40)), Render("ripple", newParams, t, h => Setup(h, 40)));
-        }
+        var rippleOld = new Dictionary<string, string> { ["speed"] = "0.45" };
+        var rippleNew = new Dictionary<string, string> { ["speed"] = "0.45", ["shape"] = "圆形", ["falloff"] = "线性" };
+        foreach (double t in new[] { 0.15, 0.5 })
+            Assert.Equal(Render("ripple", rippleOld, t, h => Setup(h, 40)), Render("ripple", rippleNew, t, h => Setup(h, 40)));
     }
 
     [Fact]
@@ -80,7 +68,7 @@ public class EffectRefactorTests
         {
             ["style"] = "单键消退",
             ["holdWhilePressed"] = "true",
-            ["speed"] = "5",
+            ["speed"] = "0.45",
         }));
         var frame = new RgbColor[leds.Length];
         var held = leds[12];

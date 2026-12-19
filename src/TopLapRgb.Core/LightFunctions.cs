@@ -11,8 +11,8 @@ public enum WaveformKind
 
 public enum FalloffKind
 {
-    Linear,
     Smoothstep,
+    Linear,
     Exp,
     EaseOutQuad,
 }
@@ -20,25 +20,17 @@ public enum FalloffKind
 public enum ShapeKind
 {
     Circle,
-    Diamond,
-    Square,
     Cross,
     Row,
     Column,
+    Diamond,
+    Square,
 }
 
 public static class Waveform
 {
     public static readonly string[] Options = ["正弦", "三角波", "方波", "锯齿波", "缓入缓出"];
 
-    public static WaveformKind Parse(string? option) => option switch
-    {
-        "三角波" => WaveformKind.Triangle,
-        "方波" => WaveformKind.Square,
-        "锯齿波" => WaveformKind.Saw,
-        "缓入缓出" => WaveformKind.Heartbeat,
-        _ => WaveformKind.Sin,
-    };
 
     public static float Eval(WaveformKind kind, float phase01)
     {
@@ -74,13 +66,6 @@ public static class Falloff
     public static readonly string[] Options = ["平滑", "线性", "指数", "急促"];
     internal const float ExpDecayK = 4.6051702f;
 
-    public static FalloffKind Parse(string? option) => option switch
-    {
-        "平滑" => FalloffKind.Smoothstep,
-        "指数" => FalloffKind.Exp,
-        "急促" => FalloffKind.EaseOutQuad,
-        _ => FalloffKind.Linear,
-    };
 
     public static float Eval(FalloffKind kind, float t01)
     {
@@ -94,8 +79,8 @@ public static class Falloff
                 return MathF.Exp(-ExpDecayK * t01);
             case FalloffKind.EaseOutQuad:
             {
-                float inv = 1f - t01;
-                return inv * inv;
+                float inv = 1f - 2.5f * t01;
+                return inv <= 0f ? 0f : inv * inv;
             }
             default:
                 return 1f - t01;
@@ -107,15 +92,6 @@ public static class Shape
 {
     public static readonly string[] Options = ["圆形", "十字", "单行", "单列"];
 
-    public static ShapeKind Parse(string? option) => option switch
-    {
-        "十字" => ShapeKind.Cross,
-        "单行" => ShapeKind.Row,
-        "单列" => ShapeKind.Column,
-        "菱形" => ShapeKind.Diamond,
-        "方形" => ShapeKind.Square,
-        _ => ShapeKind.Circle,
-    };
 
     public static float EvalDistance(ShapeKind kind, float dx, float dy, bool sameRow, float colTolerance = 0.045f)
     {

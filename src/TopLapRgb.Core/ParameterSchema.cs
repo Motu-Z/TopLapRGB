@@ -40,7 +40,6 @@ public sealed class ParamReader
 
     public bool Has(string key) => _defs.ContainsKey(key);
 
-    public bool HasExplicit(string key) => _values != null && _values.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v);
 
     public string GetString(string key)
     {
@@ -87,7 +86,7 @@ internal static class S
     public static ParamDef Mode(string[] opts, string def) => new("colorMode", "色彩模式", ParamKind.Enum, Fx.GroupColor, def, Options: opts);
 
     public static ParamDef Palette(string def, string[]? visibleColorModes = null) =>
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 2, 6, 1,
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 6, 1,
             VisibleWhen: visibleColorModes == null ? null : new ParamVisibleWhen("colorMode", visibleColorModes));
 
     public static ParamDef Loop() => new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, "折返平滑", Options: Opts.Loop);
@@ -105,6 +104,9 @@ internal static class S
 
     public static ParamDef Bool(string key, string label, string def, ParamVisibleWhen? v = null) =>
         new(key, label, ParamKind.Bool, Fx.GroupMotion, def, VisibleWhen: v);
+
+    public static ParamDef Speed(string label = "速度", string def = "0.45", ParamVisibleWhen? v = null) =>
+        new("speed", label, ParamKind.Slider, Fx.GroupMotion, def, 0, 1, 0.05, VisibleWhen: v);
 
     public static ParamDef Direction(string def = "0", ParamVisibleWhen? v = null) =>
         new("direction", "方向", ParamKind.Slider, Fx.GroupMotion, def, 0, 360, 1, VisibleWhen: v);

@@ -72,12 +72,13 @@ public class LightFunctionsTests
         Assert.Equal(["圆形", "十字", "单行", "单列"], Shape.Options);
         Assert.Equal(["平滑", "线性", "指数", "急促"], Falloff.Options);
 
-        Assert.Equal(WaveformKind.Saw, Waveform.Parse("锯齿波"));
-        Assert.Equal(ShapeKind.Cross, Shape.Parse("十字"));
-        Assert.Equal(ShapeKind.Row, Shape.Parse("单行"));
-        Assert.Equal(ShapeKind.Column, Shape.Parse("单列"));
-        Assert.Equal(FalloffKind.Smoothstep, Falloff.Parse("平滑"));
-        Assert.Equal(FalloffKind.Exp, Falloff.Parse("指数"));
-        Assert.Equal(FalloffKind.EaseOutQuad, Falloff.Parse("急促"));
+        Assert.Equal(WaveformKind.Saw, (WaveformKind)Array.IndexOf(Waveform.Options, "锯齿波"));
+        Assert.Equal(ShapeKind.Cross, (ShapeKind)Array.IndexOf(Shape.Options, "十字"));
+        Assert.Equal(ShapeKind.Row, (ShapeKind)Array.IndexOf(Shape.Options, "单行"));
+        Assert.Equal(ShapeKind.Column, (ShapeKind)Array.IndexOf(Shape.Options, "单列"));
+        Assert.Equal(FalloffKind.Smoothstep, (FalloffKind)Array.IndexOf(Falloff.Options, "平滑"));
+        Assert.Equal(FalloffKind.Linear, (FalloffKind)Array.IndexOf(Falloff.Options, "线性"));
+        Assert.Equal(FalloffKind.Exp, (FalloffKind)Array.IndexOf(Falloff.Options, "指数"));
+        Assert.Equal(FalloffKind.EaseOutQuad, (FalloffKind)Array.IndexOf(Falloff.Options, "急促"));
     }
 }

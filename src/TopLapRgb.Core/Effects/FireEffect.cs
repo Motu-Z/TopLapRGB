@@ -9,10 +9,10 @@ public sealed class FireEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "底部升腾"),
-        new("palette", "焰色阶", ParamKind.Palette, Fx.GroupColor, "#240400,#7a1200,#ff4d00,#ffb300,#fff1a8", 2, 6, 1),
+        new("palette", "焰色阶", ParamKind.Palette, Fx.GroupColor, "#240400,#7a1200,#ff4d00,#ffb300,#fff1a8", 1, 6, 1),
         S.Slider("intensity", "烈度", "0.8", 0.1, 1, 0.05),
         S.Slider("cooling", "衰减", "0.5", 0, 1, 0.05),
-        S.Slider("speed", "速度", "4", 1, 10, 1),
+        S.Speed("速度", "0.35"),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];
@@ -20,7 +20,7 @@ public sealed class FireEffect : LightEffect
     private int _style;
     private float _intensity = 0.8f;
     private float _cooling = 0.5f;
-    private float _speed = 4f;
+    private float _speed = 0.35f;
 
     public override string Id => EffectId;
     public override string Name => "火焰";
