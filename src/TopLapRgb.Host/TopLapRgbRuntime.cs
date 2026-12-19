@@ -414,6 +414,18 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
+    public bool ResumeOutput()
+    {
+        lock (_hwGate)
+        {
+            if (_stopping || !_hardwareSuspended) return false;
+            _hardwareSuspended = false;
+            if (_hardwareRecoverer != null) _recoveryNeeded = true;
+        }
+        RequestWake();
+        return true;
+    }
+
     public void DetachHardware()
     {
         List<string>? reports = null;

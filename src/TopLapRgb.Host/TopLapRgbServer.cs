@@ -142,6 +142,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     }
 
     public void SuspendOutput() => _runtime.SuspendOutput();
+    public bool ResumeOutput() => _runtime.ResumeOutput();
     public void DetachHardware() => _runtime.DetachHardware();
     public void AttachHardware(TongfangKeyboard? keyboard, TongfangOutputPipeline? pipeline) => _runtime.AttachHardware(keyboard, pipeline);
 

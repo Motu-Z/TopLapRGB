@@ -1491,6 +1491,48 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_ResumeOutput_ResumesHardwareThroughRecovery()
+    {
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
+        using var oldProbeScope = oldProbe;
+        _ = oldChannel;
+        var logs = new List<string>();
+        var delays = new List<TimeSpan>();
+        int recoverCalls = 0;
+        TongfangKeyboard? recoveredKeyboard = null;
+        TongfangProbeResult? recoveredProbe = null;
+        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        {
+            Interlocked.Increment(ref recoverCalls);
+            var (channel, probe, keyboard) = CreateFreshKeyboard();
+            _ = channel;
+            recoveredProbe = probe;
+            recoveredKeyboard = keyboard;
+            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+        }
+
+        await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
+        try
+        {
+            runtime.Start();
+            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+            runtime.SuspendOutput();
+            Assert.False(oldKeyboard.SoftwareStreaming);
+            Assert.True(runtime.ResumeOutput());
+            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
+                && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+            Assert.False(runtime.ResumeOutput());
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            recoveredProbe?.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Runtime_AudioRecording_FollowsAudioLayerVisibility()
     {
         var layout = TestLayouts.Generic();

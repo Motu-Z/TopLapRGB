@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
@@ -122,6 +123,38 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) =>
 AppDomain.CurrentDomain.UnhandledException += (_, _) => HandBackNow();
 
 await server.StartAsync();
+const int resumeRecoveryDelayMs = 1500;
+void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+{
+    if (e.Mode == PowerModes.Suspend)
+    {
+        try
+        {
+            server.SuspendOutput();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"休眠交还异常：{ex.Message}");
+        }
+        return;
+    }
+    if (e.Mode == PowerModes.Resume)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(resumeRecoveryDelayMs).ConfigureAwait(false);
+            try
+            {
+                server.ResumeOutput();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"唤醒恢复异常：{ex.Message}");
+            }
+        });
+    }
+}
+SystemEvents.PowerModeChanged += OnPowerModeChanged;
 Console.WriteLine($"TopLapRGB Playground: {server.Url}");
 if (!args.Contains("--no-browser"))
 {
@@ -141,6 +174,7 @@ try
 }
 finally
 {
+    try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
     await server.StopAsync();
     keyboard?.Dispose();
     probe?.Dispose();
