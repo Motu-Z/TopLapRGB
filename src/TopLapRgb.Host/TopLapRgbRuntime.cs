@@ -1277,20 +1277,44 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     internal void HandleGlobalHotkey(HotkeyAction action)
     {
-        bool toggle = action == HotkeyAction.ToggleLighting;
-        if (!toggle && action != HotkeyAction.NextEffect) return;
+        switch (action)
+        {
+            case HotkeyAction.ToggleLighting:
+            case HotkeyAction.NextEffect:
+            case HotkeyAction.RestoreSoftware:
+            case HotkeyAction.RestoreAndNextEffect:
+                break;
+            default:
+                return;
+        }
         LightingState? next = null;
         string message;
         lock (_gate)
         {
             if (_stopping) return;
             var candidate = CloneState(_state);
-            if (toggle)
+            if (action == HotkeyAction.ToggleLighting)
             {
                 var previous = candidate.RunMode;
                 candidate.RunMode = previous == RunMode.ActiveSoftware ? RunMode.Idle : RunMode.ActiveSoftware;
                 next = candidate;
                 message = $"全局热键：灯效开关 {previous}→{candidate.RunMode}";
+            }
+            else if (action is HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect)
+            {
+                var previous = candidate.RunMode;
+                candidate.RunMode = RunMode.ActiveSoftware;
+                if (action == HotkeyAction.RestoreAndNextEffect)
+                {
+                    message = TryAdvanceVisibleEffect(candidate, out string from, out string to)
+                        ? $"全局热键：restoreAndNextEffect {previous}→{candidate.RunMode}，灯效 {from}→{to}"
+                        : $"全局热键：restoreAndNextEffect {previous}→{candidate.RunMode}，无可见图层跳过灯效切换";
+                }
+                else
+                {
+                    message = $"全局热键：restoreSoftware {previous}→{candidate.RunMode}";
+                }
+                next = candidate;
             }
             else if (TryAdvanceVisibleEffect(candidate, out string from, out string to))
             {

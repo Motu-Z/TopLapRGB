@@ -830,6 +830,132 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_GlobalHotkeys_RestoreSoftware_RestoresFromAllRunModesAndKeepsLayers()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeGlobalHotkeySource();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 6, VirtualKey = 117, Action = HotkeyAction.RestoreSoftware },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, null, hotkeys, source);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        await Task.Delay(150);
+        var expected = runtime.GetStateSnapshot();
+
+        source.Raise(6, 117);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.True(keyboard.SoftwareStreaming);
+        AssertLayersEqual(expected, runtime.GetStateSnapshot());
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键：restoreSoftware") && l.Contains("ActiveSoftware→ActiveSoftware"));
+
+        var idle = runtime.GetStateSnapshot();
+        idle.RunMode = RunMode.Idle;
+        runtime.ApplyState(idle);
+        Assert.False(keyboard.SoftwareStreaming);
+        source.Raise(6, 117);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        AssertLayersEqual(expected, runtime.GetStateSnapshot());
+        Assert.Contains(Snapshot(logs), l => l.Contains("restoreSoftware") && l.Contains("Idle→ActiveSoftware"));
+
+        var native = runtime.GetStateSnapshot();
+        native.RunMode = RunMode.FirmwareNative;
+        runtime.ApplyState(native);
+        Assert.False(keyboard.SoftwareStreaming);
+        source.Raise(6, 117);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        AssertLayersEqual(expected, runtime.GetStateSnapshot());
+        Assert.Contains(Snapshot(logs), l => l.Contains("restoreSoftware") && l.Contains("FirmwareNative→ActiveSoftware"));
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+    }
+
+    [Fact]
+    public async Task Runtime_GlobalHotkeys_RestoreAndNextEffect_RestoresAndCyclesEffect()
+    {
+        using var marker = new TempMarkerScope();
+        var (channel, probe, keyboard) = CreateKeyboard();
+        using var _ = probe;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        var source = new FakeGlobalHotkeySource();
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [],
+            GlobalBindings =
+            [
+                new GlobalHotkeyBinding { Modifiers = 6, VirtualKey = 118, Action = HotkeyAction.RestoreAndNextEffect },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, null, hotkeys, source);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        var ids = runtime.Effects.Select(e => e.Id).ToArray();
+        int startIndex = Array.IndexOf(ids, "wave");
+        Assert.True(startIndex >= 0);
+        var original = runtime.GetStateSnapshot().Layers[0];
+
+        var idle = runtime.GetStateSnapshot();
+        idle.RunMode = RunMode.Idle;
+        runtime.ApplyState(idle);
+        Assert.False(keyboard.SoftwareStreaming);
+        source.Raise(6, 118);
+        int currentIndex = (startIndex + 1) % ids.Length;
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.Equal(ids[currentIndex], runtime.GetStateSnapshot().Layers[0].Effect);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        var restoredLayer = runtime.GetStateSnapshot().Layers[0];
+        Assert.Equal(original.Params!.Count, restoredLayer.Params!.Count);
+        foreach (var pair in original.Params!) Assert.Equal(pair.Value, restoredLayer.Params![pair.Key]);
+        Assert.Equal(original.Opacity, restoredLayer.Opacity);
+        Assert.Equal(original.Blend, restoredLayer.Blend);
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键：restoreAndNextEffect") && l.Contains("Idle→ActiveSoftware") && l.Contains("灯效 wave→"));
+
+        for (int i = 1; i < ids.Length; i++)
+        {
+            source.Raise(6, 118);
+            currentIndex = (currentIndex + 1) % ids.Length;
+            Assert.Equal(ids[currentIndex], runtime.GetStateSnapshot().Layers[0].Effect);
+        }
+        Assert.Equal(ids[startIndex], runtime.GetStateSnapshot().Layers[0].Effect);
+
+        var unknown = runtime.GetStateSnapshot();
+        unknown.Layers[0].Effect = "does-not-exist";
+        runtime.ApplyState(unknown);
+        source.Raise(6, 118);
+        Assert.Equal(ids[0], runtime.GetStateSnapshot().Layers[0].Effect);
+
+        var hidden = runtime.GetStateSnapshot();
+        hidden.RunMode = RunMode.Idle;
+        hidden.Layers[0].Visible = false;
+        runtime.ApplyState(hidden);
+        source.Raise(6, 118);
+        Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
+        Assert.Equal(ids[0], runtime.GetStateSnapshot().Layers[0].Effect);
+        Assert.False(runtime.GetStateSnapshot().Layers[0].Visible);
+        Assert.Contains(Snapshot(logs), l => l.Contains("全局热键：restoreAndNextEffect") && l.Contains("无可见图层"));
+        await runtime.StopAsync();
+        Assert.True(source.AllSubscriptionsDisposed);
+    }
+
+    [Fact]
     public async Task Runtime_AcpiRestoreSoftware_RestoresFromAllRunModesAndKeepsLayers()
     {
         using var marker = new TempMarkerScope();
@@ -1120,6 +1246,8 @@ public class HostRuntimeTests
                 [
                     new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 120, Action = HotkeyAction.ToggleLighting },
                     new GlobalHotkeyBinding { Modifiers = 3, VirtualKey = 121, Action = HotkeyAction.NextEffect },
+                    new GlobalHotkeyBinding { Modifiers = 6, VirtualKey = 117, Action = HotkeyAction.RestoreSoftware },
+                    new GlobalHotkeyBinding { Modifiers = 6, VirtualKey = 118, Action = HotkeyAction.RestoreAndNextEffect },
                 ],
             };
             string path = Path.Combine(dir, "state.json");
@@ -1128,11 +1256,15 @@ public class HostRuntimeTests
             Assert.Contains("\"globalBindings\"", raw);
             Assert.Contains("\"toggleLighting\"", raw);
             Assert.Contains("\"nextEffect\"", raw);
+            Assert.Contains("\"restoreSoftware\"", raw);
+            Assert.Contains("\"restoreAndNextEffect\"", raw);
 
             var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.Equal(2, loaded.Hotkeys.GlobalBindings!.Count);
+            Assert.Equal(4, loaded.Hotkeys.GlobalBindings!.Count);
             Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (loaded.Hotkeys.GlobalBindings[0].Modifiers, loaded.Hotkeys.GlobalBindings[0].VirtualKey, loaded.Hotkeys.GlobalBindings[0].Action));
             Assert.Equal((3, 121, HotkeyAction.NextEffect), (loaded.Hotkeys.GlobalBindings[1].Modifiers, loaded.Hotkeys.GlobalBindings[1].VirtualKey, loaded.Hotkeys.GlobalBindings[1].Action));
+            Assert.Equal((6, 117, HotkeyAction.RestoreSoftware), (loaded.Hotkeys.GlobalBindings[2].Modifiers, loaded.Hotkeys.GlobalBindings[2].VirtualKey, loaded.Hotkeys.GlobalBindings[2].Action));
+            Assert.Equal((6, 118, HotkeyAction.RestoreAndNextEffect), (loaded.Hotkeys.GlobalBindings[3].Modifiers, loaded.Hotkeys.GlobalBindings[3].VirtualKey, loaded.Hotkeys.GlobalBindings[3].Action));
 
             string legacy = Path.Combine(dir, "legacy.json");
             File.WriteAllText(legacy, "{\"hotkeys\":{\"enabled\":true,\"brightnessStepPercent\":25,\"bindings\":[{\"code\":177,\"action\":\"brightnessDown\"}]}}");
@@ -1148,7 +1280,7 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public void HotkeyConfig_NormalizeKeepsRestoreActionsAcpiOnly()
+    public void HotkeyConfig_NormalizeAllowsRestoreActionsInAcpiAndGlobalBindings()
     {
         var config = new HotkeyConfig
         {
@@ -1180,9 +1312,11 @@ public class HostRuntimeTests
         Assert.Equal(
             [HotkeyAction.RestoreSoftware, HotkeyAction.RestoreAndNextEffect, HotkeyAction.BrightnessDown, HotkeyAction.BrightnessUp, HotkeyAction.RestoreSoftware],
             normalized.Bindings!.Select(b => b.Action).ToArray());
-        Assert.Equal(2, normalized.GlobalBindings!.Count);
+        Assert.Equal(4, normalized.GlobalBindings!.Count);
         Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (normalized.GlobalBindings[0].Modifiers, normalized.GlobalBindings[0].VirtualKey, normalized.GlobalBindings[0].Action));
         Assert.Equal((3, 121, HotkeyAction.NextEffect), (normalized.GlobalBindings[1].Modifiers, normalized.GlobalBindings[1].VirtualKey, normalized.GlobalBindings[1].Action));
+        Assert.Equal((3, 122, HotkeyAction.RestoreSoftware), (normalized.GlobalBindings[2].Modifiers, normalized.GlobalBindings[2].VirtualKey, normalized.GlobalBindings[2].Action));
+        Assert.Equal((3, 123, HotkeyAction.RestoreAndNextEffect), (normalized.GlobalBindings[3].Modifiers, normalized.GlobalBindings[3].VirtualKey, normalized.GlobalBindings[3].Action));
         Assert.Equal([177, 178], HotkeyConfig.CreateDefault().Bindings!.Select(b => b.Code).ToArray());
     }
 
