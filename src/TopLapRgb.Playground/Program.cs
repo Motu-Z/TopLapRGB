@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using TopLapRgb.Core;
@@ -12,15 +13,32 @@ namespace TopLapRgb.Playground;
 internal static class Program
 {
     private const string SingleInstanceMutexName = @"Local\TopLapRgb.Playground.SingleInstance";
-    private const int SwHide = 0;
+    private const int AttachParentProcess = -1;
+    private const uint StdOutputHandle = unchecked((uint)-11);
+    private const uint StdErrorHandle = unchecked((uint)-12);
+    private const uint FileTypeDisk = 1;
+    private const uint FileTypePipe = 3;
+    private const string LogFileName = "toplaprgb.log";
+    private const long LogMaxBytes = 1024 * 1024;
 
     [STAThread]
     private static int Main(string[] args)
     {
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        bool consoleMode = args.Contains("--console");
+        if (consoleMode || args.Contains("--watch-acpi"))
+        {
+            EnsureConsoleAttached();
+        }
+        else
+        {
+            RedirectLogToFile();
+        }
+
         // 采集模式不持有运行实例锁、不挂载硬件，可与托盘实例或 MRT 并存。
         if (args.Contains("--watch-acpi"))
         {
-            if (!args.Contains("--console"))
+            if (!consoleMode)
             {
                 Console.Error.WriteLine("--watch-acpi 需要同时指定 --console 才能在控制台查看事件码");
                 return 2;
@@ -35,10 +53,59 @@ internal static class Program
         {
             return Run(args);
         }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("[启动失败] " + ex);
+            return 1;
+        }
         finally
         {
             try { mutex.ReleaseMutex(); } catch { }
         }
+    }
+
+    private static void EnsureConsoleAttached()
+    {
+        // WinExe 不创建控制台：管道/文件重定向沿用原句柄，否则附加父控制台，失败再新建。
+        bool outputRedirected = IsRedirected(StdOutputHandle);
+        bool errorRedirected = IsRedirected(StdErrorHandle);
+        if (outputRedirected && errorRedirected) return;
+        if (GetConsoleWindow() == IntPtr.Zero && !AttachConsole(AttachParentProcess) && !AllocConsole()) return;
+        if (!outputRedirected && OpenConsoleWriter(error: false) is { } output)
+            Console.SetOut(output);
+        if (!errorRedirected && OpenConsoleWriter(error: true) is { } error)
+            Console.SetError(error);
+    }
+
+    private static bool IsRedirected(uint stdHandle)
+    {
+        IntPtr handle = GetStdHandle(stdHandle);
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return false;
+        uint type = GetFileType(handle);
+        return type == FileTypeDisk || type == FileTypePipe;
+    }
+
+    private static StreamWriter? OpenConsoleWriter(bool error)
+    {
+        Stream stream = error ? Console.OpenStandardError() : Console.OpenStandardOutput();
+        if (stream == Stream.Null)
+        {
+            // AttachConsole 不会刷新标准句柄，此时直接打开当前控制台输出设备。
+            try { stream = new FileStream("CONOUT$", FileMode.Open, FileAccess.Write, FileShare.Write); }
+            catch { return null; }
+        }
+        return new StreamWriter(stream, Console.OutputEncoding) { AutoFlush = true };
+    }
+
+    private static void RedirectLogToFile()
+    {
+        string logPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TopLapRgb",
+            LogFileName);
+        var writer = new LogFileWriter(logPath, LogMaxBytes);
+        Console.SetOut(writer);
+        Console.SetError(writer);
     }
 
     private static int RunWatchAcpi()
@@ -67,7 +134,6 @@ internal static class Program
     private static int Run(string[] args)
     {
         bool consoleMode = args.Contains("--console");
-        if (!consoleMode) HideOwnedConsoleWindow();
 
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args));
 
@@ -213,7 +279,11 @@ internal static class Program
             HandBackNow();
             exit.TrySetResult();
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, _) => HandBackNow();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            Console.Error.WriteLine("[未处理异常] " + e.ExceptionObject);
+            HandBackNow();
+        };
 
         object shutdownLock = new();
         Task? shutdownTask = null;
@@ -274,19 +344,9 @@ internal static class Program
             server.StartAsync().GetAwaiter().GetResult();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             Console.WriteLine($"TopLapRGB Playground: {server.Url}");
+            if (!args.Contains("--no-browser")) OpenBrowser(server.Url);
             if (consoleMode)
             {
-                if (!args.Contains("--no-browser"))
-                {
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo(server.Url) { UseShellExecute = true });
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.Error.WriteLine($"无法自动打开浏览器: {ex.Message}");
-                    }
-                }
                 exit.Task.GetAwaiter().GetResult();
             }
             else
@@ -304,14 +364,16 @@ internal static class Program
 
     private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
 
-    private static void HideOwnedConsoleWindow()
+    private static void OpenBrowser(string url)
     {
-        IntPtr window = GetConsoleWindow();
-        if (window == IntPtr.Zero) return;
-        // 仅隐藏本进程独占的控制台（双击启动）；从已有终端启动时保留窗口。
-        uint[] processes = new uint[2];
-        if (GetConsoleProcessList(processes, (uint)processes.Length) != 1) return;
-        ShowWindow(window, SwHide);
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"无法自动打开浏览器: {ex.Message}");
+        }
     }
 
     private static string FindLayoutFile(string[] args)
@@ -360,9 +422,125 @@ internal static class Program
     private static extern IntPtr GetConsoleWindow();
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint GetConsoleProcessList([Out] uint[] processList, uint processCount);
+    private static extern IntPtr GetStdHandle(uint nStdHandle);
 
-    [DllImport("user32.dll")]
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint GetFileType(IntPtr hFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    private static extern bool AttachConsole(int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllocConsole();
+}
+
+/// <summary>托盘模式日志落盘：追加写单个文本文件，超限轮转到 .1 保留一份；写失败静默丢弃。</summary>
+internal sealed class LogFileWriter : TextWriter
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    private readonly string _path;
+    private readonly long _maxBytes;
+    private readonly object _gate = new();
+    private StreamWriter? _writer;
+    private long _size;
+    private bool _atLineStart = true;
+    private bool _broken;
+
+    public LogFileWriter(string path, long maxBytes)
+    {
+        _path = path;
+        _maxBytes = maxBytes;
+    }
+
+    public override Encoding Encoding => Encoding.UTF8;
+
+    public override void Write(char value) => Append(value.ToString());
+
+    public override void Write(string? value)
+    {
+        if (!string.IsNullOrEmpty(value)) Append(value);
+    }
+
+    public override void WriteLine(string? value) => Append((value ?? "") + Environment.NewLine);
+
+    public override void WriteLine() => Append(Environment.NewLine);
+
+    private void Append(string text)
+    {
+        lock (_gate)
+        {
+            if (_broken || text.Length == 0) return;
+            try
+            {
+                if (_writer == null) Open();
+                if (_writer == null) return;
+                string payload = PrefixLines(text);
+                int bytes = Utf8NoBom.GetByteCount(payload);
+                if (_size > 0 && _size + bytes > _maxBytes) Rotate();
+                _writer.Write(payload);
+                _writer.Flush();
+                _size += bytes;
+            }
+            catch
+            {
+                _broken = true;
+                try { _writer?.Dispose(); } catch { }
+                _writer = null;
+            }
+        }
+    }
+
+    private string PrefixLines(string text)
+    {
+        // 行首补时间戳，兼容 Write 与 WriteLine 两种调用形态。
+        var sb = new StringBuilder(text.Length + 32);
+        int start = 0;
+        while (start < text.Length)
+        {
+            if (_atLineStart)
+            {
+                sb.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff "));
+                _atLineStart = false;
+            }
+            int newline = text.IndexOf('\n', start);
+            if (newline < 0)
+            {
+                sb.Append(text, start, text.Length - start);
+                break;
+            }
+            sb.Append(text, start, newline - start + 1);
+            _atLineStart = true;
+            start = newline + 1;
+        }
+        return sb.ToString();
+    }
+
+    private void Open()
+    {
+        string? dir = Path.GetDirectoryName(_path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var stream = new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read);
+        _size = stream.Length;
+        _writer = new StreamWriter(stream, Utf8NoBom);
+    }
+
+    private void Rotate()
+    {
+        try { _writer?.Dispose(); } catch { }
+        _writer = null;
+        string backup = _path + ".1";
+        try
+        {
+            if (File.Exists(_path)) File.Move(_path, backup, overwrite: true);
+        }
+        catch
+        {
+            // 备份被占用时截断当前文件继续写。
+            try { File.WriteAllBytes(_path, []); } catch { }
+        }
+        Open();
+    }
 }
