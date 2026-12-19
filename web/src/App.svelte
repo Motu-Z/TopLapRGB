@@ -4,7 +4,6 @@
   import HomeView from './components/HomeView.svelte';
   import ConsoleView from './components/ConsoleView.svelte';
   import SettingsView from './components/SettingsView.svelte';
-  import AboutView from './components/AboutView.svelte';
   import Toast from './components/Toast.svelte';
   import { store } from './lib/store.svelte';
 
@@ -25,15 +24,17 @@
 {#if store.ready}
   <Header />
   <main class:embed={store.embed}>
-    {#if store.view === 'home' && !store.embed}
-      <HomeView />
-    {:else if store.view === 'console' || store.embed}
-      <ConsoleView />
-    {:else if store.view === 'settings'}
-      <SettingsView />
-    {:else}
-      <AboutView />
-    {/if}
+    {#key store.embed ? 'console' : store.view}
+      <div class="view-enter">
+        {#if store.view === 'home' && !store.embed}
+          <HomeView />
+        {:else if store.view === 'console' || store.embed}
+          <ConsoleView />
+        {:else}
+          <SettingsView />
+        {/if}
+      </div>
+    {/key}
   </main>
   <Toast />
 {:else}

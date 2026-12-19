@@ -1,8 +1,20 @@
 <script lang="ts">
-  import { BLEND_MODES, EFFECT_NAME_EN, defaultParams, fmtNum, isPerKeyStyle, PALETTE_FALLBACK, PALETTE_MAX, PALETTE_MIN } from '../lib/meta';
+  import CustomSelect from './CustomSelect.svelte';
+  import {
+    BLEND_MODES,
+    EFFECT_NAME_EN,
+    canonicalZoneLabel,
+    fmtNum,
+    isPerKeyStyle,
+    PALETTE_FALLBACK,
+    PALETTE_MAX,
+    PALETTE_MIN,
+  } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
   import type { LayerState, ParamDef } from '../lib/types';
+
+  let newZoneName = $state('');
 
   const layer = $derived(store.selectedLayer);
   const fx = $derived(store.effectOf(layer?.fxId));
@@ -13,6 +25,15 @@
   const showPaintTools = $derived(isPerKeyStyle(layer) && store.supports('PerKey'));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style) : '');
   const totalKeys = $derived(store.keys.length);
+  const visibleZones = $derived(
+    (store.layout?.zones || []).filter((z) => {
+      // Hide numpad (zone 3 / 小键盘) when the current layout has no numpad keys (e.g. 75%).
+      if (z.id === 3 || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad') {
+        return store.keys.some((k) => k.zone === z.id);
+      }
+      return true;
+    })
+  );
   const scopeText = $derived(
     !layer || layer.mask === null
       ? (store.lang === 'en' ? `All ${totalKeys}` : `全键 ${totalKeys}`)
@@ -28,9 +49,8 @@
   function pickOption(def: ParamDef, opt: string) {
     if (!layer) return;
     layer.params[def.key] = opt;
-    if (def.key === 'style' && layer.fxId === 'static' && opt === '逐键涂色') {
-      store.normalizeBoardMode();
-      store.setBoardMode('paint');
+    if (def.key === 'style' && layer.fxId === 'static' && opt !== '逐键涂色' && store.paintSessionActive) {
+      store.savePaintSession();
     }
   }
 
@@ -57,9 +77,14 @@
     layer.params[key] = pal.join(',');
   }
 
-  function zoneLabel(name: string): string {
-    return store.tt(name);
+  function addZoneFromSelection() {
+    const z = store.importSelectionAsZone(newZoneName);
+    if (z) {
+      newZoneName = '';
+      store.showToast(store.lang === 'en' ? `Saved zone "${z.name}".` : `已保存分区「${z.name}」。`);
+    }
   }
+
   function sliderText(def: ParamDef, v: number, step: number): string {
     if (def.key === 'direction') return `${Math.round(v)}°`;
     return fmtNum(v, step);
@@ -85,11 +110,12 @@
     {:else}
       <div class="insp-row stack">
         <span class="insp-label">{label}</span>
-        <select class="insp-select" value={val} onchange={(e) => setParam(def.key, (e.currentTarget as HTMLSelectElement).value)}>
-          {#each opts as o}
-            <option value={o}>{store.tt(o)}</option>
-          {/each}
-        </select>
+        <CustomSelect
+          value={val}
+          ariaLabel={label}
+          options={opts.map((o) => ({ value: o, label: store.tt(o) }))}
+          onchange={(next) => pickOption(def, next)}
+        />
       </div>
     {/if}
   {:else if def.kind === 'bool'}
@@ -183,7 +209,23 @@
     {#if showPaintTools}
       <section class="insp-sec">
         <h4>{store.t('secPaint')}</h4>
-        <div class="insp-row">
+        <div class="paint-session-actions">
+          {#if !store.paintSessionActive}
+            <button type="button" class="set-btn primary" onclick={() => store.startPaintSession()}>
+              {store.paintMap.size > 0
+                ? (store.lang === 'en' ? 'Continue Painting' : '继续涂色')
+                : (store.lang === 'en' ? 'Start Painting' : '开始涂色')}
+            </button>
+          {:else}
+            <button type="button" class="set-btn primary" onclick={() => store.savePaintSession()}>
+              {store.lang === 'en' ? 'Save & Exit' : '保存退出'}
+            </button>
+            <button type="button" class="set-btn" onclick={() => store.cancelPaintSession()}>
+              {store.lang === 'en' ? 'Cancel' : '取消'}
+            </button>
+          {/if}
+        </div>
+        <div class="insp-row" style="margin-top:10px">
           <span class="insp-label">{store.t('brushColor')}</span>
           <div class="insp-control">
             <input type="color" class="color-input" bind:value={store.brush} aria-label={store.t('brushColor')} />
@@ -196,11 +238,18 @@
           </div>
         </div>
         <div class="zone-quick-bar">
-          {#each store.layout?.zones || [] as z (z.id)}
-            <button type="button" onclick={() => store.fillZone(z.id)}>{zoneLabel(z.name)}</button>
+          {#each visibleZones as z (z.id)}
+            <button type="button" onclick={() => store.fillZone(z.id)}>{canonicalZoneLabel(z.name, z.id, store.lang)}</button>
           {/each}
           <button type="button" onclick={() => store.fillZone('all')}>{store.lang === 'en' ? 'All' : '全部'}</button>
         </div>
+        {#if store.customZones.length}
+          <div class="zone-quick-bar" style="margin-top:6px">
+            {#each store.customZones as cz (cz.id)}
+              <button type="button" onclick={() => store.fillCustomZone(cz.id)}>{cz.name}</button>
+            {/each}
+          </div>
+        {/if}
         <div class="insp-row" style="margin-top:6px">
           <span class="insp-label">{(() => { void store.paintVersion; const n = store.paintMap.size; return store.lang === 'en' ? `${n} painted` : `已涂色 ${n} 键`; })()}</span>
           <div class="insp-control">
@@ -255,16 +304,40 @@
           <span class="insp-label">{store.t('scope')}</span>
           <div class="insp-control"><span class="insp-strong">{scopeText}</span></div>
         </div>
-        {#if (store.layout?.zones?.length || 0) > 0}
+        {#if visibleZones.length > 0}
           <div class="insp-row stack" style="margin-top:8px">
             <span class="insp-label">{store.t('zones')}</span>
-            <div class="segmented" data-cols={Math.min(4, store.layout?.zones?.length || 1)}>
-              {#each store.layout?.zones || [] as z (z.id)}
-                <button type="button" class="seg-pill" class:is-current={store.zoneOn(z.id)} onclick={() => store.toggleZoneMask(z.id)}>{zoneLabel(z.name)}</button>
+            <div class="segmented" data-cols={Math.min(4, visibleZones.length)}>
+              {#each visibleZones as z (z.id)}
+                <button type="button" class="seg-pill" class:is-current={store.zoneOn(z.id)} onclick={() => store.toggleZoneMask(z.id)}>{canonicalZoneLabel(z.name, z.id, store.lang)}</button>
               {/each}
             </div>
           </div>
         {/if}
+        <div class="custom-zones-box">
+          <div class="insp-label" style="margin-bottom:6px">{store.lang === 'en' ? 'Custom Zones' : '自定义分区'}</div>
+          {#if store.customZones.length}
+            <div class="cz-list">
+              {#each store.customZones as cz (cz.id)}
+                <div class="cz-chip">
+                  <button type="button" class="cz-apply" onclick={() => store.applyCustomZoneMask(cz.id)}>{cz.name} ({cz.keys.length})</button>
+                  <button type="button" class="cz-del" aria-label={store.t('del')} onclick={() => store.deleteCustomZone(cz.id)}>×</button>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <div class="cz-add">
+            <input
+              type="text"
+              class="preset-input"
+              placeholder={store.lang === 'en' ? 'Save current mask as…' : '保存当前选区为分区…'}
+              aria-label={store.lang === 'en' ? 'Zone name' : '分区名称'}
+              bind:value={newZoneName}
+              onkeydown={(e) => { if (e.key === 'Enter') addZoneFromSelection(); }}
+            />
+            <button type="button" class="btn-text" onclick={addZoneFromSelection}>{store.lang === 'en' ? 'Save' : '导入'}</button>
+          </div>
+        </div>
         <div class="insp-fold-actions">
           <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
           <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>

@@ -1,8 +1,9 @@
-import { CAP_RANK, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
+import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
 import { createSocket, fetchBootstrap, fetchHotkeys, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
 import { setFrame } from './frame';
+import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
   GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
@@ -81,6 +82,31 @@ export interface CustomPreset {
   }[];
 }
 
+export type SettingsTab = 'general' | 'input' | 'firmware' | 'sources' | 'desktop' | 'data' | 'about';
+export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
+
+export interface GlobalHotkeyBinding {
+  combo: string;
+  action: GlobalHotkeyAction;
+}
+
+export interface CustomZone {
+  id: string;
+  name: string;
+  keys: number[];
+}
+
+export const DEFAULT_GLOBAL_BINDINGS: GlobalHotkeyBinding[] = [
+  { combo: 'Ctrl+Alt+F9', action: 'toggleLighting' },
+  { combo: 'Ctrl+Alt+F10', action: 'nextEffect' },
+  { combo: 'Ctrl+Shift+F6', action: 'restoreSoftware' },
+  { combo: 'Ctrl+Shift+F7', action: 'restoreAndNextEffect' },
+];
+
+const CUSTOM_ZONES_KEY = 'toplaprgb.customZones';
+const GLOBAL_BINDINGS_KEY = 'toplaprgb.globalBindings';
+const PREF_KEY = 'toplaprgb.uiPrefs';
+
 export const BUILTIN_PRESETS: BuiltinPreset[] = [
   { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: '单色', color: '#ffd7a8' } }] },
   { id: 'audio-beat', effect: 'audio-viz', nameKey: 'presetAudio', metaKey: 'presetAudioMeta', seeds: [{ effect: 'audio-viz' }] },
@@ -146,6 +172,15 @@ class AppStore {
   embed = $state(false);
   skipHome = $state(false);
   view = $state<ViewId>('console');
+  settingsTab = $state<SettingsTab>('general');
+  customZones = $state<CustomZone[]>([]);
+  globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
+  paintSessionActive = $state(false);
+  private paintSnapshot: Record<string, string> | null = null;
+  screenCaptureMode = $state<'gdi' | 'dxgi' | 'wgc'>('gdi');
+  logLevel = $state<'info' | 'debug' | 'warn' | 'error'>('info');
+  trayEnabled = $state(true);
+  autoStart = $state(false);
   lang = $state<Lang>((() => {
     try { return localStorage.getItem('topLapLang') === 'en' ? 'en' : 'zh'; } catch { return 'zh'; }
   })());
@@ -403,6 +438,13 @@ class AppStore {
   }
 
   private toWireLayer(l: LayerState): WireLayerState {
+    // 仅发送后端 schema 声明的参数，剔除前端展示层注入项（waveform/shape/falloff）
+    const declared = declaredParamKeys(l.fxId);
+    const params: Record<string, string> = {};
+    for (const [k, v] of Object.entries(l.params)) {
+      if (declared && !declared.has(k)) continue;
+      params[k] = v;
+    }
     return {
       id: l.bid,
       effect: l.fxId,
@@ -410,7 +452,7 @@ class AppStore {
       blend: BLEND_TO_WIRE[l.blend] || 'Normal',
       opacity: clamp(l.opacity / 100, 0, 1),
       lumaKey: l.lumaKey,
-      params: { ...l.params },
+      params,
       mask: l.mask === null ? null : [...l.mask].sort((a, b) => a - b),
       keyColors: { ...l.keyColors },
     };
@@ -486,9 +528,18 @@ class AppStore {
       this.skipHome = false;
     }
     this.customPresets = readStoredPresets();
+    this.customZones = this.readCustomZones();
+    this.globalBindings = this.readGlobalBindings();
+    this.readUiPrefs();
     const qv = q.get('view');
-    if (qv === 'home' || qv === 'console' || qv === 'settings' || qv === 'about') this.view = qv;
-    else this.view = this.embed || this.skipHome ? 'console' : 'home';
+    if (qv === 'about') {
+      this.view = 'settings';
+      this.settingsTab = 'about';
+    } else if (qv === 'home' || qv === 'console' || qv === 'settings') {
+      this.view = qv;
+    } else {
+      this.view = this.embed || this.skipHome ? 'console' : 'home';
+    }
 
     try {
       const b = await fetchBootstrap();
@@ -682,7 +733,9 @@ class AppStore {
 
   private async refreshHotkeys(): Promise<void> {
     try {
-      this.hotkeys = await fetchHotkeys();
+      const fetched = (await fetchHotkeys()) as HotkeyConfigWithGlobal;
+      this.hotkeys = fetched;
+      if (Array.isArray(fetched.globalBindings)) this.applyWireGlobalBindings(fetched.globalBindings);
     } catch {
       /* 旧服务端无该路由时保留默认配置 */
     }
@@ -690,12 +743,27 @@ class AppStore {
 
   async saveHotkeys(next: HotkeyConfig): Promise<string | null> {
     const prev = this.hotkeys;
+    const prevBindings = this.globalBindings;
+    const { wire, skipped } = this.buildGlobalWire();
+    if (skipped.length) {
+      const msg = this.lang === 'en'
+        ? `Skipped invalid shortcut(s): ${skipped.join(', ')}`
+        : `已跳过无法识别的快捷键：${skipped.join('、')}`;
+      console.warn('[hotkeys] ' + msg);
+      this.toast(msg);
+    }
+    // 显式携带 globalBindings（含空数组），后端缺省该字段时会沿用旧值
+    const payload: HotkeyConfigWithGlobal = { ...next, globalBindings: wire };
     this.hotkeys = next;
     try {
-      this.hotkeys = await postHotkeys(next);
+      const applied = (await postHotkeys(payload)) as HotkeyConfigWithGlobal;
+      this.hotkeys = applied;
+      if (Array.isArray(applied.globalBindings)) this.applyWireGlobalBindings(applied.globalBindings);
+      else this.persistGlobalBindings();
       return null;
     } catch (e) {
       this.hotkeys = prev;
+      this.globalBindings = prevBindings;
       const msg = e instanceof Error ? e.message : String(e);
       this.toast(msg);
       return msg;
@@ -790,9 +858,19 @@ class AppStore {
   }
 
   /* ---------- navigation & ui ---------- */
-  setView(v: ViewId): void {
-    this.view = v;
+  setView(v: ViewId, tab?: SettingsTab): void {
+    if (v === 'about') {
+      this.view = 'settings';
+      this.settingsTab = 'about';
+    } else {
+      this.view = v;
+      if (tab) this.settingsTab = tab;
+    }
     window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  showToast(message: string): void {
+    this.toast(message);
   }
 
   setLang(l: Lang): void {
@@ -983,6 +1061,240 @@ class AppStore {
     if (!l) return;
     l.keyColors = {};
     this.paintVersion++;
+  }
+
+  startPaintSession(): void {
+    const l = this.selectedLayer;
+    if (!l || !this.canPaint()) return;
+    this.paintSnapshot = { ...l.keyColors };
+    this.paintSessionActive = true;
+    this.boardMode = 'paint';
+  }
+
+  savePaintSession(): void {
+    this.paintSnapshot = null;
+    this.paintSessionActive = false;
+    this.boardMode = 'trigger';
+    this.showToast(this.lang === 'en' ? 'Per-key paint saved.' : '已保存逐键涂色。');
+  }
+
+  cancelPaintSession(): void {
+    const l = this.selectedLayer;
+    if (l && this.paintSnapshot) {
+      l.keyColors = { ...this.paintSnapshot };
+      this.paintVersion++;
+    }
+    this.paintSnapshot = null;
+    this.paintSessionActive = false;
+    this.boardMode = 'trigger';
+    this.showToast(this.lang === 'en' ? 'Changes discarded.' : '已撤销本次涂色改动。');
+  }
+
+  /* ---------- custom zones (local frontend storage) ---------- */
+  private readCustomZones(): CustomZone[] {
+    try {
+      const raw = localStorage.getItem(CUSTOM_ZONES_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter((z) => z && typeof z.id === 'string' && typeof z.name === 'string' && Array.isArray(z.keys))
+        .map((z) => ({
+          id: String(z.id),
+          name: String(z.name),
+          keys: z.keys.filter((n: unknown) => typeof n === 'number' && Number.isFinite(n)),
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  private persistCustomZones(): void {
+    try { localStorage.setItem(CUSTOM_ZONES_KEY, JSON.stringify(this.customZones)); } catch { /* ignore */ }
+  }
+
+  createCustomZone(name: string, keys: number[] = []): CustomZone | null {
+    const clean = name.trim();
+    if (!clean) return null;
+    const z: CustomZone = {
+      id: 'cz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      name: clean,
+      keys: [...new Set(keys)].sort((a, b) => a - b),
+    };
+    this.customZones.push(z);
+    this.persistCustomZones();
+    return z;
+  }
+
+  importSelectionAsZone(name: string): CustomZone | null {
+    const l = this.selectedLayer;
+    if (!l) return null;
+    const keys = l.mask === null ? this.keys.map((k) => k.idx) : [...l.mask];
+    return this.createCustomZone(name || (this.lang === 'en' ? `Zone ${this.customZones.length + 1}` : `自定义分区 ${this.customZones.length + 1}`), keys);
+  }
+
+  deleteCustomZone(id: string): void {
+    const idx = this.customZones.findIndex((z) => z.id === id);
+    if (idx < 0) return;
+    this.customZones.splice(idx, 1);
+    this.persistCustomZones();
+  }
+
+  applyCustomZoneMask(id: string): void {
+    const z = this.customZones.find((x) => x.id === id);
+    const l = this.selectedLayer;
+    if (!z || !l) return;
+    l.mask = new Set(z.keys);
+    this.paintVersion++;
+  }
+
+  fillCustomZone(id: string): void {
+    const z = this.customZones.find((x) => x.id === id);
+    const l = this.selectedLayer;
+    if (!z || !l) return;
+    for (const k of z.keys) l.keyColors[String(k)] = this.brush;
+    this.paintVersion++;
+  }
+
+  /* ---------- frontend global hotkeys (TF-02 preview state) ---------- */
+  private readGlobalBindings(): GlobalHotkeyBinding[] {
+    try {
+      const raw = localStorage.getItem(GLOBAL_BINDINGS_KEY);
+      if (!raw) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr) || !arr.length) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
+      return arr
+        .filter((b) => b && typeof b.combo === 'string' && typeof b.action === 'string')
+        .map((b) => ({ combo: String(b.combo), action: b.action as GlobalHotkeyAction }));
+    } catch {
+      return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
+    }
+  }
+
+  setGlobalBinding(index: number, next: Partial<GlobalHotkeyBinding>): string | null {
+    const cur = this.globalBindings[index];
+    if (!cur) return null;
+    const combo = (next.combo ?? cur.combo).trim();
+    const action = next.action ?? cur.action;
+    if (combo && this.globalBindings.some((b, i) => i !== index && b.combo.toLowerCase() === combo.toLowerCase())) {
+      return this.lang === 'en' ? `Shortcut conflict: ${combo}` : `快捷键冲突：${combo}`;
+    }
+    this.globalBindings[index] = { combo, action };
+    this.persistGlobalBindings();
+    void this.saveHotkeys(this.hotkeys);
+    return null;
+  }
+
+  resetGlobalBindings(): void {
+    this.globalBindings = DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
+    this.persistGlobalBindings();
+    void this.saveHotkeys(this.hotkeys);
+  }
+
+  private persistGlobalBindings(): void {
+    try { localStorage.setItem(GLOBAL_BINDINGS_KEY, JSON.stringify(this.globalBindings)); } catch { /* ignore */ }
+  }
+
+  /** 前端 combo 转线格式；空 combo 视为未绑定，无法识别的组合跳过并回报。 */
+  private buildGlobalWire(): { wire: WireGlobalBinding[]; skipped: string[] } {
+    const wire: WireGlobalBinding[] = [];
+    const skipped: string[] = [];
+    const seen = new Set<string>();
+    for (const b of this.globalBindings) {
+      const combo = b.combo.trim();
+      if (!combo) continue;
+      const converted = comboToWire(combo, b.action);
+      if (!converted) {
+        skipped.push(combo);
+        continue;
+      }
+      const key = `${converted.modifiers}:${converted.virtualKey}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      wire.push(converted);
+    }
+    return { wire, skipped };
+  }
+
+  /** 后端全局绑定反向格式化回 combo，覆盖对应动作行并写回本地缓存。 */
+  private applyWireGlobalBindings(wire: WireGlobalBinding[]): void {
+    const byAction = new Map<string, string>();
+    for (const item of wire) {
+      if (!item || typeof item !== 'object') continue;
+      const combo = wireToCombo(item);
+      if (!combo) {
+        console.warn('[hotkeys] 无法解析后端全局热键', item);
+        continue;
+      }
+      if (!byAction.has(item.action)) byAction.set(item.action, combo);
+    }
+    const used = new Set<string>();
+    const next = this.globalBindings.map((b) => {
+      const fromWire = used.has(b.action) ? undefined : byAction.get(b.action);
+      if (fromWire) {
+        used.add(b.action);
+        return { ...b, combo: fromWire };
+      }
+      return { ...b };
+    });
+    for (const [action, combo] of byAction) {
+      if (used.has(action)) continue;
+      used.add(action);
+      next.push({ combo, action: action as GlobalHotkeyAction });
+    }
+    this.globalBindings = next;
+    this.persistGlobalBindings();
+  }
+
+  /* ---------- UI preferences (local) ---------- */
+  private readUiPrefs(): void {
+    try {
+      const raw = localStorage.getItem(PREF_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d.screenCaptureMode === 'gdi' || d.screenCaptureMode === 'dxgi' || d.screenCaptureMode === 'wgc') this.screenCaptureMode = d.screenCaptureMode;
+      if (d.logLevel === 'info' || d.logLevel === 'debug' || d.logLevel === 'warn' || d.logLevel === 'error') this.logLevel = d.logLevel;
+      if (typeof d.trayEnabled === 'boolean') this.trayEnabled = d.trayEnabled;
+      if (typeof d.autoStart === 'boolean') this.autoStart = d.autoStart;
+    } catch { /* ignore */ }
+  }
+
+  saveUiPrefs(): void {
+    try {
+      localStorage.setItem(PREF_KEY, JSON.stringify({
+        screenCaptureMode: this.screenCaptureMode,
+        logLevel: this.logLevel,
+        trayEnabled: this.trayEnabled,
+        autoStart: this.autoStart,
+      }));
+    } catch { /* ignore */ }
+  }
+
+  diagSnapshot(): string {
+    return JSON.stringify({
+      app: 'TopLapRGB',
+      timestamp: new Date().toISOString(),
+      hwCap: this.hwCap,
+      powerEnv: this.powerEnv,
+      runMode: this.runMode,
+      hardwareAttached: this.hardwareAttached,
+      hardwareFaulted: this.hardwareFaulted,
+      leaseWarning: this.leaseWarning || null,
+      targetFps: this.targetFps,
+      effectiveFps: this.effectiveFps,
+      brightness: Math.round(this.brightness * 100),
+      globalSpeedScale: this.globalSpeedScale,
+      useGlobalInput: this.useGlobalInput,
+      layout: this.layout?.id ?? null,
+      keyCount: this.keys.length,
+      layerCount: this.layers.length,
+      firmwareSupported: !!this.firmware?.supported,
+      firmwarePreset: this.firmware?.activePreset ?? null,
+      capabilities: this.capabilities,
+      online: this.online,
+      logLevel: this.logLevel,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+    }, null, 2);
   }
 
   fillZone(zone: 'main' | 'func' | 'nav' | 'all' | number): void {

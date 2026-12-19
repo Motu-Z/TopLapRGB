@@ -62,15 +62,43 @@ export const PALETTE_FALLBACK = [
 ];
 
 const COLOR_MODES = ['单色', '双色', '多彩'];
+const WAVEFORM_EFFECTS = new Set(['breathing', 'strobe', 'wave', 'color-cycle', 'scan']);
+const SHAPE_FALLOFF_EFFECTS = new Set(['reactive', 'ripple']);
+
+// 后端原始 schema 声明的参数键（注入展示参数之前），发送状态时据此裁剪 params。
+const DECLARED_PARAM_KEYS = new Map<string, ReadonlySet<string>>();
+
+export function declaredParamKeys(fxId: string): ReadonlySet<string> | undefined {
+  return DECLARED_PARAM_KEYS.get(fxId);
+}
+
+/** Canonical built-in zone labels matching UI spec wording verbatim. */
+export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' = 'zh'): string {
+  const n = (name || '').trim();
+  const key =
+    id === 0 || n === '主键区' || n === '主键盘' || n === 'Alpha' ? 'main'
+      : id === 1 || n === '功能区' || n === '功能键' || n === 'Func' ? 'func'
+      : id === 2 || n === '方向键' || n === 'Arrows' ? 'nav'
+      : id === 3 || n === '小键盘' || n === '数字键盘' || n === 'Numpad' ? 'numpad'
+      : '';
+  if (key === 'main') return lang === 'en' ? 'Alpha' : '主键区';
+  if (key === 'func') return lang === 'en' ? 'Function' : '功能区';
+  if (key === 'nav') return lang === 'en' ? 'Arrows' : '方向键';
+  if (key === 'numpad') return lang === 'en' ? 'Numpad' : '小键盘';
+  return localizeTerm(n, lang);
+}
 
 /**
  * Presentation layer over the backend schema:
  * - Color mode always offers 单色/双色/多彩 (backend ColorSet handles 单色 as single color).
  * - 主色 / 辅色 / 调色盘 / 调色循环 only appear for the color modes they actually affect.
  * - 调色循环 keeps the reference order (折返平滑 first, matching backend default).
+ * - TF-09 alignment: ensures color-cycle.spread has visibleWhen, and keeps waveform/shape/falloff
+ *   aligned without breaking backend contracts when the backend already supplies them.
  */
 export function normalizeEffects(list: EffectDef[]): EffectDef[] {
   return (list || []).map((fx) => {
+    DECLARED_PARAM_KEYS.set(fx.id, new Set(fx.schema.map((p) => p.key)));
     const rawMode = fx.schema.find((p) => p.key === 'colorMode');
     const hasMode = !!rawMode;
     const baseOpts = rawMode?.options && rawMode.options.length ? rawMode.options : [];
@@ -100,8 +128,46 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
         np.options = ['折返平滑', '首尾循环'];
         if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['多彩'] };
       }
+      if (fx.id === 'color-cycle' && np.key === 'spread' && !np.visibleWhen) {
+        np.visibleWhen = { key: 'style', values: ['线性流动', '中心辐射', '定点扩散', 'linear', 'radial', 'expand'] };
+      }
       return np;
     });
+
+    // Inject TF-09 presentation params only if backend schema doesn't already declare them.
+    if (WAVEFORM_EFFECTS.has(fx.id) && !schema.some((p) => p.key === 'waveform')) {
+      schema.push({
+        key: 'waveform',
+        label: '波形曲线',
+        kind: 'enum',
+        group: '动态',
+        default: '正弦',
+        options: ['正弦', '三角波', '方波', '锯齿波', '缓入缓出'],
+      });
+    }
+    if (SHAPE_FALLOFF_EFFECTS.has(fx.id)) {
+      if (!schema.some((p) => p.key === 'shape')) {
+        schema.push({
+          key: 'shape',
+          label: '扩散形状',
+          kind: 'enum',
+          group: '动态',
+          default: '圆形',
+          options: ['圆形', '十字', '单行', '单列'],
+        });
+      }
+      if (!schema.some((p) => p.key === 'falloff')) {
+        schema.push({
+          key: 'falloff',
+          label: '衰减曲线',
+          kind: 'enum',
+          group: '动态',
+          default: '平滑',
+          options: ['平滑', '线性', '指数', '急促'],
+        });
+      }
+    }
+
     return { ...fx, schema };
   });
 }
@@ -131,9 +197,7 @@ export function effectStyleOptions(fx: EffectDef | null | undefined): string[] {
 }
 
 /**
- * Curated swatch palettes per effect (ported from the demo's palette table) so the
- * gallery keeps one calm, consistent colour language instead of every card echoing
- * whatever orange the backend default happens to be.
+ * Curated swatch palettes per effect so the gallery keeps one calm, consistent colour language.
  */
 export const EFFECT_PALETTE: Record<string, string[]> = {
   static: ['#9bc0c9', '#6f8fd8'],
@@ -209,6 +273,9 @@ export function effectGradient(fx: EffectDef | null | undefined): string {
 
 const TERM_EN: Record<string, string> = {
   样式: 'Style', 主色: 'Color', 次色: 'Color 2', 辅色: 'Color 2', 调色盘: 'Palette', 调色盘循环: 'Palette Loop',
+  调色循环: 'Palette Loop', 波形曲线: 'Waveform', 扩散形状: 'Shape', 衰减曲线: 'Falloff',
+  正弦: 'Sine', 三角波: 'Triangle', 方波: 'Square', 锯齿波: 'Sawtooth', 缓入缓出: 'Ease',
+  线性: 'Linear', 指数: 'Exponential', 急促: 'Sharp',
   方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 色彩模式: 'Color Mode', 启用底色: 'Background', 底色: 'Background Color',
   亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y',
   纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
@@ -228,7 +295,7 @@ const TERM_EN: Record<string, string> = {
   圆形: 'Circle', 十字: 'Cross', 单行: 'Row', 单列: 'Col', 单键消退: 'Key', 邻近扩散: 'Neighbor', 所属区域: 'Zone',
   边缘映射: 'Edge', 全屏主色: 'Average', 中心聚焦: 'Focus', 柱状频谱: 'Bars', 中心对称: 'Mirror',
   节拍闪烁: 'Beat', 能量波浪: 'Wave', 常驻指示区: 'Zones', 切换全盘提示: 'Flash', 分区涂色: 'Zones', 逐键涂色: 'Per-Key',
-  线性渐变: 'Linear',
+  线性渐变: 'Linear', 主键区: 'Alpha', 功能区: 'Function', 功能键: 'Function', 方向键: 'Arrows', 小键盘: 'Numpad',
 };
 
 export const EFFECT_NAME_EN: Record<string, string> = {

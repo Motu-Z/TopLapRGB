@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TrLogo from './TrLogo.svelte';
   import { store } from '../lib/store.svelte';
   import type { BatteryMode, ThemePref, UIRunMode, ViewId } from '../lib/types';
 
@@ -7,11 +8,6 @@
   let themeEl = $state<HTMLDetailsElement>();
   let langEl = $state<HTMLDetailsElement>();
 
-  const capLabel = $derived(
-    store.detected.cap === 'perkey' ? store.t('capPerKey')
-      : store.detected.cap === '4zone' ? store.t('cap4Zone')
-      : store.t('cap1Zone')
-  );
   const powerLabel = $derived(
     store.detected.hasBattery && store.detected.power === 'dc' ? store.t('powerDC') : store.t('powerAC')
   );
@@ -24,8 +20,7 @@
   const writeFailed = $derived(store.sync === 'error');
   const syncing = $derived(store.sync === 'pending' || store.sync === 'saving');
   const linkLost = $derived(store.ready && !store.online);
-  // Status pill: virtual preview without compatible hardware, error on write/hardware fault,
-  // amber while syncing or when the socket dropped, green only when hardware output is online.
+
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
       : store.hardwareFaulted ? store.t('connHwFault')
@@ -61,15 +56,16 @@
   }
   function openSettingsFromPopover() {
     if (globalEl) globalEl.open = false;
-    store.setView('settings');
+    store.setView('settings', 'general');
   }
   function pctStyle(val: number, min: number, max: number) {
-    return `--p:${((val - min) / (max - min)) * 100}%`;
+    return `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
   }
   function onDocClick(e: MouseEvent) {
-    const t = e.target as Node;
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
+    const target = e.target as Node;
     for (const d of [globalEl, themeEl, langEl]) {
-      if (d?.open && !d.contains(t)) d.open = false;
+      if (d?.open && !path.includes(d) && !d.contains(target)) d.open = false;
     }
   }
   function onKeydown(e: KeyboardEvent) {
@@ -85,11 +81,7 @@
   {#if !store.embed}
     <div class="brand-wrap">
       <button type="button" class="brand" onclick={() => pickNav('home')} aria-label="TopLapRGB">
-        <svg class="site-mark" width="26" height="24" viewBox="0 0 44 40" fill="currentColor" aria-hidden="true">
-          <path d="m15 7 4.5 7.8 8.8 2.3-7.1 6.1-1 9.5-6.8-6.3-9.1 1.7 3.8-8.5-4.3-8.2 9.2 1.2z"/>
-          <path d="M25.4 8.3 41 2l-1.2 3.7-15.4 6.5z"/>
-          <path d="m29.7 13.5 10-4.2-.9 3-10 4.4z"/>
-        </svg>
+        <TrLogo variant="full" size={24} class="site-mark" />
         <span>TopLapRGB</span>
       </button>
       <span class="brand-status" title={statusTitle}>
@@ -103,7 +95,7 @@
 
   <div class="header-trailing">
     {#if !store.embed}
-      <nav class="main-nav" aria-label="主导航">
+      <nav class="main-nav" aria-label={store.lang === 'en' ? 'Main navigation' : '主导航'}>
         <button type="button" class="nav-item" aria-current={store.view === 'home' ? 'page' : 'false'} onclick={() => pickNav('home')}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 10.5 12 3l9.2 7.5M5.3 9.1v11.1h13.4V9.1"/><path d="M9.3 20v-7.2h5.4V20Z"/></svg>
           <span>{store.t('navHome')}</span>
@@ -116,21 +108,17 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>{store.t('navSettings')}</span>
         </button>
-        <button type="button" class="nav-item" aria-current={store.view === 'about' ? 'page' : 'false'} onclick={() => pickNav('about')}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
-          <span>{store.t('navAbout')}</span>
-        </button>
       </nav>
     {/if}
 
     <div class="header-actions">
       <details class="header-menu console-global" bind:this={globalEl}>
-        <summary class="header-action-trigger" title="电源与全局设置" aria-label="电源与全局设置">
+        <summary class="header-action-trigger" title={store.lang === 'en' ? 'Quick global controls' : '快捷控制'} aria-label={store.lang === 'en' ? 'Quick global controls' : '快捷控制'}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5"/>
           </svg>
         </summary>
-        <div class="header-menu-panel" role="group" aria-label="电源与全局设置">
+        <div class="header-menu-panel" role="group" aria-label={store.lang === 'en' ? 'Quick global controls' : '快捷控制'}>
           <div class="console-gsec">
             <h4>{store.t('gOutputMode')}</h4>
             <div class="segmented" data-cols="3">
@@ -143,20 +131,22 @@
           </div>
 
           <div class="console-gsec">
-            <h4>{store.t('gDeviceInfo')}</h4>
-            <div class="console-greadonly">
-              <span class="insp-label">{store.t('gCap')}</span>
-              <span class="val"><span>{capLabel}</span><span class="detected-tag">{store.t('detected')}</span></span>
-            </div>
-            <div class="console-greadonly">
-              <span class="insp-label">{store.t('gPower')}</span>
-              <span class="val"><span>{powerLabel}</span><span class="detected-tag">{store.t('detected')}</span></span>
-            </div>
-          </div>
-
-          <div class="console-gsec">
             <h4>{store.t('gOutput')}</h4>
-            <div class="g-row stack">
+            <div class="g-row">
+              <span class="insp-label">{store.t('brightness')}</span>
+              <div class="slider-wrap">
+                <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.outputBrightness} style={pctStyle(store.outputBrightness, 0, 100)} />
+                <span class="slider-val">{store.outputBrightness}%</span>
+              </div>
+            </div>
+            <div class="g-row">
+              <span class="insp-label">{store.t('gSpeed')}</span>
+              <div class="slider-wrap">
+                <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
+                <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
+              </div>
+            </div>
+            <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gTargetFps')}</span>
               <div class="segmented" data-cols="4">
                 {#each [15, 30, 60] as f}
@@ -172,18 +162,7 @@
                 <span class="slider-val">{store.global.fps}</span>
               </div>
             </div>
-            <div class="g-row">
-              <span class="insp-label">{store.t('gSpeed')}</span>
-              <div class="slider-wrap">
-                <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
-                <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
-              </div>
-            </div>
-            <div class="g-row">
-              <span class="insp-label">{store.t('gKeyHook')}</span>
-              <button type="button" class="md-switch" role="switch" aria-checked={store.global.keyHook} aria-label={store.t('gKeyHook')} onclick={() => store.global.keyHook = !store.global.keyHook}></button>
-            </div>
-            <div class="g-row stack">
+            <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gIdle')}</span>
               <div class="segmented" data-cols="4">
                 <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 0} onclick={() => { store.global.idleCustom = false; store.global.idle = 0; }}>{store.t('idleOff')}</button>
@@ -218,7 +197,7 @@
                 <div class="g-row">
                   <span class="insp-label">{store.t('gBatFps')}</span>
                   <div class="slider-wrap">
-                    <input type="range" class="md-slider" min="1" max="120" step="1" bind:value={store.global.batFps} style={pctStyle(store.global.batFps, 1, 120)} />
+                    <input type="range" class="md-slider" min="1" max="60" step="1" bind:value={store.global.batFps} style={pctStyle(store.global.batFps, 1, 60)} />
                     <span class="slider-val">{store.global.batFps}</span>
                   </div>
                 </div>
@@ -247,7 +226,7 @@
         </div>
       </details>
 
-      <details class="header-menu" bind:this={themeEl}>
+      <details class="header-menu theme-menu" bind:this={themeEl}>
         <summary class="header-action-trigger" title={store.t('themeLabel')} aria-label={store.t('themeLabel')}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
@@ -263,7 +242,7 @@
         </div>
       </details>
 
-      <details class="header-menu" bind:this={langEl}>
+      <details class="header-menu language-menu" bind:this={langEl}>
         <summary class="header-action-trigger" title={store.t('langLabel')} aria-label={store.t('langLabel')}>
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>
@@ -280,7 +259,7 @@
       </details>
 
       {#if !store.embed}
-        <button type="button" class="drawer-trigger" aria-label="打开导航" onclick={() => drawerEl?.showModal()}>
+        <button type="button" class="drawer-trigger" aria-label={store.lang === 'en' ? 'Open menu' : '打开导航'} onclick={() => drawerEl?.showModal()}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h12"/></svg>
         </button>
       {/if}
@@ -292,20 +271,15 @@
   <div class="drawer-panel">
     <div class="drawer-heading">
       <span class="brand" style="padding-left:0">
-        <svg class="site-mark" width="24" height="22" viewBox="0 0 44 40" fill="currentColor" aria-hidden="true">
-          <path d="m15 7 4.5 7.8 8.8 2.3-7.1 6.1-1 9.5-6.8-6.3-9.1 1.7 3.8-8.5-4.3-8.2 9.2 1.2z"/>
-          <path d="M25.4 8.3 41 2l-1.2 3.7-15.4 6.5z"/>
-          <path d="m29.7 13.5 10-4.2-.9 3-10 4.4z"/>
-        </svg>
+        <TrLogo variant="full" size={22} class="site-mark" />
         <span>TopLapRGB</span>
       </span>
-      <button type="button" class="icon-btn" aria-label="关闭导航" onclick={() => drawerEl?.close()}>✕</button>
+      <button type="button" class="icon-btn" aria-label={store.lang === 'en' ? 'Close menu' : '关闭导航'} onclick={() => drawerEl?.close()}>✕</button>
     </div>
     <nav class="drawer-nav">
       <button type="button" class="nav-item" aria-current={store.view === 'home' ? 'page' : 'false'} onclick={() => pickNav('home')}>{store.t('navHome')}</button>
       <button type="button" class="nav-item" aria-current={store.view === 'console' ? 'page' : 'false'} onclick={() => pickNav('console')}>{store.t('navConsole')}</button>
       <button type="button" class="nav-item" aria-current={store.view === 'settings' ? 'page' : 'false'} onclick={() => pickNav('settings')}>{store.t('navSettings')}</button>
-      <button type="button" class="nav-item" aria-current={store.view === 'about' ? 'page' : 'false'} onclick={() => pickNav('about')}>{store.t('navAbout')}</button>
     </nav>
     <div class="drawer-utility-group">
       <span class="drawer-utility-label">{store.t('themeLabel')}</span>
