@@ -5,6 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>TopLapRGB</AssemblyName>
     <RootNamespace>TopLapRgb.Playground</RootNamespace>
+    <ApplicationIcon>Assets\TopLapRGB.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
@@ -12,5 +13,10 @@
     <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
     <ProjectReference Include="..\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
     <ProjectReference Include="..\TopLapRgb.Host\TopLapRgb.Host.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\TopLapRGB.ico" LogicalName="TopLapRgb.Playground.Assets.TopLapRGB.ico" />
+    <EmbeddedResource Include="Assets\tray-on-dark.bin" LogicalName="TopLapRgb.Playground.Assets.tray-on-dark.bin" />
+    <EmbeddedResource Include="Assets\tray-on-light.bin" LogicalName="TopLapRgb.Playground.Assets.tray-on-light.bin" />
   </ItemGroup>
 </Project>
