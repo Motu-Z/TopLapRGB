@@ -13,12 +13,14 @@ public sealed class BreathingEffect : LightEffect
         S.Color("color2", "次色", "#1e6bff"),
         S.Palette(S.Rainbow, ["多彩"]),
         S.Enum("style", "样式", Styles, "同步"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
         S.Slider("minBrightness", "谷底亮度", "0.1", 0, 0.5, 0.01),
         S.Slider("speed", "速度", "5", 1, 10, 1),
     ];
 
     private readonly ColorSet _c = new();
     private int _style;
+    private WaveformKind _waveform;
     private float _min = 0.1f;
     private float _speed = 5;
 
@@ -31,6 +33,7 @@ public sealed class BreathingEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
+        _waveform = Waveform.Parse(p.GetString("waveform"));
         _min = Math.Clamp(p.GetFloat("minBrightness"), 0f, 0.5f);
         _speed = p.GetFloat("speed");
     }
@@ -39,11 +42,12 @@ public sealed class BreathingEffect : LightEffect
     {
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         var leds = ctx.Leds;
+        float evenWave = Waveform.Eval(_waveform, t);
+        float oddWave = Waveform.Eval(_waveform, t + 0.5f);
         for (int i = 0; i < leds.Length; i++)
         {
             float x = leds[i].X;
-            float phase = _style == 0 ? t : t + ((leds[i].Row & 1) != 0 ? 0.5f : 0f);
-            float wave = 0.5f - 0.5f * MathF.Cos(phase * MathF.Tau);
+            float wave = _style == 0 ? evenWave : ((leds[i].Row & 1) != 0 ? oddWave : evenWave);
             float level = _min + (1f - _min) * wave;
             var color = _c.Mode == 0 ? _c.C1
                 : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, x)

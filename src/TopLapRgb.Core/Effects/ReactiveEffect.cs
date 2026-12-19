@@ -14,6 +14,8 @@ public sealed class ReactiveEffect : LightEffect
         S.Color("color2", "次色", "#ff2d92"),
         S.Palette(S.Rainbow, ["多彩"]),
         S.Slider("radius", "扩散半径", "0.07", 0, 0.25, 0.01, S.When("style", "邻近扩散")),
+        S.Enum("shape", "扩散形状", Shape.Options, "圆形", v: S.When("style", "邻近扩散")),
+        S.Enum("falloff", "衰减曲线", Falloff.Options, "指数"),
         S.Bool("holdWhilePressed", "按住保持常亮", "false"),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
         S.Slider("speed", "消退速度", "5", 1, 10, 1),
@@ -43,6 +45,8 @@ public sealed class ReactiveEffect : LightEffect
     private double _now;
     private readonly ColorSet _c = new();
     private int _style;
+    private ShapeKind _shape;
+    private FalloffKind _falloff;
     private float _radius = 0.07f;
     private bool _hold;
     private int _retrigger;
@@ -56,6 +60,8 @@ public sealed class ReactiveEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
+        _shape = Shape.Parse(p.GetString("shape"));
+        _falloff = Falloff.Parse(p.GetString("falloff"));
         _radius = MathF.Max(0f, p.GetFloat("radius"));
         _hold = p.GetBool("holdWhilePressed");
         _retrigger = p.GetEnum("retriggerMode");
@@ -172,7 +178,7 @@ public sealed class ReactiveEffect : LightEffect
         if (age < -0.001) return true;
         if (age < 0) age = 0;
         if (age > 8) return false;
-        return MathF.Exp(-(float)age * rate) >= 0.01f;
+        return PulseFx.DecayLevel(age, rate, _falloff) >= 0.01f;
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -200,13 +206,11 @@ public sealed class ReactiveEffect : LightEffect
                 double age = ctx.Time - start;
                 if (age < -0.001) continue;
                 if (age < 0) age = 0;
-                if (age > 8) continue;
-                level = MathF.Exp(-(float)age * rate);
+                level = PulseFx.DecayLevel(age, rate, _falloff);
             }
             if (level < 0.01f) continue;
-            var col = _c.Mode == 0 ? _c.C1
-                : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, Fx.Fold01(pulse.Slot * 0.37f))
-                : Fx.PaletteAt(_c.Pal, _c.PalCount, pulse.Slot * 0.19f, _c.Bounce);
+            var col = PulseFx.ColorAt(_c, pulse.Slot);
+            int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
             for (int i = 0; i < leds.Length; i++)
             {
                 float fall;
@@ -221,8 +225,8 @@ public sealed class ReactiveEffect : LightEffect
                     else if (_radius > 0f)
                     {
                         float dx = leds[i].X - pulse.X, dy = leds[i].Y - pulse.Y;
-                        float dist = MathF.Sqrt(dx * dx + dy * dy);
-                        if (dist >= _radius) continue;
+                        float dist = Shape.EvalDistance(_shape, dx, dy, leds[i].Row == pRow);
+                        if (!(dist < _radius)) continue;
                         fall = 1f - dist / _radius;
                     }
                     else continue;

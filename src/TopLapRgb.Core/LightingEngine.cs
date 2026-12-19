@@ -17,6 +17,7 @@ public sealed class LightingEngine
 
     private readonly KeyboardLayout _layout;
     private readonly LedPoint[] _leds;
+    private readonly int _layoutKey;
     private readonly int _count;
     private readonly RgbColor[] _scratch;
     private readonly IAudioSpectrumSource? _audio;
@@ -44,6 +45,7 @@ public sealed class LightingEngine
     {
         _layout = layout;
         _leds = layout.Leds;
+        _layoutKey = layout.Id.GetHashCode(StringComparison.Ordinal);
         _count = _leds.Length;
         _scratch = new RgbColor[_count];
         _audio = audio;
@@ -115,18 +117,9 @@ public sealed class LightingEngine
             cl.Opacity = (float)Math.Clamp(ls.Opacity, 0, 1);
             cl.LumaKey = ls.LumaKey;
             cl.Mask = ls.Mask == null ? null : KeyMask.FromIndices(_count, ls.Mask);
-            if (cl.Effect is StaticEffect se)
-            {
-                se.KeyColors.Clear();
-                if (ls.KeyColors != null)
-                {
-                    foreach (var kv in ls.KeyColors)
-                        if ((uint)kv.Key < (uint)_count)
-                            se.KeyColors[kv.Key] = RgbColor.FromHex(kv.Value);
-                }
-            }
             cl.Effect.Configure(new ParamReader(cl.Effect.Schema, ls.Params));
-            cl.Effect.Attach(_count);
+            cl.Effect.AttachLayout(_leds, _layoutKey);
+            if (cl.Effect.SupportsKeyColors) cl.Effect.SetKeyColors(ls.KeyColors);
             next.Add(cl);
         }
         _layers = next;
@@ -202,7 +195,7 @@ public sealed class LightingEngine
         foreach (var layer in _layers)
         {
             if (!layer.Visible || layer.Opacity <= 0f) continue;
-            if (dcOff && layer.Effect is not StaticEffect) continue;
+            if (dcOff && !layer.Effect.IsStatic) continue;
             frame.Clear();
             layer.Effect.Render(frame, ctx);
             var mask = layer.Mask;

@@ -29,11 +29,17 @@ public abstract class LightEffect
     public abstract string Name { get; }
     public virtual string MinCap => "perkey";
     public virtual bool RequiresAudio => false;
+    public virtual bool IsStatic => false;
+    public virtual bool SupportsKeyColors => false;
     public abstract IReadOnlyList<ParamDef> Schema { get; }
 
     public abstract void Configure(ParamReader p);
 
     public virtual void Attach(int ledCount) { }
+
+    public virtual void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey) => Attach(leds.Length);
+
+    public virtual void SetKeyColors(IReadOnlyDictionary<int, string>? keyColors) { }
 
     public abstract void Render(Span<RgbColor> frame, EffectContext ctx);
 

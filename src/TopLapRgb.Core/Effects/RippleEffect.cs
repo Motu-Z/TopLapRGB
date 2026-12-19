@@ -8,7 +8,9 @@ public sealed class RippleEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "圆形"),
+        S.Enum("style", "样式", Styles, "圆形", v: S.When("style")),
+        S.Enum("shape", "扩散形状", Shape.Options, "圆形"),
+        S.Enum("falloff", "衰减曲线", Falloff.Options, "线性"),
         S.Mode(Opts.Color3, "单色"),
         S.Color("color", "涟漪色", "#00e5ff"),
         S.Color("color2", "次色", "#ff2d92"),
@@ -35,7 +37,8 @@ public sealed class RippleEffect : LightEffect
     private int _count;
     private int _seq;
     private readonly ColorSet _c = new();
-    private int _style;
+    private ShapeKind _shape;
+    private FalloffKind _falloff;
     private float _width = 0.05f;
     private int _retrigger;
     private float _speed = 5f;
@@ -47,7 +50,17 @@ public sealed class RippleEffect : LightEffect
     public override void Configure(ParamReader p)
     {
         _c.Load(p, Fx.Rainbow);
-        _style = p.GetEnum("style");
+        int legacyStyle = p.GetEnum("style");
+        _shape = p.HasExplicit("shape")
+            ? Shape.Parse(p.GetString("shape"))
+            : legacyStyle switch
+            {
+                1 => ShapeKind.Cross,
+                2 => ShapeKind.Row,
+                3 => ShapeKind.Column,
+                _ => ShapeKind.Circle,
+            };
+        _falloff = Falloff.Parse(p.GetString("falloff"));
         _width = MathF.Max(0.005f, p.GetFloat("width"));
         _retrigger = p.GetEnum("retriggerMode");
         _speed = p.GetFloat("speed");
@@ -89,7 +102,8 @@ public sealed class RippleEffect : LightEffect
         else frame.Clear();
 
         float expand = 0.12f + Math.Clamp(_speed, 1f, 10f) * 0.075f;
-        float maxR = _style == 0 ? 0.85f : 1.05f;
+        bool compact = _shape is ShapeKind.Circle or ShapeKind.Diamond or ShapeKind.Square;
+        float maxR = compact ? 0.85f : 1.05f;
         float width = _width;
         for (int i = 0; i < Capacity; i++)
         {
@@ -111,37 +125,15 @@ public sealed class RippleEffect : LightEffect
             if (age < 0) continue;
             float radius = (float)age * expand;
             if (radius > maxR) continue;
-            float fade = 1f - radius / maxR;
+            float fade = Falloff.Eval(_falloff, radius / maxR);
             int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
             float px = pulse.X, py = pulse.Y;
-            var col = _c.Mode == 0 ? _c.C1
-                : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, Fx.Fold01(pulse.Slot * 0.37f))
-                : Fx.PaletteAt(_c.Pal, _c.PalCount, pulse.Slot * 0.19f, _c.Bounce);
+            var col = PulseFx.ColorAt(_c, pulse.Slot);
             for (int i = 0; i < leds.Length; i++)
             {
                 var l = leds[i];
-                float dist;
-                if (_style == 0)
-                {
-                    float dx = l.X - px, dy = l.Y - py;
-                    dist = MathF.Sqrt(dx * dx + dy * dy);
-                }
-                else if (_style == 1)
-                {
-                    if (l.Row == pRow) dist = MathF.Abs(l.X - px);
-                    else if (MathF.Abs(l.X - px) < 0.045f) dist = MathF.Abs(l.Y - py);
-                    else continue;
-                }
-                else if (_style == 2)
-                {
-                    if (l.Row != pRow) continue;
-                    dist = MathF.Abs(l.X - px);
-                }
-                else
-                {
-                    if (MathF.Abs(l.X - px) >= 0.045f) continue;
-                    dist = MathF.Abs(l.Y - py);
-                }
+                float dist = Shape.EvalDistance(_shape, l.X - px, l.Y - py, l.Row == pRow, 0.045f);
+                if (float.IsPositiveInfinity(dist)) continue;
                 float d = MathF.Abs(dist - radius);
                 if (d >= width) continue;
                 float inten = (1f - d / width) * fade;

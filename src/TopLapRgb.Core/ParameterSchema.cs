@@ -40,6 +40,8 @@ public sealed class ParamReader
 
     public bool Has(string key) => _defs.ContainsKey(key);
 
+    public bool HasExplicit(string key) => _values != null && _values.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v);
+
     public string GetString(string key)
     {
         if (_values != null && _values.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v)) return v;

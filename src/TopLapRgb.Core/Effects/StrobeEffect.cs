@@ -13,6 +13,7 @@ public sealed class StrobeEffect : LightEffect
         S.Color("color2", "次色", "#ff3b30"),
         S.Palette(S.Rainbow, ["多彩"]),
         S.Enum("style", "样式", Styles, "同步频闪"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "方波"),
         S.Slider("dutyCycle", "占空比", "0.5", 0.05, 0.95, 0.05),
         S.Slider("speed", "速度", "5", 1, 10, 1),
         S.Bg(),
@@ -21,6 +22,7 @@ public sealed class StrobeEffect : LightEffect
 
     private readonly ColorSet _c = new();
     private int _style;
+    private WaveformKind _waveform;
     private float _duty = 0.5f;
     private float _speed = 5;
 
@@ -32,8 +34,15 @@ public sealed class StrobeEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
+        _waveform = Waveform.Parse(p.GetString("waveform"));
         _duty = Math.Clamp(p.GetFloat("dutyCycle"), 0.02f, 0.98f);
         _speed = p.GetFloat("speed");
+    }
+
+    private bool OnAt(float phase)
+    {
+        if (_waveform == WaveformKind.Square) return Fx.Frac(phase) < _duty;
+        return Waveform.Eval(_waveform, phase) >= 1f - _duty;
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -42,17 +51,18 @@ public sealed class StrobeEffect : LightEffect
         int cycle = (int)MathF.Floor(t);
         float phase = t - cycle;
         var leds = ctx.Leds;
+        bool evenOn = _style != 2 && OnAt(phase);
+        bool oddOn = _style == 1 && OnAt(phase + 0.5f);
         for (int i = 0; i < leds.Length; i++)
         {
             bool on;
             if (_style == 0)
             {
-                on = phase < _duty;
+                on = evenOn;
             }
             else if (_style == 1)
             {
-                float p = phase + ((leds[i].Row & 1) != 0 ? 0.5f : 0f);
-                on = p - MathF.Floor(p) < _duty;
+                on = (leds[i].Row & 1) != 0 ? oddOn : evenOn;
             }
             else
             {

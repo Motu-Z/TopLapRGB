@@ -19,13 +19,27 @@ public sealed class StaticEffect : LightEffect
     private RgbColor _base = new(255, 255, 255);
     private int _style;
     private float _dir;
+    private int _ledCount;
 
     public Dictionary<int, RgbColor> KeyColors { get; } = new();
 
     public override string Id => EffectId;
     public override string Name => "静态";
     public override string MinCap => "1zone";
+    public override bool IsStatic => true;
+    public override bool SupportsKeyColors => true;
     public override IReadOnlyList<ParamDef> Schema => Defs;
+
+    public override void Attach(int ledCount) => _ledCount = ledCount;
+
+    public override void SetKeyColors(IReadOnlyDictionary<int, string>? keyColors)
+    {
+        KeyColors.Clear();
+        if (keyColors == null) return;
+        foreach (var kv in keyColors)
+            if (kv.Key >= 0 && (_ledCount <= 0 || kv.Key < _ledCount))
+                KeyColors[kv.Key] = RgbColor.FromHex(kv.Value);
+    }
 
     public override void Configure(ParamReader p)
     {
