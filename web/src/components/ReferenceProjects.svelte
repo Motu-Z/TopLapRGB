@@ -38,11 +38,13 @@
   {#each GROUPS as group (group.en)}
     <div class="ref-group">
       <p class="ref-group-label">{store.lang === 'en' ? group.en : group.zh}</p>
-      {#each group.items as item (item.url)}
-        <a class="ref-item" href={item.url} target="_blank" rel="noreferrer">
-          <span class="ref-name">{item.name}</span>
-        </a>
-      {/each}
+      <div class="ref-items">
+        {#each group.items as item (item.url)}
+          <a class="ref-item" href={item.url} target="_blank" rel="noreferrer">
+            <span class="ref-name">{item.name}</span>
+          </a>
+        {/each}
+      </div>
     </div>
   {/each}
 </div>
