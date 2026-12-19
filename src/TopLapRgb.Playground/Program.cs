@@ -17,6 +17,17 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 采集模式不持有运行实例锁、不挂载硬件，可与托盘实例或 MRT 并存。
+        if (args.Contains("--watch-acpi"))
+        {
+            if (!args.Contains("--console"))
+            {
+                Console.Error.WriteLine("--watch-acpi 需要同时指定 --console 才能在控制台查看事件码");
+                return 2;
+            }
+            return RunWatchAcpi();
+        }
+
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
         if (!createdNew) return 0;
 
@@ -28,6 +39,29 @@ internal static class Program
         {
             try { mutex.ReleaseMutex(); } catch { }
         }
+    }
+
+    private static int RunWatchAcpi()
+    {
+        using var exit = new ManualResetEventSlim(false);
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            exit.Set();
+        };
+        var source = new WmiAcpiKeyEventSource(msg => Console.WriteLine("[ACPI 监听] " + msg));
+        try
+        {
+            using var raw = source.SubscribeRaw(code => Console.WriteLine($"[ACPI] code={code}"));
+            source.Start();
+            Console.WriteLine("ACPI 事件监听中（仅打印事件码，不写灯效、不改配置），按 Ctrl+C 退出");
+            exit.Wait();
+        }
+        finally
+        {
+            source.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        }
+        return 0;
     }
 
     private static int Run(string[] args)

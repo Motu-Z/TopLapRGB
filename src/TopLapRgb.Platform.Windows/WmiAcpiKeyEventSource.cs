@@ -21,6 +21,8 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
     private readonly object _routeGate = new();
     private readonly Dictionary<int, List<Action<int>>> _routeMap = new();
     private volatile IReadOnlyDictionary<int, Action<int>[]> _routes = new Dictionary<int, Action<int>[]>();
+    private readonly List<Action<int>> _rawHandlerList = new();
+    private volatile Action<int>[] _rawHandlers = [];
     private readonly CancellationTokenSource _cts = new();
     private Task? _task;
     private int _failureLogged;
@@ -53,6 +55,19 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
         return new Subscription(this, code, handler);
     }
 
+    /// <summary>订阅全部 ACPI 事件码（不按 code 过滤），异常隔离不影响路由分发。</summary>
+    public IDisposable SubscribeRaw(Action<int> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        lock (_routeGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(WmiAcpiKeyEventSource));
+            _rawHandlerList.Add(handler);
+            _rawHandlers = _rawHandlerList.ToArray();
+        }
+        return new RawSubscription(this, handler);
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -68,6 +83,8 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
         {
             _routeMap.Clear();
             _routes = new Dictionary<int, Action<int>[]>();
+            _rawHandlerList.Clear();
+            _rawHandlers = [];
         }
         _cts.Dispose();
     }
@@ -110,8 +127,16 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
         }
     }
 
-    private void Dispatch(int code)
+    internal void Dispatch(int code)
     {
+        foreach (var handler in _rawHandlers)
+        {
+            try { handler(code); }
+            catch (Exception ex)
+            {
+                _log?.Invoke("ACPI 原始事件回调异常：" + ex.GetType().Name + " " + ex.Message);
+            }
+        }
         var routes = _routes;
         if (!routes.TryGetValue(code, out var handlers)) return;
         foreach (var handler in handlers)
@@ -132,6 +157,15 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
             if (!handlers.Remove(handler)) return;
             if (handlers.Count == 0) _routeMap.Remove(code);
             RebuildRoutes();
+        }
+    }
+
+    private void UnsubscribeRaw(Action<int> handler)
+    {
+        lock (_routeGate)
+        {
+            if (!_rawHandlerList.Remove(handler)) return;
+            _rawHandlers = _rawHandlerList.ToArray();
         }
     }
 
@@ -159,6 +193,24 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
         {
             var owner = Interlocked.Exchange(ref _owner, null);
             owner?.Unsubscribe(_code, _handler);
+        }
+    }
+
+    private sealed class RawSubscription : IDisposable
+    {
+        private WmiAcpiKeyEventSource? _owner;
+        private readonly Action<int> _handler;
+
+        public RawSubscription(WmiAcpiKeyEventSource owner, Action<int> handler)
+        {
+            _owner = owner;
+            _handler = handler;
+        }
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _owner, null);
+            owner?.UnsubscribeRaw(_handler);
         }
     }
 

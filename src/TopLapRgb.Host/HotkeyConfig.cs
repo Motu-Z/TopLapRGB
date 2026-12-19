@@ -10,6 +10,8 @@ public enum HotkeyAction
     BrightnessUp,
     ToggleLighting,
     NextEffect,
+    RestoreSoftware,
+    RestoreAndNextEffect,
 }
 
 public sealed class HotkeyBinding
@@ -46,7 +48,7 @@ public sealed class HotkeyConfig
         GlobalBindings = [],
     };
 
-    /// <summary>步长限定 1..100；ACPI 绑定仅亮度动作并按 code 去重，全局绑定仅开关/切灯效、修饰键 1..15、虚拟键 1..254 并按组合去重；非法项丢弃。</summary>
+    /// <summary>步长限定 1..100；ACPI 绑定仅亮度与恢复动作并按 code 去重，全局绑定仅开关/切灯效、修饰键 1..15、虚拟键 1..254 并按组合去重；非法项丢弃。</summary>
     public HotkeyConfig Normalize()
     {
         int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
@@ -56,7 +58,8 @@ public sealed class HotkeyConfig
         {
             if (binding is null) continue;
             if (binding.Code < 0 || binding.Code > ushort.MaxValue) continue;
-            if (binding.Action is not (HotkeyAction.BrightnessDown or HotkeyAction.BrightnessUp)) continue;
+            if (binding.Action is not (HotkeyAction.BrightnessDown or HotkeyAction.BrightnessUp
+                or HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect)) continue;
             if (!seen.Add(binding.Code)) continue;
             bindings.Add(new HotkeyBinding { Code = binding.Code, Action = binding.Action });
         }

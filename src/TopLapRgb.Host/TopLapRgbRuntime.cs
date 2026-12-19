@@ -1195,6 +1195,18 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (!_hotkeyActions.TryGetValue(code, out var action)) return;
         var config = _hotkeyConfig;
         if (config == null) return;
+        switch (action)
+        {
+            case HotkeyAction.RestoreSoftware:
+            case HotkeyAction.RestoreAndNextEffect:
+                HandleAcpiRestoreKey(code, action);
+                return;
+            case HotkeyAction.BrightnessDown:
+            case HotkeyAction.BrightnessUp:
+                break;
+            default:
+                return;
+        }
         int currentPercent;
         int nextPercent;
         LightingState next;
@@ -1206,6 +1218,36 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             next = CloneState(_state);
             next.Brightness = nextPercent / 100.0;
         }
+        CompleteAcpiHotkey(next, $"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
+    }
+
+    private void HandleAcpiRestoreKey(int code, HotkeyAction action)
+    {
+        LightingState next;
+        string message;
+        lock (_gate)
+        {
+            if (_stopping) return;
+            var candidate = CloneState(_state);
+            var previous = candidate.RunMode;
+            candidate.RunMode = RunMode.ActiveSoftware;
+            if (action == HotkeyAction.RestoreAndNextEffect)
+            {
+                message = TryAdvanceVisibleEffect(candidate, out string from, out string to)
+                    ? $"ACPI 热键 {code}：restoreAndNextEffect {previous}→{candidate.RunMode}，灯效 {from}→{to}"
+                    : $"ACPI 热键 {code}：restoreAndNextEffect {previous}→{candidate.RunMode}，无可见图层跳过灯效切换";
+            }
+            else
+            {
+                message = $"ACPI 热键 {code}：restoreSoftware {previous}→{candidate.RunMode}";
+            }
+            next = candidate;
+        }
+        CompleteAcpiHotkey(next, message);
+    }
+
+    private void CompleteAcpiHotkey(LightingState next, string message)
+    {
         ApplyState(next);
         List<string>? reports = null;
         bool startRecovery = false;
@@ -1229,7 +1271,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestFrameNow();
         FlushReports(reports);
         if (startRecovery) StartRecovery();
-        Report($"ACPI 热键 {code}：亮度 {currentPercent}% → {nextPercent}%");
+        Report(message);
         StateDirty?.Invoke("hotkey");
     }
 
@@ -1250,20 +1292,14 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 next = candidate;
                 message = $"全局热键：灯效开关 {previous}→{candidate.RunMode}";
             }
+            else if (TryAdvanceVisibleEffect(candidate, out string from, out string to))
+            {
+                next = candidate;
+                message = $"全局热键：切换灯效 {from}→{to}";
+            }
             else
             {
-                var layer = candidate.Layers.Find(l => l.Visible);
-                if (layer == null)
-                {
-                    message = "全局热键：切换灯效跳过（无可见图层）";
-                }
-                else
-                {
-                    string from = layer.Effect;
-                    layer.Effect = NextEffectId(from);
-                    next = candidate;
-                    message = $"全局热键：切换灯效 {from}→{layer.Effect}";
-                }
+                message = "全局热键：切换灯效跳过（无可见图层）";
             }
         }
         if (next == null)
@@ -1275,6 +1311,21 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestFrameNow();
         Report(message);
         StateDirty?.Invoke("hotkey");
+    }
+
+    /// <summary>切换主可见图层到目录下一个灯效：循环、未知 id 回退首项、无可见图层返回 false。</summary>
+    private bool TryAdvanceVisibleEffect(LightingState state, out string from, out string to)
+    {
+        var layer = state.Layers.Find(l => l.Visible);
+        if (layer == null)
+        {
+            from = to = "";
+            return false;
+        }
+        from = layer.Effect;
+        layer.Effect = NextEffectId(from);
+        to = layer.Effect;
+        return true;
     }
 
     private string NextEffectId(string currentEffect)

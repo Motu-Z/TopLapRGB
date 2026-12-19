@@ -212,6 +212,29 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public async Task WmiAcpiKeyEventSource_SubscribeRaw_ReceivesAllCodesAndIsolatesFailures()
+    {
+        await using var source = new WmiAcpiKeyEventSource(_ => { });
+        var raw = new List<int>();
+        var routed = new List<int>();
+        using var route = source.Subscribe(177, code => routed.Add(code));
+        using var rawSub = source.SubscribeRaw(code =>
+        {
+            raw.Add(code);
+            if (code == 177) throw new InvalidOperationException("boom");
+        });
+        source.Dispatch(177);
+        source.Dispatch(200);
+        Assert.Equal([177, 200], raw);
+        Assert.Equal([177], routed);
+
+        rawSub.Dispose();
+        source.Dispatch(177);
+        Assert.Equal([177, 200], raw);
+        Assert.Equal([177, 177], routed);
+    }
+
+    [Fact]
     [Trait("Category", "Hardware")]
     public async Task RealHardware_WmiAcpiKeyEventSource_StartsAndStopsPromptly()
     {
