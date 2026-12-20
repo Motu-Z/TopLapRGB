@@ -4,9 +4,16 @@
 
 ### 变更
 - `TopLapRgbServer` 与 `TopLapRgbServerOptions` 公开签名调整：硬件改由 `ILightingDevice` 注入（`Device` / `HardwareRecoverer` / `InterfacePathFilter`），外部宿主需适配新签名
+- 灯效与合成管线改用预乘线性光（`LinearRgba`）：`ILightingDevice.SubmitFrame` / `SaveStaticFrame` 改为接收线性光帧，由驱动出口做一次 Linear→PWM 量化，Web 预览出口做一次 Linear→sRGB 编码
+- 底色统一为带 Alpha 的单一 `bgColor` 参数（`#RRGGBBAA`），移除 `bgEnabled`；静态逐键涂色未涂色键与无事件键默认透明不发光
+- 衰减曲线统一为平滑 / 线性 / 指数 / 急促四档并保持总时长一致；波形曲线新增心跳（原「缓入缓出」误标修正）与解析导数；扩散形状补齐菱形 / 方形，涟漪 / 按键扩散 / 涡旋按键盘物理长宽比计算距离
+- 灯效枚举参数改为英文 canonical ID，控制台按界面语言映射中英文显示名
+- `/api/state` 补充 `device` 字段（驱动、设备键值与当前布局），设置页「关于」显示实际设备信息而非固定机型
+- `/ws` 发送与关闭增加连接取消令牌与超时保护
 
 ### 修复
 - 固件自定义画面预设改由 `isCustom` 标记识别，不再显示固定协议 ID
+- 修复方波扫描丢方向感、透明边缘合成出黑边/发灰以及 `bgColor` 半透明无法透出下层图层的问题
 
 ## [0.1.0] - 2026-12-20
 

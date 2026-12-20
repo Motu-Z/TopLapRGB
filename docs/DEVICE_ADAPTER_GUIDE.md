@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 1. 准备布局 | `layouts/<型号>.json` | 复制最接近的 JSON 并调整按键坐标与 `Zone`，核对键帽标签。 |
 | 2. 创建驱动项目 | `src/TopLapRgb.Drivers/<厂商>/` | 命名沿用 `TopLapRgb.Drivers.<厂商>`，引用 `TopLapRgb.Core`；可参考同方驱动的探针与 `HidChannel` 150ms 超时设计。 |
-| 3. 实现契约 | 驱动项目内 | 实现 `ILightingDevice`（`SubmitFrame` / `SaveStaticFrame` 负责协议编码）与 `IDeviceDriverEntry`（租约、探测、`DefaultLayoutId`、`InterfacePathFilter`），参考 `TongfangLightingDevice` / `TongfangDriverEntry`。 |
+| 3. 实现契约 | 驱动项目内 | 实现 `ILightingDevice`（`SubmitFrame` / `SaveStaticFrame` 接收预乘线性光 `LinearRgba` 帧，驱动出口负责一次 Linear→PWM 量化，如 `LinearRgba.ToPwm()`；`SaveStaticFrame` 不支持持久化时保持默认返回 `false`）与 `IDeviceDriverEntry`（租约、探测、`DefaultLayoutId`、`InterfacePathFilter`、可选 `LeaseWarning`），参考 `TongfangLightingDevice` / `TongfangDriverEntry`。 |
 | 4. 注册接入 | `src/TopLapRgb.App/Program.cs` | 在 `IDeviceDriverEntry[] drivers` 静态列表中加入条目；`TopLapRgb.Host` 无需修改。 |
 | 5. 验证 | 构建与真机 | Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过，并在 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md) 记录真机验证结果。 |
 
