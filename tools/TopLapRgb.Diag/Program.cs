@@ -18,7 +18,7 @@ internal static class Program
     private const string Usage = """
         用法: TopLapRgb.Diag [--json] [--layout <名称>]
           --json           输出结构化 JSON（字段与 devices.json 对齐）
-          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认 generic-ansi-102）
+          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认 generic-ansi-104）
         """;
 
     private static int Main(string[] args)

@@ -562,14 +562,14 @@ public class TongfangDeviceTests
     {
         var layout = TestLayouts.Generic();
         var encoder = new TongfangFrameEncoder(layout);
-        Assert.Equal(99, encoder.MappedKeyCount);
+        Assert.Equal(98, encoder.MappedKeyCount);
 
         var pixels = new LinearRgba[layout.Leds.Length];
         for (int i = 0; i < pixels.Length; i++) pixels[i] = LinearRgba.FromRgb(new RgbColor((byte)i, (byte)(i + 1), (byte)(i + 2), 255));
         var frame = new byte[TongfangIds.FrameSize];
         Array.Fill(frame, (byte)0xEE);
         int mapped = encoder.EncodePerKey(pixels, frame);
-        Assert.Equal(99, mapped);
+        Assert.Equal(98, mapped);
 
         int IndexOf(string id) => Array.FindIndex(layout.Leds, l => l.Id == id);
         void Expect(string id, int offset)
@@ -582,7 +582,7 @@ public class TongfangDeviceTests
         Expect("Space", 169);
         Expect("Enter", 349);
         Expect("ShiftL", 5);
-        Expect("ArrowRight", 361);
+        Expect("Right", 361);
         var enter = pixels[IndexOf("Enter")].ToPwm();
         Assert.Equal(new[] { enter.R, enter.G, enter.B }, frame[345..348]);
         var shift = pixels[IndexOf("ShiftL")].ToPwm();

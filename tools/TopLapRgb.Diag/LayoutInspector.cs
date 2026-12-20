@@ -8,7 +8,7 @@ internal sealed record LayoutInspection(LayoutReport Report, IReadOnlyList<strin
 
 internal static class LayoutInspector
 {
-    public const string DefaultLayoutName = "generic-ansi-102";
+    public const string DefaultLayoutName = "generic-ansi-104";
     private const double Epsilon = 1e-4;
 
     private static readonly string[] PhysicalParameterNames = ["phys", "hid_offset", "aux_offsets"];

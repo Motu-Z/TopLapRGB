@@ -71,7 +71,7 @@ public static class TestLayouts
 {
     private static KeyboardLayout? _generic;
 
-    public static KeyboardLayout Generic() => _generic ??= KeyboardLayout.LoadFile(FindLayoutFile("generic-ansi-102.json"));
+    public static KeyboardLayout Generic() => _generic ??= KeyboardLayout.LoadFile(FindLayoutFile("generic-ansi-104.json"));
 
     public static KeyboardLayout Tiny()
     {

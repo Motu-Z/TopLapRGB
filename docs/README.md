@@ -10,6 +10,7 @@
 | [COMPATIBILITY_MATRIX.md](./COMPATIBILITY_MATRIX.md) | 设备兼容矩阵、白名单安全规则与社区适配提报流程 |
 | [DEVICE_ADAPTER_GUIDE.md](./DEVICE_ADAPTER_GUIDE.md) | 新机型与驱动适配指南 |
 | [HOST_INTEGRATION_GUIDE.md](./HOST_INTEGRATION_GUIDE.md) | 外部宿主接入约定与状态契约说明 |
+| [LAYOUT_GUIDE.md](./LAYOUT_GUIDE.md) | 键盘布局文件命名、结构、坐标约束与提交流程 |
 | [KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md) | 面向用户与贡献者的已知限制与规划 |
 | [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) | 第三方依赖与参考实现许可证说明 |
 

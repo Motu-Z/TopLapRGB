@@ -33,7 +33,7 @@ flowchart TB
 
 ## 启动、退出与帧循环
 
-- **启动链**（`src/TopLapRgb.App/Program.cs`）：解析参数与布局（默认回退 `generic-ansi-102.json`）→ 创建 WASAPI / GDI / 电源 / 空闲 / RawInput 信号源 → 遍历 `IDeviceDriverEntry.TryOpen()` 探测并打开设备（同方 `TongfangModeMarker.TrySelfHeal` 在 entry 内部执行）→ 读状态文件 → 组装 `TopLapRgbServerOptions` → `server.StartAsync()` → 打开浏览器与托盘（或 `--console` 阻塞）。
+- **启动链**（`src/TopLapRgb.App/Program.cs`）：解析参数与布局（默认回退 `generic-ansi-104.json`）→ 创建 WASAPI / GDI / 电源 / 空闲 / RawInput 信号源 → 遍历 `IDeviceDriverEntry.TryOpen()` 探测并打开设备（同方 `TongfangModeMarker.TrySelfHeal` 在 entry 内部执行）→ 读状态文件 → 组装 `TopLapRgbServerOptions` → `server.StartAsync()` → 打开浏览器与托盘（或 `--console` 阻塞）。
 - **退出链**：交还固件 → `server.StopAsync()` → 释放设备/租约/信号源，由锁保证幂等。电源事件：`Suspend` 暂停输出，`Resume` 延迟后恢复。
 - **帧循环**（`src/TopLapRgb.Host/TopLapRgbRuntime.cs`）：动态按帧间隔等待（默认 15 FPS）；`SequenceEqual` 脏检测跳过未变帧；状态落盘经 `Channel` 单消费者异步合并，帧循环不碰磁盘。
 - **硬件安全**：`HidChannel` 150ms Overlapped 超时 + `Unreclaimed` 防内核 UAF + `_abandoned` 永久墓碑（`Open()` 早退）；`TongfangModeMarker` 进入软件模式前快照原子落盘；`TongfangDeviceLease` 跨进程单写者锁。

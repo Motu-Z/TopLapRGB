@@ -386,16 +386,16 @@ internal static class Program
             if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) name += ".json";
             string? requestedPath = FindLayoutByName(Path.GetFileName(name));
             if (requestedPath != null) return requestedPath;
-            return FindLayoutByName("generic-ansi-102.json")
-                ?? throw new FileNotFoundException("layouts/generic-ansi-102.json not found.");
+            return FindLayoutByName("generic-ansi-104.json")
+                ?? throw new FileNotFoundException("layouts/generic-ansi-104.json not found.");
         }
         foreach (var driver in drivers)
         {
             string? path = FindLayoutByName(driver.DefaultLayoutId + ".json");
             if (path != null) return path;
         }
-        return FindLayoutByName("generic-ansi-102.json")
-            ?? throw new FileNotFoundException("layouts/generic-ansi-102.json not found.");
+        return FindLayoutByName("generic-ansi-104.json")
+            ?? throw new FileNotFoundException("layouts/generic-ansi-104.json not found.");
     }
 
     private static string? FindLayoutByName(string name)
