@@ -1,34 +1,17 @@
 name: 问题反馈
-description: 报告一个可复现的缺陷
+description: 报告程序异常、灯效错误或运行问题
 title: "[Bug]: "
 labels: [bug]
 body:
-  - type: input
-    id: version
+  - type: markdown
     attributes:
-      label: 版本 / 提交
-      placeholder: 如 v0.1.0 或提交 SHA
-    validations:
-      required: false
-  - type: input
-    id: device
-    attributes:
-      label: 机型与键盘
-      placeholder: 品牌型号、键盘 VID/PID（若已知）
-    validations:
-      required: false
+      value: |
+        感谢反馈。提交前可先搜一下已有 Issue；涉及安全问题请通过私密漏洞通道报告，不要公开发帖。
   - type: textarea
     id: what
     attributes:
       label: 现象
-      description: 实际发生了什么
-    validations:
-      required: true
-  - type: textarea
-    id: expected
-    attributes:
-      label: 预期
-      description: 期望的行为
+      description: 实际发生了什么，以及你预期的行为。
     validations:
       required: true
   - type: textarea
@@ -41,10 +24,43 @@ body:
         3.
     validations:
       required: true
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本 / 提交
+      placeholder: 如 v0.1.0 或 commit SHA
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行环境
+      description: 若在其他宿主内出现问题，建议先用独立版 TopLapRGB.exe 复现一次；仅宿主内复现的问题通常需转报宿主仓库。
+      options:
+        - 独立版 TopLapRGB.exe
+        - 宿主嵌入（独立版也可复现）
+        - 宿主嵌入（独立版正常，仅宿主内复现）
+        - 宿主嵌入（尚未在独立版验证）
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: 宿主名称与版本（可选）
+      placeholder: 仅宿主嵌入时填写，如 MROToolkit 0.1.0
+  - type: input
+    id: os
+    attributes:
+      label: 系统版本
+      placeholder: 如 Windows 11 24H2 (26100), x64
+  - type: input
+    id: device
+    attributes:
+      label: 设备与键盘（可选）
+      placeholder: 品牌型号、VID:PID（涉及识别/灯效/固件问题建议填写）
   - type: textarea
     id: logs
     attributes:
-      label: 日志 / 补充
-      description: 相关日志或截图；请勿粘贴密钥等敏感信息
-    validations:
-      required: false
+      label: 日志（可选）
+      description: >
+        独立版日志位于 %LOCALAPPDATA%\TopLapRgb\toplaprgb.log（超 1 MiB 会轮转出 .1）。
+        粘贴前请自行移除个人敏感信息。
+      render: text

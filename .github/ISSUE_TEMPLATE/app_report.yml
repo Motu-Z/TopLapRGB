@@ -1,0 +1,34 @@
+name: 应用内问题报告
+description: 由 TopLapRGB 控制台反馈入口打开，粘贴自动复制的诊断信息
+title: "[Report]: "
+labels: [bug, from-app]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        控制台已复制诊断快照，请按 Ctrl+V 粘贴到下方「诊断报告」框中。此页面内容公开可见。
+  - type: input
+    id: area
+    attributes:
+      label: 问题范围
+      placeholder: 如 灯效渲染 / 硬件连接 / 固件 / 快捷键 / 界面
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 运行方式
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象描述
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: 诊断报告
+      description: 粘贴控制台复制的诊断快照（Ctrl+V）。
+      render: text
+    validations:
+      required: true

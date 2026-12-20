@@ -1,0 +1,22 @@
+name: 功能建议
+description: 提出新功能或体验改进想法
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想要解决什么问题
+      description: 你目前在使用中遇到了什么限制或不便？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的做法（可选）
+      description: 如果有具体的交互或行为想法，欢迎写在这里。
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他参考（可选）
+      description: 其他类似软件的做法，或你目前的替代方案。

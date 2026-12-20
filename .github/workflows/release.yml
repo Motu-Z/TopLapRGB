@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Check and build web UI
+        working-directory: web
+        run: |
+          corepack enable
+          corepack pnpm install --frozen-lockfile
+          corepack pnpm check
+          corepack pnpm build
+
+      - name: Publish TopLapRGB (framework-dependent)
+        shell: pwsh
+        run: |
+          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
+          dotnet publish src/TopLapRgb.Playground/TopLapRgb.Playground.csproj `
+            -c Release -r win-x64 --self-contained false `
+            -p:Version=$ver -p:VersionFromGit=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:PublishDocumentationFiles=false `
+            -p:SatelliteResourceLanguages=zh-Hans%3Ben `
+            -p:PublishReadyToRun=true `
+            -o dist/fd/TopLapRGB
+
+      - name: Publish TopLapRGB (self-contained)
+        shell: pwsh
+        run: |
+          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
+          dotnet publish src/TopLapRgb.Playground/TopLapRgb.Playground.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Version=$ver -p:VersionFromGit=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:PublishDocumentationFiles=false `
+            -p:SatelliteResourceLanguages=zh-Hans%3Ben `
+            -p:PublishReadyToRun=true `
+            -o dist/sc/TopLapRGB
+
+      - name: Publish TopLapRgb.Diag (standalone tool)
+        shell: pwsh
+        run: |
+          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
+          dotnet publish tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Version=$ver -p:VersionFromGit=false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -p:PublishDocumentationFiles=false `
+            -p:SatelliteResourceLanguages=zh-Hans%3Ben `
+            -p:PublishReadyToRun=true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -o dist/diag/TopLapRgb.Diag
+
+      - name: Package zips and checksum
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $fdZip   = "TopLapRGB-$tag-win-x64.zip"
+          $scZip   = "TopLapRGB-$tag-win-x64-selfcontained.zip"
+          $diagZip = "TopLapRgb.Diag-$tag-win-x64.zip"
+          Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
+          Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
+          Compress-Archive -Path dist/diag/TopLapRgb.Diag/* -DestinationPath $diagZip -Force
+          @(
+            "$((Get-FileHash $fdZip -Algorithm SHA256).Hash.ToLower())  $fdZip"
+            "$((Get-FileHash $scZip -Algorithm SHA256).Hash.ToLower())  $scZip"
+            "$((Get-FileHash $diagZip -Algorithm SHA256).Hash.ToLower())  $diagZip"
+          ) | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
+
+      - name: Detect prerelease
+        id: pre
+        shell: pwsh
+        run: |
+          $isPre = if ("$($env:GITHUB_REF_NAME)" -like '*-*') { 'true' } else { 'false' }
+          "prerelease=$isPre" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ steps.pre.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            TopLapRGB-*.zip
+            TopLapRgb.Diag-*.zip
+            SHA256SUMS.txt
