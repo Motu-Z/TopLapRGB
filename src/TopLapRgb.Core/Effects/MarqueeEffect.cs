@@ -26,7 +26,7 @@ public sealed class MarqueeEffect : LightEffect
     private bool _reverse;
     private float _speed = 0.2f;
     private float[]? _ring;
-    private int _ringN;
+    private ulong _ringSig;
 
     public override string Id => EffectId;
     public override string Name => "跑马";
@@ -41,36 +41,90 @@ public sealed class MarqueeEffect : LightEffect
         _speed = p.GetFloat("speed");
     }
 
+    private static ulong RingSignature(ReadOnlySpan<LedPoint> leds)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (var l in leds)
+        {
+            h = (h ^ (uint)l.Index) * 1099511628211UL;
+            h = (h ^ BitConverter.SingleToUInt32Bits(l.X)) * 1099511628211UL;
+            h = (h ^ BitConverter.SingleToUInt32Bits(l.Y)) * 1099511628211UL;
+            h = (h ^ BitConverter.SingleToUInt32Bits(l.Width)) * 1099511628211UL;
+            h = (h ^ BitConverter.SingleToUInt32Bits(l.Height)) * 1099511628211UL;
+        }
+        return h;
+    }
+
     private void EnsureRing(ReadOnlySpan<LedPoint> leds)
     {
-        if (_ring != null && _ringN == leds.Length) return;
-        _ringN = leds.Length;
+        ulong sig = RingSignature(leds);
+        if (_ring != null && _ring.Length == leds.Length && _ringSig == sig) return;
+        _ringSig = sig;
         _ring = new float[leds.Length];
         Array.Fill(_ring, -1f);
         if (leds.Length == 0) return;
-        int rows = leds[0].Rows;
+
+        const float tol = 0.005f;
+        float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue;
+        for (int i = 0; i < leds.Length; i++)
+        {
+            var l = leds[i];
+            minX = MathF.Min(minX, l.X - l.Width * 0.5f);
+            maxX = MathF.Max(maxX, l.X + l.Width * 0.5f);
+            minY = MathF.Min(minY, l.Y - l.Height * 0.5f);
+        }
+
         var order = new List<int>(leds.Length);
-        foreach (var l in leds) // span can't be captured in iterator? plain loops
+        var used = new bool[leds.Length];
+        void Append(List<(int Index, float Key)> edge, bool asc)
         {
-            if (l.Row == 0) order.Add(l.Index);
-        }
-        if (rows >= 2)
-        {
-            for (int i = 0; i < leds.Length; i++)
+            edge.Sort((a, b) => asc ? a.Key.CompareTo(b.Key) : b.Key.CompareTo(a.Key));
+            foreach (var e in edge)
             {
-                var l = leds[i];
-                if (l.Row > 0 && l.Row < rows - 1 && l.Col == l.RowLen - 1) order.Add(l.Index);
-            }
-            for (int i = leds.Length - 1; i >= 0; i--)
-            {
-                if (leds[i].Row == rows - 1) order.Add(leds[i].Index);
-            }
-            for (int i = leds.Length - 1; i >= 0; i--)
-            {
-                var l = leds[i];
-                if (l.Row > 0 && l.Row < rows - 1 && l.Col == 0) order.Add(l.Index);
+                if (used[e.Index]) continue;
+                used[e.Index] = true;
+                order.Add(e.Index);
             }
         }
+
+        // 顶边：按几何外框，左→右
+        var top = new List<(int, float)>();
+        for (int i = 0; i < leds.Length; i++)
+            if (leds[i].Y - leds[i].Height * 0.5f <= minY + tol) top.Add((i, leds[i].X));
+        Append(top, true);
+
+        // 右边：按几何外框，上→下
+        var right = new List<(int, float)>();
+        for (int i = 0; i < leds.Length; i++)
+            if (leds[i].X + leds[i].Width * 0.5f >= maxX - tol) right.Add((i, leds[i].Y));
+        Append(right, true);
+
+        // 底边：下方无其他键遮挡（兼容方向键下凸），右→左
+        var bottom = new List<(int, float)>();
+        for (int i = 0; i < leds.Length; i++)
+        {
+            var a = leds[i];
+            float aB = a.Y + a.Height * 0.5f;
+            float aL = a.X - a.Width * 0.5f, aR = a.X + a.Width * 0.5f;
+            bool blocked = false;
+            for (int j = 0; j < leds.Length; j++)
+            {
+                if (j == i) continue;
+                var b = leds[j];
+                if (b.Y - b.Height * 0.5f < aB - tol) continue;
+                float bL = b.X - b.Width * 0.5f, bR = b.X + b.Width * 0.5f;
+                if (MathF.Min(aR, bR) - MathF.Max(aL, bL) > tol) { blocked = true; break; }
+            }
+            if (!blocked) bottom.Add((i, a.X));
+        }
+        Append(bottom, false);
+
+        // 左边：按几何外框，下→上
+        var left = new List<(int, float)>();
+        for (int i = 0; i < leds.Length; i++)
+            if (leds[i].X - leds[i].Width * 0.5f <= minX + tol) left.Add((i, leds[i].Y));
+        Append(left, false);
+
         int n = order.Count;
         for (int k = 0; k < n; k++) _ring[order[k]] = (k + 0.5f) / n;
     }
