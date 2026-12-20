@@ -6,26 +6,28 @@
 
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| `NAudio` | 2.2.1 | MIT | 音频环回采集 |
-| `Vortice.Direct3D11` / `Vortice.DXGI` | 3.6.2 | MIT | 底层图形接口依赖 |
-| `Svelte` | 5.61.1 | MIT | 前端控制台框架 |
+| [NAudio](https://github.com/naudio/NAudio) | 2.2.1 | MIT | 音频环回采集 |
+| [Vortice.Direct3D11 / Vortice.DXGI](https://github.com/amerkoleci/Vortice.Windows) | 3.6.2 | MIT | 底层图形接口依赖 |
+| [Svelte](https://github.com/sveltejs/svelte) | 5.61.1 | MIT | 前端控制台框架 |
 
-上述依赖的许可证原文见各自上游仓库及 NuGet / npm 包内 `LICENSE` 文件。
+许可证原文随 NuGet / npm 包内 `LICENSE` 文件分发，亦可在上述上游仓库查阅。
 
 ## 代码改写与算法参考
 
 | 来源项目 | 许可证 | 说明 |
 | --- | --- | --- |
-| [BetterRGB](https://github.com/EpicYamo/BetterRGB) | MIT | 颜色数学（sRGB 与线性光转换、白平衡）、96×54 GDI 缩略抓屏与自适应帧率实现改写自该项目（见下方许可原文）。 |
-| `Mechrevo-control-center-linux` | 作者许可 | 设备 PID 表与物理键盘布局 JSON 借鉴自该项目。 |
-| `FastLED` | MIT（经典算法） | `Fire2012` 火焰扩散算法出处。 |
+| [BetterRGB](https://github.com/EpicYamo/BetterRGB) | MIT | 颜色数学（sRGB 与线性光转换、白平衡）、96×54 GDI 缩略抓屏与自适应帧率实现的参考 |
+| [FastLED](https://github.com/FastLED/FastLED) | MIT | `Fire2012` 火焰扩散的经典算法 |
 
-## MIT License（BetterRGB）
+## MIT License
+
+上述代码改写与算法参考项目均采用 MIT 许可，版权声明：
+
+- BetterRGB — Copyright (c) 2026 Arda Aycan
+- FastLED — Copyright (c) 2013 FastLED
 
 ```text
 MIT License
-
-Copyright (c) 2026 Arda Aycan
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -76,6 +76,9 @@ jobs:
           $fdZip   = "TopLapRGB-$tag-win-x64.zip"
           $scZip   = "TopLapRGB-$tag-win-x64-selfcontained.zip"
           $diagZip = "TopLapRgb.Diag-$tag-win-x64.zip"
+          Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
+          Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
+          Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force
           Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
           Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
           Compress-Archive -Path dist/diag/TopLapRgb.Diag/* -DestinationPath $diagZip -Force
@@ -97,6 +100,7 @@ jobs:
         with:
           prerelease: ${{ steps.pre.outputs.prerelease == 'true' }}
           generate_release_notes: true
+          overwrite_files: true
           files: |
             TopLapRGB-*.zip
             TopLapRgb.Diag-*.zip
