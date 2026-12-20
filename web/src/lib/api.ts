@@ -29,6 +29,13 @@ export async function fetchBootstrap(): Promise<Bootstrap> {
   return res.json() as Promise<Bootstrap>;
 }
 
+export async function fetchVersion(): Promise<string> {
+  const res = await fetch('/api/version', { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = (await res.json()) as { version?: string };
+  return typeof data.version === 'string' ? data.version : '';
+}
+
 export async function postState(state: LightingState): Promise<void> {
   const res = await fetch('/api/state', {
     method: 'POST',

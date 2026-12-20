@@ -4,7 +4,24 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Version>0.1.0</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <RepositoryType>git</RepositoryType>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
+
+  <Target Name="LocalVersionFromGit" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo" Condition="'$(VersionFromGit)' != 'false'">
+    <Exec Command="git describe --tags --abbrev=0 2&gt;nul" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitTag" />
+    </Exec>
+    <Exec Command="git rev-parse --short=7 HEAD 2&gt;nul" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitSha" />
+    </Exec>
+    <PropertyGroup Condition="'$(_GitSha)' != ''">
+      <_LocalVersion>$(_GitTag)</_LocalVersion>
+      <_LocalVersion Condition="'$(_LocalVersion)' == ''">$(Version)</_LocalVersion>
+      <_LocalVersion>$([System.String]::Copy('$(_LocalVersion)').TrimStart('v'))</_LocalVersion>
+      <Version>$(_LocalVersion)+dev.$(_GitSha)</Version>
+    </PropertyGroup>
+  </Target>
 </Project>

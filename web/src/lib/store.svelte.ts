@@ -1,7 +1,7 @@
 import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
 import { setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
@@ -197,6 +197,7 @@ class AppStore {
   hardwareAttached = $state(false);
   hardwareFaulted = $state(false);
   leaseWarning = $state('');
+  appVersion = $state('');
   capabilities = $state<Capabilities>({
     audioAvailable: false,
     screenAvailable: false,
@@ -550,10 +551,19 @@ class AppStore {
       this.startTracking();
       this.connectSocket();
       void this.refreshHotkeys();
+      void this.refreshVersion();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.error = msg;
       this.toast(this.t('loadErr') + '：' + msg);
+    }
+  }
+
+  private async refreshVersion(): Promise<void> {
+    try {
+      this.appVersion = await fetchVersion();
+    } catch {
+      this.appVersion = '';
     }
   }
 

@@ -224,6 +224,13 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             return Results.Text(index, "text/html; charset=utf-8");
         });
 
+        app.MapGet("/api/version", () =>
+        {
+            var version = typeof(TopLapRgbServer).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+            return Results.Text(JsonSerializer.Serialize(new { version }, LightingJson.Options), "application/json; charset=utf-8");
+        });
+
         app.MapGet("/api/state", () =>
         {
             var layout = _runtime.Layout;

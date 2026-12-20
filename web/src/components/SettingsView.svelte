@@ -470,8 +470,14 @@
                 {diagOpen ? (store.lang === 'en' ? 'Hide Snapshot' : '收起诊断快照') : (store.lang === 'en' ? 'Preview TopLapRgb.Diag' : '预览诊断快照')}
               </button>
               <button type="button" class="set-btn" onclick={copyDiag}>{store.lang === 'en' ? 'Copy JSON' : '复制诊断 JSON'}</button>
-              <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/issues" target="_blank" rel="noreferrer">
-                <span>{store.lang === 'en' ? 'Report Issue' : '提交 Issue'}</span>
+              <a
+                class="set-btn"
+                href="https://github.com/Motu-Z/TopLapRGB/issues/new?template=app_report.yml"
+                target="_blank"
+                rel="noreferrer"
+                onclick={() => void copyDiag()}
+              >
+                <span>{store.lang === 'en' ? 'Report Issue' : '反馈问题'}</span>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
               </a>
             </div>
@@ -496,6 +502,7 @@
           <h2>{store.lang === 'en' ? 'Project & Version' : '项目与版本'}</h2>
           <div class="settings-kv">
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Application' : '项目'}</span><span class="v">TopLapRGB</span></div>
+            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Version' : '版本'}</span><span class="v">{store.appVersion || '—'}</span></div>
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'License' : '开源许可'}</span><span class="v">Apache-2.0</span></div>
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Hardware target' : '目标硬件'}</span><span class="v">048D:600B · tongfang-ansi-101</span></div>
           </div>
