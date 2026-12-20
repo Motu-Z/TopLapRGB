@@ -4,11 +4,11 @@ public sealed class VortexEffect : LightEffect
 {
     public const string EffectId = "vortex";
 
-    private static readonly string[] Styles = ["顺时针螺旋", "逆时针螺旋", "雷达扫描"];
+    private static readonly string[] Styles = ["cw", "ccw", "radar"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "顺时针螺旋"),
+        S.Enum("style", "样式", Styles, "cw"),
         S.Mode(Opts.Color2, "dual"),
         S.Color("color", "主色", "#00e5ff"),
         S.Color("color2", "次色", "#12204a"),
@@ -16,12 +16,11 @@ public sealed class VortexEffect : LightEffect
         S.Loop(),
         S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01),
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01),
-        S.Slider("arms", "扇叶数", "2", 1, 4, 1, S.When("style", "顺时针螺旋", "逆时针螺旋")),
-        S.Slider("twist", "扭曲度", "0.5", 0.1, 2, 0.05, S.When("style", "顺时针螺旋", "逆时针螺旋")),
+        S.Slider("arms", "扇叶数", "2", 1, 4, 1, S.When("style", "cw", "ccw")),
+        S.Slider("twist", "扭曲度", "0.5", 0.1, 2, 0.05, S.When("style", "cw", "ccw")),
         S.Slider("speed", "速度", "0.35", 0, 1, 0.05),
         S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
-        S.Bg(v: S.When("style", "雷达扫描")),
-        S.BgColor("#050a12", S.When("style", "雷达扫描")),
+        S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
@@ -53,9 +52,10 @@ public sealed class VortexEffect : LightEffect
     {
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         var leds = ctx.Leds;
+        float aspect = ctx.Aspect;
         for (int i = 0; i < leds.Length; i++)
         {
-            float dx = leds[i].X - _cx, dy = leds[i].Y - _cy;
+            float dx = (leds[i].X - _cx) * aspect, dy = leds[i].Y - _cy;
             float r = MathF.Sqrt(dx * dx + dy * dy);
             float a = Fx.Frac(MathF.Atan2(dy, dx) * (1f / MathF.Tau));
             if (_style == 2)
@@ -67,11 +67,11 @@ public sealed class VortexEffect : LightEffect
                     RgbColor beamColor = _c.Mode == 2
                         ? Fx.PaletteAt(_c.Pal, _c.PalCount, rel * 2.2f + (int)r, _c.Bounce)
                         : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, rel * 3.5f) : _c.C1;
-                    frame[i] = RgbColor.Scale(beamColor, inten);
+                    frame[i] = Fx.Lit(_c, beamColor, inten);
                 }
                 else
                 {
-                    frame[i] = _c.BgOrTransparent();
+                    frame[i] = _c.Bg;
                 }
                 continue;
             }
@@ -79,14 +79,14 @@ public sealed class VortexEffect : LightEffect
             float v = Fx.Frac(a * _arms + r * _twist * 2.5f - dir * t * 2f);
             if (_c.Mode == 1)
             {
-                frame[i] = RgbColor.Lerp(_c.C2, _c.C1, 0.5f + 0.5f * MathF.Cos(v * MathF.Tau));
+                frame[i] = Fx.Lit(_c, RgbColor.Lerp(_c.C2, _c.C1, 0.5f + 0.5f * MathF.Cos(v * MathF.Tau)), 1f);
             }
             else
             {
                 var col = Fx.PaletteAt(_c.Pal, _c.PalCount, v, _c.Bounce);
                 float level = 0.5f + 0.5f * MathF.Sin(v * MathF.Tau + r * 4f);
                 level = _minBright + (1f - _minBright) * level;
-                frame[i] = RgbColor.Scale(col, level);
+                frame[i] = Fx.Lit(_c, col, level);
             }
         }
     }

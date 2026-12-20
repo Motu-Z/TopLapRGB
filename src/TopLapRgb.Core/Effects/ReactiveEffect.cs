@@ -4,22 +4,21 @@ public sealed class ReactiveEffect : LightEffect
 {
     public const string EffectId = "reactive";
 
-    private static readonly string[] Styles = ["单键消退", "邻近扩散", "所属区域"];
+    private static readonly string[] Styles = ["key", "neighbor", "zone"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "单键消退"),
+        S.Enum("style", "样式", Styles, "key"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "触发色", "#33c8ff"),
         S.Color("color2", "次色", "#ff2d92"),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Slider("radius", "扩散半径", "0.07", 0, 0.25, 0.01, S.When("style", "邻近扩散")),
-        S.Enum("shape", "扩散形状", Shape.Options, "圆形", v: S.When("style", "邻近扩散")),
-        S.Enum("falloff", "衰减曲线", Falloff.Options, "指数"),
+        S.Slider("radius", "扩散半径", "0.07", 0, 0.25, 0.01, S.When("style", "neighbor")),
+        S.Enum("shape", "扩散形状", Shape.Options, "circle", v: S.When("style", "neighbor")),
+        S.Enum("falloff", "衰减曲线", Falloff.Options, "exp"),
         S.Bool("holdWhilePressed", "按住保持常亮", "false"),
-        S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
+        S.Enum("retriggerMode", "重触发", Opts.Retrigger, "stack", Fx.GroupColor),
         S.Speed("消退速度", "0.45"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -185,8 +184,7 @@ public sealed class ReactiveEffect : LightEffect
     {
         _now = ctx.Time;
         var leds = ctx.Leds;
-        if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
-        else frame.Clear();
+        frame.Fill(_c.Bg);
         float rate = DecayRate();
         Prune(_now, rate);
         if (_count == 0) return;
@@ -224,8 +222,9 @@ public sealed class ReactiveEffect : LightEffect
                     if (i == pulse.Led) fall = 1f;
                     else if (_radius > 0f)
                     {
-                        float dx = leds[i].X - pulse.X, dy = leds[i].Y - pulse.Y;
-                        float dist = Shape.EvalDistance(_shape, dx, dy, leds[i].Row == pRow);
+                        float aspect = ctx.Aspect;
+                        float dx = (leds[i].X - pulse.X) * aspect, dy = leds[i].Y - pulse.Y;
+                        float dist = Shape.EvalDistance(_shape, dx, dy, leds[i].Row == pRow, 0.045f * aspect);
                         if (!(dist < _radius)) continue;
                         fall = 1f - dist / _radius;
                     }
@@ -236,7 +235,7 @@ public sealed class ReactiveEffect : LightEffect
                     if (leds[i].Zone != pulse.Zone) continue;
                     fall = 1f;
                 }
-                Fx.Glow(ref frame[i], col, level * fall, _c.BgEnabled);
+                Fx.Glow(ref frame[i], col, level * fall);
             }
         }
     }

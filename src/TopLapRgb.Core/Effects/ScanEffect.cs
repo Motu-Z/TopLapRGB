@@ -4,12 +4,12 @@ public sealed class ScanEffect : LightEffect
 {
     public const string EffectId = "scan";
 
-    private static readonly string[] Styles = ["单向扫掠", "往返折返", "对撞聚散"];
+    private static readonly string[] Styles = ["oneway", "bounce", "collide"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "单向扫掠"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "锯齿波"),
+        S.Enum("style", "样式", Styles, "oneway"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "saw"),
         S.Mode(Opts.ColorSingleMulti, "single"),
         S.Color("color", "扫光色", "#00e5ff"),
         S.Palette(S.Rainbow, ["multi"]),
@@ -18,8 +18,7 @@ public sealed class ScanEffect : LightEffect
         S.Direction(),
         S.Slider("width", "扫光宽度", "0.15", 0.03, 0.5, 0.01),
         S.Speed("速度", "0.35"),
-        S.Bg(true),
-        S.BgColor("#050a12"),
+        S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
@@ -62,7 +61,7 @@ public sealed class ScanEffect : LightEffect
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         int beams = _count;
         var leds = ctx.Leds;
-        var bg = _c.BgOrTransparent();
+        var bg = _c.Bg;
         for (int i = 0; i < leds.Length; i++)
         {
             float u = Fx.AngleU(_dir, leds[i].X, leds[i].Y);
@@ -71,43 +70,19 @@ public sealed class ScanEffect : LightEffect
             for (int k = 0; k < beams; k++)
             {
                 float inten;
+                float ph = t + (float)k / beams;
+                float p = Waveform.Eval(_waveform, ph);
+                float s = Waveform.Derivative(_waveform, ph);
                 if (_style == 0)
                 {
-                    float head = Waveform.Eval(_waveform, t + (float)k / beams);
-                    inten = Band(Fx.Frac(head - u));
+                    inten = Band(Fx.Frac(p - u));
                 }
                 else if (_style == 1)
                 {
-                    float ph = t + (float)k / beams;
-                    float p, s;
-                    if (_waveform == WaveformKind.Sin)
-                    {
-                        float c = MathF.Cos(ph * MathF.Tau);
-                        p = 0.5f - 0.5f * c;
-                        s = MathF.Sin(ph * MathF.Tau);
-                    }
-                    else
-                    {
-                        p = Waveform.Eval(_waveform, ph);
-                        s = Waveform.Eval(_waveform, ph + 0.002f) - p;
-                    }
                     inten = Band(s >= 0f ? p - u : u - p);
                 }
                 else
                 {
-                    float ph = t + (float)k / beams;
-                    float p, s;
-                    if (_waveform == WaveformKind.Sin)
-                    {
-                        float c = MathF.Cos(ph * MathF.Tau);
-                        p = 0.5f - 0.5f * c;
-                        s = MathF.Sin(ph * MathF.Tau);
-                    }
-                    else
-                    {
-                        p = Waveform.Eval(_waveform, ph);
-                        s = Waveform.Eval(_waveform, ph + 0.002f) - p;
-                    }
                     float headL = p * 0.5f, headR = 1f - headL;
                     float bl = s >= 0f ? headL - u : u - headL;
                     float br = s >= 0f ? u - headR : headR - u;

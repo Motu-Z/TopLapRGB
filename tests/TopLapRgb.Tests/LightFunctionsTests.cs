@@ -66,19 +66,71 @@ public class LightFunctionsTests
     }
 
     [Fact]
+    public void Falloff_MatchesClosedFormAndKeepsDuration()
+    {
+        Assert.Equal(0.5f, Falloff.Eval(FalloffKind.Smoothstep, 0.5f), 5);
+        Assert.Equal(0.5f, Falloff.Eval(FalloffKind.Linear, 0.5f), 5);
+        Assert.Equal(0.875f, Falloff.Eval(FalloffKind.Hold, 0.5f), 5);
+        Assert.Equal((MathF.Exp(-2.5f) - MathF.Exp(-5f)) / (1f - MathF.Exp(-5f)), Falloff.Eval(FalloffKind.Exp, 0.5f), 5);
+
+        // 数值积分验证曲线面积（Exp 归一化后约 0.19，Hold 0.75，其余 0.5）。
+        const int steps = 2000;
+        foreach (var (kind, expectedArea) in new[]
+        {
+            (FalloffKind.Smoothstep, 0.5f),
+            (FalloffKind.Linear, 0.5f),
+            (FalloffKind.Exp, 0.19f),
+            (FalloffKind.Hold, 0.75f),
+        })
+        {
+            float area = 0f;
+            for (int i = 0; i < steps; i++)
+                area += Falloff.Eval(kind, (i + 0.5f) / steps);
+            area /= steps;
+            Assert.InRange(area, expectedArea - 0.01f, expectedArea + 0.01f);
+        }
+    }
+
+    [Fact]
+    public void Waveform_DerivativeMatchesFiniteDifference()
+    {
+        const float h = 1e-4f;
+        foreach (var kind in new[] { WaveformKind.Sin, WaveformKind.Triangle, WaveformKind.Saw, WaveformKind.Heartbeat })
+        {
+            for (float p = 0.05f; p < 0.95f; p += 0.03f)
+            {
+                // 跳过三角波峰谷与心跳封顶附近的不可导点。
+                if (kind == WaveformKind.Triangle && MathF.Abs(p - 0.5f) < 0.01f) continue;
+                float numeric = (Waveform.Eval(kind, p + h) - Waveform.Eval(kind, p - h)) / (2f * h);
+                float analytic = Waveform.Derivative(kind, p);
+                if (kind == WaveformKind.Heartbeat && MathF.Abs(analytic) < 1e-4f && MathF.Abs(numeric) > 1f) continue;
+                Assert.InRange(MathF.Abs(analytic - numeric), 0f, 0.08f);
+            }
+        }
+
+        Assert.Equal(1f, Waveform.Derivative(WaveformKind.Square, 0.25f));
+        Assert.Equal(-1f, Waveform.Derivative(WaveformKind.Square, 0.75f));
+        Assert.Equal(1f, Waveform.Derivative(WaveformKind.Saw, 0.3f), 5);
+        Assert.Equal(0f, Waveform.Derivative(WaveformKind.Sin, 0f), 5);
+    }
+
+    [Fact]
     public void OptionTables_MatchFrontendValues()
     {
-        Assert.Equal(["正弦", "三角波", "方波", "锯齿波", "缓入缓出"], Waveform.Options);
-        Assert.Equal(["圆形", "十字", "单行", "单列"], Shape.Options);
-        Assert.Equal(["平滑", "线性", "指数", "急促"], Falloff.Options);
+        Assert.Equal(["sine", "triangle", "square", "saw", "heartbeat"], Waveform.Options);
+        Assert.Equal(["circle", "cross", "row", "column", "diamond", "square"], Shape.Options);
+        Assert.Equal(["smooth", "linear", "exp", "hold"], Falloff.Options);
 
-        Assert.Equal(WaveformKind.Saw, (WaveformKind)Array.IndexOf(Waveform.Options, "锯齿波"));
-        Assert.Equal(ShapeKind.Cross, (ShapeKind)Array.IndexOf(Shape.Options, "十字"));
-        Assert.Equal(ShapeKind.Row, (ShapeKind)Array.IndexOf(Shape.Options, "单行"));
-        Assert.Equal(ShapeKind.Column, (ShapeKind)Array.IndexOf(Shape.Options, "单列"));
-        Assert.Equal(FalloffKind.Smoothstep, (FalloffKind)Array.IndexOf(Falloff.Options, "平滑"));
-        Assert.Equal(FalloffKind.Linear, (FalloffKind)Array.IndexOf(Falloff.Options, "线性"));
-        Assert.Equal(FalloffKind.Exp, (FalloffKind)Array.IndexOf(Falloff.Options, "指数"));
-        Assert.Equal(FalloffKind.EaseOutQuad, (FalloffKind)Array.IndexOf(Falloff.Options, "急促"));
+        Assert.Equal(WaveformKind.Saw, (WaveformKind)Array.IndexOf(Waveform.Options, "saw"));
+        Assert.Equal(WaveformKind.Heartbeat, (WaveformKind)Array.IndexOf(Waveform.Options, "heartbeat"));
+        Assert.Equal(ShapeKind.Cross, (ShapeKind)Array.IndexOf(Shape.Options, "cross"));
+        Assert.Equal(ShapeKind.Row, (ShapeKind)Array.IndexOf(Shape.Options, "row"));
+        Assert.Equal(ShapeKind.Column, (ShapeKind)Array.IndexOf(Shape.Options, "column"));
+        Assert.Equal(ShapeKind.Diamond, (ShapeKind)Array.IndexOf(Shape.Options, "diamond"));
+        Assert.Equal(ShapeKind.Square, (ShapeKind)Array.IndexOf(Shape.Options, "square"));
+        Assert.Equal(FalloffKind.Smoothstep, (FalloffKind)Array.IndexOf(Falloff.Options, "smooth"));
+        Assert.Equal(FalloffKind.Linear, (FalloffKind)Array.IndexOf(Falloff.Options, "linear"));
+        Assert.Equal(FalloffKind.Exp, (FalloffKind)Array.IndexOf(Falloff.Options, "exp"));
+        Assert.Equal(FalloffKind.Hold, (FalloffKind)Array.IndexOf(Falloff.Options, "hold"));
     }
 }

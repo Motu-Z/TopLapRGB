@@ -17,6 +17,9 @@ public sealed class KeyboardLayout
     public required ZoneInfo[] Zones { get; init; }
     public required LedPoint[] Leds { get; init; }
 
+    /// <summary>物理宽高比（宽/高），用于等比例距离计算。</summary>
+    public float AspectRatio => Width > 0f && Height > 0f ? Width / Height : 1f;
+
     public static KeyboardLayout FromJson(string json)
     {
         var dto = JsonSerializer.Deserialize<LayoutDto>(json, JsonOpts) ?? throw new InvalidDataException("Empty layout JSON.");

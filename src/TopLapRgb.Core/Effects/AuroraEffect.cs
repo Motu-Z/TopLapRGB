@@ -4,23 +4,25 @@ public sealed class AuroraEffect : LightEffect
 {
     public const string EffectId = "aurora";
 
-    private static readonly string[] Styles = ["平滑流动", "云雾渐变", "单行扩散", "流沙纹理"];
+    private static readonly string[] Styles = ["smooth", "cloud", "row", "sand"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "平滑流动"),
+        S.Enum("style", "样式", Styles, "smooth"),
         S.Palette("#22ffb0,#2f7bff,#b14dff,#ff5fa2"),
         S.Loop(),
-        S.Slider("scale", "纹理密度", "1", 0.2, 3, 0.05, S.When("style", "平滑流动", "云雾渐变", "流沙纹理")),
-        S.Slider("tail", "拖尾长度", "0.4", 0.1, 1, 0.05, S.When("style", "单行扩散")),
+        S.Slider("scale", "纹理密度", "1", 0.2, 3, 0.05, S.When("style", "smooth", "cloud", "sand")),
+        S.Slider("tail", "拖尾长度", "0.4", 0.1, 1, 0.05, S.When("style", "row")),
         S.Speed("速度", "0.35"),
         S.Slider("brightness", "亮度", "1", 0, 1, 0.05),
         S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
+        S.BgColor(),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];
     private int _palCount = 2;
     private bool _bounce = true;
+    private RgbColor _bg = RgbColor.Transparent;
     private int _style;
     private float _scale = 1f;
     private float _tail = 0.4f;
@@ -37,6 +39,7 @@ public sealed class AuroraEffect : LightEffect
         _style = p.GetEnum("style");
         _palCount = Fx.ParsePalette(p.GetString("palette"), _pal, Fx.AuroraPal);
         _bounce = p.GetEnum("paletteLoop") == 1;
+        _bg = p.GetColor("bgColor");
         _scale = MathF.Max(0.05f, p.GetFloat("scale"));
         _tail = MathF.Max(0.02f, p.GetFloat("tail"));
         _speed = p.GetFloat("speed");
@@ -96,7 +99,7 @@ public sealed class AuroraEffect : LightEffect
                 float bandLevel = 0.5f + 0.5f * MathF.Sin(band * MathF.Tau);
                 level = grain * (_minBright + (1f - _minBright) * bandLevel);
             }
-            frame[i] = RgbColor.Scale(c, level * _brightness);
+            frame[i] = Fx.Lit(_bg, c, level * _brightness);
         }
     }
 }

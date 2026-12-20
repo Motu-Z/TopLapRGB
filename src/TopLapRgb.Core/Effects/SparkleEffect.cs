@@ -4,11 +4,11 @@ public sealed class SparkleEffect : LightEffect
 {
     public const string EffectId = "sparkle";
 
-    private static readonly string[] Styles = ["随机闪烁", "萤火漫步", "星尘爆发"];
+    private static readonly string[] Styles = ["twinkle", "firefly", "burst"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "随机闪烁"),
+        S.Enum("style", "样式", Styles, "twinkle"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#ffffff"),
         S.Color("color2", "次色", "#9fe8ff"),
@@ -17,7 +17,6 @@ public sealed class SparkleEffect : LightEffect
         S.Slider("density", "星点密度", "0.5", 0, 1, 0.05),
         S.Slider("fadeTime", "余晖时长", "0.8", 0.1, 3, 0.1),
         S.Speed("速度", "0.35"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -50,7 +49,8 @@ public sealed class SparkleEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
-        var bg = _c.BgOrTransparent();
+        var bg = _c.Bg;
+        float aspect = ctx.Aspect;
         float speedMul = 0.65f + 1.35f * Math.Clamp(_speed, 0f, 1f);
         float time = (float)ctx.Time;
         if (_style == 0)
@@ -88,9 +88,9 @@ public sealed class SparkleEffect : LightEffect
                 float life = 0.65f + 0.35f * MathF.Sin(time * 1.7f + h1 * 20f);
                 for (int i = 0; i < leds.Length; i++)
                 {
-                    float dx = leds[i].X - fx, dy = leds[i].Y - fy;
+                    float dx = (leds[i].X - fx) * aspect, dy = leds[i].Y - fy;
                     float g = MathF.Exp(-(dx * dx + dy * dy) / sigma2) * life;
-                    if (g > 0.02f) Fx.Glow(ref frame[i], col, MathF.Min(1f, g), _c.BgEnabled);
+                    if (g > 0.02f) Fx.Glow(ref frame[i], col, MathF.Min(1f, g));
                 }
             }
             return;
@@ -114,7 +114,7 @@ public sealed class SparkleEffect : LightEffect
             var col = StarColor(b * 7 + 3, tn * 0.2f);
             for (int i = 0; i < leds.Length; i++)
             {
-                float dx = leds[i].X - ox, dy = leds[i].Y - oy;
+                float dx = (leds[i].X - ox) * aspect, dy = leds[i].Y - oy;
                 float dist = MathF.Sqrt(dx * dx + dy * dy);
                 float dd = (dist - radius) / thick;
                 float g = MathF.Exp(-dd * dd) * inten;
@@ -123,7 +123,7 @@ public sealed class SparkleEffect : LightEffect
                     float core = MathF.Exp(-(dist * dist) / 0.0005f) * (1f - tn / 0.18f);
                     if (core > g) g = core;
                 }
-                if (g > 0.02f) Fx.Glow(ref frame[i], col, MathF.Min(1f, g), _c.BgEnabled);
+                if (g > 0.02f) Fx.Glow(ref frame[i], col, MathF.Min(1f, g));
             }
         }
     }

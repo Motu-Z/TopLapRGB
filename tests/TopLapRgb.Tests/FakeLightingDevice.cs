@@ -43,8 +43,8 @@ internal sealed class FakeLightingDevice : ILightingDevice
     public int SaveCalls => Volatile.Read(ref _saveCalls);
     public int DisposeCalls => Volatile.Read(ref _disposeCalls);
     public bool LastSavedPersist { get; private set; }
-    public RgbColor[]? LastSavedFrame { get; private set; }
-    public RgbColor[]? LastSubmittedFrame { get; private set; }
+    public LinearRgba[]? LastSavedFrame { get; private set; }
+    public LinearRgba[]? LastSubmittedFrame { get; private set; }
 
     public void MarkFaulted()
     {
@@ -90,7 +90,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
         }
     }
 
-    public bool SubmitFrame(ReadOnlySpan<RgbColor> pixels)
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> pixels)
     {
         WriteEntered.Set();
         int delay = SubmitDelayMs;
@@ -108,7 +108,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
         }
     }
 
-    public bool SaveStaticFrame(ReadOnlySpan<RgbColor> pixels, bool persist)
+    public bool SaveStaticFrame(ReadOnlySpan<LinearRgba> pixels, bool persist)
     {
         Interlocked.Increment(ref _saveCalls);
         lock (_gate)

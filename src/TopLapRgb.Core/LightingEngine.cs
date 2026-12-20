@@ -20,6 +20,7 @@ public sealed class LightingEngine
     private readonly int _layoutKey;
     private readonly int _count;
     private readonly RgbColor[] _scratch;
+    private readonly LinearRgba[] _accum;
     private readonly IAudioSpectrumSource? _audio;
     private readonly IScreenSampleSource? _screen;
     private readonly ITelemetryProvider? _telemetry;
@@ -48,6 +49,7 @@ public sealed class LightingEngine
         _layoutKey = layout.Id.GetHashCode(StringComparison.Ordinal);
         _count = _leds.Length;
         _scratch = new RgbColor[_count];
+        _accum = new LinearRgba[_count];
         _audio = audio;
         _screen = screen;
         _telemetry = telemetry;
@@ -164,15 +166,28 @@ public sealed class LightingEngine
         foreach (var layer in _layers) layer.Effect.ReleaseAll();
     }
 
-    public void Render(double time, Span<RgbColor> destination) => RenderCore(time, destination, forceOutput: false);
+    public void Render(double time, Span<RgbColor> destination) =>
+        RenderCore(time, destination, default, forceOutput: false);
+
+    /// <summary>一次渲染同时输出 sRGB 预览帧与预乘线性帧（硬件出口）。</summary>
+    public void Render(double time, Span<RgbColor> destination, Span<LinearRgba> linearDestination) =>
+        RenderCore(time, destination, linearDestination, forceOutput: false);
 
     /// <summary>忽略 RunMode 与空闲门控渲染当前软件配置画面，用于写入固件。</summary>
-    public void RenderSnapshot(double time, Span<RgbColor> destination) => RenderCore(time, destination, forceOutput: true);
+    public void RenderSnapshot(double time, Span<RgbColor> destination) =>
+        RenderCore(time, destination, default, forceOutput: true);
 
-    private void RenderCore(double time, Span<RgbColor> destination, bool forceOutput)
+    public void RenderSnapshotLinear(double time, Span<LinearRgba> linearDestination) =>
+        RenderCore(time, default, linearDestination, forceOutput: true);
+
+    private void RenderCore(double time, Span<RgbColor> destination, Span<LinearRgba> linearDestination, bool forceOutput)
     {
-        if (destination.Length < _count) throw new ArgumentException("Destination buffer is smaller than the LED count.", nameof(destination));
-        var output = destination[.._count];
+        bool wantSrgb = !destination.IsEmpty;
+        bool wantLinear = !linearDestination.IsEmpty;
+        if (wantSrgb && destination.Length < _count) throw new ArgumentException("Destination buffer is smaller than the LED count.", nameof(destination));
+        if (wantLinear && linearDestination.Length < _count) throw new ArgumentException("Linear destination buffer is smaller than the LED count.", nameof(linearDestination));
+        var output = wantSrgb ? destination[.._count] : default;
+        var linearOut = wantLinear ? linearDestination[.._count] : default;
         double dt = time - _lastTime;
         if (dt < 0) dt = 0;
         _lastTime = time;
@@ -180,17 +195,17 @@ public sealed class LightingEngine
         bool idle = IsIdleAt(time);
         if (!forceOutput && (_runMode != RunMode.ActiveSoftware || idle))
         {
-            FillBlack(output);
+            FillBlack(output, linearOut, wantSrgb, wantLinear);
             return;
         }
 
         float scale = EffectiveSpeedScale;
         _worldTime += dt * scale;
         float scaledDt = (float)(dt * scale);
-        var ctx = new EffectContext(_worldTime, scaledDt, _leds, _audio, _screen, _telemetry);
+        var ctx = new EffectContext(_worldTime, scaledDt, _leds, _audio, _screen, _telemetry, _layout.AspectRatio);
         bool dcOff = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.Off;
 
-        output.Clear();
+        _accum.AsSpan().Clear();
         var frame = _scratch.AsSpan();
         foreach (var layer in _layers)
         {
@@ -202,29 +217,43 @@ public sealed class LightingEngine
             if (mask == null)
             {
                 for (int i = 0; i < _count; i++)
-                    Rgba.Blend(ref output[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
+                    Rgba.Blend(ref _accum[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
             }
             else
             {
                 for (int i = 0; i < _count; i++)
                     if (mask.Contains(i))
-                        Rgba.Blend(ref output[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
+                        Rgba.Blend(ref _accum[i], frame[i], layer.Blend, layer.Opacity, layer.LumaKey);
             }
         }
 
         float brightness = EffectiveBrightness;
         for (int i = 0; i < _count; i++)
         {
-            var c = output[i];
-            output[i] = new RgbColor(RgbColor.ToByte(c.R * brightness), RgbColor.ToByte(c.G * brightness), RgbColor.ToByte(c.B * brightness), 255);
+            var c = _accum[i];
+            // 叠在黑色上：预乘 RGB 即最终光强；Alpha 强制不透明。
+            var lin = new LinearRgba(
+                Math.Clamp(c.R * brightness, 0f, 1f),
+                Math.Clamp(c.G * brightness, 0f, 1f),
+                Math.Clamp(c.B * brightness, 0f, 1f), 1f);
+            if (wantLinear) linearOut[i] = lin;
+            if (wantSrgb) output[i] = lin.ToOpaqueSrgb();
         }
     }
 
     private double WorldTimeAt(double time) => _worldTime + Math.Max(0, time - _lastTime) * EffectiveSpeedScale;
 
-    private static void FillBlack(Span<RgbColor> output)
+    private static void FillBlack(Span<RgbColor> output, Span<LinearRgba> linearOut, bool wantSrgb, bool wantLinear)
     {
-        var black = new RgbColor(0, 0, 0, 255);
-        for (int i = 0; i < output.Length; i++) output[i] = black;
+        if (wantSrgb)
+        {
+            var black = new RgbColor(0, 0, 0, 255);
+            for (int i = 0; i < output.Length; i++) output[i] = black;
+        }
+        if (wantLinear)
+        {
+            var black = new LinearRgba(0f, 0f, 0f, 1f);
+            for (int i = 0; i < linearOut.Length; i++) linearOut[i] = black;
+        }
     }
 }

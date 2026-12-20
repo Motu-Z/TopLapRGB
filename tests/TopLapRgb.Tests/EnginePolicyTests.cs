@@ -78,7 +78,7 @@ public class EnginePolicyTests
         state.PowerEnv = PowerEnv.DC;
         state.DcPolicy = DcPolicy.PowerSave;
         var dc = RenderHarness.Create(state).FrameAt(0.1);
-        Assert.All(dc, c => Assert.InRange(c.R, 63, 65));
+        Assert.All(dc, c => Assert.InRange(c.R, 91, 93));
 
         state.PowerEnv = PowerEnv.AC;
         var ac = RenderHarness.Create(state).FrameAt(0.1);

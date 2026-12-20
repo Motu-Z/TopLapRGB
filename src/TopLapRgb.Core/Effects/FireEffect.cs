@@ -4,19 +4,21 @@ public sealed class FireEffect : LightEffect
 {
     public const string EffectId = "fire";
 
-    private static readonly string[] Styles = ["底部升腾", "中心余烬"];
+    private static readonly string[] Styles = ["rising", "ember"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "底部升腾"),
+        S.Enum("style", "样式", Styles, "rising"),
         new("palette", "焰色阶", ParamKind.Palette, Fx.GroupColor, "#240400,#7a1200,#ff4d00,#ffb300,#fff1a8", 1, 6, 1),
         S.Slider("intensity", "烈度", "0.8", 0.1, 1, 0.05),
         S.Slider("cooling", "衰减", "0.5", 0, 1, 0.05),
         S.Speed("速度", "0.35"),
+        S.BgColor(),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];
     private int _palCount = 2;
+    private RgbColor _bg = RgbColor.Transparent;
     private int _style;
     private float _intensity = 0.8f;
     private float _cooling = 0.5f;
@@ -30,6 +32,7 @@ public sealed class FireEffect : LightEffect
     {
         _style = p.GetEnum("style");
         _palCount = Fx.ParsePalette(p.GetString("palette"), _pal, Fx.FirePal);
+        _bg = p.GetColor("bgColor");
         _intensity = Math.Clamp(p.GetFloat("intensity"), 0.05f, 1f);
         _cooling = Math.Clamp(p.GetFloat("cooling"), 0f, 1f);
         _speed = p.GetFloat("speed");
@@ -52,12 +55,12 @@ public sealed class FireEffect : LightEffect
             }
             else
             {
-                float dx = x - 0.5f, dy = y - 0.5f;
+                float dx = (x - 0.5f) * ctx.Aspect, dy = y - 0.5f;
                 float dist = MathF.Sqrt(dx * dx + dy * dy);
                 float turb = 0.5f + 0.5f * MathF.Sin((x + y) * 14f + t * 4f + MathF.Sin(dist * 18f - t * 5f) * 1.1f);
                 heat = (1f - dist / 0.62f) * (0.55f + 0.5f * _intensity) + (turb - 0.5f) * 0.35f * (1f - cool) - (1f - cool) * 0.08f;
             }
-            frame[i] = Fx.PaletteClamp(_pal, _palCount, Math.Clamp(heat, 0f, 1f));
+            frame[i] = Fx.Compose(Fx.PaletteClamp(_pal, _palCount, Math.Clamp(heat, 0f, 1f)), _bg);
         }
     }
 }

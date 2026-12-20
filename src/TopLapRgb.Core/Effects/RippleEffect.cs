@@ -6,16 +6,15 @@ public sealed class RippleEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("shape", "扩散形状", Shape.Options, "圆形"),
-        S.Enum("falloff", "衰减曲线", Falloff.Options, "线性"),
+        S.Enum("shape", "扩散形状", Shape.Options, "circle"),
+        S.Enum("falloff", "衰减曲线", Falloff.Options, "linear"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "涟漪色", "#00e5ff"),
         S.Color("color2", "次色", "#ff2d92"),
         S.Palette(S.Rainbow, ["multi"]),
         S.Slider("width", "环宽", "0.05", 0.01, 0.2, 0.01),
-        S.Enum("retriggerMode", "重触发", Opts.Retrigger, "叠加", Fx.GroupColor),
+        S.Enum("retriggerMode", "重触发", Opts.Retrigger, "stack", Fx.GroupColor),
         S.Speed("扩散速度", "0.45"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -86,12 +85,14 @@ public sealed class RippleEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
-        if (_c.BgEnabled) frame.Fill(new RgbColor(_c.Bg.R, _c.Bg.G, _c.Bg.B, 255));
-        else frame.Clear();
+        frame.Fill(_c.Bg);
 
-        float expand = 0.12f + Math.Clamp(_speed, 0f, 1f) * 0.75f;
+        float aspect = ctx.Aspect;
+        float expand = (0.12f + Math.Clamp(_speed, 0f, 1f) * 0.75f) * aspect;
         bool compact = _shape is ShapeKind.Circle or ShapeKind.Diamond or ShapeKind.Square;
-        float maxR = compact ? 0.85f : 1.05f;
+        float maxR = compact ? 0.85f * aspect
+            : _shape == ShapeKind.Column ? 1.05f
+            : 1.05f * aspect;
         float width = _width;
         for (int i = 0; i < Capacity; i++)
         {
@@ -120,12 +121,12 @@ public sealed class RippleEffect : LightEffect
             for (int i = 0; i < leds.Length; i++)
             {
                 var l = leds[i];
-                float dist = Shape.EvalDistance(_shape, l.X - px, l.Y - py, l.Row == pRow, 0.045f);
+                float dist = Shape.EvalDistance(_shape, (l.X - px) * aspect, l.Y - py, l.Row == pRow, 0.045f * aspect);
                 if (float.IsPositiveInfinity(dist)) continue;
                 float d = MathF.Abs(dist - radius);
                 if (d >= width) continue;
                 float inten = (1f - d / width) * fade;
-                Fx.Glow(ref frame[i], col, inten, _c.BgEnabled);
+                Fx.Glow(ref frame[i], col, inten);
             }
         }
     }

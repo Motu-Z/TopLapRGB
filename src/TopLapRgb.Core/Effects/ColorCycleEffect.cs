@@ -4,23 +4,22 @@ public sealed class ColorCycleEffect : LightEffect
 {
     public const string EffectId = "color-cycle";
 
-    private static readonly string[] Styles = ["全盘同步", "线性流动", "中心辐射", "定点扩散"];
+    private static readonly string[] Styles = ["sync", "linear", "radial", "expand"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "全盘同步"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "锯齿波"),
+        S.Enum("style", "样式", Styles, "sync"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "saw"),
         S.Color("color", "基色", "#2f7bff"),
         S.Slider("saturation", "饱和度", "1", 0.1, 1, 0.05),
         S.Slider("brightness", "明度", "1", 0, 1, 0.05),
-        S.Direction(v: S.When("style", "线性流动")),
-        S.Slider("spread", "扩散范围", "0.35", 0, 1, 0.05, S.When("style", "线性流动", "中心辐射", "定点扩散")),
-        S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01, S.When("style", "中心辐射", "定点扩散")),
-        S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01, S.When("style", "中心辐射", "定点扩散")),
+        S.Direction(v: S.When("style", "linear")),
+        S.Slider("spread", "扩散范围", "0.35", 0, 1, 0.05, S.When("style", "linear", "radial", "expand")),
+        S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01, S.When("style", "radial", "expand")),
+        S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01, S.When("style", "radial", "expand")),
         S.Bool("reverse", "反向", "false"),
         S.Speed("速度", "0.35"),
-        S.Bg(true),
-        S.BgColor("#000000"),
+        S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
@@ -60,6 +59,7 @@ public sealed class ColorCycleEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
+        float aspect = ctx.Aspect;
         var leds = ctx.Leds;
         for (int i = 0; i < leds.Length; i++)
         {
@@ -67,11 +67,11 @@ public sealed class ColorCycleEffect : LightEffect
             float phase = _style switch
             {
                 1 => t + Fx.AngleU(_dir, x, y) * (0.25f + _spread * 1.5f),
-                2 => t + MathF.Sqrt((x - _cx) * (x - _cx) + (y - _cy) * (y - _cy)) * (0.6f + _spread * 2f),
-                3 => t - MathF.Sqrt((x - _cx) * (x - _cx) + (y - _cy) * (y - _cy)) * (1.2f + _spread * 3f),
+                2 => t + MathF.Sqrt((x - _cx) * (x - _cx) * aspect * aspect + (y - _cy) * (y - _cy)) * (0.6f + _spread * 2f),
+                3 => t - MathF.Sqrt((x - _cx) * (x - _cx) * aspect * aspect + (y - _cy) * (y - _cy)) * (1.2f + _spread * 3f),
                 _ => t,
             };
-            // 色相连续绕行，波形只调制明暗：方波/缓入缓出不再停在红色，低谷显示可调底色。
+            // 色相连续绕行，波形只调制明暗：低谷显示可调底色。
             var col = RgbColor.FromHsv(_baseHue + phase, _saturation, _brightness);
             float level = Waveform.Eval(_waveform, phase);
             frame[i] = Fx.Lit(_c, col, level);

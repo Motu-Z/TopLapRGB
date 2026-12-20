@@ -12,9 +12,9 @@ public interface ILightingDevice : IDisposable
     bool ReenterSoftwareStreaming();
     void StopSoftwareStreaming();
     bool HandBackToFirmware();
-    bool SubmitFrame(ReadOnlySpan<RgbColor> pixels);
+    bool SubmitFrame(ReadOnlySpan<LinearRgba> frame);
     IFirmwareController? Firmware => null;
-    bool SaveStaticFrame(ReadOnlySpan<RgbColor> pixels, bool persist) => false;
+    bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist) => false;
 }
 
 public sealed record HardwareRecoveryResult(ILightingDevice Device);
@@ -24,5 +24,6 @@ public interface IDeviceDriverEntry
     string DriverId { get; }
     string DefaultLayoutId { get; }
     Func<string, bool> InterfacePathFilter { get; }
+    string? LeaseWarning => null;
     bool TryOpen(KeyboardLayout layout, out ILightingDevice? device, out string detail);
 }

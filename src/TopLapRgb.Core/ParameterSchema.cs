@@ -75,8 +75,8 @@ internal static class Opts
     public static readonly string[] Color2 = ["dual", "multi"];
     public static readonly string[] ColorSingleMulti = ["single", "multi"];
     public static readonly string[] ColorSingleDual = ["single", "dual"];
-    public static readonly string[] Loop = ["首尾循环", "折返平滑"];
-    public static readonly string[] Retrigger = ["叠加", "重置"];
+    public static readonly string[] Loop = ["loop", "bounce"];
+    public static readonly string[] Retrigger = ["stack", "reset"];
 }
 
 internal static class S
@@ -91,12 +91,10 @@ internal static class S
         new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 6, 1,
             VisibleWhen: visibleColorModes == null ? null : new ParamVisibleWhen("colorMode", visibleColorModes));
 
-    public static ParamDef Loop() => new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, "折返平滑", Options: Opts.Loop);
+    public static ParamDef Loop() => new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, "bounce", Options: Opts.Loop);
 
-    public static ParamDef Bg(bool on = false, ParamVisibleWhen? v = null) => new("bgEnabled", "启用底色", ParamKind.Bool, Fx.GroupColor, on ? "true" : "false", VisibleWhen: v);
-
-    public static ParamDef BgColor(string def = "#000000", ParamVisibleWhen? v = null) =>
-        new("bgColor", "底色", ParamKind.Color, Fx.GroupColor, def, VisibleWhen: v ?? new ParamVisibleWhen("bgEnabled", ["true"]));
+    public static ParamDef BgColor(string def = "#00000000", ParamVisibleWhen? v = null) =>
+        new("bgColor", "底色", ParamKind.Color, Fx.GroupColor, def, VisibleWhen: v);
 
     public static ParamDef Enum(string key, string label, string[] opts, string def, string group = Fx.GroupMotion, ParamVisibleWhen? v = null) =>
         new(key, label, ParamKind.Enum, group, def, Options: opts, VisibleWhen: v);

@@ -4,11 +4,11 @@ public sealed class MarqueeEffect : LightEffect
 {
     public const string EffectId = "marquee";
 
-    private static readonly string[] Styles = ["行序推进", "蛇形折返", "并行交错", "外框环绕"];
+    private static readonly string[] Styles = ["row", "snake", "interleave", "border"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "行序推进"),
+        S.Enum("style", "样式", Styles, "row"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#ffd23f"),
         S.Color("color2", "次色", "#ff7a1a"),
@@ -17,7 +17,6 @@ public sealed class MarqueeEffect : LightEffect
         S.Slider("tail", "拖尾长度", "0.12", 0.02, 0.5, 0.01),
         S.Bool("reverse", "反向", "false"),
         S.Speed("速度", "0.2"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -79,7 +78,7 @@ public sealed class MarqueeEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
-        var bg = _c.BgOrTransparent();
+        var bg = _c.Bg;
         float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
         int n = leds.Length;
         if (_style == 3) EnsureRing(leds);

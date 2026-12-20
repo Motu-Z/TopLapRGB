@@ -41,7 +41,7 @@ public class EffectBehaviorTests
             Assert.True(anyLit, $"{effect} produced no light.");
         }
 
-        var reactive = RenderHarness.Create(Single(ReactiveEffect.EffectId, new() { ["style"] = "所属区域" }), layout);
+        var reactive = RenderHarness.Create(Single(ReactiveEffect.EffectId, new() { ["style"] = "zone" }), layout);
         reactive.Engine.Trigger(40, 0.0);
         var pressed = reactive.FrameAt(0.2);
         Assert.True(Lit(pressed[40]));
@@ -67,7 +67,7 @@ public class EffectBehaviorTests
         var screen = new StubScreen { Color = new RgbColor(0, 0, 0, 255) };
         var effect = Configure(new ScreenAmbientEffect(), new()
         {
-            ["style"] = "全屏主色",
+            ["style"] = "average",
             ["smoothing"] = "0.95",
             ["saturation"] = "1",
             ["brightness"] = "1",
@@ -107,8 +107,8 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new ReactiveEffect(), new()
         {
-            ["style"] = "所属区域",
-            ["retriggerMode"] = "叠加",
+            ["style"] = "zone",
+            ["retriggerMode"] = "stack",
             ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
@@ -133,7 +133,7 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new ReactiveEffect(), new()
         {
-            ["style"] = "单键消退",
+            ["style"] = "key",
             ["holdWhilePressed"] = "true",
             ["speed"] = "0.45",
         });
@@ -155,7 +155,7 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new ReactiveEffect(), new()
         {
-            ["style"] = "单键消退",
+            ["style"] = "key",
             ["holdWhilePressed"] = "true",
             ["speed"] = "0.45",
         });
@@ -187,9 +187,9 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new ReactiveEffect(), new()
         {
-            ["style"] = "单键消退",
+            ["style"] = "key",
             ["holdWhilePressed"] = "true",
-            ["retriggerMode"] = "叠加",
+            ["retriggerMode"] = "stack",
             ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
@@ -224,9 +224,9 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new ReactiveEffect(), new()
         {
-            ["style"] = "单键消退",
+            ["style"] = "key",
             ["holdWhilePressed"] = "false",
-            ["retriggerMode"] = "叠加",
+            ["retriggerMode"] = "stack",
             ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
@@ -246,8 +246,8 @@ public class EffectBehaviorTests
         var leds = TestLayouts.Generic().Leds;
         var effect = Configure(new RippleEffect(), new()
         {
-            ["shape"] = "圆形",
-            ["retriggerMode"] = "叠加",
+            ["shape"] = "circle",
+            ["retriggerMode"] = "stack",
             ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
@@ -275,8 +275,8 @@ public class EffectBehaviorTests
         var audio = new SingleBandAudio { Band = band };
         var effect = Configure(new AudioVizEffect(), new()
         {
-            ["style"] = "柱状频谱",
-            ["bgEnabled"] = "false",
+            ["style"] = "bars",
+            ["bgColor"] = "#00000000",
             ["gain"] = "1.5",
             ["noiseFloor"] = "0.05",
         });

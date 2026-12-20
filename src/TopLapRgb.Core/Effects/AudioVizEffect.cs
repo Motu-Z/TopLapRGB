@@ -4,15 +4,14 @@ public sealed class AudioVizEffect : LightEffect
 {
     public const string EffectId = "audio-viz";
 
-    private static readonly string[] Styles = ["柱状频谱", "中心对称", "节拍闪烁", "能量波浪"];
+    private static readonly string[] Styles = ["bars", "mirror", "beat", "wave"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "柱状频谱"),
+        S.Enum("style", "样式", Styles, "bars"),
         S.Color("color", "低频主色", "#00e5ff"),
         S.Color("color2", "高频辅色", "#ff2d7a"),
-        S.Bg(true),
-        S.BgColor("#05070c"),
+        S.BgColor(),
         S.Slider("gain", "增益", "1.5", 0, 4, 0.1),
         S.Slider("decay", "衰减", "4", 0.5, 12, 0.5),
         S.Slider("noiseFloor", "噪声门限", "0.05", 0, 0.5, 0.01),
@@ -24,10 +23,7 @@ public sealed class AudioVizEffect : LightEffect
     private const float MaxHz = 16000f;
     private readonly float[] _spectrum = new float[MaxBands];
     private readonly float[] _bands = new float[MaxBands];
-    private RgbColor _low = RgbColor.FromHex("#00e5ff");
-    private RgbColor _high = RgbColor.FromHex("#ff2d7a");
-    private RgbColor _bg = RgbColor.FromHex("#05070c");
-    private bool _bgEnabled = true;
+    private readonly ColorSet _c = new();
     private int _style;
     private float _gain = 1.5f;
     private float _decay = 4f;
@@ -46,11 +42,8 @@ public sealed class AudioVizEffect : LightEffect
 
     public override void Configure(ParamReader p)
     {
+        _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _low = p.GetColor("color");
-        _high = p.GetColor("color2");
-        _bgEnabled = p.GetBool("bgEnabled");
-        _bg = p.GetColor("bgColor");
         _gain = MathF.Max(0f, p.GetFloat("gain"));
         _decay = MathF.Max(0.1f, p.GetFloat("decay"));
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
@@ -61,7 +54,7 @@ public sealed class AudioVizEffect : LightEffect
         var src = ctx.Audio;
         if (src == null)
         {
-            frame.Clear();
+            frame.Fill(_c.Bg);
             return;
         }
         int bands = Math.Clamp(src.BandCount, 1, MaxBands);
@@ -101,7 +94,7 @@ public sealed class AudioVizEffect : LightEffect
         }
         if (_style == 3) _wavePhase += dt * (0.25f + _energy * 3f);
 
-        var bg = _bgEnabled ? new RgbColor(_bg.R, _bg.G, _bg.B, 255) : RgbColor.Transparent;
+        var bg = _c.Bg;
         var leds = ctx.Leds;
         for (int i = 0; i < leds.Length; i++)
         {
@@ -118,22 +111,22 @@ public sealed class AudioVizEffect : LightEffect
                 float h = 1f - (l.Y - l.Height * 0.5f);
                 level = h <= v * 1.04f ? 0.55f + 0.45f * v : 0f;
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
-                col = RgbColor.Lerp(_low, _high, _style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
+                col = RgbColor.Lerp(_c.C1, _c.C2, _style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }
             else if (_style == 2)
             {
                 int band = BandAtLogPosition(l.X, bands);
                 level = _beat * (0.35f + 0.65f * _energy) + _bands[band] * 0.25f;
-                col = RgbColor.Lerp(_low, _high, Math.Clamp(_beat, 0f, 1f));
+                col = RgbColor.Lerp(_c.C1, _c.C2, Math.Clamp(_beat, 0f, 1f));
             }
             else
             {
                 float w = 0.5f + 0.5f * MathF.Sin((l.X * 2.5f - _wavePhase) * MathF.Tau);
                 level = (0.12f + 0.88f * _energy) * (0.35f + 0.65f * w);
-                col = RgbColor.Lerp(_low, _high, w);
+                col = RgbColor.Lerp(_c.C1, _c.C2, w);
             }
             level = Math.Clamp(level, 0f, 1f);
-            frame[i] = level > 0.015f ? RgbColor.Scale(col, level) with { A = 255 } : bg;
+            frame[i] = level > 0.015f ? Fx.Lit(_c, col, level) : bg;
         }
     }
 

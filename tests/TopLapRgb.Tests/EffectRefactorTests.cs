@@ -25,12 +25,12 @@ public class EffectRefactorTests
     {
         var pairs = new (string Effect, Dictionary<string, string> Old, Dictionary<string, string> New)[]
         {
-            ("breathing", new() { ["style"] = "奇偶交替" }, new() { ["style"] = "奇偶交替", ["waveform"] = "正弦" }),
-            ("strobe", new() { ["style"] = "交替闪烁", ["dutyCycle"] = "0.35" }, new() { ["style"] = "交替闪烁", ["dutyCycle"] = "0.35", ["waveform"] = "方波" }),
-            ("wave", new() { ["style"] = "双向对冲" }, new() { ["style"] = "双向对冲", ["waveform"] = "正弦" }),
-            ("wave", new() { ["style"] = "柱状波浪" }, new() { ["style"] = "柱状波浪", ["waveform"] = "正弦" }),
-            ("color-cycle", new() { ["style"] = "中心辐射" }, new() { ["style"] = "中心辐射", ["waveform"] = "锯齿波" }),
-            ("scan", new() { ["style"] = "单向扫掠" }, new() { ["style"] = "单向扫掠", ["waveform"] = "锯齿波" }),
+            ("breathing", new() { ["style"] = "alternate" }, new() { ["style"] = "alternate", ["waveform"] = "sine" }),
+            ("strobe", new() { ["style"] = "alternate", ["dutyCycle"] = "0.35" }, new() { ["style"] = "alternate", ["dutyCycle"] = "0.35", ["waveform"] = "square" }),
+            ("wave", new() { ["style"] = "mirror" }, new() { ["style"] = "mirror", ["waveform"] = "sine" }),
+            ("wave", new() { ["style"] = "bars" }, new() { ["style"] = "bars", ["waveform"] = "sine" }),
+            ("color-cycle", new() { ["style"] = "radial" }, new() { ["style"] = "radial", ["waveform"] = "saw" }),
+            ("scan", new() { ["style"] = "oneway" }, new() { ["style"] = "oneway", ["waveform"] = "saw" }),
         };
 
         foreach (var (effect, oldParams, newParams) in pairs)
@@ -48,13 +48,13 @@ public class EffectRefactorTests
             h.Engine.Trigger(led, 0);
         }
 
-        var reactiveOld = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "0.45" };
-        var reactiveNew = new Dictionary<string, string> { ["style"] = "邻近扩散", ["radius"] = "0.2", ["speed"] = "0.45", ["shape"] = "圆形", ["falloff"] = "指数" };
+        var reactiveOld = new Dictionary<string, string> { ["style"] = "neighbor", ["radius"] = "0.2", ["speed"] = "0.45" };
+        var reactiveNew = new Dictionary<string, string> { ["style"] = "neighbor", ["radius"] = "0.2", ["speed"] = "0.45", ["shape"] = "circle", ["falloff"] = "exp" };
         foreach (double t in new[] { 0.2, 0.9 })
             Assert.Equal(Render("reactive", reactiveOld, t, h => Setup(h, 40)), Render("reactive", reactiveNew, t, h => Setup(h, 40)));
 
         var rippleOld = new Dictionary<string, string> { ["speed"] = "0.45" };
-        var rippleNew = new Dictionary<string, string> { ["speed"] = "0.45", ["shape"] = "圆形", ["falloff"] = "线性" };
+        var rippleNew = new Dictionary<string, string> { ["speed"] = "0.45", ["shape"] = "circle", ["falloff"] = "linear" };
         foreach (double t in new[] { 0.15, 0.5 })
             Assert.Equal(Render("ripple", rippleOld, t, h => Setup(h, 40)), Render("ripple", rippleNew, t, h => Setup(h, 40)));
     }
@@ -66,7 +66,7 @@ public class EffectRefactorTests
         var effect = new ReactiveEffect();
         effect.Configure(new ParamReader(effect.Schema, new Dictionary<string, string>
         {
-            ["style"] = "单键消退",
+            ["style"] = "key",
             ["holdWhilePressed"] = "true",
             ["speed"] = "0.45",
         }));

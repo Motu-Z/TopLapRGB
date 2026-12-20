@@ -4,22 +4,24 @@ public sealed class ScreenAmbientEffect : LightEffect
 {
     public const string EffectId = "screen-ambient";
 
-    private static readonly string[] Styles = ["边缘映射", "全屏主色", "中心聚焦"];
+    private static readonly string[] Styles = ["edge", "average", "focus"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "边缘映射"),
+        S.Enum("style", "样式", Styles, "edge"),
         S.Slider("smoothing", "平滑", "0.5", 0, 0.95, 0.05),
         S.Slider("saturation", "饱和度", "1", 0.1, 1, 0.05),
         S.Slider("brightness", "亮度", "1", 0.1, 1, 0.05),
         S.Slider("minBrightness", "最低亮度", "0", 0, 0.5, 0.01),
         S.Bool("ignoreBlackBars", "忽略黑边", "true"),
+        S.BgColor(),
     ];
 
     private RgbColor[]? _grid;
     private float[]? _smoothR;
     private float[]? _smoothG;
     private float[]? _smoothB;
+    private RgbColor _bg = RgbColor.Transparent;
     private int _style;
     private float _smoothing = 0.5f;
     private float _saturation = 1f;
@@ -40,6 +42,7 @@ public sealed class ScreenAmbientEffect : LightEffect
         _brightness = Math.Clamp(p.GetFloat("brightness"), 0.05f, 1f);
         _minBrightness = Math.Clamp(p.GetFloat("minBrightness"), 0f, 0.5f);
         _ignoreBlack = p.GetBool("ignoreBlackBars");
+        _bg = p.GetColor("bgColor");
     }
 
     private RgbColor Adjust(RgbColor c)
@@ -92,13 +95,13 @@ public sealed class ScreenAmbientEffect : LightEffect
         var src = ctx.Screen;
         if (src == null)
         {
-            frame.Clear();
+            frame.Fill(_bg);
             return;
         }
         int cols = src.Columns, rows = src.Rows;
         if (cols <= 0 || rows <= 0)
         {
-            frame.Clear();
+            frame.Fill(_bg);
             return;
         }
         int cells = cols * rows;
@@ -124,12 +127,12 @@ public sealed class ScreenAmbientEffect : LightEffect
             {
                 int gx = Math.Clamp((int)(leds[i].X * cols), 0, cols - 1);
                 int gy = Math.Clamp((int)(leds[i].Y * rows), 0, rows - 1);
-                frame[i] = Smooth(i, Adjust(grid[gy * cols + gx]), a, sr, sg, sb);
+                frame[i] = Smooth(i, Fx.Compose(Adjust(grid[gy * cols + gx]), _bg), a, sr, sg, sb);
             }
         }
         else if (_style == 1)
         {
-            var target = Adjust(Average(grid, cols, rows, 0, 0, cols - 1, rows - 1));
+            var target = Fx.Compose(Adjust(Average(grid, cols, rows, 0, 0, cols - 1, rows - 1)), _bg);
             for (int i = 0; i < leds.Length; i++)
                 frame[i] = Smooth(i, target, a, sr, sg, sb);
         }
@@ -143,7 +146,7 @@ public sealed class ScreenAmbientEffect : LightEffect
                 float dx = leds[i].X - 0.5f, dy = leds[i].Y - 0.5f;
                 float dist = MathF.Min(1f, MathF.Sqrt(dx * dx + dy * dy) * 1.7f);
                 float level = 0.25f + 0.75f * (1f - dist);
-                frame[i] = Smooth(i, Adjust(RgbColor.Scale(center, level)), a, sr, sg, sb);
+                frame[i] = Smooth(i, Fx.Lit(_bg, Adjust(center), level), a, sr, sg, sb);
             }
         }
     }
@@ -156,6 +159,6 @@ public sealed class ScreenAmbientEffect : LightEffect
         sr[index] = r;
         sg[index] = g;
         sb[index] = b;
-        return new RgbColor(RgbColor.ToByte(r), RgbColor.ToByte(g), RgbColor.ToByte(b), 255);
+        return new RgbColor(RgbColor.ToByte(r), RgbColor.ToByte(g), RgbColor.ToByte(b), target.A);
     }
 }

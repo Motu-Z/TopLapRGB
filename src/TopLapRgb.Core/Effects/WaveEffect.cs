@@ -4,12 +4,12 @@ public sealed class WaveEffect : LightEffect
 {
     public const string EffectId = "wave";
 
-    private static readonly string[] Styles = ["单向", "双向对冲", "柱状波浪", "海浪拍崖"];
+    private static readonly string[] Styles = ["linear", "mirror", "bars", "cliff"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "单向"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
+        S.Enum("style", "样式", Styles, "linear"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
         S.Mode(Opts.Color2, "dual"),
         S.Color("color", "主色", "#ff7a1a"),
         S.Color("color2", "次色", "#12204a"),
@@ -17,9 +17,10 @@ public sealed class WaveEffect : LightEffect
         S.Loop(),
         S.Direction(),
         S.Slider("wavelength", "波长", "0.6", 0.2, 2, 0.05),
-        S.Slider("height", "浪高", "0.7", 0.1, 1, 0.05, S.When("style", "柱状波浪", "海浪拍崖")),
-        S.Slider("litWidth", "亮区宽度", "0.35", 0.05, 0.8, 0.01, S.When("style", "柱状波浪", "海浪拍崖")),
+        S.Slider("height", "浪高", "0.7", 0.1, 1, 0.05, S.When("style", "bars", "cliff")),
+        S.Slider("litWidth", "亮区宽度", "0.35", 0.05, 0.8, 0.01, S.When("style", "bars", "cliff")),
         S.Speed("速度", "0.35"),
+        S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
@@ -94,7 +95,7 @@ public sealed class WaveEffect : LightEffect
                 float crest = Math.Clamp((w - cut) / _litWidth, 0f, 1f);
                 crest = crest * crest * (3f - 2f * crest);
                 float level = 0.05f + 0.95f * _height * crest;
-                frame[i] = RgbColor.Scale(ColorAt(crest, uCol), level);
+                frame[i] = Fx.Lit(_c, ColorAt(crest, uCol), level);
                 continue;
             }
             if (_style == 3)
@@ -106,7 +107,7 @@ public sealed class WaveEffect : LightEffect
                 {
                     float edge = (u - cliffStart) / _litWidth;
                     float level = 0.72f + 0.28f * Math.Clamp(edge, 0f, 1f);
-                    frame[i] = RgbColor.Scale(ColorAt(1f, u), level);
+                    frame[i] = Fx.Lit(_c, ColorAt(1f, u), level);
                     continue;
                 }
                 float w = EvalWave(u / _wavelength - t);
@@ -114,7 +115,7 @@ public sealed class WaveEffect : LightEffect
                 float shore = Math.Clamp(1f - (cliffStart - u) / MathF.Max(0.08f, _wavelength * 0.6f), 0f, 1f);
                 float crash = shore * (0.35f + 0.65f * w) * _height;
                 float level2 = Math.Clamp(sea + 0.65f * crash, 0f, 1f);
-                frame[i] = RgbColor.Scale(ColorAt(Math.Clamp(w * 0.6f + crash, 0f, 1f), u), level2);
+                frame[i] = Fx.Lit(_c, ColorAt(Math.Clamp(w * 0.6f + crash, 0f, 1f), u), level2);
                 continue;
             }
             float uu = cached ? uArr![i] : Fx.AngleU(_dir, x, y);
@@ -129,7 +130,7 @@ public sealed class WaveEffect : LightEffect
                 float w2 = EvalWave((1f - uu) / _wavelength - t);
                 wv = MathF.Max(w1, w2);
             }
-            frame[i] = ColorAt(wv, uu);
+            frame[i] = Fx.Lit(_c, ColorAt(wv, uu), 1f);
         }
     }
 }

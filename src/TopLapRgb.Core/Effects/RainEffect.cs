@@ -4,22 +4,21 @@ public sealed class RainEffect : LightEffect
 {
     public const string EffectId = "rain";
 
-    private static readonly string[] Styles = ["竖直雨滴", "数字雨", "斜向骤雨"];
+    private static readonly string[] Styles = ["vertical", "digital", "slant"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "竖直雨滴"),
+        S.Enum("style", "样式", Styles, "vertical"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#4aa8ff"),
         S.Color("color2", "次色", "#9fe8ff"),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
-        S.Direction("60", S.When("style", "斜向骤雨")),
+        S.Direction("60", S.When("style", "slant")),
         S.Bool("reverse", "反向", "false"),
         S.Slider("density", "密度", "0.45", 0, 1, 0.05),
         S.Slider("trail", "尾迹长度", "0.18", 0.05, 0.5, 0.01),
         S.Speed("速度", "0.45"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -50,7 +49,7 @@ public sealed class RainEffect : LightEffect
     {
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         var leds = ctx.Leds;
-        var bg = _c.BgOrTransparent();
+        var bg = _c.Bg;
         int lanes = 6 + (int)(_density * 28f);
         for (int i = 0; i < leds.Length; i++)
         {

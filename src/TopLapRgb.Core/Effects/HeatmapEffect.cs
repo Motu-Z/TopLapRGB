@@ -9,10 +9,12 @@ public sealed class HeatmapEffect : LightEffect
         new("palette", "冷→暖色阶", ParamKind.Palette, Fx.GroupColor, "#10204a,#1e78ff,#ffd23f,#ff3b1f", 2, 6, 1),
         S.Slider("decayTime", "冷却时长", "8", 0.5, 30, 0.5),
         S.Slider("sensitivity", "升温灵敏度", "0.3", 0.05, 1, 0.05),
+        S.BgColor(),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];
     private int _palCount = 2;
+    private RgbColor _bg = RgbColor.Transparent;
     private float[]? _heat;
     private float _decay = 8f;
     private float _sensitivity = 0.3f;
@@ -24,6 +26,7 @@ public sealed class HeatmapEffect : LightEffect
     public override void Configure(ParamReader p)
     {
         _palCount = Fx.ParsePalette(p.GetString("palette"), _pal, Fx.HeatPal);
+        _bg = p.GetColor("bgColor");
         _decay = MathF.Max(0.1f, p.GetFloat("decayTime"));
         _sensitivity = Math.Clamp(p.GetFloat("sensitivity"), 0.01f, 1f);
     }
@@ -62,7 +65,7 @@ public sealed class HeatmapEffect : LightEffect
                 if (h < 0.002f) h = 0f;
                 heat[i] = h;
             }
-            frame[i] = Fx.PaletteClamp(_pal, _palCount, h);
+            frame[i] = h > 0f ? Fx.Compose(Fx.PaletteClamp(_pal, _palCount, h), _bg) : _bg;
         }
     }
 }

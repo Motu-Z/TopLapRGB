@@ -4,11 +4,11 @@ public sealed class MeteorEffect : LightEffect
 {
     public const string EffectId = "meteor";
 
-    private static readonly string[] Styles = ["多轨随机", "齐射划过"];
+    private static readonly string[] Styles = ["random", "volley"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "多轨随机"),
+        S.Enum("style", "样式", Styles, "random"),
         S.Mode(Opts.Color3, "single"),
         S.Color("color", "主色", "#9fe8ff"),
         S.Color("color2", "次色", "#3b6bff"),
@@ -18,7 +18,6 @@ public sealed class MeteorEffect : LightEffect
         S.Slider("density", "轨道密度", "0.5", 0, 1, 0.05),
         S.Slider("tail", "拖尾长度", "0.2", 0.05, 0.5, 0.01),
         S.Speed("速度", "0.45"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -48,7 +47,7 @@ public sealed class MeteorEffect : LightEffect
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         int lanes = 6 + (int)(_density * 18f);
         var leds = ctx.Leds;
-        var bg = _c.BgOrTransparent();
+        var bg = _c.Bg;
         for (int i = 0; i < leds.Length; i++)
         {
             float u = Fx.AngleU(_dir, leds[i].X, leds[i].Y);

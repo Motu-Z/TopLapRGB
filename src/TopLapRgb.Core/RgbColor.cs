@@ -11,35 +11,46 @@ public readonly record struct RgbColor(byte R, byte G, byte B, byte A = 255)
         if (string.IsNullOrWhiteSpace(hex)) return new RgbColor(0, 0, 0);
         var s = hex.AsSpan().Trim();
         if (s.Length > 0 && s[0] == '#') s = s[1..];
-        if (s.Length == 3)
+        if (s.Length == 3 || s.Length == 4)
         {
             int r = HexVal(s[0]), g = HexVal(s[1]), b = HexVal(s[2]);
-            return new RgbColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17));
+            byte a = s.Length == 4 ? (byte)(HexVal(s[3]) * 17) : (byte)255;
+            return new RgbColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), a);
         }
         if (s.Length >= 6)
         {
+            byte a = s.Length >= 8 ? (byte)(HexVal(s[6]) * 16 + HexVal(s[7])) : (byte)255;
             return new RgbColor(
                 (byte)(HexVal(s[0]) * 16 + HexVal(s[1])),
                 (byte)(HexVal(s[2]) * 16 + HexVal(s[3])),
-                (byte)(HexVal(s[4]) * 16 + HexVal(s[5])));
+                (byte)(HexVal(s[4]) * 16 + HexVal(s[5])), a);
         }
         return new RgbColor(0, 0, 0);
     }
 
     public string ToHex() => $"#{R:x2}{G:x2}{B:x2}";
 
+    // 插值与缩放都在线性光下完成，避免 sRGB 字节域混合产生暗边/发灰。
     public static RgbColor Lerp(RgbColor a, RgbColor b, float t)
     {
         t = Math.Clamp(t, 0f, 1f);
         return new RgbColor(
-            ToByte(a.R + (b.R - a.R) * t),
-            ToByte(a.G + (b.G - a.G) * t),
-            ToByte(a.B + (b.B - a.B) * t),
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(a.R) + (LinearRgba.SrgbToLinear(b.R) - LinearRgba.SrgbToLinear(a.R)) * t),
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(a.G) + (LinearRgba.SrgbToLinear(b.G) - LinearRgba.SrgbToLinear(a.G)) * t),
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(a.B) + (LinearRgba.SrgbToLinear(b.B) - LinearRgba.SrgbToLinear(a.B)) * t),
             ToByte(a.A + (b.A - a.A) * t));
     }
 
-    public static RgbColor Scale(RgbColor c, float factor) =>
-        new(ToByte(c.R * factor), ToByte(c.G * factor), ToByte(c.B * factor), c.A);
+    public static RgbColor Scale(RgbColor c, float factor)
+    {
+        factor = MathF.Max(0f, factor);
+        return new RgbColor(
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(c.R) * factor),
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(c.G) * factor),
+            LinearToSrgbByte(LinearRgba.SrgbToLinear(c.B) * factor), c.A);
+    }
+
+    private static byte LinearToSrgbByte(float linear) => ToByte(LinearRgba.ToSrgb(linear) * 255f);
 
     public static RgbColor FromHsv(float h, float s, float v)
     {

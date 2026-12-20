@@ -60,10 +60,10 @@ public class CompositorTests
         };
         var frame = RenderHarness.Create(new LightingState { Layers = [top] }).FrameAt(0.1);
         var c = frame[0];
-        // luma = max(128,64,32)/255 ~= 0.502
-        Assert.InRange(Math.Abs(c.R - 64), 0, 1);
-        Assert.InRange(Math.Abs(c.G - 32), 0, 1);
-        Assert.InRange(Math.Abs(c.B - 16), 0, 1);
+        // luma = max(128,64,32)/255 ~= 0.502，乘线性光后出口编码
+        Assert.InRange(Math.Abs(c.R - 61), 0, 1);
+        Assert.InRange(Math.Abs(c.G - 27), 0, 1);
+        Assert.InRange(Math.Abs(c.B - 10), 0, 1);
     }
 
     [Fact]
@@ -89,10 +89,10 @@ public class CompositorTests
     {
         (string Blend, int R, int G, int B)[] cases =
         [
-            ("Normal", 96, 64, 128),
-            ("Add", 160, 112, 160),
-            ("Screen", 144, 106, 136),
-            ("Multiply", 80, 54, 56),
+            ("Normal", 102, 72, 146),
+            ("Add", 135, 99, 152),
+            ("Screen", 133, 98, 149),
+            ("Multiply", 95, 69, 56),
         ];
         foreach (var (blend, r, g, b) in cases)
         {

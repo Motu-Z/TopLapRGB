@@ -5,7 +5,8 @@ namespace TopLapRgb.Core;
 public readonly ref struct EffectContext
 {
     public EffectContext(double time, float dt, ReadOnlySpan<LedPoint> leds,
-        IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null)
+        IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null,
+        float aspect = 1f)
     {
         Time = time;
         Dt = dt;
@@ -13,6 +14,7 @@ public readonly ref struct EffectContext
         Audio = audio;
         Screen = screen;
         Telemetry = telemetry;
+        Aspect = aspect > 0f ? aspect : 1f;
     }
 
     public double Time { get; }
@@ -21,6 +23,8 @@ public readonly ref struct EffectContext
     public IAudioSpectrumSource? Audio { get; }
     public IScreenSampleSource? Screen { get; }
     public ITelemetryProvider? Telemetry { get; }
+    /// <summary>物理宽高比（宽/高），用于把归一化坐标换算成等比例距离。</summary>
+    public float Aspect { get; }
 }
 
 public abstract class LightEffect
@@ -218,27 +222,27 @@ internal static class Fx
         return RgbColor.Lerp(pal[i], pal[i + 1], t - i);
     }
 
-    public static RgbColor Lit(ColorSet c, RgbColor col, float inten)
+    /// <summary>前景叠在背景上（线性光预乘 source-over），返回直通 sRGB + Alpha。</summary>
+    public static RgbColor Compose(RgbColor fg, RgbColor bg)
     {
-        inten = Math.Clamp(inten, 0f, 1f);
-        return c.BgEnabled
-            ? RgbColor.Lerp(c.Bg, col, inten) with { A = 255 }
-            : new RgbColor(col.R, col.G, col.B, RgbColor.ToByte(inten * 255f));
+        if (fg.A == 255) return new RgbColor(fg.R, fg.G, fg.B, 255);
+        if (fg.A == 0) return bg;
+        if (bg.A == 0) return fg;
+        return LinearRgba.Compose(LinearRgba.FromRgb(fg), LinearRgba.FromRgb(bg)).ToSrgb();
     }
 
-    public static void Glow(ref RgbColor dst, RgbColor col, float inten, bool opaqueBg)
+    public static RgbColor Lit(RgbColor bg, RgbColor col, float inten)
+    {
+        inten = Math.Clamp(inten, 0f, 1f);
+        return Compose(new RgbColor(col.R, col.G, col.B, RgbColor.ToByte(inten * 255f)), bg);
+    }
+
+    public static RgbColor Lit(ColorSet c, RgbColor col, float inten) => Lit(c.Bg, col, inten);
+
+    public static void Glow(ref RgbColor dst, RgbColor col, float inten)
     {
         if (inten <= 0f) return;
-        if (opaqueBg)
-        {
-            dst = new RgbColor(
-                RgbColor.ToByte(dst.R + (col.R - dst.R) * inten),
-                RgbColor.ToByte(dst.G + (col.G - dst.G) * inten),
-                RgbColor.ToByte(dst.B + (col.B - dst.B) * inten), 255);
-            return;
-        }
-        byte a = RgbColor.ToByte(MathF.Min(1f, inten) * 255f);
-        if (a > dst.A) dst = new RgbColor(col.R, col.G, col.B, a);
+        dst = Lit(dst, col, inten);
     }
 }
 
@@ -246,8 +250,7 @@ internal sealed class ColorSet
 {
     public RgbColor C1 = new(255, 255, 255);
     public RgbColor C2 = new(255, 255, 255);
-    public RgbColor Bg = new(0, 0, 0);
-    public bool BgEnabled;
+    public RgbColor Bg = RgbColor.Transparent;
     public bool Bounce = true;
     public int Mode;
     public readonly RgbColor[] Pal = new RgbColor[6];
@@ -261,11 +264,7 @@ internal sealed class ColorSet
         Mode = ParseColorMode(mode);
         if (Mode < 0) Mode = ParseColorMode(p.GetDefault("colorMode")) is int fallback and >= 0 ? fallback : 0;
         if (hasLoop && p.Has("paletteLoop")) Bounce = p.GetEnum("paletteLoop") == 1;
-        if (hasBg && p.Has("bgEnabled"))
-        {
-            BgEnabled = p.GetBool("bgEnabled");
-            Bg = p.GetColor("bgColor");
-        }
+        if (hasBg && p.Has("bgColor")) Bg = p.GetColor("bgColor");
         if (p.Has("palette"))
         {
             PalCount = Fx.ParsePalette(p.GetString("palette"), Pal, fallbackPalette);
@@ -288,8 +287,6 @@ internal sealed class ColorSet
         1 => RgbColor.Lerp(C1, C2, Fx.Fold01(t)),
         _ => Fx.PaletteAt(Pal, PalCount, t, Bounce),
     };
-
-    public RgbColor BgOrTransparent() => BgEnabled ? new RgbColor(Bg.R, Bg.G, Bg.B, 255) : RgbColor.Transparent;
 
     private static int ParseColorMode(string mode) => mode switch
     {

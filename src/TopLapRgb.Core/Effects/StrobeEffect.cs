@@ -4,7 +4,7 @@ public sealed class StrobeEffect : LightEffect
 {
     public const string EffectId = "strobe";
 
-    private static readonly string[] Styles = ["同步频闪", "交替闪烁", "随机脉冲"];
+    private static readonly string[] Styles = ["sync", "alternate", "random"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -12,11 +12,10 @@ public sealed class StrobeEffect : LightEffect
         S.Color("color", "主色", "#ffffff"),
         S.Color("color2", "次色", "#ff3b30"),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Enum("style", "样式", Styles, "同步频闪"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "方波"),
+        S.Enum("style", "样式", Styles, "sync"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "square"),
         S.Slider("dutyCycle", "占空比", "0.5", 0.05, 0.95, 0.05),
         S.Speed("速度", "0.45"),
-        S.Bg(),
         S.BgColor(),
     ];
 
@@ -39,10 +38,12 @@ public sealed class StrobeEffect : LightEffect
         _speed = p.GetFloat("speed");
     }
 
-    private bool OnAt(float phase)
+    // 方波保持硬开关；连续波形按占空比截取脉冲窗口并保留亮度渐变。
+    private float LevelAt(float phase)
     {
-        if (_waveform == WaveformKind.Square) return Fx.Frac(phase) < _duty;
-        return Waveform.Eval(_waveform, phase) >= 1f - _duty;
+        if (_waveform == WaveformKind.Square) return Fx.Frac(phase) < _duty ? 1f : 0f;
+        float v = Waveform.Eval(_waveform, phase);
+        return Math.Clamp((v - (1f - _duty)) / _duty, 0f, 1f);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -51,32 +52,39 @@ public sealed class StrobeEffect : LightEffect
         int cycle = (int)MathF.Floor(t);
         float phase = t - cycle;
         var leds = ctx.Leds;
-        bool evenOn = _style != 2 && OnAt(phase);
-        bool oddOn = _style == 1 && OnAt(phase + 0.5f);
+        float evenLevel = _style != 2 ? LevelAt(phase) : 0f;
+        float oddLevel = _style == 1 ? LevelAt(phase + 0.5f) : 0f;
+        var bg = _c.Bg;
         for (int i = 0; i < leds.Length; i++)
         {
-            bool on;
+            float level;
             if (_style == 0)
             {
-                on = evenOn;
+                level = evenLevel;
             }
             else if (_style == 1)
             {
-                on = (leds[i].Row & 1) != 0 ? oddOn : evenOn;
+                level = (leds[i].Row & 1) != 0 ? oddLevel : evenLevel;
             }
             else
             {
                 int cell = (int)(leds[i].X * 14f);
-                on = Fx.Hash(cell * 131 + leds[i].Row * 17 + cycle * 7919) < _duty;
+                if (Fx.Hash(cell * 131 + leds[i].Row * 17 + cycle * 7919) >= _duty)
+                {
+                    frame[i] = bg;
+                    continue;
+                }
+                level = _waveform == WaveformKind.Square ? 1f : LevelAt(phase);
             }
-            if (!on)
+            if (level <= 0f)
             {
-                frame[i] = _c.BgOrTransparent();
+                frame[i] = bg;
                 continue;
             }
-            frame[i] = _c.Mode == 0 ? _c.C1
+            var col = _c.Mode == 0 ? _c.C1
                 : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, leds[i].Row & 1)
                 : Fx.PaletteAt(_c.Pal, _c.PalCount, leds[i].X + cycle * 0.13f, _c.Bounce);
+            frame[i] = Fx.Lit(_c, col, level);
         }
     }
 }

@@ -5,51 +5,41 @@ namespace TopLapRgb.Tests;
 
 public class ZoneDownsamplerTests
 {
-    private static byte LinearMean(byte a, byte b)
-    {
-        double la = ToLinear(a), lb = ToLinear(b);
-        return ToSrgb((la + lb) / 2);
-    }
+    private const float Eps = 1e-5f;
 
-    private static byte LinearMeanAll(IEnumerable<byte> values)
+    private static LinearRgba Pixel(byte r, byte g, byte b) => LinearRgba.FromRgb(new RgbColor(r, g, b, 255));
+
+    private static float LinearMean(byte a, byte b) =>
+        (LinearRgba.SrgbToLinear(a) + LinearRgba.SrgbToLinear(b)) / 2f;
+
+    private static float LinearMeanAll(IEnumerable<byte> values)
     {
-        double sum = 0;
+        float sum = 0f;
         int n = 0;
         foreach (byte v in values)
         {
-            sum += ToLinear(v);
+            sum += LinearRgba.SrgbToLinear(v);
             n++;
         }
-        return ToSrgb(sum / n);
-    }
-
-    private static double ToLinear(byte v)
-    {
-        double c = v / 255.0;
-        return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
-    }
-
-    private static byte ToSrgb(double linear)
-    {
-        double c = linear <= 0.0031308 ? linear * 12.92 : 1.055 * Math.Pow(linear, 1.0 / 2.4) - 0.055;
-        return (byte)Math.Floor(c * 255.0 + 0.5);
+        return sum / n;
     }
 
     [Fact]
     public void Downsample_FourZoneAndSingleZoneAverageLedsInLinearLight()
     {
         var layout = TestLayouts.Generic();
-        var pixels = new RgbColor[layout.Leds.Length];
+        var pixels = new LinearRgba[layout.Leds.Length];
         for (int i = 0; i < pixels.Length; i++)
-            pixels[i] = new RgbColor((byte)(layout.Leds[i].Zone * 60), 10, 20);
+            pixels[i] = Pixel((byte)(layout.Leds[i].Zone * 60), 10, 20);
 
-        var zones = new RgbColor[4];
+        var zones = new LinearRgba[4];
         ZoneDownsampler.Downsample(pixels, layout, 4, zones);
         for (int z = 0; z < 4; z++)
         {
-            Assert.InRange(zones[z].R, z * 60 - 1, z * 60 + 1);
-            Assert.Equal(10, zones[z].G);
-            Assert.Equal(20, zones[z].B);
+            Assert.InRange(zones[z].R, LinearRgba.SrgbToLinear((byte)(z * 60)) - Eps, LinearRgba.SrgbToLinear((byte)(z * 60)) + Eps);
+            Assert.InRange(zones[z].G, LinearRgba.SrgbToLinear(10) - Eps, LinearRgba.SrgbToLinear(10) + Eps);
+            Assert.InRange(zones[z].B, LinearRgba.SrgbToLinear(20) - Eps, LinearRgba.SrgbToLinear(20) + Eps);
+            Assert.Equal(1f, zones[z].A);
         }
 
         var tiny = TestLayouts.Tiny(); // 8 LEDs, 4 columns of 2
@@ -60,25 +50,26 @@ public class ZoneDownsamplerTests
             new(70, 80, 90), new(170, 180, 190),
             new(100, 110, 120), new(200, 210, 220),
         ];
-        var four = new RgbColor[4];
-        ZoneDownsampler.Downsample(palette, tiny, 4, four);
-        Assert.Equal(new RgbColor(
-            LinearMean(10, 70), LinearMean(20, 80), LinearMean(30, 90), 255), four[0]);
-        Assert.Equal(new RgbColor(
-            LinearMean(110, 170), LinearMean(120, 180), LinearMean(130, 190), 255), four[1]);
-        Assert.Equal(new RgbColor(
-            LinearMean(40, 100), LinearMean(50, 110), LinearMean(60, 120), 255), four[2]);
-        Assert.Equal(new RgbColor(
-            LinearMean(140, 200), LinearMean(150, 210), LinearMean(160, 220), 255), four[3]);
+        var paletteLinear = palette.Select(c => LinearRgba.FromRgb(c)).ToArray();
+        var four = new LinearRgba[4];
+        ZoneDownsampler.Downsample(paletteLinear, tiny, 4, four);
+        Assert.Equal(new LinearRgba(
+            LinearMean(10, 70), LinearMean(20, 80), LinearMean(30, 90), 1f), four[0]);
+        Assert.Equal(new LinearRgba(
+            LinearMean(110, 170), LinearMean(120, 180), LinearMean(130, 190), 1f), four[1]);
+        Assert.Equal(new LinearRgba(
+            LinearMean(40, 100), LinearMean(50, 110), LinearMean(60, 120), 1f), four[2]);
+        Assert.Equal(new LinearRgba(
+            LinearMean(140, 200), LinearMean(150, 210), LinearMean(160, 220), 1f), four[3]);
 
-        var one = new RgbColor[1];
-        ZoneDownsampler.Downsample(palette, tiny, 1, one);
-        int expectedR = LinearMeanAll(palette.Select(c => c.R));
-        int expectedG = LinearMeanAll(palette.Select(c => c.G));
-        int expectedB = LinearMeanAll(palette.Select(c => c.B));
-        Assert.InRange(one[0].R, expectedR - 1, expectedR + 1);
-        Assert.InRange(one[0].G, expectedG - 1, expectedG + 1);
-        Assert.InRange(one[0].B, expectedB - 1, expectedB + 1);
+        var one = new LinearRgba[1];
+        ZoneDownsampler.Downsample(paletteLinear, tiny, 1, one);
+        float expectedR = LinearMeanAll(palette.Select(c => c.R));
+        float expectedG = LinearMeanAll(palette.Select(c => c.G));
+        float expectedB = LinearMeanAll(palette.Select(c => c.B));
+        Assert.InRange(one[0].R, expectedR - Eps, expectedR + Eps);
+        Assert.InRange(one[0].G, expectedG - Eps, expectedG + Eps);
+        Assert.InRange(one[0].B, expectedB - Eps, expectedB + Eps);
     }
 
     [Fact]
@@ -100,15 +91,16 @@ public class ZoneDownsamplerTests
         }
         """;
         var layout = KeyboardLayout.FromJson(json);
-        RgbColor[] pixels =
+        LinearRgba[] pixels =
         [
-            new(0, 0, 0), new(255, 255, 255),
-            new(0, 0, 0), new(0, 0, 0),
+            Pixel(0, 0, 0), Pixel(255, 255, 255),
+            Pixel(0, 0, 0), Pixel(0, 0, 0),
         ];
-        var zones = new RgbColor[2];
+        var zones = new LinearRgba[2];
         ZoneDownsampler.Downsample(pixels, layout, 2, zones);
-        Assert.Equal(new RgbColor(188, 188, 188, 255), zones[0]);
-        Assert.Equal(new RgbColor(0, 0, 0, 255), zones[1]);
+        Assert.Equal(new LinearRgba(0.5f, 0.5f, 0.5f, 1f), zones[0]);
+        Assert.Equal(new LinearRgba(0f, 0f, 0f, 1f), zones[1]);
+        Assert.Equal(188, zones[0].ToOpaqueSrgb().R);
     }
 
     [Fact]

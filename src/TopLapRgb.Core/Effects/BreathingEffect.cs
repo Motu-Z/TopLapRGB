@@ -4,7 +4,7 @@ public sealed class BreathingEffect : LightEffect
 {
     public const string EffectId = "breathing";
 
-    private static readonly string[] Styles = ["同步", "奇偶交替"];
+    private static readonly string[] Styles = ["sync", "alternate"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -12,10 +12,11 @@ public sealed class BreathingEffect : LightEffect
         S.Color("color", "主色", "#ff6a1a"),
         S.Color("color2", "次色", "#1e6bff"),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Enum("style", "样式", Styles, "同步"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "正弦"),
+        S.Enum("style", "样式", Styles, "sync"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
         S.Slider("minBrightness", "谷底亮度", "0.1", 0, 0.5, 0.01),
         S.Speed("速度", "0.45"),
+        S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
@@ -52,7 +53,7 @@ public sealed class BreathingEffect : LightEffect
             var color = _c.Mode == 0 ? _c.C1
                 : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, x)
                 : Fx.PaletteAt(_c.Pal, _c.PalCount, x * 0.8f + t * 0.25f, _c.Bounce);
-            frame[i] = RgbColor.Scale(color, level);
+            frame[i] = Fx.Lit(_c, color, level);
         }
     }
 }

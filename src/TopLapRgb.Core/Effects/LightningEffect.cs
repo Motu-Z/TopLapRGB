@@ -4,24 +4,20 @@ public sealed class LightningEffect : LightEffect
 {
     public const string EffectId = "lightning";
 
-    private static readonly string[] Styles = ["随机电弧", "多道并发"];
+    private static readonly string[] Styles = ["arc", "multi"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "随机电弧"),
+        S.Enum("style", "样式", Styles, "arc"),
         S.Color("color", "电光色", "#9fe8ff"),
         S.Color("color2", "电弧辅色", "#3b6bff"),
-        S.Slider("concurrent", "并发上限", "2", 1, 4, 1, S.When("style", "多道并发")),
+        S.Slider("concurrent", "并发上限", "2", 1, 4, 1, S.When("style", "multi")),
         S.Slider("width", "电弧宽度", "0.08", 0.02, 0.2, 0.01),
         S.Speed("速度", "0.55"),
-        S.Bg(),
         S.BgColor(),
     ];
 
-    private RgbColor _c1 = RgbColor.FromHex("#9fe8ff");
-    private RgbColor _c2 = RgbColor.FromHex("#3b6bff");
-    private RgbColor _bg = new(0, 0, 0);
-    private bool _bgEnabled;
+    private readonly ColorSet _c = new();
     private int _style;
     private int _concurrent = 2;
     private float _width = 0.08f;
@@ -33,20 +29,17 @@ public sealed class LightningEffect : LightEffect
 
     public override void Configure(ParamReader p)
     {
+        _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _c1 = p.GetColor("color");
-        _c2 = p.GetColor("color2");
         _concurrent = Math.Clamp((int)MathF.Round(p.GetFloat("concurrent")), 1, 4);
         _width = MathF.Max(0.01f, p.GetFloat("width"));
         _speed = p.GetFloat("speed");
-        _bgEnabled = p.GetBool("bgEnabled");
-        _bg = p.GetColor("bgColor");
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
-        var bg = _bgEnabled ? new RgbColor(_bg.R, _bg.G, _bg.B, 255) : RgbColor.Transparent;
+        var bg = _c.Bg;
         for (int i = 0; i < leds.Length; i++) frame[i] = bg;
 
         float t = (float)(ctx.Time * Fx.Rate(_speed));
@@ -74,21 +67,8 @@ public sealed class LightningEffect : LightEffect
                 float core = MathF.Exp(-(dist * dist) / (w * w));
                 float inten = core * peak * flick;
                 if (inten < 0.015f) continue;
-                var col = RgbColor.Lerp(_c2, _c1, Math.Clamp(core * 1.25f, 0f, 1f));
-                var prev = frame[i];
-                if (_bgEnabled)
-                {
-                    frame[i] = new RgbColor(
-                        RgbColor.ToByte(prev.R + col.R * inten),
-                        RgbColor.ToByte(prev.G + col.G * inten),
-                        RgbColor.ToByte(prev.B + col.B * inten), 255);
-                }
-                else
-                {
-                    float lit = prev.A == 0 ? inten : inten + prev.A / 255f;
-                    byte a = RgbColor.ToByte(MathF.Min(1f, lit) * 255f);
-                    if (a > prev.A) frame[i] = new RgbColor(col.R, col.G, col.B, a);
-                }
+                var col = RgbColor.Lerp(_c.C2, _c.C1, Math.Clamp(core * 1.25f, 0f, 1f));
+                Fx.Glow(ref frame[i], col, inten);
             }
         }
     }
