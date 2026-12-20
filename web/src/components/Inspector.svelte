@@ -29,8 +29,8 @@
   const totalKeys = $derived(store.keys.length);
   const visibleZones = $derived(
     (store.layout?.zones || []).filter((z) => {
-      // Hide numpad (zone 3 / 小键盘) when the current layout has no numpad keys (e.g. 75%).
-      if (z.id === 3 || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad') {
+      // Hide numpad when the layout has no numpad keys (e.g. 75%).
+      if (z.id === 3 || z.name === 'numpad' || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad') {
         return store.keys.some((k) => k.zone === z.id);
       }
       return true;

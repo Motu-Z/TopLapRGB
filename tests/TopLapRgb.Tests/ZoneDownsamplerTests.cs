@@ -143,4 +143,34 @@ public class ZoneDownsamplerTests
             }
         }
     }
+
+    [Fact]
+    public void NormalizedLayout_ScalesCoordinatesByCanvasSize()
+    {
+        const string json = """
+        {
+          "id": "scaled",
+          "name": "Scaled",
+          "width": 2.0,
+          "height": 1.0,
+          "coordOrigin": "topLeft",
+          "zones": [ { "id": 0, "name": "main" } ],
+          "leds": [
+            { "index": 0, "id": "A", "label": "A", "x": 0.0, "y": 0.0, "width": 1.0, "height": 0.5, "zone": 0 },
+            { "index": 1, "id": "B", "label": "B", "x": 1.0, "y": 0.5, "width": 1.0, "height": 0.5, "zone": 0 }
+          ]
+        }
+        """;
+        var layout = KeyboardLayout.FromJson(json);
+        var a = layout.Leds[0];
+        Assert.Equal(0.25f, a.X, 4);
+        Assert.Equal(0.25f, a.Y, 4);
+        Assert.Equal(0.5f, a.Width, 4);
+        Assert.Equal(0.5f, a.Height, 4);
+        var b = layout.Leds[1];
+        Assert.Equal(0.75f, b.X, 4);
+        Assert.Equal(0.75f, b.Y, 4);
+        Assert.Equal(0.5f, b.Width, 4);
+        Assert.Equal(0.5f, b.Height, 4);
+    }
 }

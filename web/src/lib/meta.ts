@@ -76,16 +76,12 @@ export function declaredParamKeys(fxId: string): ReadonlySet<string> | undefined
 export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' = 'zh'): string {
   const n = (name || '').trim();
   const key =
-    id === 0 || n === '主键区' || n === '主键盘' || n === 'Alpha' ? 'main'
-      : id === 1 || n === '功能区' || n === '功能键' || n === 'Func' ? 'func'
-      : id === 2 || n === '方向键' || n === 'Arrows' ? 'nav'
-      : id === 3 || n === '小键盘' || n === '数字键盘' || n === 'Numpad' ? 'numpad'
+    id === 0 || n === 'main' || n === '主键区' || n === '主键盘' || n === 'Alpha' ? 'main'
+      : id === 1 || n === 'function' || n === '功能区' || n === '功能键' || n === 'Func' ? 'function'
+      : id === 2 || n === 'arrows' || n === '方向键' || n === 'Arrows' ? 'arrows'
+      : id === 3 || n === 'numpad' || n === '小键盘' || n === '数字键盘' || n === 'Numpad' ? 'numpad'
       : '';
-  if (key === 'main') return lang === 'en' ? 'Alpha' : '主键区';
-  if (key === 'func') return lang === 'en' ? 'Function' : '功能区';
-  if (key === 'nav') return lang === 'en' ? 'Arrows' : '方向键';
-  if (key === 'numpad') return lang === 'en' ? 'Numpad' : '小键盘';
-  return localizeTerm(n, lang);
+  return localizeTerm(key || n, lang);
 }
 
 /**
@@ -365,6 +361,10 @@ const TERM_STABLE: Record<string, { zh: string; en: string }> = {
   loop: { zh: '首尾循环', en: 'Loop' },
   stack: { zh: '叠加', en: 'Stack' },
   reset: { zh: '重置', en: 'Reset' },
+  main: { zh: '主键区', en: 'Alpha' },
+  function: { zh: '功能区', en: 'Function' },
+  arrows: { zh: '方向键', en: 'Arrows' },
+  numpad: { zh: '小键盘', en: 'Numpad' },
 };
 
 const TERM_CONTEXT: Record<string, { zh: string; en: string }> = {
