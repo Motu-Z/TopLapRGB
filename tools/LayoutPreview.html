@@ -1,0 +1,1887 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TopLapRGB — Layout Preview</title>
+<style>
+/* =====================================================================
+   TopLapRGB Layout Preview & Validator
+   Aligned with the TopLapRGB design system: calm sky-teal accent,
+   slate ink, soft layered elevation, and full ZH/EN support.
+   ===================================================================== */
+:root {
+  --font-sans: "Instrument Sans", "Inter", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --bar-height: 64px;
+  --radius-card: 20px;
+  --radius-well: 14px;
+  --radius-control: 10px;
+  --radius-pill: 999px;
+  --motion-fast: 150ms;
+  --motion-base: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Light theme tokens */
+  --bg: #fcfdff;
+  --surface: #ffffff;
+  --surface-card: #fcfdfd;
+  --surface-subtle: #f0f6f7;
+  --surface-hover: #e6eff1;
+  --surface-active: #dce8eb;
+  --accent: #9bc0c9;
+  --accent-strong: #588a97;
+  --accent-container: #e0eef1;
+  --on-accent-container: #24404a;
+  --on-accent: #ffffff;
+  --ink: #202738;
+  --muted: #556278;
+  --subtle: #6b788e;
+  --line: rgba(35, 51, 85, 0.09);
+  --line-strong: rgba(35, 51, 85, 0.16);
+  --grid-line: rgba(32, 39, 56, 0.045);
+  --shadow-card: 0 2px 6px rgba(35, 51, 85, 0.07), 0 0 0 1px rgba(35, 51, 85, 0.05);
+  --shadow-card-hover: 0 8px 22px rgba(35, 51, 85, 0.1), 0 0 0 1px rgba(35, 51, 85, 0.08);
+  --shadow-panel: 0 14px 36px rgba(35, 51, 85, 0.14), 0 0 0 1px rgba(35, 51, 85, 0.08);
+  --board-frame: #dfe8ed;
+  --board-bg: #eef3f6;
+  --key-well: rgba(255, 255, 255, 0.72);
+  --key-highlight: rgba(255, 255, 255, 0.65);
+  --key-stroke: rgba(32, 39, 56, 0.15);
+  --key-text: #1c2430;
+  --key-idx: #5a687e;
+  --ok: #2e7d62;
+  --ok-bg: rgba(46, 125, 98, 0.11);
+  --warn: #a66f1d;
+  --warn-bg: rgba(208, 155, 74, 0.15);
+  --danger: #b84a4f;
+  --danger-bg: rgba(184, 74, 79, 0.11);
+  --zone-0: #588a97;
+  --zone-1: #c28a52;
+  --zone-2: #4d8f74;
+  --zone-3: #7f71b2;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #11161f;
+  --surface: #18202d;
+  --surface-card: #161d29;
+  --surface-subtle: #1f2838;
+  --surface-hover: #263144;
+  --surface-active: #2e3b52;
+  --accent: #9bc0c9;
+  --accent-strong: #9bc0c9;
+  --accent-container: #253c46;
+  --on-accent-container: #d8ecf0;
+  --on-accent: #102027;
+  --ink: #ecf1f7;
+  --muted: #9aa8be;
+  --subtle: #7f8ea6;
+  --line: rgba(215, 228, 245, 0.09);
+  --line-strong: rgba(215, 228, 245, 0.16);
+  --grid-line: rgba(220, 232, 248, 0.04);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(215, 228, 245, 0.07);
+  --shadow-card-hover: 0 10px 26px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(215, 228, 245, 0.12);
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(215, 228, 245, 0.12);
+  --board-frame: #0a0e14;
+  --board-bg: #101620;
+  --key-well: rgba(255, 255, 255, 0.055);
+  --key-highlight: rgba(255, 255, 255, 0.12);
+  --key-stroke: rgba(255, 255, 255, 0.13);
+  --key-text: #edf2f8;
+  --key-idx: #8f9fb6;
+  --ok: #79bea4;
+  --ok-bg: rgba(121, 190, 164, 0.14);
+  --warn: #e4b668;
+  --warn-bg: rgba(228, 182, 104, 0.15);
+  --danger: #e28085;
+  --danger-bg: rgba(226, 128, 133, 0.15);
+  --zone-0: #7cb4c2;
+  --zone-1: #dca66c;
+  --zone-2: #76bb9d;
+  --zone-3: #a89bd8;
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  overflow-x: hidden;
+  transition: background-color var(--motion-base) var(--ease-out), color var(--motion-base) var(--ease-out);
+}
+
+/* Quiet architectural grid backdrop */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 72px 72px;
+  -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
+  mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
+}
+
+button, input, summary { font: inherit; color: inherit; }
+button, summary { cursor: pointer; }
+button:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+/* =====================================================================
+   Header Shell
+   ===================================================================== */
+.site-header {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  z-index: 50;
+  height: var(--bar-height);
+  padding: 0 clamp(16px, 4vw, 48px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 4px;
+  border-radius: var(--radius-control);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  user-select: none;
+}
+
+.brand-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.brand-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent-strong);
+  flex: none;
+}
+.tr-logo-tip { fill: var(--accent-strong); }
+
+.header-trailing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Header dropdown menus (exact match to TopLapRGB demo) */
+.header-menu { position: relative; }
+.header-menu summary { list-style: none; }
+.header-menu summary::-webkit-details-marker { display: none; }
+
+.header-action-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+}
+.header-action-trigger:hover,
+.header-menu[open] > .header-action-trigger {
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.header-menu-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  min-width: 176px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-panel);
+  z-index: 60;
+  transform-origin: top right;
+  animation: panel-in var(--motion-fast) var(--ease-out);
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.header-menu-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13.5px;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.header-menu-option:hover { background: var(--surface-subtle); }
+.header-menu-option[aria-pressed="true"],
+.header-menu-option.is-current {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  font-weight: 600;
+}
+.header-menu-option-main { display: inline-flex; align-items: center; gap: 10px; }
+.header-menu-check { opacity: 0; display: inline-flex; }
+.header-menu-option[aria-pressed="true"] .header-menu-check,
+.header-menu-option.is-current .header-menu-check { opacity: 1; }
+
+/* Buttons */
+.btn-tonal, .btn-accent, .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 0;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), transform 120ms var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+}
+.btn-tonal {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  color: var(--on-accent-container);
+  font-size: 13px;
+  font-weight: 600;
+}
+.btn-tonal:hover:not(:disabled) { background: var(--surface-hover); }
+.btn-accent {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 18%, transparent);
+}
+.btn-accent:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 42%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 34%, transparent);
+}
+.btn-ghost {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.btn-ghost:hover:not(:disabled) { background: var(--surface-subtle); color: var(--ink); }
+.btn-tonal:disabled, .btn-accent:disabled, .btn-ghost:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn-tonal:active:not(:disabled), .btn-accent:active:not(:disabled) { transform: scale(0.97); }
+
+/* =====================================================================
+   Main Layout
+   ===================================================================== */
+.main {
+  position: relative;
+  z-index: 1;
+  max-width: 1460px;
+  margin: 0 auto;
+  padding: calc(var(--bar-height) + 28px) clamp(16px, 4vw, 48px) 64px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 348px;
+  gap: 24px;
+  align-items: start;
+}
+@media (max-width: 1080px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .inspector { position: static !important; }
+}
+@media (max-width: 640px) {
+  .brand-badge { display: none; }
+}
+
+.col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.card {
+  background: var(--surface-card);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--motion-fast) var(--ease-out), background-color var(--motion-base) var(--ease-out);
+}
+
+.sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sec-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.sec-heading {
+  position: relative;
+  margin: 0;
+  padding-left: 13px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.sec-heading::before {
+  content: "";
+  position: absolute;
+  left: 0; top: 50%;
+  transform: translateY(-50%);
+  width: 4px; height: 17px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-mono);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-chip[hidden] { display: none; }
+
+.status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.85;
+}
+.pill.is-ok { border-color: transparent; background: var(--ok-bg); color: var(--ok); }
+.pill.is-warn { border-color: transparent; background: var(--warn-bg); color: var(--warn); }
+.pill.is-danger { border-color: transparent; background: var(--danger-bg); color: var(--danger); }
+
+/* Board Card & Well */
+.board-card {
+  padding: 16px;
+}
+.board-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.board-card-head[hidden] { display: none; }
+
+.board-well {
+  background: var(--board-frame);
+  border-radius: var(--radius-well);
+  padding: 14px;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.08);
+  min-height: 268px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: auto;
+  transition: background-color var(--motion-fast) var(--ease-out), outline-color var(--motion-fast) var(--ease-out);
+}
+.board-well.is-dragover {
+  outline: 2px dashed var(--accent-strong);
+  outline-offset: -4px;
+  background: color-mix(in srgb, var(--accent-container) 50%, var(--board-frame));
+}
+.svg-host {
+  width: 100%;
+  transform-origin: top center;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.svg-host svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.empty-state {
+  text-align: center;
+  padding: 46px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+}
+.empty-icon {
+  width: 60px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-strong);
+  margin-bottom: 2px;
+}
+.empty-state h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.empty-state p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 44ch;
+}
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.empty-hint {
+  font-size: 12px;
+  color: var(--subtle);
+  margin-top: 2px;
+}
+
+/* Zone Filter Chips */
+.zone-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.zone-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.zone-chip:hover { border-color: var(--accent-strong); color: var(--ink); }
+.zone-chip.is-current {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  border-color: transparent;
+  font-weight: 600;
+}
+.zone-dot {
+  width: 8px; height: 8px;
+  border-radius: 3px;
+  flex: none;
+}
+.zone-cnt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+/* Controls & Tactile Switches */
+.toolbar-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+}
+.switches-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.switch-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+.switch-item:hover { color: var(--ink); }
+.switch-item input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.switch-track {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: background-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+  flex: none;
+}
+.switch-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.switch-item input:checked + .switch-track {
+  background: var(--accent-strong);
+  box-shadow: none;
+}
+.switch-item input:checked + .switch-track::after {
+  transform: translateX(14px);
+}
+.switch-item input:focus-visible + .switch-track {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+.zoom-btn {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.zoom-btn:hover { background: var(--surface); color: var(--ink); }
+.zoom-val {
+  min-width: 44px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+}
+.zoom-val:hover { color: var(--ink); }
+
+/* Issues List Card */
+.issues-card {
+  padding: 15px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.issues-card[hidden] { display: none; }
+.issues-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.issues-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--subtle);
+  letter-spacing: 0.01em;
+}
+.issue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  color: var(--ink);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.issue-item::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex: none;
+}
+.issue-item.is-danger { background: var(--danger-bg); color: var(--danger); }
+.issue-item.is-warn { background: var(--warn-bg); color: var(--warn); }
+
+/* =====================================================================
+   Inspector Sidebar
+   ===================================================================== */
+.inspector {
+  padding: 18px 20px;
+  position: sticky;
+  top: calc(var(--bar-height) + 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.insp-head {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.insp-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.3;
+}
+.insp-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  word-break: break-word;
+}
+.insp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.insp-sec:last-child { border-bottom: 0; padding-bottom: 0; }
+.insp-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.insp-sec h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--subtle);
+  letter-spacing: 0.02em;
+}
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.kv-row .k { color: var(--muted); }
+.kv-row .v {
+  color: var(--ink);
+  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  word-break: break-word;
+}
+.kv-row .v.is-ok { color: var(--ok); }
+.kv-row .v.is-danger { color: var(--danger); }
+.kv-row .v.is-warn { color: var(--warn); }
+
+.insp-empty {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 4px 0;
+  line-height: 1.5;
+}
+
+.key-preview-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+.keycap-mini {
+  min-width: 44px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  flex: none;
+}
+.key-preview-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.key-preview-id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-preview-zone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.actions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.actions-grid .full { grid-column: 1 / -1; }
+
+/* Interactive SVG Keys */
+.key-node { cursor: pointer; }
+.key-node rect.key-body {
+  transition: fill-opacity 120ms var(--ease-out), stroke 120ms var(--ease-out), stroke-width 120ms var(--ease-out);
+}
+.key-node:hover rect.key-body { fill-opacity: 0.48 !important; stroke: var(--accent-strong); }
+.key-node.is-selected rect.key-body { stroke: var(--accent-strong); stroke-width: 2.6 !important; }
+
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 90;
+  padding: 9px 18px;
+  border-radius: var(--radius-pill);
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24);
+  animation: toast-in 180ms var(--ease-out);
+}
+.toast[hidden] { display: none; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 6px) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="brand-wrap">
+    <div class="brand">
+      <svg width="24" height="22" viewBox="0 60 1104 1030" fill="none" aria-hidden="true">
+        <polygon points="885,284 1080,284 810,554 713,457" fill="currentColor" fill-opacity="0.48"/>
+        <polygon points="535,456 712,456 1029,773 1029,1074 535,580" fill="currentColor" fill-opacity="0.72"/>
+        <polygon points="20,69 873,69 1084,284 535,284 535,1058 527,1058 320,851 320,284 228,284" fill="currentColor" fill-opacity="0.96"/>
+        <polygon points="328,83 521,276 328,276" fill="currentColor" fill-opacity="0.58"/>
+        <polygon class="tr-logo-tip" points="328,758 527,758 527,1046 328,847" fill-opacity="0.86"/>
+      </svg>
+      <span>TopLapRGB</span>
+    </div>
+    <span class="brand-badge">
+      <span class="brand-badge-dot" aria-hidden="true"></span>
+      <span data-i18n="toolBadge"></span>
+    </span>
+  </div>
+
+  <div class="header-trailing">
+    <input id="file-input" type="file" accept=".json,application/json" hidden>
+    <button type="button" class="btn-accent" id="open-btn">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3v12m0-12-4 4m4-4 4 4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+      </svg>
+      <span data-i18n="openJson"></span>
+    </button>
+
+    <div class="header-actions">
+      <details class="header-menu theme-menu" id="theme-menu">
+        <summary class="header-action-trigger" id="theme-trigger" title="外观" aria-label="外观">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+          </svg>
+        </summary>
+        <div class="header-menu-panel" id="theme-panel"></div>
+      </details>
+
+      <details class="header-menu language-menu" id="lang-menu">
+        <summary class="header-action-trigger" id="lang-trigger" title="语言" aria-label="语言">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/>
+          </svg>
+        </summary>
+        <div class="header-menu-panel" id="lang-panel"></div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main class="main">
+  <div class="col-main">
+    <div class="sec-head">
+      <div class="sec-title-group">
+        <h1 class="sec-heading" data-i18n="previewHeading"></h1>
+        <span class="file-chip" id="file-chip" hidden></span>
+      </div>
+      <div class="status-strip" id="status-strip"></div>
+    </div>
+
+    <div class="card board-card">
+      <div class="board-card-head" id="board-card-head" hidden>
+        <div class="zone-bar" id="zone-bar"></div>
+      </div>
+
+      <div class="board-well" id="drop-zone">
+        <div class="empty-state" id="empty-state">
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="32" height="22" viewBox="0 0 32 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="1.5" y="1.5" width="29" height="19" rx="3.5"/>
+              <path d="M6 6.5h2.5M11 6.5h2.5M16 6.5h2.5M21 6.5h5M6 11h3M11.5 11h2.5M16.5 11h2.5M21.5 11H26M8 15.5h16"/>
+            </svg>
+          </div>
+          <h3 data-i18n="emptyTitle"></h3>
+          <p data-i18n="emptyDesc"></p>
+          <div class="empty-actions">
+            <button type="button" class="btn-accent" id="empty-open-btn" data-i18n="chooseFile"></button>
+            <button type="button" class="btn-tonal" id="demo-btn" data-i18n="loadDemo"></button>
+          </div>
+          <span class="empty-hint" data-i18n="emptyHint"></span>
+        </div>
+        <div class="svg-host" id="svg-host" style="display:none;"></div>
+      </div>
+    </div>
+
+    <div class="card toolbar-card">
+      <div class="switches-group">
+        <label class="switch-item">
+          <input type="checkbox" id="opt-idx" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="optIdx"></span>
+        </label>
+        <label class="switch-item">
+          <input type="checkbox" id="opt-zones" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="optZones"></span>
+        </label>
+        <label class="switch-item">
+          <input type="checkbox" id="opt-box" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="optBox"></span>
+        </label>
+        <label class="switch-item">
+          <input type="checkbox" id="opt-issues" checked>
+          <span class="switch-track" aria-hidden="true"></span>
+          <span data-i18n="optIssues"></span>
+        </label>
+      </div>
+      <div class="zoom-group" aria-label="Zoom">
+        <button type="button" class="zoom-btn" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" class="zoom-val" id="zoom-reset">100%</button>
+        <button type="button" class="zoom-btn" id="zoom-in" aria-label="Zoom in">+</button>
+      </div>
+    </div>
+
+    <div class="card issues-card" id="issues-card" hidden>
+      <div class="issues-head">
+        <h4 data-i18n="issuesHeading"></h4>
+      </div>
+      <div id="issues-body" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </div>
+
+  <aside class="card inspector">
+    <div class="insp-head">
+      <h2 class="insp-title" id="insp-title"></h2>
+      <p class="insp-sub" id="insp-sub"></p>
+    </div>
+
+    <div class="insp-sec">
+      <div class="insp-sec-head">
+        <h4 data-i18n="metaHeading"></h4>
+      </div>
+      <div id="meta-kv" class="insp-empty"></div>
+    </div>
+
+    <div class="insp-sec">
+      <div class="insp-sec-head">
+        <h4 data-i18n="keyHeading"></h4>
+        <button type="button" class="btn-ghost" id="copy-key-btn" hidden data-i18n="copyKeyJson"></button>
+      </div>
+      <div id="key-kv" class="insp-empty"></div>
+    </div>
+
+    <div class="insp-sec">
+      <div class="insp-sec-head">
+        <h4 data-i18n="actionsHeading"></h4>
+      </div>
+      <div class="actions-grid">
+        <button type="button" class="btn-tonal" id="dl-svg-btn" disabled data-i18n="dlSvg"></button>
+        <button type="button" class="btn-tonal" id="copy-report-btn" disabled data-i18n="copySummary"></button>
+        <button type="button" class="btn-accent full" id="dl-norm-btn" disabled data-i18n="dlNormalized"></button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+(() => {
+  'use strict';
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const THEME_KEY = 'tlr.previewTheme';
+  const LANG_KEY = 'tlr.previewLang';
+
+  const I18N = {
+    zh: {
+      htmlLang: 'zh-CN',
+      pageTitle: 'TopLapRGB — 键盘布局校对工具',
+      toolBadge: '布局校对工具',
+      openJson: '打开 JSON',
+      langTitle: '语言',
+      themeTitle: '外观',
+      themeAuto: '跟随系统',
+      themeLight: '浅色',
+      themeDark: '深色',
+      previewHeading: '布局预览',
+      emptyTitle: '拖入或打开键盘布局 JSON',
+      emptyDesc: '自动适配归一化（width: 1.0）、毫米（mm）与 1u 比例单位，实时校验键位重叠、越界、索引连续性与分区定义。',
+      chooseFile: '选择 JSON 文件',
+      loadDemo: '载入示例',
+      emptyHint: '纯本地离线运行，不会上传任何文件。',
+      optIdx: '显示 index',
+      optZones: '分区着色',
+      optBox: '显示外框',
+      optIssues: '高亮异常键',
+      issuesHeading: '校验明细',
+      metaHeading: '布局元数据',
+      keyHeading: '当前按键',
+      actionsHeading: '导出与操作',
+      dlSvg: '下载 SVG',
+      copySummary: '复制体检摘要',
+      dlNormalized: '导出归一化 JSON (width: 1.0)',
+      copyKeyJson: '复制 JSON',
+      noLayoutTitle: '未选择布局',
+      noLayoutSub: '打开 JSON 后查看元数据与单键属性',
+      unnamedLayout: '未命名布局',
+      noData: '暂无数据',
+      noKeySelected: '点击画布中的任意按键查看坐标、比例与所属分区。',
+      allZones: '全部',
+      zoneNames: {
+        main: '主键区',
+        function: '功能区',
+        arrows: '方向键',
+        numpad: '小键盘',
+      },
+      metaRows: {
+        canvas: '画布宽高',
+        keyCount: '按键总数',
+        unitCustom: '自定义',
+        unitNorm: '归一化',
+      },
+      keyRows: {
+        ratioW: '比例宽',
+        ratioH: '比例高',
+        status: '状态',
+        ok: '正常',
+        overlap: '重叠',
+        oob: '越界',
+      },
+      pills: {
+        keys: (n) => `${n} 键`,
+        overlapBad: (n) => `重叠 ${n}`,
+        overlapOk: '0 重叠',
+        idxBad: 'index 异常',
+        idxOk: 'index 连续',
+        dupBad: (n) => `重复 id ${n}`,
+        dupOk: 'id 唯一',
+        oobBad: (n) => `越界 ${n}`,
+        oobOk: '边界正常',
+      },
+      issues: {
+        dupId: (list) => `重复键位 id：${list}`,
+        badIdx: (list) => `index 不连续：${list}`,
+        badIdxItem: (id, actual, expected) => `${id}: index=${actual}（期望 ${expected}）`,
+        overlap: (n, list) => `键位重叠（${n} 处）：${list}`,
+        oob: (n, list) => `越界或尺寸异常键（${n} 个）：index ${list}`,
+        badZone: (list) => `未声明的 zone：${list}`,
+        bounds: (W, H, mx, my) => `外框与按键最大边界存在偏差：声明 ${W}×${H}，实际 ${mx}×${my}`,
+      },
+      report: {
+        layout: (id, name) => `- 布局：\`${id}\`${name ? `（${name}）` : ''}`,
+        stats: (c, ov, oob, idxOk, idOk) => `- 键数：${c} | 重叠：${ov} | 越界：${oob} | index 连续：${idxOk ? '是' : '否'} | id 唯一：${idOk ? '是' : '否'}`,
+        issuesTitle: '- 异常：',
+      },
+      toasts: {
+        loaded: (n) => `已载入 ${n}`,
+        missingLeds: 'JSON 缺少 leds 数组',
+        parseError: 'JSON 解析失败，请检查文件格式',
+        copiedSummary: '已复制体检摘要',
+        copiedKey: '已复制单键 JSON',
+        copyFailed: '复制失败，请手动选中',
+        exportedNorm: '已导出归一化 JSON',
+        exportedSvg: '已导出 SVG',
+      },
+    },
+    en: {
+      htmlLang: 'en',
+      pageTitle: 'TopLapRGB — Layout Preview',
+      toolBadge: 'Layout Preview',
+      openJson: 'Open JSON',
+      langTitle: 'Language',
+      themeTitle: 'Appearance',
+      themeAuto: 'Auto',
+      themeLight: 'Light',
+      themeDark: 'Dark',
+      previewHeading: 'Preview',
+      emptyTitle: 'Drop or open a layout JSON',
+      emptyDesc: 'Automatically scales normalized (width: 1.0), millimeter (mm), and 1u units. Checks overlaps, bounds, contiguous indices, and zone definitions live.',
+      chooseFile: 'Choose JSON file',
+      loadDemo: 'Load sample',
+      emptyHint: 'Runs entirely offline in your browser — no files are uploaded.',
+      optIdx: 'Show index',
+      optZones: 'Color by zone',
+      optBox: 'Show bounds',
+      optIssues: 'Highlight issues',
+      issuesHeading: 'Validation details',
+      metaHeading: 'Metadata',
+      keyHeading: 'Selected key',
+      actionsHeading: 'Export & actions',
+      dlSvg: 'Download SVG',
+      copySummary: 'Copy summary',
+      dlNormalized: 'Export normalized JSON (width: 1.0)',
+      copyKeyJson: 'Copy JSON',
+      noLayoutTitle: 'No layout loaded',
+      noLayoutSub: 'Open a JSON file to inspect metadata and key geometry',
+      unnamedLayout: 'Untitled layout',
+      noData: 'No data',
+      noKeySelected: 'Click any key on the canvas to inspect coordinates, ratios, and zone assignment.',
+      allZones: 'All',
+      zoneNames: {
+        main: 'Main',
+        function: 'Function',
+        arrows: 'Arrows',
+        numpad: 'Numpad',
+      },
+      metaRows: {
+        canvas: 'Canvas',
+        keyCount: 'Keys',
+        unitCustom: 'custom',
+        unitNorm: 'normalized',
+      },
+      keyRows: {
+        ratioW: 'Width ratio',
+        ratioH: 'Height ratio',
+        status: 'Status',
+        ok: 'OK',
+        overlap: 'Overlap',
+        oob: 'Out of bounds',
+      },
+      pills: {
+        keys: (n) => `${n} keys`,
+        overlapBad: (n) => `${n} overlaps`,
+        overlapOk: '0 overlaps',
+        idxBad: 'Index gap',
+        idxOk: 'Index OK',
+        dupBad: (n) => `${n} dup id`,
+        dupOk: 'Unique IDs',
+        oobBad: (n) => `${n} OOB`,
+        oobOk: 'Bounds OK',
+      },
+      issues: {
+        dupId: (list) => `Duplicate key id: ${list}`,
+        badIdx: (list) => `Non-contiguous index: ${list}`,
+        badIdxItem: (id, actual, expected) => `${id}: index=${actual} (expected ${expected})`,
+        overlap: (n, list) => `Key overlaps (${n}): ${list}`,
+        oob: (n, list) => `Out-of-bounds or invalid size (${n}): index ${list}`,
+        badZone: (list) => `Undeclared zone: ${list}`,
+        bounds: (W, H, mx, my) => `Declared bounds mismatch: declared ${W}×${H}, actual ${mx}×${my}`,
+      },
+      report: {
+        layout: (id, name) => `- Layout: \`${id}\`${name ? ` (${name})` : ''}`,
+        stats: (c, ov, oob, idxOk, idOk) => `- Keys: ${c} | Overlaps: ${ov} | OOB: ${oob} | Contiguous index: ${idxOk ? 'yes' : 'no'} | Unique IDs: ${idOk ? 'yes' : 'no'}`,
+        issuesTitle: '- Issues:',
+      },
+      toasts: {
+        loaded: (n) => `Loaded ${n}`,
+        missingLeds: 'JSON is missing a leds array',
+        parseError: 'Failed to parse JSON — check the file format',
+        copiedSummary: 'Summary copied to clipboard',
+        copiedKey: 'Key JSON copied',
+        copyFailed: 'Copy failed — please select manually',
+        exportedNorm: 'Normalized JSON exported',
+        exportedSvg: 'SVG exported',
+      },
+    },
+  };
+
+  // Query param overrides
+  const params = new URLSearchParams(location.search);
+  const qTheme = params.get('theme');
+  const qLang = params.get('lang');
+  try {
+    if (qTheme === 'light' || qTheme === 'dark' || qTheme === 'auto') localStorage.setItem(THEME_KEY, qTheme);
+    if (qLang === 'zh' || qLang === 'en') localStorage.setItem(LANG_KEY, qLang);
+  } catch {}
+
+  let lang = (() => {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved === 'en' || saved === 'zh') return saved;
+    } catch {}
+    return (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  })();
+
+  let themePref = (() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === 'light' || saved === 'dark' || saved === 'auto') return saved;
+    } catch {}
+    return 'auto';
+  })();
+
+  const mqlDark = matchMedia('(prefers-color-scheme: dark)');
+  let data = null;
+  let fileName = '';
+  let report = null;
+  let activeZone = 'all';
+  let selectedIdx = null;
+  let zoom = 1;
+  let toastTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+  const t = () => I18N[lang];
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function applyTheme() {
+    const resolved = themePref === 'auto' ? (mqlDark.matches ? 'dark' : 'light') : themePref;
+    document.documentElement.dataset.theme = resolved;
+    renderThemeMenu();
+    if (data) renderBoard();
+  }
+
+  mqlDark.addEventListener('change', () => {
+    if (themePref === 'auto') applyTheme();
+  });
+
+  function renderLangMenu() {
+    const tr = t();
+    $('lang-trigger').title = tr.langTitle;
+    $('lang-trigger').setAttribute('aria-label', tr.langTitle);
+    const panel = $('lang-panel');
+    panel.innerHTML = [
+      ['zh', '简体中文'],
+      ['en', 'English'],
+    ].map(([code, label]) =>
+      `<button type="button" class="header-menu-option${lang === code ? ' is-current' : ''}" data-lang="${code}" aria-pressed="${lang === code}"><span>${label}</span><span class="header-menu-check" aria-hidden="true">✓</span></button>`
+    ).join('');
+    panel.querySelectorAll('[data-lang]').forEach(btn => {
+      btn.onclick = () => {
+        lang = btn.dataset.lang;
+        try { localStorage.setItem(LANG_KEY, lang); } catch {}
+        $('lang-menu').open = false;
+        applyLanguage();
+      };
+    });
+  }
+
+  function renderThemeMenu() {
+    const tr = t();
+    $('theme-trigger').title = tr.themeTitle;
+    $('theme-trigger').setAttribute('aria-label', tr.themeTitle);
+    const panel = $('theme-panel');
+    panel.innerHTML = [
+      ['auto', tr.themeAuto],
+      ['light', tr.themeLight],
+      ['dark', tr.themeDark],
+    ].map(([val, label]) =>
+      `<button type="button" class="header-menu-option${themePref === val ? ' is-current' : ''}" data-theme-val="${val}" aria-pressed="${themePref === val}"><span>${label}</span><span class="header-menu-check" aria-hidden="true">✓</span></button>`
+    ).join('');
+    panel.querySelectorAll('[data-theme-val]').forEach(btn => {
+      btn.onclick = () => {
+        themePref = btn.dataset.themeVal;
+        try { localStorage.setItem(THEME_KEY, themePref); } catch {}
+        $('theme-menu').open = false;
+        applyTheme();
+      };
+    });
+  }
+
+  function applyLanguage() {
+    const tr = t();
+    document.documentElement.lang = tr.htmlLang;
+    document.title = tr.pageTitle;
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const key = el.dataset.i18n;
+      if (tr[key] !== undefined) el.textContent = tr[key];
+    });
+    renderLangMenu();
+    renderThemeMenu();
+    if (data) {
+      report = validate(data);
+      renderStatus();
+      renderZones();
+      renderMeta();
+      renderKeyInspector();
+      renderBoard();
+    } else {
+      renderStatus();
+      renderMeta();
+      renderKeyInspector();
+    }
+  }
+
+  // Close menus on outside click / Escape
+  document.addEventListener('click', (e) => {
+    ['lang-menu', 'theme-menu'].forEach(id => {
+      const el = $(id);
+      if (el.open && !el.contains(e.target)) el.open = false;
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      $('lang-menu').open = false;
+      $('theme-menu').open = false;
+    }
+  });
+
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+  }
+
+  function svgEl(tag, attrs = {}) {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  }
+
+  function zoneColor(id) {
+    const cs = getComputedStyle(document.documentElement);
+    const v = cs.getPropertyValue(`--zone-${id}`).trim();
+    return v || '#8a98aa';
+  }
+
+  function zoneLabel(z) {
+    const local = t().zoneNames[z.name];
+    return local ? `${z.name} · ${local}` : z.name;
+  }
+
+  function validate(d) {
+    const tr = t();
+    const leds = Array.isArray(d.leds) ? d.leds : [];
+    const W = Number(d.width) || 0;
+    const H = Number(d.height) || 0;
+    const eps = Math.max(1e-4, W * 0.0005);
+
+    const dupIds = [];
+    const seenIds = new Set();
+    const badIdx = [];
+    const oob = new Set();
+    const overlapPairs = [];
+    const overlapKeys = new Set();
+    const validZones = new Set((d.zones || []).map(z => z.id));
+    const badZoneKeys = [];
+
+    leds.forEach((k, i) => {
+      if (k.index !== i) badIdx.push(tr.issues.badIdxItem(k.id || i, k.index, i));
+      if (seenIds.has(k.id)) dupIds.push(k.id);
+      seenIds.add(k.id);
+      if (k.x < -eps || k.y < -eps || k.width <= 0 || k.height <= 0 || k.x + k.width > W + eps || k.y + k.height > H + eps) {
+        oob.add(k.index);
+      }
+      if (validZones.size && !validZones.has(k.zone)) badZoneKeys.push(`${k.id}: zone=${k.zone}`);
+    });
+
+    for (let i = 0; i < leds.length; i++) {
+      const a = leds[i];
+      for (let j = i + 1; j < leds.length; j++) {
+        const b = leds[j];
+        const ox = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const oy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        if (ox > eps && oy > eps) {
+          overlapKeys.add(a.index);
+          overlapKeys.add(b.index);
+          overlapPairs.push(`${a.id}(#${a.index}) ↔ ${b.id}(#${b.index})`);
+        }
+      }
+    }
+
+    const maxX = leds.length ? Math.max(...leds.map(k => k.x + k.width)) : 0;
+    const maxY = leds.length ? Math.max(...leds.map(k => k.y + k.height)) : 0;
+    const issues = [];
+    if (dupIds.length) issues.push({ level: 'danger', text: tr.issues.dupId([...new Set(dupIds)].join(', ')) });
+    if (badIdx.length) issues.push({ level: 'danger', text: tr.issues.badIdx(badIdx.slice(0, 6).join('; ') + (badIdx.length > 6 ? ' …' : '')) });
+    if (overlapPairs.length) issues.push({ level: 'danger', text: tr.issues.overlap(overlapPairs.length, overlapPairs.slice(0, 5).join(', ') + (overlapPairs.length > 5 ? ' …' : '')) });
+    if (oob.size) issues.push({ level: 'warn', text: tr.issues.oob(oob.size, [...oob].slice(0, 8).join(', ') + (oob.size > 8 ? ' …' : '')) });
+    if (badZoneKeys.length) issues.push({ level: 'warn', text: tr.issues.badZone(badZoneKeys.slice(0, 6).join(', ')) });
+    if (Math.abs(maxX - W) > eps || Math.abs(maxY - H) > eps) {
+      issues.push({ level: 'warn', text: tr.issues.bounds(W, H, maxX.toFixed(4), maxY.toFixed(4)) });
+    }
+
+    return { count: leds.length, W, H, maxX, maxY, dupIds, badIdx, overlapPairs, overlapKeys, oob, badZoneKeys, issues };
+  }
+
+  function renderStatus() {
+    const tr = t();
+    const strip = $('status-strip');
+    const card = $('issues-card');
+    const body = $('issues-body');
+    if (!report) { strip.innerHTML = ''; card.hidden = true; return; }
+
+    const pill = (cls, txt) => `<span class="pill${cls ? ' ' + cls : ''}"><span class="pill-dot" aria-hidden="true"></span>${esc(txt)}</span>`;
+    strip.innerHTML = [
+      `<span class="pill">${esc(tr.pills.keys(report.count))}</span>`,
+      report.overlapPairs.length ? pill('is-danger', tr.pills.overlapBad(report.overlapPairs.length)) : pill('is-ok', tr.pills.overlapOk),
+      report.badIdx.length ? pill('is-danger', tr.pills.idxBad) : pill('is-ok', tr.pills.idxOk),
+      report.dupIds.length ? pill('is-danger', tr.pills.dupBad(report.dupIds.length)) : pill('is-ok', tr.pills.dupOk),
+      report.oob.size ? pill('is-warn', tr.pills.oobBad(report.oob.size)) : pill('is-ok', tr.pills.oobOk),
+    ].join('');
+
+    if (report.issues.length) {
+      card.hidden = false;
+      body.innerHTML = report.issues.map(it => `<div class="issue-item is-${it.level}">${esc(it.text)}</div>`).join('');
+    } else {
+      card.hidden = true;
+    }
+  }
+
+  function renderZones() {
+    const tr = t();
+    const head = $('board-card-head');
+    const bar = $('zone-bar');
+    const zones = data?.zones || [];
+    if (!zones.length) { head.hidden = true; return; }
+    head.hidden = false;
+
+    const allBtn = `<button type="button" class="zone-chip ${activeZone === 'all' ? 'is-current' : ''}" data-zone="all">${esc(tr.allZones)} <span class="zone-cnt">${data.leds.length}</span></button>`;
+    const items = zones.map(z => {
+      const cnt = data.leds.filter(k => k.zone === z.id).length;
+      const color = zoneColor(z.id);
+      return `<button type="button" class="zone-chip ${activeZone === String(z.id) ? 'is-current' : ''}" data-zone="${esc(z.id)}"><span class="zone-dot" style="background:${color}"></span>${esc(zoneLabel(z))} <span class="zone-cnt">${cnt}</span></button>`;
+    });
+    bar.innerHTML = allBtn + items.join('');
+    bar.querySelectorAll('[data-zone]').forEach(btn => {
+      btn.onclick = () => { activeZone = btn.dataset.zone; renderZones(); renderBoard(); };
+    });
+  }
+
+  function renderMeta() {
+    const tr = t();
+    if (!data) {
+      $('insp-title').textContent = tr.noLayoutTitle;
+      $('insp-sub').textContent = tr.noLayoutSub;
+      $('meta-kv').className = 'insp-empty';
+      $('meta-kv').textContent = tr.noData;
+      return;
+    }
+    $('insp-title').textContent = data.name || data.id || tr.unnamedLayout;
+    $('insp-sub').textContent = fileName || `${data.id || 'layout'}.json`;
+    const rows = [
+      ['id', data.id ?? '—'],
+      ['category', data.category ?? '—'],
+      ['defaultGap', data.defaultGap ?? '—'],
+      ['coordOrigin', data.coordOrigin ?? '—'],
+      ['unit', data.unit ?? (Number(data.width) === 1 ? tr.metaRows.unitNorm : tr.metaRows.unitCustom)],
+      [tr.metaRows.canvas, `${data.width} × ${data.height}`],
+      [tr.metaRows.keyCount, `${(data.leds || []).length}`],
+    ];
+    $('meta-kv').className = 'kv-list';
+    $('meta-kv').innerHTML = rows.map(([k, v]) => `<div class="kv-row"><span class="k">${esc(k)}</span><span class="v">${esc(v)}</span></div>`).join('');
+  }
+
+  function renderKeyInspector() {
+    const tr = t();
+    const el = $('key-kv');
+    const copyBtn = $('copy-key-btn');
+    if (!data || selectedIdx === null) {
+      copyBtn.hidden = true;
+      el.className = 'insp-empty';
+      el.textContent = tr.noKeySelected;
+      return;
+    }
+    const k = data.leds.find(x => x.index === selectedIdx);
+    if (!k) { copyBtn.hidden = true; return; }
+    copyBtn.hidden = false;
+
+    const zObj = (data.zones || []).find(z => z.id === k.zone);
+    const zClr = zoneColor(k.zone);
+    const flags = [];
+    if (report?.overlapKeys.has(k.index)) flags.push({ cls: 'is-danger', text: tr.keyRows.overlap });
+    if (report?.oob.has(k.index)) flags.push({ cls: 'is-warn', text: tr.keyRows.oob });
+
+    const statusHtml = flags.length
+      ? `<span class="v ${flags[0].cls}">${esc(flags.map(f => f.text).join(' · '))}</span>`
+      : `<span class="v is-ok">${esc(tr.keyRows.ok)}</span>`;
+
+    const rows = [
+      ['index', k.index],
+      ['x / y', `${k.x} / ${k.y}`],
+      ['w / h', `${k.width} / ${k.height}`],
+      [tr.keyRows.ratioW, (k.width / data.width).toFixed(5)],
+      [tr.keyRows.ratioH, (k.height / data.width).toFixed(5)],
+    ];
+
+    el.className = 'kv-list';
+    el.innerHTML = `
+      <div class="key-preview-banner">
+        <span class="keycap-mini" style="border-color:${zClr}">${esc(k.label ?? k.id)}</span>
+        <div class="key-preview-meta">
+          <span class="key-preview-id">${esc(k.id)}</span>
+          <span class="key-preview-zone"><span class="zone-dot" style="background:${zClr}"></span>${esc(zObj ? `${k.zone} · ${zoneLabel(zObj)}` : `zone ${k.zone}`)}</span>
+        </div>
+      </div>
+      ${rows.map(([kk, vv]) => `<div class="kv-row"><span class="k">${esc(kk)}</span><span class="v">${esc(vv)}</span></div>`).join('')}
+      <div class="kv-row"><span class="k">${esc(tr.keyRows.status)}</span>${statusHtml}</div>
+    `;
+  }
+
+  function applyZoom() {
+    $('zoom-reset').textContent = `${Math.round(zoom * 100)}%`;
+    const host = $('svg-host');
+    host.style.width = `${Math.round(zoom * 100)}%`;
+  }
+
+  function renderBoard() {
+    const host = $('svg-host');
+    if (!data || !report) {
+      host.style.display = 'none';
+      $('empty-state').style.display = 'flex';
+      return;
+    }
+    $('empty-state').style.display = 'none';
+    host.style.display = 'block';
+    host.innerHTML = '';
+
+    const W_RAW = Math.max(1e-6, Number(data.width) || 1);
+    const H_RAW = Math.max(1e-6, Number(data.height) || 1);
+    const S = 1000 / W_RAW;
+    const W = 1000;
+    const H = H_RAW * S;
+    const pad = 12;
+
+    const showIdx = $('opt-idx').checked;
+    const showZones = $('opt-zones').checked;
+    const showBox = $('opt-box').checked;
+    const showIssues = $('opt-issues').checked;
+
+    const cs = getComputedStyle(document.documentElement);
+    const boardBg = cs.getPropertyValue('--board-bg').trim();
+    const keyHighlight = cs.getPropertyValue('--key-highlight').trim();
+    const keyStroke = cs.getPropertyValue('--key-stroke').trim();
+    const keyText = cs.getPropertyValue('--key-text').trim();
+    const keyIdx = cs.getPropertyValue('--key-idx').trim();
+    const dangerColor = cs.getPropertyValue('--danger').trim();
+    const warnColor = cs.getPropertyValue('--warn').trim();
+    const accent = cs.getPropertyValue('--accent').trim();
+
+    const svg = svgEl('svg', {
+      viewBox: `${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`,
+      xmlns: NS,
+      role: 'img',
+      'aria-label': data.name || data.id || 'keyboard layout',
+    });
+
+    if (showBox) {
+      svg.appendChild(svgEl('rect', {
+        x: -3, y: -3, width: W + 6, height: H + 6, rx: 12,
+        fill: boardBg,
+        stroke: keyStroke,
+        'stroke-width': 1.2,
+      }));
+    }
+
+    for (const k of (data.leds || [])) {
+      const x = k.x * S, y = k.y * S, w = k.width * S, h = k.height * S;
+      const rx = Math.max(3.5, Math.min(w, h) * 0.16);
+      const dimmed = activeZone !== 'all' && String(k.zone) !== activeZone;
+      const isOverlap = showIssues && report.overlapKeys.has(k.index);
+      const isOob = showIssues && report.oob.has(k.index);
+      const isSel = selectedIdx === k.index;
+
+      const fill = isOverlap ? dangerColor
+        : isOob ? warnColor
+        : showZones ? zoneColor(k.zone)
+        : accent;
+
+      const g = svgEl('g', { class: `key-node${isSel ? ' is-selected' : ''}` });
+      g.style.opacity = dimmed ? '0.18' : '1';
+      g.onclick = () => { selectedIdx = k.index; renderKeyInspector(); renderBoard(); };
+
+      // Key base
+      g.appendChild(svgEl('rect', {
+        class: 'key-body',
+        x, y, width: w, height: h, rx,
+        fill,
+        'fill-opacity': isOverlap || isOob ? '0.42' : (showZones ? '0.24' : '0.18'),
+        stroke: isOverlap ? dangerColor : isOob ? warnColor : keyStroke,
+        'stroke-width': isOverlap || isOob ? 2 : 1.05,
+      }));
+
+      // Subtle top bevel sheen for tactile keycap feel
+      if (w > 14 && h > 14) {
+        g.appendChild(svgEl('line', {
+          x1: x + rx * 0.85,
+          y1: y + 1.15,
+          x2: x + w - rx * 0.85,
+          y2: y + 1.15,
+          stroke: keyHighlight,
+          'stroke-width': 1.1,
+          'stroke-linecap': 'round',
+          'pointer-events': 'none',
+        }));
+      }
+
+      const label = String(k.label ?? k.id ?? '');
+      const fs = Math.max(7.2, Math.min(h * 0.34, (w * 0.84) / Math.max(1, label.length * 0.62)));
+      const txt = svgEl('text', {
+        x: x + w / 2,
+        y: y + h / 2 + (showIdx ? h * 0.08 : 0.5),
+        'text-anchor': 'middle',
+        'dominant-baseline': 'middle',
+        'font-family': 'Instrument Sans, Inter, Segoe UI, system-ui, sans-serif',
+        'font-size': fs.toFixed(1),
+        'font-weight': '600',
+        fill: keyText,
+        'pointer-events': 'none',
+      });
+      txt.textContent = label;
+      g.appendChild(txt);
+
+      if (showIdx) {
+        const it = svgEl('text', {
+          x: x + Math.max(3.5, w * 0.09),
+          y: y + Math.max(8.5, h * 0.22),
+          'font-family': 'ui-monospace, Menlo, Consolas, monospace',
+          'font-size': Math.max(6, h * 0.165).toFixed(1),
+          fill: keyIdx,
+          'pointer-events': 'none',
+        });
+        it.textContent = k.index;
+        g.appendChild(it);
+      }
+      svg.appendChild(g);
+    }
+
+    host.appendChild(svg);
+    applyZoom();
+  }
+
+  function loadObject(obj, name) {
+    if (!obj || !Array.isArray(obj.leds)) {
+      toast(t().toasts.missingLeds);
+      return;
+    }
+    data = obj;
+    fileName = name || `${obj.id || 'layout'}.json`;
+    activeZone = 'all';
+    selectedIdx = null;
+    zoom = 1;
+    report = validate(data);
+
+    const chip = $('file-chip');
+    chip.textContent = fileName;
+    chip.title = fileName;
+    chip.hidden = false;
+
+    $('dl-svg-btn').disabled = false;
+    $('copy-report-btn').disabled = false;
+    $('dl-norm-btn').disabled = false;
+    renderStatus();
+    renderZones();
+    renderMeta();
+    renderKeyInspector();
+    renderBoard();
+  }
+
+  async function loadFile(f) {
+    if (!f) return;
+    try {
+      const obj = JSON.parse(await f.text());
+      loadObject(obj, f.name);
+      toast(t().toasts.loaded(f.name));
+    } catch {
+      toast(t().toasts.parseError);
+    }
+  }
+
+  // Wire controls
+  $('open-btn').onclick = () => $('file-input').click();
+  $('empty-open-btn').onclick = () => $('file-input').click();
+  $('file-input').onchange = (e) => { loadFile(e.target.files[0]); e.target.value = ''; };
+
+  const dz = $('drop-zone');
+  ['dragenter', 'dragover'].forEach(evt => dz.addEventListener(evt, e => { e.preventDefault(); dz.classList.add('is-dragover'); }));
+  ['dragleave', 'drop'].forEach(evt => dz.addEventListener(evt, e => { e.preventDefault(); dz.classList.remove('is-dragover'); }));
+  dz.addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (f) loadFile(f); });
+
+  ['opt-idx', 'opt-zones', 'opt-box', 'opt-issues'].forEach(id => {
+    $(id).onchange = () => { if (data) renderBoard(); };
+  });
+
+  $('zoom-out').onclick = () => { zoom = Math.max(0.6, +(zoom - 0.15).toFixed(2)); applyZoom(); };
+  $('zoom-in').onclick = () => { zoom = Math.min(2.2, +(zoom + 0.15).toFixed(2)); applyZoom(); };
+  $('zoom-reset').onclick = () => { zoom = 1; applyZoom(); };
+
+  $('demo-btn').onclick = () => {
+    const sample = {
+      id: 'demo-ansi-sample',
+      name: 'Demo ANSI Sample',
+      category: 'keyboard',
+      defaultGap: 0.005,
+      width: 1.0,
+      height: 0.36,
+      coordOrigin: 'topLeft',
+      zones: [
+        { id: 0, name: 'main' },
+        { id: 1, name: 'function' },
+        { id: 2, name: 'arrows' },
+        { id: 3, name: 'numpad' },
+      ],
+      leds: [
+        { index: 0, id: 'Esc', label: 'Esc', x: 0.0, y: 0.0, width: 0.12, height: 0.08, zone: 1 },
+        { index: 1, id: 'F1', label: 'F1', x: 0.125, y: 0.0, width: 0.12, height: 0.08, zone: 1 },
+        { index: 2, id: 'F2', label: 'F2', x: 0.25, y: 0.0, width: 0.12, height: 0.08, zone: 1 },
+        { index: 3, id: 'F3', label: 'F3', x: 0.375, y: 0.0, width: 0.12, height: 0.08, zone: 1 },
+        { index: 4, id: 'Q', label: 'Q', x: 0.0, y: 0.12, width: 0.12, height: 0.115, zone: 0 },
+        { index: 5, id: 'W', label: 'W', x: 0.125, y: 0.12, width: 0.12, height: 0.115, zone: 0 },
+        { index: 6, id: 'E', label: 'E', x: 0.25, y: 0.12, width: 0.12, height: 0.115, zone: 0 },
+        { index: 7, id: 'R', label: 'R', x: 0.375, y: 0.12, width: 0.12, height: 0.115, zone: 0 },
+        { index: 8, id: 'A', label: 'A', x: 0.03, y: 0.245, width: 0.12, height: 0.115, zone: 0 },
+        { index: 9, id: 'S', label: 'S', x: 0.155, y: 0.245, width: 0.12, height: 0.115, zone: 0 },
+        { index: 10, id: 'D', label: 'D', x: 0.28, y: 0.245, width: 0.12, height: 0.115, zone: 0 },
+        { index: 11, id: 'Up', label: '↑', x: 0.635, y: 0.12, width: 0.095, height: 0.115, zone: 2 },
+        { index: 12, id: 'Left', label: '←', x: 0.535, y: 0.245, width: 0.095, height: 0.115, zone: 2 },
+        { index: 13, id: 'Down', label: '↓', x: 0.635, y: 0.245, width: 0.095, height: 0.115, zone: 2 },
+        { index: 14, id: 'Right', label: '→', x: 0.735, y: 0.245, width: 0.095, height: 0.115, zone: 2 },
+        { index: 15, id: 'Num7', label: '7', x: 0.88, y: 0.12, width: 0.12, height: 0.115, zone: 3 },
+        { index: 16, id: 'Num4', label: '4', x: 0.88, y: 0.245, width: 0.12, height: 0.115, zone: 3 },
+      ],
+    };
+    loadObject(sample, 'demo-ansi-sample.json');
+  };
+
+  $('copy-key-btn').onclick = async () => {
+    if (!data || selectedIdx === null) return;
+    const k = data.leds.find(x => x.index === selectedIdx);
+    if (!k) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(k, null, 2));
+      toast(t().toasts.copiedKey);
+    } catch {
+      toast(t().toasts.copyFailed);
+    }
+  };
+
+  $('dl-svg-btn').onclick = () => {
+    const svg = $('svg-host').querySelector('svg');
+    if (!svg) return;
+    const blob = new Blob([svg.outerHTML], { type: 'image/svg+xml;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${data.id || 'keyboard'}.svg`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast(t().toasts.exportedSvg);
+  };
+
+  $('copy-report-btn').onclick = async () => {
+    if (!data || !report) return;
+    const tr = t();
+    const lines = [
+      tr.report.layout(data.id, data.name || ''),
+      tr.report.stats(report.count, report.overlapPairs.length, report.oob.size, report.badIdx.length === 0, report.dupIds.length === 0),
+    ];
+    if (report.issues.length) {
+      lines.push(tr.report.issuesTitle);
+      report.issues.forEach(it => lines.push(`  - ${it.text}`));
+    }
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      toast(tr.toasts.copiedSummary);
+    } catch {
+      toast(tr.toasts.copyFailed);
+    }
+  };
+
+  $('dl-norm-btn').onclick = () => {
+    if (!data) return;
+    const W = Number(data.width) || 1;
+    const r6 = (v) => Number((Number(v) / W).toFixed(6));
+    const out = {
+      ...data,
+      width: 1.0,
+      height: r6(data.height),
+      leds: data.leds.map(k => ({
+        ...k,
+        x: r6(k.x),
+        y: r6(k.y),
+        width: r6(k.width),
+        height: r6(k.height),
+      })),
+    };
+    delete out.unit;
+    const blob = new Blob([JSON.stringify(out, null, 2) + '\n'], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${data.id || 'layout'}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast(t().toasts.exportedNorm);
+  };
+
+  // Init
+  applyTheme();
+  applyLanguage();
+})();
+</script>
+</body>
+</html>

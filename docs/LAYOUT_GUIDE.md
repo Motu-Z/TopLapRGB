@@ -129,7 +129,7 @@
 
 1. 复制 `layouts/` 中最接近的布局文件并按第 1 节重命名。
 2. 调整 `name`、`category`、`zones` 与各按键的坐标、`id`、`label`、`zone`。
-3. 在应用设置页切换至新布局，核对预览轮廓与逐键位置；若涉及新设备协议或新增键位 `id`，同步附带 `TopLapRgb.Diag --json` 输出。
+3. 用浏览器打开 `tools/LayoutPreview.html` 拖入布局文件预览轮廓、分区与逐键位置；在应用设置页切换至新布局复核实际效果；若涉及新设备协议或新增键位 `id`，同步附带 `TopLapRgb.Diag --json` 输出。
 4. 通过下方检查项后提交 Pull Request。
 
 ### 提交前检查清单
