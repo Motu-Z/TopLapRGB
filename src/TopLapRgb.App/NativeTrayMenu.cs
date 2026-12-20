@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using TopLapRgb.Core;
 
-namespace TopLapRgb.Playground;
+namespace TopLapRgb.App;
 
 /// <summary>原生托盘菜单：沿用 Zentwik 的 uxtheme 明暗入口，菜单在弹出前定好主题。</summary>
 internal static class NativeTrayMenu

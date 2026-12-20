@@ -5,14 +5,14 @@ using Microsoft.Win32;
 using TopLapRgb.Core;
 using TopLapRgb.Host;
 
-namespace TopLapRgb.Playground;
+namespace TopLapRgb.App;
 
 internal sealed class TrayApplicationContext : ApplicationContext
 {
     private const int TooltipMaxLength = 63;
-    private const string TrayIconResourceName = "TopLapRgb.Playground.Assets.TopLapRGB.ico";
-    private const string TrayDarkResourceName = "TopLapRgb.Playground.Assets.tray-on-dark.bin";
-    private const string TrayLightResourceName = "TopLapRgb.Playground.Assets.tray-on-light.bin";
+    private const string TrayIconResourceName = "TopLapRgb.App.Assets.TopLapRGB.ico";
+    private const string TrayDarkResourceName = "TopLapRgb.App.Assets.tray-on-dark.bin";
+    private const string TrayLightResourceName = "TopLapRgb.App.Assets.tray-on-light.bin";
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private readonly TopLapRgbServer _server;

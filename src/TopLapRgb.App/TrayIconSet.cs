@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace TopLapRgb.Playground;
+namespace TopLapRgb.App;
 
 /// <summary>托盘位图包：magic "ZWT1" | int32 档数 | 每档 [宽][高][BGRA 像素]（顶行在前，直通 alpha）。</summary>
 internal sealed class TrayIconSet

@@ -9,7 +9,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{11111111
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TopLapRgb.Core", "src\TopLapRgb.Core\TopLapRgb.Core.csproj", "{22222222-2222-4222-8222-222222222201}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TopLapRgb.Playground", "src\TopLapRgb.Playground\TopLapRgb.Playground.csproj", "{22222222-2222-4222-8222-222222222202}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TopLapRgb.App", "src\TopLapRgb.App\TopLapRgb.App.csproj", "{22222222-2222-4222-8222-222222222202}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TopLapRgb.Tests", "tests\TopLapRgb.Tests\TopLapRgb.Tests.csproj", "{22222222-2222-4222-8222-222222222203}"
 EndProject

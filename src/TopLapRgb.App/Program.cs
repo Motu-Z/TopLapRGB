@@ -8,7 +8,7 @@ using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
 
-namespace TopLapRgb.Playground;
+namespace TopLapRgb.App;
 
 internal static class Program
 {
@@ -135,7 +135,8 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
 
-        var layout = KeyboardLayout.LoadFile(FindLayoutFile(args));
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog)];
+        var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
         GdiScreenSampleSource.TryCreate(out var screenSource, out string? screenError, 9, 4);
@@ -143,35 +144,19 @@ internal static class Program
         var idleMonitor = new GlobalIdleMonitor();
         using var rawInput = new RawInputKeyboard(layout);
 
-        TongfangDeviceLease? deviceLease = null;
-        TongfangProbeResult? probe = null;
-        TongfangKeyboard? keyboard = null;
-        TongfangOutputPipeline? pipeline = null;
+        ILightingDevice? device = null;
         string? deviceMessage = null;
         string leaseWarning = "";
-        if (TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", TimeSpan.FromMilliseconds(200), out deviceLease, out string leaseMessage))
+        foreach (var entry in drivers)
         {
-            // 已取得单写者租约：先按标记做一次强杀自愈，再探测/挂载硬件。
-            TongfangModeMarker.TrySelfHeal(msg => Console.WriteLine("[自愈] " + msg));
-            probe = TongfangProbe.Probe(ec: new AcpiDriverEcReader(), log: FirmwareLog);
-            if (probe.Keyboard != null)
+            if (entry.TryOpen(layout, out var opened, out string detail))
             {
-                keyboard = probe.Keyboard;
-                pipeline = new TongfangOutputPipeline(layout, probe.LedCapability, keyboard);
+                device = opened;
+                deviceMessage = detail;
+                break;
             }
-            else if (probe != null)
-            {
-                deviceMessage = probe.Detail + (probe.Failure != null ? "：" + probe.Failure : "");
-                probe.Dispose();
-                probe = null;
-                deviceLease?.Dispose();
-                deviceLease = null;
-            }
-        }
-        else
-        {
-            deviceMessage = leaseMessage;
-            leaseWarning = leaseMessage;
+            if (!string.IsNullOrEmpty(detail)) deviceMessage = detail;
+            if (entry is TongfangDriverEntry { LeaseWarning: { } warning }) leaseWarning = warning;
         }
 
         string statePath = Path.Combine(
@@ -186,10 +171,11 @@ internal static class Program
         if (!rawInput.Start()) Console.Error.WriteLine($"RawInput 不可用：{rawInput.LastError}");
         if (audioSource == null) Console.Error.WriteLine($"音频频谱不可用：{audioError}");
         if (screenSource == null) Console.Error.WriteLine($"屏幕采样不可用：{screenError}");
-        if (keyboard != null)
-            Console.WriteLine($"硬件已挂载：{probe!.Detail}");
+        if (device != null)
+            Console.WriteLine($"硬件已挂载：{deviceMessage}");
         else if (!string.IsNullOrEmpty(deviceMessage))
             Console.WriteLine($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
+        bool hardwareAttached = device != null;
 
         var saveGate = new SemaphoreSlim(1, 1);
         async Task PersistStateAsync(LightingState snapshot, CancellationToken token)
@@ -214,9 +200,14 @@ internal static class Program
         {
             Layout = layout,
             State = state,
-            Firmware = keyboard != null ? (IFirmwareController)keyboard : NullFirmwareController.Instance,
-            Keyboard = keyboard,
-            Pipeline = pipeline,
+            Firmware = device?.Firmware ?? NullFirmwareController.Instance,
+            Device = device,
+            InterfacePathFilter = path =>
+            {
+                foreach (var entry in drivers)
+                    if (entry.InterfacePathFilter(path)) return true;
+                return false;
+            },
             Audio = audioSource,
             Screen = screenSource,
             Power = powerMonitor,
@@ -242,16 +233,13 @@ internal static class Program
             HardwareRecoverer = failed =>
             {
                 // 已持有单写者租约，直接重探测；新实例接管后由运行时释放旧实例。
-                var recoveredProbe = TongfangProbe.Probe(ec: new AcpiDriverEcReader(), log: FirmwareLog);
-                if (recoveredProbe.Keyboard is not { } recoveredKeyboard)
+                foreach (var entry in drivers)
                 {
-                    recoveredProbe.Dispose();
-                    return null;
+                    if (!entry.TryOpen(layout, out var recovered, out _)) continue;
+                    device = recovered;
+                    return new HardwareRecoveryResult(recovered!);
                 }
-                probe = recoveredProbe;
-                keyboard = recoveredKeyboard;
-                pipeline = new TongfangOutputPipeline(layout, recoveredProbe.LedCapability, recoveredKeyboard);
-                return new HardwareRecoveryResult(recoveredKeyboard, pipeline);
+                return null;
             },
         });
 
@@ -260,9 +248,10 @@ internal static class Program
         {
             try
             {
-                if (keyboard is { } kb && (kb.SoftwareStreaming || kb.Faulted))
+                if (device is { } current && (current.SoftwareStreaming || current.Faulted))
                 {
-                    if (!kb.HandBackToFirmware()) kb.HandBackBestEffort();
+                    if (!current.HandBackToFirmware() && current is TongfangLightingDevice tongfang)
+                        tongfang.HandBackBestEffort();
                 }
             }
             catch
@@ -300,9 +289,8 @@ internal static class Program
             try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
-            keyboard?.Dispose();
-            probe?.Dispose();
-            deviceLease?.Dispose();
+            device?.Dispose();
+            foreach (var entry in drivers) (entry as IDisposable)?.Dispose();
             audioSource?.Dispose();
             screenSource?.Dispose();
         }
@@ -343,7 +331,7 @@ internal static class Program
         {
             server.StartAsync().GetAwaiter().GetResult();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
-            Console.WriteLine($"TopLapRGB Playground: {server.Url}");
+            Console.WriteLine($"TopLapRGB: {server.Url}");
             if (!args.Contains("--no-browser")) OpenBrowser(server.Url);
             if (consoleMode)
             {
@@ -351,7 +339,7 @@ internal static class Program
             }
             else
             {
-                using var tray = new TrayApplicationContext(server, server.Url, keyboard != null, deviceMessage, leaseWarning, ShutdownAsync);
+                using var tray = new TrayApplicationContext(server, server.Url, hardwareAttached, deviceMessage, leaseWarning, ShutdownAsync);
                 Application.Run(tray);
             }
         }
@@ -376,7 +364,7 @@ internal static class Program
         }
     }
 
-    private static string FindLayoutFile(string[] args)
+    private static string FindLayoutFile(string[] args, IDeviceDriverEntry[] drivers)
     {
         string? requested = null;
         for (int i = 0; i < args.Length; i++)
@@ -401,9 +389,13 @@ internal static class Program
             return FindLayoutByName("generic-ansi-102.json")
                 ?? throw new FileNotFoundException("layouts/generic-ansi-102.json not found.");
         }
-        return FindLayoutByName("tongfang-ansi-101.json")
-            ?? FindLayoutByName("generic-ansi-102.json")
-            ?? throw new FileNotFoundException("layouts/tongfang-ansi-101.json and layouts/generic-ansi-102.json not found.");
+        foreach (var driver in drivers)
+        {
+            string? path = FindLayoutByName(driver.DefaultLayoutId + ".json");
+            if (path != null) return path;
+        }
+        return FindLayoutByName("generic-ansi-102.json")
+            ?? throw new FileNotFoundException("layouts/generic-ansi-102.json not found.");
     }
 
     private static string? FindLayoutByName(string name)
