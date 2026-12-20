@@ -32,7 +32,7 @@ docs/handoff/
 # 本地维护文档（不入库）
 docs/MASTER_BLUEPRINT.md
 docs/KNOWN_ISSUES.md
-docs/THIRD_PARTY_NOTICES.md
+docs/codebase/
 
 # IDE 与编辑器
 .vs/

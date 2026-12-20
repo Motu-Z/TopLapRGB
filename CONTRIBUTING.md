@@ -1,39 +1,46 @@
-# 贡献说明
+# 贡献指南
 
-## 提交规范
+感谢你参与 TopLapRGB。开始前可以先看一眼 [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) 和 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)。
+
+## 提交与 PR 规范
 
 提交信息采用 Conventional Commits：
 
-```
+```text
 <类型>(<范围>): <描述>
 ```
 
-常用类型：`feat` 新功能、`fix` 修复、`docs` 文档、`refactor` 重构、`test` 测试、`chore` 杂项。范围可选，如 `drivers`、`host`、`web`。示例：`refactor(drivers): 同方驱动归入 Drivers 子目录`。
+常用类型：`feat` 新功能、`fix` 修复、`docs` 文档、`refactor` 重构、`test` 测试、`chore` 杂项。范围可选（如 `drivers`、`host`、`web`）。
 
-## 分支与流程
+- 维护者日常改动直接提交到 `main`；外部贡献请从 `main` 新建分支（建议 `<类型>/<简述>`），通过 PR 合入。
+- PR 正文使用 `Refs #n` 关联对应 Issue。
+- 涉及第三方代码或参考实现时，请遵守 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) 中的许可证边界。
 
-- 从 `main` 建特性分支，命名 `<类型>/<简述>`。
-- PR 正文用 `Refs #n` 关联问题，不自动关闭。
+## 本地构建与前端联调
 
-## 前端构建
+需要 `.NET 10 SDK` 与 `Node.js` / `pnpm`（`corepack enable`）。
 
-`web/` 是独立 Vite + Svelte 前端。修改 `web/` 后必须重新构建并提交产物（当前产物位于 `src/TopLapRgb.Playground/wwwroot/`，计划按蓝图 `B-19` 收归单一嵌入归属后同步更新）：
+`web/` 是独立的 Vite + Svelte 前端。修改 `web/` 后需要重新构建产物（当前输出到 `src/TopLapRgb.Playground/wwwroot/`，由 `TopLapRgb.Host` 嵌入）并一并提交：
 
 ```bash
-cd web && corepack pnpm build && cd ..
-dotnet build TopLapRGB.sln -c Debug
+cd web && corepack pnpm install --frozen-lockfile && corepack pnpm check && corepack pnpm build
+cd .. && dotnet build TopLapRGB.sln -c Debug
 ```
 
-前端联调用 Playground 输出的本地地址（支持 `127.0.0.1`），`?embed=1` 跳过首页。不要给前端另起 dev server：服务端只信任同端口来源。
+前端联调请直接访问 `TopLapRGB.exe --console` 输出的本地 `127.0.0.1` 地址（追加 `?embed=1` 可跳过首页）。不要另起前端 dev server，服务端仅信任同端口同源请求。
 
 ## 验证要求
 
-提交前确认 Debug 与 Release 均 0 警告 0 错误，`dotnet test TopLapRGB.sln` 全过。涉及硬件路径的改动请附真机回读结果；涉及第三方代码或参考实现借鉴时遵守许可证边界，仅移植思路与协议语义，不复制受限源码。
+提交前请确认：
 
-## 新机型适配
+- Debug 与 Release 构建均 0 警告、0 错误。
+- `dotnet test TopLapRGB.sln` 全部通过（未设置 `TOPLAPRGB_HW_TEST=1` 时，真机硬件测试会自动跳过）。
+- 涉及硬件读写路径的改动，请在 PR 中附真机验证或回读结果。
 
-参见 [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)（文档中已如实标注当前耦合现状与阶段 4 解耦目标）。
+## 适配新设备
 
-## 版本规则
+想为未支持的笔记本或外接键盘补充适配，请先查阅 [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)。如果只是提供设备信息，请使用独立工具 `TopLapRgb.Diag --json` 采集后提交「新设备适配」Issue。
 
-版本号遵循 SemVer（`MAJOR.MINOR.PATCH`），当前处于 `0.x` 未发布阶段，正式发布前不打 tag。
+## 版本与发版
+
+版本号遵循 SemVer，由 Git tag（`vX.Y.Z`）驱动，GitHub Actions 会自动构建、打包并生成 Release。日常 PR 合入后由维护者统一整理 `CHANGELOG.md` 并安排发版。
