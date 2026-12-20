@@ -1,6 +1,6 @@
 # 更新日志
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-21
 
 ### 新增
 - 键盘布局规范文档 `docs/LAYOUT_GUIDE.md`，新增 `generic-ansi-87`、`generic-ansi-104`、`tongfang-gm5-ansi-85` 布局并按规范重算 `tongfang-ansi-101`，默认回退布局改为 `generic-ansi-104`
