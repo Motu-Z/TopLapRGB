@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <RepositoryType>git</RepositoryType>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -18,9 +18,9 @@
       <Output TaskParameter="ConsoleOutput" PropertyName="_GitSha" />
     </Exec>
     <PropertyGroup Condition="'$(_GitSha)' != ''">
-      <_LocalVersion>$(_GitTag)</_LocalVersion>
-      <_LocalVersion Condition="'$(_LocalVersion)' == ''">$(Version)</_LocalVersion>
-      <_LocalVersion>$([System.String]::Copy('$(_LocalVersion)').TrimStart('v'))</_LocalVersion>
+      <_TagVersion>$([System.String]::Copy('$(_GitTag)').TrimStart('v'))</_TagVersion>
+      <_LocalVersion>$(Version)</_LocalVersion>
+      <_LocalVersion Condition="'$(_TagVersion)' != '' and $([System.Version]::Parse('$(_TagVersion)')) &gt; $([System.Version]::Parse('$(Version)'))">$(_TagVersion)</_LocalVersion>
       <Version>$(_LocalVersion)+dev.$(_GitSha)</Version>
     </PropertyGroup>
   </Target>

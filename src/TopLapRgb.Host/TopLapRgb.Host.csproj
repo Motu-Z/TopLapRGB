@@ -10,10 +10,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
-    <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
     <ProjectReference Include="..\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="..\TopLapRgb.Playground\wwwroot\**\*" LogicalName="TopLapRgb.Playground.wwwroot.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="wwwroot\**\*" LogicalName="TopLapRgb.Host.wwwroot.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -20,8 +20,6 @@
   let recordingIdx = $state<number | null>(null);
   let diagOpen = $state(false);
 
-  const FW_CUSTOM_PRESET_ID = 'fw-51';
-
   const ACTION_META: Record<GlobalHotkeyAction, { zh: string; en: string }> = {
     toggleLighting: { zh: '开关灯效', en: 'Toggle lighting' },
     nextEffect: { zh: '切换下一灯效', en: 'Next effect' },
@@ -60,8 +58,9 @@
   const activePresetLabel = $derived.by(() => {
     if (!fw?.supported) return '—';
     if (!fw.activePreset) return store.t('fwPresetNone');
-    if (fw.activePreset === FW_CUSTOM_PRESET_ID) return store.t('fwPresetCustom');
-    return fw.presets.find((p) => p.id === fw.activePreset)?.name || fw.activePreset;
+    const active = fw.presets.find((p) => p.id === fw.activePreset);
+    if (active?.isCustom) return store.t('fwPresetCustom');
+    return active?.name || fw.activePreset;
   });
 
   const diagJson = $derived(store.diagSnapshot());
@@ -408,7 +407,7 @@
                     ariaLabel={store.t('gFwPreset')}
                     options={fwPresets.map((p) => ({
                       value: p.id,
-                      label: `${p.name} (${p.id})`,
+                      label: p.isCustom ? store.t('fwPresetCustom') : `${p.name} (${p.id})`,
                     }))}
                     onchange={applyPreset}
                   />

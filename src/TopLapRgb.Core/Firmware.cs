@@ -7,7 +7,7 @@ public sealed record HardwareCapabilityReport(
     bool CanSwitchMode,
     bool CanWritePersist);
 
-public sealed record FirmwarePreset(string Id, string Name);
+public sealed record FirmwarePreset(string Id, string Name, bool IsCustom = false);
 
 public sealed record FirmwareState(bool Supported, bool CanRead, bool CanWritePersist, string? ActivePreset, IReadOnlyList<FirmwarePreset> Presets);
 

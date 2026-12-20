@@ -1,10 +1,10 @@
 # 新机型适配指南
 
-当前运行时与服务端仍直接引用同方驱动类型，分区写入接口暂未实现。以下分别列出目标规范与当前代码的实际适配步骤。
+运行时与服务端通过 `TopLapRgb.Core` 的 `ILightingDevice` / `IDeviceDriverEntry` 与驱动解耦；分区写入接口暂未实现。以下分别列出目标规范与当前代码的实际适配步骤。
 
-## 1. 目标架构（解耦后）
+## 1. 契约与数据声明
 
-1. 在 `TopLapRgb.Core` 定义统一设备抽象（`ILightingDevice` / `ISoftwareLightingStream`）。
+1. 在 `TopLapRgb.Core` 已有统一设备抽象 `ILightingDevice`、`IDeviceDriverEntry`、`HardwareRecoveryResult`。
 2. 数据驱动声明：
    - **`devices.json`**：声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选）、`profile` 与 `status`。当前仅作社区声明，运行时写入仍由探测与握手校验把关。
    - **`profiles/<model>.json`**：合并键帽显示布局、物理矩形 `phys: [x,y,w,h]` 与驱动偏移。
@@ -16,8 +16,9 @@
 | --- | --- | --- |
 | 1. 准备布局 | `layouts/<型号>.json` | 复制最接近的 JSON 并调整按键坐标与 `Zone`，核对键帽标签。 |
 | 2. 创建驱动项目 | `src/TopLapRgb.Drivers/<厂商>/` | 命名沿用 `TopLapRgb.Drivers.<厂商>`，引用 `TopLapRgb.Core`；可参考同方驱动的探针与 `HidChannel` 150ms 超时设计。 |
-| 3. 注册与接入 | `TopLapRgb.Host` / `TopLapRgb.Playground` | 在项目引用与设备探测处注册；非同方协议需同步调整运行时与服务端接入点。 |
-| 4. 验证 | 构建与真机 | Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过，并在 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md) 记录真机验证结果。 |
+| 3. 实现契约 | 驱动项目内 | 实现 `ILightingDevice`（`SubmitFrame` / `SaveStaticFrame` 负责协议编码）与 `IDeviceDriverEntry`（租约、探测、`DefaultLayoutId`、`InterfacePathFilter`），参考 `TongfangLightingDevice` / `TongfangDriverEntry`。 |
+| 4. 注册接入 | `src/TopLapRgb.App/Program.cs` | 在 `IDeviceDriverEntry[] drivers` 静态列表中加入条目；`TopLapRgb.Host` 无需修改。 |
+| 5. 验证 | 构建与真机 | Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过，并在 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md) 记录真机验证结果。 |
 
 ## 3. 约定与边界
 

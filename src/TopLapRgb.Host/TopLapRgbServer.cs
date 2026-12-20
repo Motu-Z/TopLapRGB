@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -16,7 +15,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TopLapRgb.Core;
-using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows;
 
 namespace TopLapRgb.Host;
@@ -26,8 +24,7 @@ public sealed class TopLapRgbServerOptions
     public required KeyboardLayout Layout { get; init; }
     public required LightingState State { get; init; }
     public IFirmwareController? Firmware { get; init; }
-    public TongfangKeyboard? Keyboard { get; init; }
-    public TongfangOutputPipeline? Pipeline { get; init; }
+    public ILightingDevice? Device { get; init; }
     public IAudioSpectrumSource? Audio { get; init; }
     public IScreenSampleSource? Screen { get; init; }
     public ITelemetryProvider? Telemetry { get; init; }
@@ -38,7 +35,8 @@ public sealed class TopLapRgbServerOptions
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<HotkeyConfig>? HotkeysChanged { get; init; }
     public string? LeaseWarning { get; init; }
-    public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<ILightingDevice?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<string, bool>? InterfacePathFilter { get; init; }
     public Action<LightingState>? StateChanged { get; init; }
     public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
@@ -49,7 +47,7 @@ public sealed class TopLapRgbServerOptions
 /// <summary>进程内 127.0.0.1 HTTP + WebSocket 控制台宿主，薄适配 TopLapRgbRuntime。</summary>
 public sealed class TopLapRgbServer : IAsyncDisposable
 {
-    private const string ResourcePrefix = "TopLapRgb.Playground.wwwroot.";
+    private const string ResourcePrefix = "TopLapRgb.Host.wwwroot.";
     private const int MaxStateBodyBytes = 256 * 1024;
     private const int MaxControlBodyBytes = 16 * 1024;
 
@@ -86,8 +84,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Layout = options.Layout,
             State = options.State,
             Firmware = options.Firmware,
-            Keyboard = options.Keyboard,
-            Pipeline = options.Pipeline,
+            Device = options.Device,
             Audio = options.Audio,
             Screen = options.Screen,
             Telemetry = options.Telemetry,
@@ -126,25 +123,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         _url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
         _runtime.Start();
         StartDeviceChangeMonitor();
-        Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Keyboard != null ? "user" : "none")}");
-    }
-
-    /// <summary>HID 接口路径形如 \\?\hid#vid_048d&pid_600b&amp;mi_01#...；无法识别 VID 的路径放行，避免漏掉恢复机会。</summary>
-    internal static bool IsTongfangHidPath(string path)
-    {
-        const string marker = "vid_";
-        int index = 0;
-        while ((index = path.IndexOf(marker, index, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            int valueStart = index + marker.Length;
-            bool boundaryBefore = index == 0 || path[index - 1] is '#' or '&' or '\\' or '/';
-            bool boundaryAfter = valueStart + 4 == path.Length || (valueStart + 4 < path.Length && path[valueStart + 4] is '&' or '#' or '\\');
-            if (boundaryBefore && boundaryAfter
-                && ushort.TryParse(path.AsSpan(valueStart, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort vendorId))
-                return vendorId == TongfangIds.VendorId;
-            index = valueStart;
-        }
-        return true;
+        Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Device != null ? "user" : "none")}");
     }
 
     private void StartDeviceChangeMonitor()
@@ -152,7 +131,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         if (_options.HardwareRecoverer == null) return;
         var monitor = new HidDeviceChangeMonitor
         {
-            InterfacePathFilter = IsTongfangHidPath,
+            InterfacePathFilter = _options.InterfacePathFilter,
             Log = Report,
         };
         monitor.DeviceArrived += _runtime.NotifyHardwareChanged;
@@ -169,7 +148,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     public void SuspendOutput() => _runtime.SuspendOutput();
     public bool ResumeOutput() => _runtime.ResumeOutput();
     public void DetachHardware() => _runtime.DetachHardware();
-    public void AttachHardware(TongfangKeyboard? keyboard, TongfangOutputPipeline? pipeline) => _runtime.AttachHardware(keyboard, pipeline);
+    public void AttachHardware(ILightingDevice? device) => _runtime.AttachHardware(device);
 
     public async Task StopAsync()
     {

@@ -1,5 +1,13 @@
 # 更新日志
 
+## [0.2.0] - Unreleased
+
+### 变更
+- `TopLapRgbServer` 与 `TopLapRgbServerOptions` 公开签名调整：硬件改由 `ILightingDevice` 注入（`Device` / `HardwareRecoverer` / `InterfacePathFilter`），外部宿主需适配新签名
+
+### 修复
+- 固件自定义画面预设改由 `isCustom` 标记识别，不再显示固定协议 ID
+
 ## [0.1.0] - 2026-12-20
 
 ### 新增

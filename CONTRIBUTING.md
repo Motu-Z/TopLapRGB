@@ -20,7 +20,7 @@
 
 需要 `.NET 10 SDK` 与 `Node.js` / `pnpm`（`corepack enable`）。
 
-`web/` 是独立的 Vite + Svelte 前端。修改 `web/` 后需要重新构建产物（当前输出到 `src/TopLapRgb.Playground/wwwroot/`，由 `TopLapRgb.Host` 嵌入）并一并提交：
+`web/` 是独立的 Vite + Svelte 前端。修改 `web/` 后需要重新构建产物（当前输出到 `src/TopLapRgb.Host/wwwroot/`，由 `TopLapRgb.Host` 嵌入）并一并提交：
 
 ```bash
 cd web && corepack pnpm install --frozen-lockfile && corepack pnpm check && corepack pnpm build

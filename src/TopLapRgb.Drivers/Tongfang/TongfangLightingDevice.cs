@@ -1,0 +1,43 @@
+using TopLapRgb.Core;
+
+namespace TopLapRgb.Drivers.Tongfang;
+
+public sealed class TongfangLightingDevice : ILightingDevice
+{
+    public const string Id = "tongfang";
+
+    private readonly TongfangKeyboard _keyboard;
+    private readonly TongfangOutputPipeline _pipeline;
+
+    public TongfangLightingDevice(KeyboardLayout layout, TongfangKeyboard keyboard, DeviceKey key,
+        HwCapability capability = HwCapability.PerKey)
+    {
+        _keyboard = keyboard;
+        Key = key;
+        _pipeline = new TongfangOutputPipeline(layout, capability, keyboard);
+    }
+
+    public DeviceKey Key { get; }
+    public string DriverId => Id;
+    public bool SoftwareStreaming => _keyboard.SoftwareStreaming;
+    public bool Faulted => _keyboard.Faulted;
+    public Func<string, bool>? InterfacePathFilter => TongfangHidFilter.Matches;
+    public IFirmwareController? Firmware => _keyboard;
+
+    public bool BeginSoftwareStreaming() => _keyboard.BeginSoftwareStreaming();
+    public bool ReenterSoftwareStreaming() => _keyboard.ReenterSoftwareStreaming();
+    public void StopSoftwareStreaming() => _keyboard.StopSoftwareStreaming();
+    public bool HandBackToFirmware() => _keyboard.HandBackToFirmware();
+    public bool SubmitFrame(ReadOnlySpan<RgbColor> pixels) => _pipeline.Submit(pixels);
+
+    public bool SaveStaticFrame(ReadOnlySpan<RgbColor> pixels, bool persist)
+    {
+        var frame = new byte[TongfangIds.FrameSize];
+        _pipeline.Encoder.EncodePerKey(pixels, frame);
+        return _keyboard.SaveStaticFrame(frame, persist);
+    }
+
+    public bool HandBackBestEffort() => _keyboard.HandBackBestEffort();
+
+    public void Dispose() => _keyboard.Dispose();
+}

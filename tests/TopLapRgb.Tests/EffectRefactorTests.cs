@@ -124,7 +124,7 @@ public class EffectRefactorTests
                 {
                     Id = "s",
                     Effect = StaticEffect.EffectId,
-                    Params = new() { ["style"] = "逐键涂色" },
+                    Params = new() { ["style"] = "perKey" },
                     KeyColors = new() { [3] = "#ff0000" },
                 },
             ],

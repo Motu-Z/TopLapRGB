@@ -1,12 +1,9 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using TopLapRgb.Core;
-using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows;
 
 namespace TopLapRgb.Host;
-
-public sealed record HardwareRecoveryResult(TongfangKeyboard Keyboard, TongfangOutputPipeline Pipeline);
 
 public enum FirmwareOperationStatus
 {
@@ -22,8 +19,7 @@ public sealed class TopLapRgbRuntimeOptions
     public required KeyboardLayout Layout { get; init; }
     public required LightingState State { get; init; }
     public IFirmwareController? Firmware { get; init; }
-    public TongfangKeyboard? Keyboard { get; init; }
-    public TongfangOutputPipeline? Pipeline { get; init; }
+    public ILightingDevice? Device { get; init; }
     public IAudioSpectrumSource? Audio { get; init; }
     public IScreenSampleSource? Screen { get; init; }
     public ITelemetryProvider? Telemetry { get; init; }
@@ -35,7 +31,7 @@ public sealed class TopLapRgbRuntimeOptions
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
-    public Func<TongfangKeyboard?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<ILightingDevice?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
 }
 
@@ -72,12 +68,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private WmiAcpiKeyEventSource? _ownedKeySource;
     private Win32GlobalHotkeySource? _ownedGlobalHotkeySource;
     private readonly Func<bool>? _frameDemand;
-    private readonly Func<TongfangKeyboard?, HardwareRecoveryResult?>? _hardwareRecoverer;
+    private readonly Func<ILightingDevice?, HardwareRecoveryResult?>? _hardwareRecoverer;
     private readonly IAudioCaptureControl? _audioControl;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
     private readonly RgbColor[] _lastFrame;
-    private readonly TongfangFrameEncoder _frameEncoder;
     private readonly object _firmwareGate = new();
     private readonly Channel<LightingState>? _statePersist;
     private readonly Task? _statePersistTask;
@@ -91,8 +86,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly PowerStateDebouncer _powerDebounce = new(8.0);
 
     private LightingState _state;
-    private TongfangKeyboard? _keyboard; // _hwGate
-    private TongfangOutputPipeline? _pipeline; // _hwGate
+    private ILightingDevice? _device; // _hwGate
     private Task? _loopTask;
     private double _nextFrame;
     private bool _hardwareSuspended; // _hwGate
@@ -119,9 +113,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         _layout = options.Layout;
         _state = options.State;
-        _firmware = options.Firmware ?? (IFirmwareController?)options.Keyboard ?? NullFirmwareController.Instance;
-        _keyboard = options.Keyboard;
-        _pipeline = options.Pipeline;
+        _firmware = options.Firmware ?? options.Device?.Firmware ?? NullFirmwareController.Instance;
+        _device = options.Device;
         _rawInput = options.RawInput;
         _injectedKeySource = options.AcpiKeyEvents;
         _injectedGlobalHotkeySource = options.GlobalHotkeyEvents;
@@ -147,7 +140,6 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
         _lastFrame = new RgbColor[_layout.Leds.Length];
-        _frameEncoder = new TongfangFrameEncoder(_layout);
         if (options.StatePersistAsync is { } persist)
         {
             _statePersist = Channel.CreateUnbounded<LightingState>(new UnboundedChannelOptions
@@ -179,7 +171,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         get
         {
-            lock (_hwGate) return _keyboard != null && _pipeline != null;
+            lock (_hwGate) return _device != null;
         }
     }
 
@@ -218,13 +210,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         lock (_firmwareGate)
         {
             var fwState = firmware.State;
-            if (!fwState.Supported || firmware is not IFirmwareFrameWriter writer)
+            ILightingDevice? device;
+            lock (_hwGate) device = _device;
+            if (!fwState.Supported || device == null)
                 return FirmwareOperationStatus.Unavailable;
             if (persist && !fwState.CanWritePersist)
                 return FirmwareOperationStatus.PersistUnavailable;
             var frame = SnapshotSoftwareFrame();
             if (frame == null) return FirmwareOperationStatus.Failed;
-            return ExecuteFirmwareWrite(() => writer.SaveStaticFrame(frame, persist), "save");
+            return ExecuteFirmwareWrite(() => device.SaveStaticFrame(frame, persist), "save");
         }
     }
 
@@ -239,7 +233,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
-    private byte[]? SnapshotSoftwareFrame()
+    private RgbColor[]? SnapshotSoftwareFrame()
     {
         var pixels = new RgbColor[_frame.Length];
         lock (_gate)
@@ -247,9 +241,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             if (_stopping) return null;
             _engine.RenderSnapshot(_clock.Elapsed.TotalSeconds, pixels);
         }
-        var frame = new byte[TongfangIds.FrameSize];
-        _frameEncoder.EncodePerKey(pixels, frame);
-        return frame;
+        return pixels;
     }
 
     private FirmwareOperationStatus ExecuteFirmwareWrite(Func<bool> write, string dirtyReason)
@@ -319,7 +311,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         StartHotkeys();
         _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
         bool hasHardware;
-        lock (_hwGate) hasHardware = _keyboard != null;
+        lock (_hwGate) hasHardware = _device != null;
         Log?.Invoke($"runtime layout={_layout.Id} hardware={(hasHardware ? "user" : "none")}");
         RequestWake();
     }
@@ -442,8 +434,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         {
             if (!_hardwareSuspended) StopHardwareLocked(handBack: true, ref reports);
             _hardwareSuspended = true;
-            _keyboard = null;
-            _pipeline = null;
+            _device = null;
             _hardwareFaulted = false;
             _startFailLogged = false;
             _recoveryNeeded = false;
@@ -455,14 +446,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
-    public void AttachHardware(TongfangKeyboard? keyboard, TongfangOutputPipeline? pipeline)
+    public void AttachHardware(ILightingDevice? device)
     {
         RunMode mode;
         lock (_gate) mode = _state.RunMode;
         lock (_hwGate)
         {
-            _keyboard = keyboard;
-            _pipeline = pipeline;
+            _device = device;
             _hardwareSuspended = false;
             _hardwareFaulted = false;
             _startFailLogged = false;
@@ -572,7 +562,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         bool hardwareReady;
         lock (_hwGate)
         {
-            hardwareReady = _keyboard != null && _pipeline != null && !_hardwareSuspended && !_hardwareFaulted;
+            hardwareReady = _device != null && !_hardwareSuspended && !_hardwareFaulted;
         }
 
         bool submit = false;
@@ -724,20 +714,20 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void SubmitHardwareLocked(ref List<string>? reports)
     {
-        if (_keyboard == null || _pipeline == null) return;
+        if (_device == null) return;
         if (_runModeSnapshot != RunMode.ActiveSoftware || _hardwareSuspended || _hardwareFaulted) return;
         try
         {
-            if (_keyboard.Faulted)
+            if (_device.Faulted)
             {
                 StopHardwareWithoutHandBackLocked();
                 return;
             }
-            if (!_keyboard.SoftwareStreaming)
+            if (!_device.SoftwareStreaming)
             {
-                if (!_keyboard.BeginSoftwareStreaming())
+                if (!_device.BeginSoftwareStreaming())
                 {
-                    if (_keyboard.Faulted)
+                    if (_device.Faulted)
                     {
                         StopHardwareWithoutHandBackLocked();
                         return;
@@ -755,7 +745,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 SetSoftwareOutputLocked(true);
             }
-            if (!_pipeline.Submit(_frame))
+            if (!_device.SubmitFrame(_frame))
             {
                 AddReport(ref reports, "硬件帧写入失败，已停止硬件输出");
                 StopHardwareWithoutHandBackLocked();
@@ -816,7 +806,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     exhausted = false;
                     break;
                 }
-                TongfangKeyboard? previous;
+                ILightingDevice? previous;
                 lock (_hwGate)
                 {
                     if (_hardwareSuspended || startGeneration != _hardwareGeneration)
@@ -824,7 +814,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         exhausted = false;
                         return;
                     }
-                    previous = _keyboard;
+                    previous = _device;
                 }
                 HardwareRecoveryResult? result = null;
                 try
@@ -835,17 +825,16 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 {
                     lastError = ex.GetType().Name + " " + ex.Message;
                 }
-                if (result is { Keyboard: not null, Pipeline: not null })
+                if (result is { Device: not null })
                 {
                     bool accepted = false;
-                    TongfangKeyboard? replaced = null;
+                    ILightingDevice? replaced = null;
                     lock (_hwGate)
                     {
                         if (!token.IsCancellationRequested && !_hardwareSuspended && startGeneration == _hardwareGeneration)
                         {
-                            replaced = _keyboard;
-                            _keyboard = result.Keyboard;
-                            _pipeline = result.Pipeline;
+                            replaced = _device;
+                            _device = result.Device;
                             _hardwareFaulted = false;
                             _startFailLogged = false;
                             _recoveryNeeded = false;
@@ -856,11 +845,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     }
                     if (!accepted)
                     {
-                        result.Keyboard.Dispose();
+                        result.Device.Dispose();
                         exhausted = false;
                         return;
                     }
-                    if (!ReferenceEquals(replaced, result.Keyboard)) replaced?.Dispose();
+                    if (!ReferenceEquals(replaced, result.Device)) replaced?.Dispose();
                     Report("硬件已恢复");
                     RunMode mode;
                     lock (_gate) mode = _state.RunMode;
@@ -896,7 +885,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         {
             _hardwareFaulted = false;
             _startFailLogged = false;
-            if (_keyboard != null && _pipeline != null)
+            if (_device != null)
             {
                 if (mode == RunMode.ActiveSoftware)
                 {
@@ -923,10 +912,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool StopHardwareLocked(bool handBack, ref List<string>? reports)
     {
         bool ok = true;
-        bool wasStreaming = _softwareOutput || (_keyboard?.SoftwareStreaming ?? false);
-        if (_keyboard != null && wasStreaming)
+        bool wasStreaming = _softwareOutput || (_device?.SoftwareStreaming ?? false);
+        if (_device != null && wasStreaming)
         {
-            if (handBack && _keyboard.Faulted)
+            if (handBack && _device.Faulted)
             {
                 AddReport(ref reports, "设备通道已失效，跳过交还固件写入");
                 handBack = false;
@@ -936,15 +925,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 if (handBack)
                 {
-                    if (!_keyboard.HandBackToFirmware())
+                    if (!_device.HandBackToFirmware())
                     {
                         AddReport(ref reports, "交还固件失败，键盘可能仍处于自定义帧模式");
                         ok = false;
                     }
                 }
-                else if (!_keyboard.Faulted)
+                else if (!_device.Faulted)
                 {
-                    _keyboard.StopSoftwareStreaming();
+                    _device.StopSoftwareStreaming();
                 }
             }
             catch (Exception ex)
@@ -1268,12 +1257,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         bool immediateRecovery = false;
         lock (_hwGate)
         {
-            if (_runModeSnapshot == RunMode.ActiveSoftware && _keyboard != null
-                && _keyboard.SoftwareStreaming && !_hardwareSuspended && !_hardwareFaulted)
+            if (_runModeSnapshot == RunMode.ActiveSoftware && _device != null
+                && _device.SoftwareStreaming && !_hardwareSuspended && !_hardwareFaulted)
             {
-                if (!_keyboard.ReenterSoftwareStreaming())
+                if (!_device.ReenterSoftwareStreaming())
                 {
-                    if (_keyboard.Faulted) StopHardwareWithoutHandBackLocked();
+                    if (_device.Faulted) StopHardwareWithoutHandBackLocked();
                     else AddReport(ref reports, "ACPI 热键后重进软件流失败");
                 }
             }

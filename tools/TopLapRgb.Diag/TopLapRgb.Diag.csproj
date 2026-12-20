@@ -5,6 +5,9 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="TopLapRgb.Diag.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TopLapRgb.Core\TopLapRgb.Core.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
   </ItemGroup>

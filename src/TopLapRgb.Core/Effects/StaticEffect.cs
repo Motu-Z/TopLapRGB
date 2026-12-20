@@ -4,14 +4,14 @@ public sealed class StaticEffect : LightEffect
 {
     public const string EffectId = "static";
 
-    private static readonly string[] Styles = ["单色", "线性渐变", "分区涂色", "逐键涂色"];
+    private static readonly string[] Styles = ["single", "linear", "zones", "perKey"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "单色", Fx.GroupColor),
+        S.Enum("style", "样式", Styles, "single", Fx.GroupColor),
         S.Color("color", "主色", "#ffffff"),
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 2, 6, 1, VisibleWhen: S.When("style", "线性渐变", "分区涂色")),
-        S.Direction(v: S.When("style", "线性渐变")),
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 2, 6, 1, VisibleWhen: S.When("style", "linear", "zones")),
+        S.Direction(v: S.When("style", "linear")),
     ];
 
     private readonly RgbColor[] _pal = new RgbColor[6];

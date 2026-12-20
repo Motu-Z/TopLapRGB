@@ -69,6 +69,7 @@ export interface EffectDef {
 export interface FirmwarePreset {
   id: string;
   name: string;
+  isCustom: boolean;
 }
 
 export interface FirmwareState {

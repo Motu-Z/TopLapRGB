@@ -29,7 +29,7 @@ public class EffectBehaviorTests
     {
         var layout = TestLayouts.Generic();
 
-        var staticHarness = RenderHarness.Create(Single(StaticEffect.EffectId, new() { ["style"] = "线性渐变" }), layout);
+        var staticHarness = RenderHarness.Create(Single(StaticEffect.EffectId, new() { ["style"] = "linear" }), layout);
         var staticFrame = staticHarness.FrameAt(0.1);
         Assert.Contains(staticFrame, Lit);
         Assert.Equal(staticFrame, staticHarness.FrameAt(1.0));

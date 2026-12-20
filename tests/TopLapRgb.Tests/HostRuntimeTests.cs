@@ -4,8 +4,6 @@ using System.Text;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Core.Effects;
-using TopLapRgb.Drivers.Tongfang;
-using TopLapRgb.Drivers.Tongfang.Hid;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
 using Xunit;
@@ -14,15 +12,22 @@ namespace TopLapRgb.Tests;
 
 public class HostRuntimeTests
 {
-    private static readonly byte[] NativeReadback = [0, 0x88, 2, 3, 5, 25, 8, 2, 0];
+    private static FakeLightingDevice CreateDevice() => new();
 
-    private static (FakeHidChannel Channel, TongfangProbeResult Probe, TongfangKeyboard Keyboard) CreateKeyboard()
+    private static (FakeLightingDevice Device, FakeFirmwareController Firmware) CreateFirmwareDevice(
+        bool canWritePersist = true, string activePreset = "fw-3", params string[] failedPresets)
     {
-        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
-        for (int i = 0; i < 500; i++) channel.FeatureResponses.Enqueue(NativeReadback.ToArray());
-        var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
-        Assert.NotNull(probe.Keyboard);
-        return (channel, probe, probe.Keyboard!);
+        var firmware = new FakeFirmwareController
+        {
+            State = new FirmwareState(true, true, canWritePersist, activePreset,
+            [
+                new FirmwarePreset("fw-2", "呼吸"),
+                new FirmwarePreset("fw-3", "常亮"),
+                new FirmwarePreset("fw-51", "自定义画面", true),
+            ]),
+        };
+        foreach (string preset in failedPresets) firmware.FailPresets.Add(preset);
+        return (new FakeLightingDevice(firmware), firmware);
     }
 
     private static async Task<bool> WaitUntil(Func<bool> condition, int timeoutMs)
@@ -76,7 +81,7 @@ public class HostRuntimeTests
         throw new TimeoutException($"未在 {timeoutMs}ms 内收到匹配的 WebSocket 消息");
     }
 
-    private static TopLapRgbRuntime CreateRuntime(TongfangKeyboard keyboard, Func<bool> demand, List<bool> events, List<string> logs,
+    private static TopLapRgbRuntime CreateRuntime(ILightingDevice device, Func<bool> demand, List<bool> events, List<string> logs,
         IAcpiKeyEventSource? acpiKeys = null, HotkeyConfig? hotkeys = null, IGlobalHotkeySource? globalKeys = null)
     {
         var layout = TestLayouts.Generic();
@@ -86,8 +91,7 @@ public class HostRuntimeTests
         {
             Layout = layout,
             State = state,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = device,
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -198,45 +202,14 @@ public class HostRuntimeTests
         }
     }
 
-    private sealed class SlowWriteHidChannel : IHidChannel
-    {
-        private readonly FakeHidChannel _inner;
-        private readonly int _writeDelayMs;
-        private readonly ManualResetEventSlim _writeEntered = new(false);
-
-        public SlowWriteHidChannel(FakeHidChannel inner, int writeDelayMs)
-        {
-            _inner = inner;
-            _writeDelayMs = writeDelayMs;
-        }
-
-        public ManualResetEventSlim WriteEntered => _writeEntered;
-        public HidDeviceDescriptor Descriptor => _inner.Descriptor;
-        public bool IsOpen => _inner.IsOpen;
-        public int LastError => _inner.LastError;
-        public bool Open() => _inner.Open();
-        public bool SetFeature(byte[] report) => _inner.SetFeature(report);
-        public bool GetFeature(byte[] report) => _inner.GetFeature(report);
-
-        public bool Write(byte[] report)
-        {
-            _writeEntered.Set();
-            Thread.Sleep(_writeDelayMs);
-            return _inner.Write(report);
-        }
-
-        public void Dispose() => _inner.Dispose();
-    }
-
-    private static TopLapRgbRuntime CreateRuntime(KeyboardLayout layout, LightingState state, TongfangKeyboard keyboard,
-        Func<bool> demand, List<string> logs, Func<TongfangKeyboard?, HardwareRecoveryResult?>? recoverer = null)
+    private static TopLapRgbRuntime CreateRuntime(KeyboardLayout layout, LightingState state, ILightingDevice device,
+        Func<bool> demand, List<string> logs, Func<ILightingDevice?, HardwareRecoveryResult?>? recoverer = null)
     {
         return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
             Layout = layout,
             State = state,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = device,
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -249,19 +222,10 @@ public class HostRuntimeTests
         });
     }
 
-    private static (FakeHidChannel Channel, TongfangProbeResult Probe, TongfangKeyboard Keyboard) CreateFreshKeyboard()
+    private static TopLapRgbRuntime CreateRecoverableRuntime(KeyboardLayout layout, LightingState state, ILightingDevice device,
+        List<string> logs, Func<ILightingDevice?, HardwareRecoveryResult?> recoverer, List<TimeSpan> delays)
     {
-        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
-        for (int i = 0; i < 500; i++) channel.FeatureResponses.Enqueue(NativeReadback.ToArray());
-        var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
-        Assert.NotNull(probe.Keyboard);
-        return (channel, probe, probe.Keyboard!);
-    }
-
-    private static TopLapRgbRuntime CreateRecoverableRuntime(KeyboardLayout layout, LightingState state, TongfangKeyboard keyboard,
-        List<string> logs, Func<TongfangKeyboard?, HardwareRecoveryResult?> recoverer, List<TimeSpan> delays)
-    {
-        var runtime = CreateRuntime(layout, state, keyboard, () => true, logs, recoverer);
+        var runtime = CreateRuntime(layout, state, device, () => true, logs, recoverer);
         runtime.RecoveryDelay = (delay, token) =>
         {
             lock (delays) delays.Add(delay);
@@ -387,8 +351,7 @@ public class HostRuntimeTests
     public async Task Runtime_NoConsoleDemand_KeepsHardwareRenderingWithoutBroadcast()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 0;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -399,8 +362,7 @@ public class HostRuntimeTests
 
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         Assert.Contains(true, Snapshot(events));
-        Assert.True(await WaitUntil(() => channel.SnapshotOutputWrites().Length > 0, 2000));
-        Assert.Contains(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        Assert.True(await WaitUntil(() => keyboard.SubmitCalls > 0, 2000));
         Assert.Equal(0, Volatile.Read(ref broadcast));
 
         await Task.Delay(1800);
@@ -420,8 +382,7 @@ public class HostRuntimeTests
     public async Task Runtime_IdleMode_HandsBackInsteadOfWritingBlackCustomFrame()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -429,14 +390,16 @@ public class HostRuntimeTests
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
 
-        int mark = channel.SnapshotFeatureWrites().Length;
+        int savesBefore = keyboard.SaveCalls;
+        int handBacksBefore = keyboard.HandBackCalls;
         var next = runtime.GetStateSnapshot();
         next.RunMode = RunMode.Idle;
         runtime.ApplyState(next);
 
         Assert.False(keyboard.SoftwareStreaming);
         Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
-        Assert.DoesNotContain(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        Assert.Equal(handBacksBefore + 1, keyboard.HandBackCalls);
+        Assert.Equal(savesBefore, keyboard.SaveCalls);
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
         await runtime.StopAsync();
     }
@@ -445,8 +408,7 @@ public class HostRuntimeTests
     public async Task Runtime_FirmwareNativeMode_NeverEntersCustomFrame()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -457,8 +419,7 @@ public class HostRuntimeTests
         {
             Layout = layout,
             State = state,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -472,7 +433,9 @@ public class HostRuntimeTests
         await Task.Delay(300);
         Assert.False(keyboard.SoftwareStreaming);
         Assert.Empty(Snapshot(events));
-        Assert.DoesNotContain(channel.SnapshotFeatureWrites(), w => w.Length >= 4 && w[1] == 8 && w[3] == 51);
+        Assert.Equal(0, keyboard.BeginCalls);
+        Assert.Equal(0, keyboard.SubmitCalls);
+        Assert.Equal(0, keyboard.SaveCalls);
         await runtime.StopAsync();
     }
 
@@ -480,8 +443,7 @@ public class HostRuntimeTests
     public async Task Runtime_ReportsFrameBudgetOnStop()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -497,8 +459,7 @@ public class HostRuntimeTests
     public async Task Runtime_IdleTimeout_WritesSingleBlackFrameThenStopsUntilActivity()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -521,8 +482,7 @@ public class HostRuntimeTests
         {
             Layout = layout,
             State = state,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -550,10 +510,10 @@ public class HostRuntimeTests
         }, 3000));
         int frameCountIdle;
         lock (frames) frameCountIdle = frames.Count;
-        int outputCountIdle = channel.SnapshotOutputWrites().Length;
+        int outputCountIdle = keyboard.SubmitCalls;
         await Task.Delay(400);
         lock (frames) Assert.Equal(frameCountIdle, frames.Count);
-        Assert.Equal(outputCountIdle, channel.SnapshotOutputWrites().Length);
+        Assert.Equal(outputCountIdle, keyboard.SubmitCalls);
 
         var preserved = runtime.GetStateSnapshot();
         Assert.Equal(1, preserved.IdleTimeoutSeconds);
@@ -571,8 +531,7 @@ public class HostRuntimeTests
     public async Task Runtime_AcpiKeyCode_AdjustsBrightnessAndReentersSoftwareStream()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -582,11 +541,11 @@ public class HostRuntimeTests
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         await Task.Delay(150);
 
-        int mark = channel.SnapshotFeatureWrites().Length;
+        int mark = keyboard.ReenterCalls;
         source.Raise(177);
         Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
         Assert.True(keyboard.SoftwareStreaming);
-        Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+        Assert.Equal(mark + 1, keyboard.ReenterCalls);
         Assert.Contains(Snapshot(logs), l => l.Contains("ACPI 热键 177"));
 
         source.Raise(178);
@@ -602,8 +561,7 @@ public class HostRuntimeTests
     public async Task Runtime_CustomHotkeys_UseConfiguredBindingsAndStep()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -625,11 +583,11 @@ public class HostRuntimeTests
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         await Task.Delay(150);
 
-        int mark = channel.SnapshotFeatureWrites().Length;
+        int mark = keyboard.ReenterCalls;
         source.Raise(200);
         Assert.Equal(0.9, runtime.GetStateSnapshot().Brightness, 6);
         Assert.True(keyboard.SoftwareStreaming);
-        Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+        Assert.Equal(mark + 1, keyboard.ReenterCalls);
         Assert.Contains(Snapshot(logs), l => l.Contains("ACPI 热键 200"));
 
         source.Raise(201);
@@ -644,8 +602,7 @@ public class HostRuntimeTests
     public async Task Runtime_HotkeysDisabled_DoesNotSubscribeOrCreateOwnedSource()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         var hotkeys = new HotkeyConfig
@@ -679,8 +636,7 @@ public class HostRuntimeTests
     public async Task Runtime_InjectedKeySource_IsNotDisposedOnStop()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeAcpiKeyEventSource();
@@ -699,8 +655,7 @@ public class HostRuntimeTests
     public async Task Runtime_StandaloneKeySource_IsDisposedOnStop()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(keyboard, () => false, events, logs, null, HotkeyConfig.CreateDefault());
@@ -717,8 +672,7 @@ public class HostRuntimeTests
     public async Task Runtime_GlobalHotkeys_ToggleLighting_SwitchesRunModeAndKeepsLayers()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -772,8 +726,7 @@ public class HostRuntimeTests
     public async Task Runtime_GlobalHotkeys_NextEffect_CyclesFallsBackAndSkipsWithoutVisibleLayer()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -833,8 +786,7 @@ public class HostRuntimeTests
     public async Task Runtime_GlobalHotkeys_RestoreSoftware_RestoresFromAllRunModesAndKeepsLayers()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -888,8 +840,7 @@ public class HostRuntimeTests
     public async Task Runtime_GlobalHotkeys_RestoreAndNextEffect_RestoresAndCyclesEffect()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -959,8 +910,7 @@ public class HostRuntimeTests
     public async Task Runtime_AcpiRestoreSoftware_RestoresFromAllRunModesAndKeepsLayers()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -978,11 +928,11 @@ public class HostRuntimeTests
         await Task.Delay(150);
         var expected = runtime.GetStateSnapshot();
 
-        int mark = channel.SnapshotFeatureWrites().Length;
+        int mark = keyboard.ReenterCalls;
         source.Raise(190);
         Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
         Assert.True(keyboard.SoftwareStreaming);
-        Assert.Contains(channel.SnapshotFeatureWrites().Skip(mark), w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+        Assert.Equal(mark + 1, keyboard.ReenterCalls);
         AssertLayersEqual(expected, runtime.GetStateSnapshot());
         Assert.Contains(Snapshot(logs), l => l.Contains("ACPI 热键 190") && l.Contains("restoreSoftware") && l.Contains("ActiveSoftware→ActiveSoftware"));
 
@@ -1013,8 +963,7 @@ public class HostRuntimeTests
     public async Task Runtime_AcpiRestoreAndNextEffect_CyclesFallsBackAndSkipsWithoutVisibleLayer()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -1078,8 +1027,7 @@ public class HostRuntimeTests
     public async Task Runtime_AcpiRestoreAndNextEffect_MatchesGlobalNextEffectSequence()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         var acpi = new FakeAcpiKeyEventSource();
@@ -1122,8 +1070,7 @@ public class HostRuntimeTests
     public async Task Runtime_GlobalHotkeys_ReconfigureConflictAndOwnership()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeGlobalHotkeySource();
@@ -1786,8 +1733,7 @@ public class HostRuntimeTests
     public async Task Runtime_FrameWriteFailure_StopsHardwareWithoutHandBackWrites()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -1795,17 +1741,17 @@ public class HostRuntimeTests
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
 
-        channel.FailWrites = true;
+        keyboard.FailWrites = true;
         Assert.True(await WaitUntil(() => keyboard.Faulted, 2000));
         Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
         Assert.Contains(Snapshot(logs), l => l.Contains("硬件帧写入失败"));
 
         await Task.Delay(100);
-        int features = channel.SnapshotFeatureWrites().Length;
-        int outputs = channel.OutputWrites.Count;
+        int submits = keyboard.SubmitCalls;
         await Task.Delay(300);
-        Assert.Equal(features, channel.SnapshotFeatureWrites().Length);
-        Assert.Equal(outputs, channel.OutputWrites.Count);
+        Assert.Equal(submits, keyboard.SubmitCalls);
+        Assert.Equal(0, keyboard.HandBackCalls);
+        Assert.Equal(0, keyboard.StopCalls);
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("自动恢复"));
         await runtime.StopAsync();
@@ -1815,20 +1761,15 @@ public class HostRuntimeTests
     public async Task Runtime_SlowHardwareWrite_DoesNotBlockStateAccess()
     {
         using var marker = new TempMarkerScope();
-        var inner = TongfangTestData.Channel(firmware: 0x22, effect: 3);
-        for (int i = 0; i < 500; i++) inner.FeatureResponses.Enqueue(NativeReadback.ToArray());
-        var channel = new SlowWriteHidChannel(inner, 30);
-        var probe = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
-        Assert.NotNull(probe.Keyboard);
-        using var probeScope = probe;
-        var keyboard = probe.Keyboard!;
+        var keyboard = CreateDevice();
+        keyboard.SubmitDelayMs = 30;
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
-        Assert.True(channel.WriteEntered.Wait(2000));
+        Assert.True(keyboard.WriteEntered.Wait(2000));
 
         var next = runtime.GetStateSnapshot();
         next.Brightness = 0.5;
@@ -1849,8 +1790,7 @@ public class HostRuntimeTests
     public async Task Runtime_SlowStateChangedSubscriber_DoesNotBlockFrameLoop()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -1885,8 +1825,7 @@ public class HostRuntimeTests
     public async Task Runtime_ThirtyFps_SchedulesCloseToTargetRate()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, WaveLayerState(30, 0), keyboard, () => true, logs);
@@ -1906,8 +1845,7 @@ public class HostRuntimeTests
     public async Task Runtime_IdleWaveLayer_ThrottlesRenderingUntilActivity()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, WaveLayerState(15, 1), keyboard, () => true, logs);
@@ -1936,8 +1874,7 @@ public class HostRuntimeTests
     public async Task Runtime_StaticFrame_EmitsOnceAndSkipsUnchangedHardwareWrites()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, StaticLayerState(30, 0), keyboard, () => true, logs);
@@ -1948,10 +1885,10 @@ public class HostRuntimeTests
         Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
         await Task.Delay(300);
         Assert.Equal(1, Volatile.Read(ref frames));
-        int outputWrites = channel.SnapshotOutputWrites().Length;
+        int outputWrites = keyboard.SubmitCalls;
         await Task.Delay(300);
         Assert.Equal(1, Volatile.Read(ref frames));
-        Assert.Equal(outputWrites, channel.SnapshotOutputWrites().Length);
+        Assert.Equal(outputWrites, keyboard.SubmitCalls);
 
         var same = runtime.GetStateSnapshot();
         runtime.ApplyState(same);
@@ -1963,8 +1900,7 @@ public class HostRuntimeTests
     public async Task Runtime_ConcurrentStateAndHardwareCalls_DoNotDeadlock()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         int demand = 1;
         var events = new List<bool>();
         var logs = new List<string>();
@@ -2033,24 +1969,18 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        TongfangKeyboard? failedArg = null;
-        FakeHidChannel? recoveredChannel = null;
-        TongfangKeyboard? recoveredKeyboard = null;
-        TongfangProbeResult? recoveredProbe = null;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        ILightingDevice? failedArg = null;
+        FakeLightingDevice? recoveredKeyboard = null;
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
             failedArg = failed;
-            var (channel, probe, keyboard) = CreateFreshKeyboard();
-            recoveredChannel = channel;
-            recoveredKeyboard = keyboard;
-            recoveredProbe = probe;
-            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+            recoveredKeyboard = CreateDevice();
+            return new HardwareRecoveryResult(recoveredKeyboard);
         }
 
         var events = new List<bool>();
@@ -2059,82 +1989,60 @@ public class HostRuntimeTests
         {
             lock (events) events.Add(active);
         };
-        try
-        {
-            runtime.Start();
-            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
-            oldChannel.FailWrites = true;
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+        oldKeyboard.FailWrites = true;
 
-            Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
-            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) > 0
-                && recoveredKeyboard is { } recovered && recovered.SoftwareStreaming
-                && recoveredChannel != null && recoveredChannel.SnapshotOutputWrites().Length > 0, 3000));
+        Assert.True(await WaitUntil(() => Snapshot(events).Contains(false), 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) > 0
+            && recoveredKeyboard is { } recovered && recovered.SoftwareStreaming && recovered.SubmitCalls > 0, 3000));
 
-            Assert.Equal(1, Volatile.Read(ref recoverCalls));
-            Assert.Same(oldKeyboard, failedArg);
-            Assert.NotSame(oldKeyboard, recoveredKeyboard);
-            Assert.False(oldChannel.IsOpen);
-            var delaySnapshot = delays.ToArray();
-            Assert.Equal(TimeSpan.FromSeconds(2), delaySnapshot[0]);
-            bool[] eventSnapshot = Snapshot(events);
-            Assert.Contains(true, eventSnapshot);
-            Assert.Contains(false, eventSnapshot);
-            Assert.True(eventSnapshot.Length >= 3 && eventSnapshot[0] && !eventSnapshot[1] && eventSnapshot[2]);
-            Assert.Contains(Snapshot(logs), l => l.Contains("硬件已恢复"));
-            await runtime.StopAsync();
-        }
-        finally
-        {
-            recoveredProbe?.Dispose();
-        }
+        Assert.Equal(1, Volatile.Read(ref recoverCalls));
+        Assert.Same(oldKeyboard, failedArg);
+        Assert.NotSame(oldKeyboard, recoveredKeyboard);
+        Assert.True(oldKeyboard.Disposed);
+        var delaySnapshot = delays.ToArray();
+        Assert.Equal(TimeSpan.FromSeconds(2), delaySnapshot[0]);
+        bool[] eventSnapshot = Snapshot(events);
+        Assert.Contains(true, eventSnapshot);
+        Assert.Contains(false, eventSnapshot);
+        Assert.True(eventSnapshot.Length >= 3 && eventSnapshot[0] && !eventSnapshot[1] && eventSnapshot[2]);
+        Assert.Contains(Snapshot(logs), l => l.Contains("硬件已恢复"));
+        await runtime.StopAsync();
     }
 
     [Fact]
-    public async Task Runtime_AbandonedChannel_RecoversWithFreshInstanceWithoutTouchingOldChannel()
+    public async Task Runtime_FaultedDevice_RecoversWithFreshInstanceWithoutWritingOldDevice()
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
-        oldChannel.IsAbandoned = true;
-        int openBefore = oldChannel.OpenCalls;
-        int featureBefore = oldChannel.FeatureCalls;
-        int writeBefore = oldChannel.WriteCalls;
+        var oldKeyboard = CreateDevice();
+        oldKeyboard.MarkFaulted();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
-        TongfangKeyboard? failedArg = null;
-        TongfangKeyboard? recoveredKeyboard = null;
-        TongfangProbeResult? recoveredProbe = null;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        ILightingDevice? failedArg = null;
+        FakeLightingDevice? recoveredKeyboard = null;
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             failedArg = failed;
-            var (channel, probe, keyboard) = CreateFreshKeyboard();
-            _ = channel;
-            recoveredKeyboard = keyboard;
-            recoveredProbe = probe;
-            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+            recoveredKeyboard = CreateDevice();
+            return new HardwareRecoveryResult(recoveredKeyboard);
         }
 
         await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
-        try
-        {
-            Assert.True(oldKeyboard.IsChannelAbandoned);
-            runtime.Start();
-            Assert.True(await WaitUntil(() => recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+        Assert.True(oldKeyboard.Faulted);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => recoveredKeyboard is { SoftwareStreaming: true }, 3000));
 
-            Assert.Same(oldKeyboard, failedArg);
-            Assert.NotSame(oldKeyboard, recoveredKeyboard);
-            Assert.Equal(openBefore, oldChannel.OpenCalls);
-            Assert.Equal(featureBefore, oldChannel.FeatureCalls);
-            Assert.Equal(writeBefore, oldChannel.WriteCalls);
-            Assert.False(oldChannel.IsOpen);
-            await runtime.StopAsync();
-        }
-        finally
-        {
-            recoveredProbe?.Dispose();
-        }
+        Assert.Same(oldKeyboard, failedArg);
+        Assert.NotSame(oldKeyboard, recoveredKeyboard);
+        Assert.Equal(0, oldKeyboard.BeginCalls);
+        Assert.Equal(0, oldKeyboard.SubmitCalls);
+        Assert.Equal(0, oldKeyboard.StopCalls);
+        Assert.Equal(0, oldKeyboard.HandBackCalls);
+        Assert.True(oldKeyboard.Disposed);
+        await runtime.StopAsync();
     }
 
     [Fact]
@@ -2143,12 +2051,11 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2157,7 +2064,7 @@ public class HostRuntimeTests
         await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
         runtime.Start();
         Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
-        oldChannel.FailWrites = true;
+        oldKeyboard.FailWrites = true;
 
         Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 5, 3000));
         await Task.Delay(150);
@@ -2181,12 +2088,11 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2195,8 +2101,7 @@ public class HostRuntimeTests
         await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
         runtime.Start();
         Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
-        oldChannel.FailWrites = true;
-        var pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, oldKeyboard);
+        oldKeyboard.FailWrites = true;
 
         using var cts = new System.Threading.CancellationTokenSource(1000);
         var token = cts.Token;
@@ -2229,7 +2134,7 @@ public class HostRuntimeTests
             {
                 while (!token.IsCancellationRequested)
                 {
-                    runtime.AttachHardware(oldKeyboard, pipeline);
+                    runtime.AttachHardware(oldKeyboard);
                     Thread.Sleep(50);
                 }
             }),
@@ -2247,22 +2152,16 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
-        _ = oldChannel;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        TongfangKeyboard? recoveredKeyboard = null;
-        TongfangProbeResult? recoveredProbe = null;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        FakeLightingDevice? recoveredKeyboard = null;
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
-            var (channel, probe, keyboard) = CreateFreshKeyboard();
-            _ = channel;
-            recoveredKeyboard = keyboard;
-            recoveredProbe = probe;
-            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+            recoveredKeyboard = CreateDevice();
+            return new HardwareRecoveryResult(recoveredKeyboard);
         }
 
         await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
@@ -2278,27 +2177,20 @@ public class HostRuntimeTests
                 await releaseFirstDelay.Task.WaitAsync(token).ConfigureAwait(false);
             }
         };
-        try
-        {
-            runtime.Start();
-            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
 
-            runtime.NotifyHardwareChanged();
-            Assert.True(await WaitUntil(() => firstDelayEntered.Task.IsCompleted, 2000));
-            Parallel.For(0, 8, _ => runtime.NotifyHardwareChanged());
-            releaseFirstDelay.TrySetResult(true);
+        runtime.NotifyHardwareChanged();
+        Assert.True(await WaitUntil(() => firstDelayEntered.Task.IsCompleted, 2000));
+        Parallel.For(0, 8, _ => runtime.NotifyHardwareChanged());
+        releaseFirstDelay.TrySetResult(true);
 
-            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
-                && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
-            await Task.Delay(150);
-            Assert.Equal(1, Volatile.Read(ref recoverCalls));
-            Assert.Equal(TimeSpan.FromMilliseconds(150), delays[0]);
-            await runtime.StopAsync();
-        }
-        finally
-        {
-            recoveredProbe?.Dispose();
-        }
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
+            && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+        await Task.Delay(150);
+        Assert.Equal(1, Volatile.Read(ref recoverCalls));
+        Assert.Equal(TimeSpan.FromMilliseconds(150), delays[0]);
+        await runtime.StopAsync();
     }
 
     [Fact]
@@ -2307,13 +2199,11 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
-        _ = oldChannel;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2334,17 +2224,6 @@ public class HostRuntimeTests
             TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(16),
         }, delaySnapshot);
         await runtime.StopAsync();
-    }
-
-    [Fact]
-    public void Server_IsTongfangHidPath_MatchesVendorCaseInsensitively()
-    {
-        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_048d&pid_600b&mi_01&col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
-        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#VID_048D&pid_600b#2"));
-        Assert.False(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_046d&pid_c52b&mi_00#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
-        Assert.False(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_048e&pid_600b#2"));
-        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\hid#vid_zzzz&pid_600b#2"));
-        Assert.True(TopLapRgbServer.IsTongfangHidPath(@"\\?\usb#other-device"));
     }
 
     [Fact]
@@ -2393,41 +2272,28 @@ public class HostRuntimeTests
     {
         var layout = TestLayouts.Generic();
         var state = WaveLayerState(15, 0);
-        var (oldChannel, oldProbe, oldKeyboard) = CreateKeyboard();
-        using var oldProbeScope = oldProbe;
-        _ = oldChannel;
+        var oldKeyboard = CreateDevice();
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        TongfangKeyboard? recoveredKeyboard = null;
-        TongfangProbeResult? recoveredProbe = null;
-        HardwareRecoveryResult? Recover(TongfangKeyboard? failed)
+        FakeLightingDevice? recoveredKeyboard = null;
+        HardwareRecoveryResult? Recover(ILightingDevice? failed)
         {
             Interlocked.Increment(ref recoverCalls);
-            var (channel, probe, keyboard) = CreateFreshKeyboard();
-            _ = channel;
-            recoveredProbe = probe;
-            recoveredKeyboard = keyboard;
-            return new HardwareRecoveryResult(keyboard, new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard));
+            recoveredKeyboard = CreateDevice();
+            return new HardwareRecoveryResult(recoveredKeyboard);
         }
 
         await using var runtime = CreateRecoverableRuntime(layout, state, oldKeyboard, logs, Recover, delays);
-        try
-        {
-            runtime.Start();
-            Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
-            runtime.SuspendOutput();
-            Assert.False(oldKeyboard.SoftwareStreaming);
-            Assert.True(runtime.ResumeOutput());
-            Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
-                && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
-            Assert.False(runtime.ResumeOutput());
-            await runtime.StopAsync();
-        }
-        finally
-        {
-            recoveredProbe?.Dispose();
-        }
+        runtime.Start();
+        Assert.True(await WaitUntil(() => oldKeyboard.SoftwareStreaming, 2000));
+        runtime.SuspendOutput();
+        Assert.False(oldKeyboard.SoftwareStreaming);
+        Assert.True(runtime.ResumeOutput());
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
+            && recoveredKeyboard is { SoftwareStreaming: true }, 3000));
+        Assert.False(runtime.ResumeOutput());
+        await runtime.StopAsync();
     }
 
     [Fact]
@@ -2527,8 +2393,7 @@ public class HostRuntimeTests
     public async Task Runtime_ApplyHotkeysAsync_ReconfiguresSubscriptionsAndRaisesStateDirty()
     {
         using var marker = new TempMarkerScope();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var _ = probe;
+        var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeAcpiKeyEventSource();
@@ -2627,16 +2492,14 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var probeScope = probe;
+        var (keyboard, firmware) = CreateFirmwareDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = layout,
             State = DefaultState.Create(),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
         });
         await server.StartAsync();
         using var http = new HttpClient();
@@ -2662,8 +2525,8 @@ public class HostRuntimeTests
             Assert.Equal("fw-2", body.RootElement.GetProperty("presetId").GetString());
             Assert.False(body.RootElement.GetProperty("persist").GetBoolean());
         }
-        Assert.Equal("fw-2", keyboard.State.ActivePreset);
-        Assert.True(channel.SnapshotFeatureWrites().Length > 0);
+        Assert.Equal("fw-2", firmware.State.ActivePreset);
+        Assert.Equal(1, firmware.SwitchCalls);
 
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
@@ -2705,7 +2568,7 @@ public class HostRuntimeTests
         {
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
         }
-        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+        Assert.Equal("fw-2", firmware.State.ActivePreset);
         Assert.False(keyboard.SoftwareStreaming);
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
@@ -2713,9 +2576,9 @@ public class HostRuntimeTests
             Assert.Equal("FirmwareNative", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
             Assert.Equal("fw-2", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
         }
-        int outputsAfterSwitch = channel.SnapshotOutputWrites().Length;
+        int outputsAfterSwitch = keyboard.SubmitCalls;
         await Task.Delay(300);
-        Assert.Equal(outputsAfterSwitch, channel.SnapshotOutputWrites().Length);
+        Assert.Equal(outputsAfterSwitch, keyboard.SubmitCalls);
         Assert.False(keyboard.SoftwareStreaming);
         await server.StopAsync();
     }
@@ -2725,20 +2588,18 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var probeScope = probe;
+        var (keyboard, firmware) = CreateFirmwareDevice(failedPresets: "fw-51");
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = layout,
             State = DefaultState.Create(),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
-        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+        Assert.Equal("fw-3", firmware.State.ActivePreset);
 
         using var http = new HttpClient();
         using (var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/firmware/preset")
@@ -2753,7 +2614,7 @@ public class HostRuntimeTests
             Assert.Equal("switch_failed", body.RootElement.GetProperty("error").GetString());
         }
         Assert.Equal(RunMode.ActiveSoftware, server.Runtime.GetStateSnapshot().RunMode);
-        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+        Assert.Equal("fw-3", firmware.State.ActivePreset);
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
@@ -2761,7 +2622,7 @@ public class HostRuntimeTests
             Assert.Equal("ActiveSoftware", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
             Assert.Equal("fw-3", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
         }
-        Assert.True(channel.SnapshotFeatureWrites().Length > 0);
+        Assert.True(keyboard.HandBackCalls > 0);
         await server.StopAsync();
     }
 
@@ -2770,16 +2631,14 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var probeScope = probe;
+        var (keyboard, firmware) = CreateFirmwareDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = layout,
             State = DefaultState.Create(),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -2812,9 +2671,9 @@ public class HostRuntimeTests
         using (var big = await PostAsync("test-token", new string(' ', 16 * 1024 + 1)))
             Assert.Equal(HttpStatusCode.RequestEntityTooLarge, big.StatusCode);
         Assert.True(keyboard.SoftwareStreaming);
-        Assert.Equal("fw-3", keyboard.State.ActivePreset);
+        Assert.Equal("fw-3", firmware.State.ActivePreset);
 
-        int featureMark = channel.SnapshotFeatureWrites().Length;
+        int savesBefore = keyboard.SaveCalls;
         using (var ok = await PostAsync("test-token", "{\"persist\":true}"))
         {
             Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
@@ -2822,8 +2681,10 @@ public class HostRuntimeTests
             Assert.True(body.RootElement.GetProperty("persist").GetBoolean());
         }
         Assert.False(keyboard.SoftwareStreaming);
-        Assert.Equal("fw-51", keyboard.State.ActivePreset);
-        Assert.Contains(channel.SnapshotFeatureWrites().Skip(featureMark), w => w.Length >= 9 && w[1] == 8 && w[2] == 2 && w[3] == 51 && w[8] == 1);
+        Assert.Equal("fw-51", firmware.State.ActivePreset);
+        Assert.Equal(savesBefore + 1, keyboard.SaveCalls);
+        Assert.True(keyboard.LastSavedPersist);
+        Assert.Contains(keyboard.LastSavedFrame!, c => c.R != 0 || c.G != 0 || c.B != 0);
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
@@ -2831,9 +2692,9 @@ public class HostRuntimeTests
             Assert.Equal("FirmwareNative", root.GetProperty("state").GetProperty("runMode").GetString());
             Assert.Equal("fw-51", root.GetProperty("firmware").GetProperty("activePreset").GetString());
         }
-        int outputsAfterSave = channel.SnapshotOutputWrites().Length;
+        int outputsAfterSave = keyboard.SubmitCalls;
         await Task.Delay(300);
-        Assert.Equal(outputsAfterSave, channel.SnapshotOutputWrites().Length);
+        Assert.Equal(outputsAfterSave, keyboard.SubmitCalls);
         Assert.False(keyboard.SoftwareStreaming);
         await server.StopAsync();
     }
@@ -2868,17 +2729,14 @@ public class HostRuntimeTests
         }
         await server.StopAsync();
 
-        var fake = new FakeFirmwareController
-        {
-            State = new FirmwareState(true, true, false, "fw-2", [new FirmwarePreset("fw-2", "呼吸")]),
-        };
+        var (device, _) = CreateFirmwareDevice(canWritePersist: false, activePreset: "fw-2");
         await using var persistServer = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = TestLayouts.Generic(),
             State = DefaultState.Create(),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Firmware = fake,
+            Device = device,
         });
         await persistServer.StartAsync();
         using (var req = new HttpRequestMessage(HttpMethod.Post, persistServer.Url + "/api/firmware/save")
@@ -2892,29 +2750,28 @@ public class HostRuntimeTests
             using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
             Assert.Equal("persist_unavailable", body.RootElement.GetProperty("error").GetString());
         }
-        Assert.Equal(0, fake.SaveCalls);
+        Assert.Equal(0, device.SaveCalls);
         await persistServer.StopAsync();
     }
 
     [Fact]
     public async Task Runtime_SaveFirmwareFrame_FromFirmwareModeSnapshotsConfiguredSoftwareFrame()
     {
-        var fake = new FakeFirmwareController
-        {
-            State = new FirmwareState(true, true, true, "fw-2", [new FirmwarePreset("fw-2", "呼吸")]),
-        };
+        var (device, _) = CreateFirmwareDevice(activePreset: "fw-2");
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
             Layout = TestLayouts.Generic(),
             State = DefaultState.Create(),
-            Firmware = fake,
+            Device = device,
         });
         runtime.Start();
         Assert.Equal(FirmwareOperationStatus.Ok, runtime.SwitchFirmwarePreset("fw-2", false));
         Assert.Equal(RunMode.FirmwareNative, runtime.GetStateSnapshot().RunMode);
         Assert.Equal(FirmwareOperationStatus.Ok, runtime.SaveFirmwareFrame(false));
-        Assert.NotNull(fake.LastFrame);
-        Assert.Contains(fake.LastFrame!, b => b != 0);
+        Assert.Equal(1, device.SaveCalls);
+        Assert.NotNull(device.LastSavedFrame);
+        Assert.Contains(device.LastSavedFrame!, c => c.R != 0 || c.G != 0 || c.B != 0);
+        Assert.False(device.LastSavedPersist);
         Assert.Equal(RunMode.FirmwareNative, runtime.GetStateSnapshot().RunMode);
         await runtime.StopAsync();
     }
@@ -2941,6 +2798,51 @@ public class HostRuntimeTests
         using var body = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         Assert.Equal("firmware_unavailable", body.RootElement.GetProperty("error").GetString());
         Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("message").GetString()));
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_DeviceWithoutFirmware_StreamsButReportsFirmwareUnavailable()
+    {
+        var device = CreateDevice();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Device = device,
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => device.SoftwareStreaming && device.SubmitCalls > 0, 2000));
+        using var http = new HttpClient();
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.True(root.GetProperty("hardwareAttached").GetBoolean());
+            Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
+            var caps = root.GetProperty("capabilities");
+            Assert.False(caps.GetProperty("firmwareRead").GetBoolean());
+            Assert.False(caps.GetProperty("firmwarePersist").GetBoolean());
+        }
+        foreach (var (url, body) in new[]
+        {
+            ("/api/firmware/preset", "{\"presetId\":\"fw-2\",\"persist\":false}"),
+            ("/api/firmware/save", "{\"persist\":false}"),
+        })
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, server.Url + url)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Token", "test-token");
+            using var resp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("firmware_unavailable", doc.RootElement.GetProperty("error").GetString());
+        }
+        Assert.True(device.SoftwareStreaming);
         await server.StopAsync();
     }
 
@@ -3091,16 +2993,14 @@ public class HostRuntimeTests
     {
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
-        var (channel, probe, keyboard) = CreateKeyboard();
-        using var probeScope = probe;
+        var keyboard = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = layout,
             State = DefaultState.Create(),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Keyboard = keyboard,
-            Pipeline = new TongfangOutputPipeline(layout, HwCapability.PerKey, keyboard),
+            Device = keyboard,
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -3110,7 +3010,7 @@ public class HostRuntimeTests
         byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
         Assert.Equal(1 + layout.Leds.Length * 3, frame.Length);
 
-        channel.FailWrites = true;
+        keyboard.FailWrites = true;
         byte[] evt = await ReceiveUntilAsync(ws, m =>
         {
             if (m.Length < 2 || m[0] != 0x02) return false;
@@ -3235,29 +3135,6 @@ public class HostRuntimeTests
             Assert.Equal(e.Params?.Count ?? 0, a.Params?.Count ?? 0);
             if (e.Params != null && a.Params != null)
                 foreach (var pair in e.Params) Assert.Equal(pair.Value, a.Params[pair.Key]);
-        }
-    }
-
-    private sealed class FakeFirmwareController : IFirmwareController, IFirmwareFrameWriter
-    {
-        public required FirmwareState State { get; init; }
-        public HardwareCapabilityReport Capabilities { get; } = new(HwCapability.PerKey, true, true, true, false);
-        public int SaveCalls { get; private set; }
-        public byte[]? LastFrame { get; private set; }
-        public bool LastPersist { get; private set; }
-
-        public bool SwitchPreset(string presetId, bool persist)
-        {
-            LastPersist = persist;
-            return true;
-        }
-
-        public bool SaveStaticFrame(ReadOnlySpan<byte> frame512, bool persist)
-        {
-            SaveCalls++;
-            LastPersist = persist;
-            LastFrame = frame512.ToArray();
-            return true;
         }
     }
 

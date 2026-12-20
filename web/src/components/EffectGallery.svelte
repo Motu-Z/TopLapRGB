@@ -20,8 +20,8 @@
 
   const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
   const presetTag = (fp: FirmwarePreset) =>
-    fp.id === 'fw-51'
-      ? (store.lang === 'en' ? 'Custom frame · fw-51' : '自定义画面 · fw-51')
+    fp.isCustom
+      ? (store.lang === 'en' ? 'Custom frame' : '自定义画面')
       : (store.lang === 'en' ? `Built-in · ${fp.id}` : `固件内置 · ${fp.id}`);
 
   async function applyFwPreset(presetId: string) {

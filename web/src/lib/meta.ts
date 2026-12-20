@@ -112,7 +112,7 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
         if (hasMode) np.visibleWhen = { key: 'colorMode', values: modes.filter((m) => m !== 'multi') };
         if (fx.id === 'static') {
           const styleOpts = fx.schema.find((x) => x.key === 'style')?.options || [];
-          const solid = styleOpts[0] || '单色';
+          const solid = styleOpts[0] || 'single';
           np.visibleWhen = { key: 'style', values: [solid] };
         }
       }
@@ -311,7 +311,12 @@ const TERM_STABLE: Record<string, { zh: string; en: string }> = {
   single: { zh: '单色', en: 'Single' },
   dual: { zh: '双色', en: 'Dual' },
   multi: { zh: '多彩', en: 'Multi' },
+  linear: { zh: '线性渐变', en: 'Linear' },
+  zones: { zh: '分区涂色', en: 'Zones' },
+  perKey: { zh: '逐键涂色', en: 'Per-Key' },
 };
+
+export const PER_KEY_STYLE_ID = 'perKey';
 
 export function localizeTerm(text: string, lang: 'zh' | 'en'): string {
   const stable = TERM_STABLE[text];
@@ -320,10 +325,17 @@ export function localizeTerm(text: string, lang: 'zh' | 'en'): string {
   return TERM_EN[text] || text;
 }
 
+/** 未知枚举值回落到该参数默认值。 */
+export function normalizeParamValue(fx: EffectDef | null | undefined, key: string, value: string): string {
+  const def = fx?.schema.find((p) => p.key === key);
+  if (def?.kind === 'enum' && def.options?.length && !def.options.includes(value)) return String(def.default ?? '');
+  return value;
+}
+
 export function layerStyle(layer: LayerState, fx: EffectDef | null | undefined): string {
   return String(layer.params?.style ?? fx?.schema.find((p) => p.key === 'style')?.default ?? '');
 }
 
 export function isPerKeyStyle(layer: LayerState | null | undefined): boolean {
-  return !!layer && layer.fxId === 'static' && layerStyle(layer, null) === '逐键涂色';
+  return !!layer && layer.fxId === 'static' && layerStyle(layer, null) === PER_KEY_STYLE_ID;
 }

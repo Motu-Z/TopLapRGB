@@ -1299,6 +1299,17 @@ public class TongfangDeviceTests
         Assert.Equal(writeCalls, channel.WriteCalls);
         Assert.Equal(openCalls, channel.OpenCalls);
     }
+
+    [Fact]
+    public void TongfangHidFilter_MatchesVendorCaseInsensitively()
+    {
+        Assert.True(TongfangHidFilter.Matches(@"\\?\hid#vid_048d&pid_600b&mi_01&col01#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
+        Assert.True(TongfangHidFilter.Matches(@"\\?\hid#VID_048D&pid_600b#2"));
+        Assert.False(TongfangHidFilter.Matches(@"\\?\hid#vid_046d&pid_c52b&mi_00#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"));
+        Assert.False(TongfangHidFilter.Matches(@"\\?\hid#vid_048e&pid_600b#2"));
+        Assert.True(TongfangHidFilter.Matches(@"\\?\hid#vid_zzzz&pid_600b#2"));
+        Assert.True(TongfangHidFilter.Matches(@"\\?\usb#other-device"));
+    }
 }
 
 internal sealed class FakeEc(byte value) : IEcByteReader

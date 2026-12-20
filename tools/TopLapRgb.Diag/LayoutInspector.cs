@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using TopLapRgb.Core;
-using TopLapRgb.Drivers.Tongfang;
 
 namespace TopLapRgb.Diag;
 
@@ -9,12 +8,12 @@ internal sealed record LayoutInspection(LayoutReport Report, IReadOnlyList<strin
 
 internal static class LayoutInspector
 {
-    public const string DefaultLayoutName = "tongfang-ansi-101";
+    public const string DefaultLayoutName = "generic-ansi-102";
     private const double Epsilon = 1e-4;
 
     private static readonly string[] PhysicalParameterNames = ["phys", "hid_offset", "aux_offsets"];
 
-    public static LayoutInspection Inspect(string repositoryRoot, string requestedName)
+    public static LayoutInspection Inspect(string repositoryRoot, string requestedName, Func<string, int?>? keyOffset = null)
     {
         string fileName = NormalizeFileName(requestedName);
         string relativePath = "layouts/" + fileName;
@@ -67,7 +66,8 @@ internal static class LayoutInspector
         int mapped = 0;
         foreach (var led in layout.Leds)
         {
-            if (TongfangKeyMap.TryGetOffset(led.Id, out int offset))
+            if (keyOffset == null) continue;
+            if (keyOffset(led.Id) is int offset)
             {
                 mapped++;
                 if (!candidates.ContainsKey(led.Id)) candidates[led.Id] = offset;

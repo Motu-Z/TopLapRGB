@@ -11,14 +11,14 @@ namespace TopLapRgb.Diag;
 internal static class Program
 {
     private const int EcCapabilityAddress = 1894;
-    private const string TongfangCandidateGroup = "tongfang_candidate";
+    private const string CandidateGroup = "candidate";
     private const string AuxiliaryGroup = "auxiliary";
     private const string OtherGroup = "other";
 
     private const string Usage = """
         用法: TopLapRgb.Diag [--json] [--layout <名称>]
           --json           输出结构化 JSON（字段与 devices.json 对齐）
-          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认 tongfang-ansi-101）
+          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认 generic-ansi-102）
         """;
 
     private static int Main(string[] args)
@@ -107,42 +107,43 @@ internal static class Program
     private static DiagReport Collect(string repositoryRoot, string layoutName)
     {
         var descriptors = HidEnumerator.Enumerate();
-        var channels = TongfangChannelInspector.Inspect(descriptors);
+        return BuildReport(repositoryRoot, layoutName, descriptors, EcCapabilityAddress, DmiInfoReader.Read());
+    }
+
+    internal static DiagReport BuildReport(string repositoryRoot, string layoutName,
+        IReadOnlyList<HidDeviceDescriptor> descriptors, int ecCapabilityAddress, DmiInfo dmiInfo, IEcByteReader? ecReader = null)
+    {
+        bool tongfangMatched = TongfangDiagHook.Matches(descriptors);
+        var channels = tongfangMatched ? TongfangDiagHook.Inspect(descriptors) : null;
         var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices.json"));
-        var dmiInfo = DmiInfoReader.Read();
-        var ecReader = new AcpiDriverEcReader();
-        bool ecReadable = ecReader.TryReadByte(EcCapabilityAddress, out byte ecByte);
+        ecReader ??= new AcpiDriverEcReader();
+        bool ecReadable = ecReader.TryReadByte(ecCapabilityAddress, out byte ecByte);
         var ec = new EcReport("0x766", ecReadable, ecReadable ? $"0x{ecByte:X2}" : null, ecReadable ? (ecByte & 0x04) != 0 : null);
         var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error);
 
-        var perKeyPaths = channels.PerKeyCandidates.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
-        var auxiliaryPaths = channels.AuxiliaryDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
+        var perKeyPaths = channels?.PerKeyCandidates.Select(d => d.Path).ToHashSet(StringComparer.Ordinal)
+            ?? new HashSet<string>(StringComparer.Ordinal);
+        var auxiliaryPaths = channels?.AuxiliaryDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal)
+            ?? new HashSet<string>(StringComparer.Ordinal);
         var devices = new List<DiagDevice>(descriptors.Count);
         var matches = new List<WhitelistMatch>();
         int candidateCount = 0, auxiliaryCount = 0, otherCount = 0;
         foreach (var descriptor in descriptors)
         {
-            string group = Classify(descriptor, perKeyPaths, auxiliaryPaths);
-            if (group == TongfangCandidateGroup) candidateCount++;
+            string group = Classify(descriptor, tongfangMatched, perKeyPaths, auxiliaryPaths);
+            if (group == CandidateGroup) candidateCount++;
             else if (group == AuxiliaryGroup) auxiliaryCount++;
             else otherCount++;
 
-            string? note = null;
-            if (group == OtherGroup && descriptor.VendorId == TongfangIds.VendorId)
-            {
-                string? reason = HidKeyboardScoring.ExclusionReason(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage,
-                    descriptor.Usage, descriptor.FeatureReportLength);
-                note = "同方设备但不满足候选条件：" + (reason ?? "非逐键/4 区候选");
-            }
+            string? note = tongfangMatched && group == OtherGroup
+                ? TongfangDiagHook.ExclusionNote(descriptor)
+                : null;
 
             var match = registry.Match(descriptor, dmiInfo.Board);
             string status = match != null
                 ? match.Status
                 : registry.Configured ? DeviceRegistry.StatusUnlisted : DeviceRegistry.StatusUnconfigured;
-            string? protocol = descriptor.VendorId == TongfangIds.VendorId
-                && descriptor.FeatureReportLength == TongfangIds.FeatureReportLength
-                && descriptor.OutputReportLength == TongfangIds.OutputReportLength
-                ? "hid_8x65" : null;
+            string? protocol = tongfangMatched ? TongfangDiagHook.ProtocolName(descriptor) : null;
             string vid = $"{descriptor.VendorId:X4}";
             string pid = $"{descriptor.ProductId:X4}";
             string usagePage = $"{descriptor.UsagePage:X4}";
@@ -157,8 +158,11 @@ internal static class Program
             }
         }
 
-        var probe = RunProbe(channels, ecReader);
-        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, layoutName);
+        var probe = tongfangMatched
+            ? TongfangDiagHook.RunProbe(channels!, ecReader)
+            : new ProbeReport(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
+        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, layoutName,
+            tongfangMatched ? TongfangDiagHook.KeyOffset : null);
         var layout = layoutInspection.Report;
 
         string whitelistMessage = !registry.Configured && registry.Error == null
@@ -180,7 +184,7 @@ internal static class Program
         }
         if (!string.IsNullOrEmpty(layout.RawError)) notes.Add("布局原始字段校验异常：" + layout.RawError);
         if (layout.Ok && layout.UnmappedKeys.Count > 0)
-            notes.Add($"布局中有 {layout.UnmappedKeys.Count} 个键位 id 未匹配现有 TongfangKeyMap，对应 hid_offset 需真机补齐。");
+            notes.Add($"布局中有 {layout.UnmappedKeys.Count} 个键位 id 未匹配当前驱动的键位映射，对应 hid_offset 需真机补齐。");
 
         string missingText = string.Join("、", layoutInspection.MissingParameters);
         string physicalMessage = layoutInspection.MissingParameters.Count == 0
@@ -192,6 +196,7 @@ internal static class Program
         return new DiagReport(
             DateTimeOffset.Now.ToString("o", CultureInfo.InvariantCulture),
             devices,
+            tongfangMatched ? TongfangDiagHook.DriverId : null,
             new HidCounts(candidateCount, auxiliaryCount, otherCount),
             devices.Count == 0 ? "未发现设备" : null,
             probe,
@@ -202,52 +207,28 @@ internal static class Program
             physical);
     }
 
-    private static string Classify(HidDeviceDescriptor descriptor, HashSet<string> perKeyPaths, HashSet<string> auxiliaryPaths)
+    private static string Classify(HidDeviceDescriptor descriptor, bool tongfangMatched,
+        HashSet<string> perKeyPaths, HashSet<string> auxiliaryPaths)
     {
-        if (auxiliaryPaths.Contains(descriptor.Path)) return AuxiliaryGroup;
-        if (descriptor.VendorId == TongfangIds.VendorId && HidKeyboardScoring.IsLightingAuxiliary(descriptor.ProductId)) return AuxiliaryGroup;
-        if (perKeyPaths.Contains(descriptor.Path) || HidKeyboardScoring.IsFourZoneDevice(descriptor)) return TongfangCandidateGroup;
+        if (!tongfangMatched) return OtherGroup;
+        if (TongfangDiagHook.IsAuxiliary(descriptor, auxiliaryPaths)) return AuxiliaryGroup;
+        if (TongfangDiagHook.IsCandidate(descriptor, perKeyPaths)) return CandidateGroup;
         return OtherGroup;
     }
 
-    private static ProbeReport RunProbe(TongfangChannels channels, IEcByteReader ecReader)
+    private static void WriteJson(DiagReport report)
     {
-        TongfangProbeResult? result = null;
-        try
-        {
-            result = TongfangProbe.Probe(channels: channels, ec: ecReader);
-            var capabilities = result.Capabilities;
-            var firmware = result.Firmware;
-            return new ProbeReport(
-                result.Found,
-                result.LedCapability.ToString(),
-                new ProbeCapabilities(capabilities.Led.ToString(), capabilities.FirmwareSupported, capabilities.CanReadCurrent,
-                    capabilities.CanSwitchMode, capabilities.CanWritePersist),
-                new ProbeFirmware(firmware.Supported, firmware.CanRead, firmware.CanWritePersist, firmware.ActivePreset,
-                    firmware.Presets.Select(p => new ProbePreset(p.Id, p.Name)).ToArray()),
-                result.IteCapabilityByte.HasValue ? $"0x{result.IteCapabilityByte.Value:X2}" : null,
-                result.Detail,
-                result.Failure,
-                null);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            return new ProbeReport(false, null, null, null, null, "探针执行异常", null, ex.Message);
-        }
-        finally
-        {
-            try { result?.Dispose(); } catch { }
-        }
+        Console.WriteLine(SerializeJson(report));
     }
 
-    private static void WriteJson(DiagReport report)
+    internal static string SerializeJson(DiagReport report)
     {
         var options = new JsonSerializerOptions
         {
             WriteIndented = true,
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
-        Console.WriteLine(JsonSerializer.Serialize(report, options));
+        return JsonSerializer.Serialize(report, options);
     }
 
     private static void WriteText(DiagReport report)
@@ -265,7 +246,7 @@ internal static class Program
         {
             (string Key, string Label)[] groups =
             [
-                (TongfangCandidateGroup, "同方候选"),
+                (CandidateGroup, "候选设备"),
                 (AuxiliaryGroup, "辅助设备"),
                 (OtherGroup, "其他设备"),
             ];
@@ -290,33 +271,42 @@ internal static class Program
         Console.WriteLine();
 
         var probe = report.Probe;
-        Console.WriteLine("[2] 同方探针");
+        Console.WriteLine("[2] 驱动探针");
+        Console.WriteLine($"  Driver: {probe.Driver ?? "-"}");
         Console.WriteLine($"  Found: {probe.Found}");
-        Console.WriteLine($"  LedCapability: {probe.LedCapability ?? "-"}");
-        if (probe.Capabilities != null)
+        if (probe.Driver == null)
         {
-            var cap = probe.Capabilities;
-            Console.WriteLine($"  Capabilities: led={cap.Led} firmwareSupported={cap.FirmwareSupported} canReadCurrent={cap.CanReadCurrent} canSwitchMode={cap.CanSwitchMode} canWritePersist={cap.CanWritePersist}");
+            Console.WriteLine($"  Detail: {probe.Detail}");
+            Console.WriteLine();
         }
         else
         {
-            Console.WriteLine("  Capabilities: 不可用");
+            Console.WriteLine($"  LedCapability: {probe.LedCapability ?? "-"}");
+            if (probe.Capabilities != null)
+            {
+                var cap = probe.Capabilities;
+                Console.WriteLine($"  Capabilities: led={cap.Led} firmwareSupported={cap.FirmwareSupported} canReadCurrent={cap.CanReadCurrent} canSwitchMode={cap.CanSwitchMode} canWritePersist={cap.CanWritePersist}");
+            }
+            else
+            {
+                Console.WriteLine("  Capabilities: 不可用");
+            }
+            if (probe.Firmware != null)
+            {
+                var firmware = probe.Firmware;
+                string presets = string.Join(", ", firmware.Presets.Select(p => $"{p.Id}:{p.Name}"));
+                Console.WriteLine($"  Firmware: supported={firmware.Supported} canRead={firmware.CanRead} canWritePersist={firmware.CanWritePersist} activePreset={firmware.ActivePreset ?? "-"} presets({firmware.Presets.Count})=[{presets}]");
+            }
+            else
+            {
+                Console.WriteLine("  Firmware: 不可用");
+            }
+            Console.WriteLine($"  IteCapabilityByte: {probe.IteCapabilityByte ?? "-"}");
+            Console.WriteLine($"  Detail: {probe.Detail}");
+            Console.WriteLine($"  Failure: {probe.Failure ?? "-"}");
+            if (!string.IsNullOrEmpty(probe.Error)) Console.WriteLine("  Error: " + probe.Error);
+            Console.WriteLine();
         }
-        if (probe.Firmware != null)
-        {
-            var firmware = probe.Firmware;
-            string presets = string.Join(", ", firmware.Presets.Select(p => $"{p.Id}:{p.Name}"));
-            Console.WriteLine($"  Firmware: supported={firmware.Supported} canRead={firmware.CanRead} canWritePersist={firmware.CanWritePersist} activePreset={firmware.ActivePreset ?? "-"} presets({firmware.Presets.Count})=[{presets}]");
-        }
-        else
-        {
-            Console.WriteLine("  Firmware: 不可用");
-        }
-        Console.WriteLine($"  IteCapabilityByte: {probe.IteCapabilityByte ?? "-"}");
-        Console.WriteLine($"  Detail: {probe.Detail}");
-        Console.WriteLine($"  Failure: {probe.Failure ?? "-"}");
-        if (!string.IsNullOrEmpty(probe.Error)) Console.WriteLine("  Error: " + probe.Error);
-        Console.WriteLine();
 
         var ec = report.Ec;
         var dmi = report.Dmi;

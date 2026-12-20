@@ -46,7 +46,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         _report = new byte[_outputReportLength];
         Channels = channels;
         var presets = FirmwareCodec.AllowedEffects(firmwareVersion, hasPerKeyHid: true)
-            .Select(e => new FirmwarePreset(FirmwareCodec.PresetId(e.Code), e.Name)).ToArray();
+            .Select(e => new FirmwarePreset(FirmwareCodec.PresetId(e.Code), e.Name, e.Code == FirmwareCodec.CustomFrameCode)).ToArray();
         string? active = IsRetainedNativePreset(lighting) ? FirmwareCodec.PresetId(lighting.EffectCode) : null;
         _state = new FirmwareState(true, lighting.Valid, true, active, presets);
         _capabilities = new HardwareCapabilityReport(HwCapability.PerKey, true, lighting.Valid, true, true);

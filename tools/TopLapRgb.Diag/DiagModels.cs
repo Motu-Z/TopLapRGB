@@ -5,6 +5,7 @@ namespace TopLapRgb.Diag;
 internal sealed record DiagReport(
     [property: JsonPropertyName("collected_at")] string CollectedAt,
     [property: JsonPropertyName("devices")] IReadOnlyList<DiagDevice> Devices,
+    [property: JsonPropertyName("matched_driver")] string? MatchedDriver,
     [property: JsonPropertyName("hid_counts")] HidCounts HidCounts,
     [property: JsonPropertyName("hid_message")] string? HidMessage,
     [property: JsonPropertyName("probe")] ProbeReport Probe,
@@ -31,11 +32,12 @@ internal sealed record DiagDevice(
     [property: JsonPropertyName("note")] string? Note);
 
 internal sealed record HidCounts(
-    [property: JsonPropertyName("tongfang_candidate")] int TongfangCandidate,
+    [property: JsonPropertyName("candidates")] int Candidates,
     [property: JsonPropertyName("auxiliary")] int Auxiliary,
     [property: JsonPropertyName("other")] int Other);
 
 internal sealed record ProbeReport(
+    [property: JsonPropertyName("driver")] string? Driver,
     [property: JsonPropertyName("found")] bool Found,
     [property: JsonPropertyName("led_capability")] string? LedCapability,
     [property: JsonPropertyName("capabilities")] ProbeCapabilities? Capabilities,

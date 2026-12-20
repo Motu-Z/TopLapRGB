@@ -1,4 +1,4 @@
-import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects } from './meta';
+import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
 import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
@@ -107,7 +107,7 @@ const CUSTOM_ZONES_KEY = 'tlr.customZones';
 const GLOBAL_BINDINGS_KEY = 'tlr.globalBindings';
 
 export const BUILTIN_PRESETS: BuiltinPreset[] = [
-  { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: '单色', color: '#ffd7a8' } }] },
+  { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: 'single', color: '#ffd7a8' } }] },
   { id: 'audio-beat', effect: 'audio-viz', nameKey: 'presetAudio', metaKey: 'presetAudioMeta', seeds: [{ effect: 'audio-viz' }] },
   { id: 'screen-sync', effect: 'screen-ambient', nameKey: 'presetScreen', metaKey: 'presetScreenMeta', seeds: [{ effect: 'screen-ambient' }] },
   { id: 'sys-monitor', effect: 'sys-telemetry', nameKey: 'presetSys', metaKey: 'presetSysMeta', seeds: [{ effect: 'sys-telemetry' }] },
@@ -415,7 +415,7 @@ class AppStore {
     for (const k in w.params || {}) {
       if (!(k in params)) continue;
       const v = w.params![k];
-      if (v !== undefined && v !== null && v !== '') params[k] = String(v);
+      if (v !== undefined && v !== null && v !== '') params[k] = normalizeParamValue(fx, k, String(v));
     }
     return {
       id: nextLayerId++,
@@ -1350,7 +1350,7 @@ class AppStore {
     const params = defaultParams(fx);
     if (fx.id === seed.effect && seed.params) {
       for (const k in seed.params) {
-        if (k in params) params[k] = seed.params[k];
+        if (k in params) params[k] = normalizeParamValue(fx, k, seed.params[k]);
       }
     }
     return makeLayer(fx.id, {

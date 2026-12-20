@@ -5,7 +5,7 @@ export default defineConfig({
   base: './',
   plugins: [svelte({ preprocess: vitePreprocess() })],
   build: {
-    outDir: '../src/TopLapRgb.Playground/wwwroot',
+    outDir: '../src/TopLapRgb.Host/wwwroot',
     emptyOutDir: true,
   },
 });

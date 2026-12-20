@@ -9,6 +9,7 @@
     PALETTE_FALLBACK,
     PALETTE_MAX,
     PALETTE_MIN,
+    PER_KEY_STYLE_ID,
   } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
@@ -49,7 +50,7 @@
   function pickOption(def: ParamDef, opt: string) {
     if (!layer) return;
     layer.params[def.key] = opt;
-    if (def.key === 'style' && layer.fxId === 'static' && opt !== '逐键涂色' && store.paintSessionActive) {
+    if (def.key === 'style' && layer.fxId === 'static' && opt !== PER_KEY_STYLE_ID && store.paintSessionActive) {
       store.savePaintSession();
     }
   }

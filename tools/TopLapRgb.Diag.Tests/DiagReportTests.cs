@@ -1,0 +1,61 @@
+using TopLapRgb.Diag;
+using TopLapRgb.Drivers.Tongfang;
+using TopLapRgb.Drivers.Tongfang.Hid;
+using Xunit;
+
+namespace TopLapRgb.Diag.Tests;
+
+public class DiagReportTests
+{
+    private sealed class MissingEcReader : IEcByteReader
+    {
+        public bool TryReadByte(int address, out byte value)
+        {
+            value = 0;
+            return false;
+        }
+    }
+
+    [Fact]
+    public void NonTongfangDevice_ReportsGenericResultWithoutTongfangText()
+    {
+        string root = FindRoot();
+        var descriptors = new[]
+        {
+            new HidDeviceDescriptor(0x046D, 0xC52B, 0x0001, 0x0006, 0, 8, 0,
+                @"\\?\hid#vid_046d&pid_c52b&mi_00#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}"),
+        };
+        var dmi = new DmiInfo("BoardMaker", "BoardModel", "SystemMaker", "SystemModel", "BoardMaker BoardModel", null);
+
+        var report = Program.BuildReport(root, LayoutInspector.DefaultLayoutName, descriptors, 1894, dmi, new MissingEcReader());
+        string json = Program.SerializeJson(report);
+
+        Assert.Null(report.MatchedDriver);
+        Assert.Equal("other", Assert.Single(report.Devices).Group);
+        Assert.Equal(1, report.HidCounts.Other);
+        Assert.Equal(0, report.HidCounts.Candidates);
+        Assert.Null(report.Probe.Driver);
+        Assert.False(report.Probe.Found);
+        Assert.Equal(LayoutInspector.DefaultLayoutName, report.Layout.RequestedName);
+        Assert.True(report.Layout.Loaded);
+        Assert.DoesNotContain("同方候选", json);
+        Assert.DoesNotContain("TongfangKeyMap", json);
+        Assert.Contains("\"matched_driver\": null", json);
+        Assert.Contains("\"driver\": null", json);
+        Assert.Contains("\"candidates\": 0", json);
+        Assert.Contains("\"group\": \"other\"", json);
+    }
+
+    private static string FindRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TopLapRGB.sln"))
+                && Directory.Exists(Path.Combine(dir.FullName, "layouts")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException("未找到仓库根目录");
+    }
+}
