@@ -125,11 +125,11 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
       }
       if (np.key === 'paletteLoop') {
         np.label = '调色循环';
-        np.options = ['折返平滑', '首尾循环'];
+        np.options = ['loop', 'bounce'];
         if (hasMode) np.visibleWhen = { key: 'colorMode', values: ['multi'] };
       }
       if (fx.id === 'color-cycle' && np.key === 'spread' && !np.visibleWhen) {
-        np.visibleWhen = { key: 'style', values: ['线性流动', '中心辐射', '定点扩散', 'linear', 'radial', 'expand'] };
+        np.visibleWhen = { key: 'style', values: ['linear', 'radial', 'expand'] };
       }
       return np;
     });
@@ -141,8 +141,8 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
         label: '波形曲线',
         kind: 'enum',
         group: '动态',
-        default: '正弦',
-        options: ['正弦', '三角波', '方波', '锯齿波', '缓入缓出'],
+        default: 'sine',
+        options: ['sine', 'triangle', 'square', 'saw', 'heartbeat'],
       });
     }
     if (SHAPE_FALLOFF_EFFECTS.has(fx.id)) {
@@ -152,8 +152,8 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
           label: '扩散形状',
           kind: 'enum',
           group: '动态',
-          default: '圆形',
-          options: ['圆形', '十字', '单行', '单列'],
+          default: 'circle',
+          options: ['circle', 'cross', 'row', 'column', 'diamond', 'square'],
         });
       }
       if (!schema.some((p) => p.key === 'falloff')) {
@@ -162,8 +162,8 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
           label: '衰减曲线',
           kind: 'enum',
           group: '动态',
-          default: '平滑',
-          options: ['平滑', '线性', '指数', '急促'],
+          default: 'smooth',
+          options: ['smooth', 'linear', 'exp', 'hold'],
         });
       }
     }
@@ -251,7 +251,7 @@ export function effectDesc(fx: EffectDef | null | undefined, lang: 'zh' | 'en'):
   if (!fx) return '';
   const d = EFFECT_DESC[fx.id];
   if (d) return lang === 'en' ? d.en : d.zh;
-  return effectStyleOptions(fx).slice(0, 3).map((s) => localizeTerm(s, lang)).join(' / ');
+  return effectStyleOptions(fx).slice(0, 3).map((s) => localizeTerm(s, lang, fx?.id, 'style')).join(' / ');
 }
 
 export function effectGradient(fx: EffectDef | null | undefined): string {
@@ -306,20 +306,96 @@ export const EFFECT_NAME_EN: Record<string, string> = {
   heatmap: 'Heatmap', 'screen-ambient': 'Screen Sync', 'audio-viz': 'Audio Viz', 'sys-telemetry': 'Telemetry',
 };
 
-// 稳定内部 ID 的展示文案；其余中文枚举值仍直接走 TERM_EN。
+// 英文 canonical 枚举 ID 的集中展示映射；同 ID 在不同灯效下语义不同的用 TERM_CONTEXT 覆盖。
 const TERM_STABLE: Record<string, { zh: string; en: string }> = {
   single: { zh: '单色', en: 'Single' },
   dual: { zh: '双色', en: 'Dual' },
   multi: { zh: '多彩', en: 'Multi' },
-  linear: { zh: '线性渐变', en: 'Linear' },
+  linear: { zh: '线性', en: 'Linear' },
   zones: { zh: '分区涂色', en: 'Zones' },
   perKey: { zh: '逐键涂色', en: 'Per-Key' },
+  sync: { zh: '同步', en: 'Sync' },
+  alternate: { zh: '交替', en: 'Alt' },
+  random: { zh: '随机', en: 'Random' },
+  smooth: { zh: '平滑', en: 'Smooth' },
+  cloud: { zh: '云雾渐变', en: 'Cloud' },
+  row: { zh: '单行', en: 'Row' },
+  column: { zh: '单列', en: 'Col' },
+  sand: { zh: '流沙纹理', en: 'Sand' },
+  cw: { zh: '顺时针螺旋', en: 'CW' },
+  ccw: { zh: '逆时针螺旋', en: 'CCW' },
+  radar: { zh: '雷达扫描', en: 'Radar' },
+  snake: { zh: '蛇形折返', en: 'Snake' },
+  interleave: { zh: '并行交错', en: 'Interleave' },
+  border: { zh: '外框环绕', en: 'Border' },
+  oneway: { zh: '单向扫掠', en: 'One-Way' },
+  bounce: { zh: '折返平滑', en: 'Ping-Pong' },
+  collide: { zh: '对撞聚散', en: 'Collide' },
+  volley: { zh: '齐射划过', en: 'Volley' },
+  vertical: { zh: '竖直雨滴', en: 'Vertical' },
+  digital: { zh: '数字雨', en: 'Digital' },
+  slant: { zh: '斜向骤雨', en: 'Slant' },
+  twinkle: { zh: '随机闪烁', en: 'Twinkle' },
+  firefly: { zh: '萤火漫步', en: 'Firefly' },
+  burst: { zh: '星尘爆发', en: 'Burst' },
+  rising: { zh: '底部升腾', en: 'Rising' },
+  ember: { zh: '中心余烬', en: 'Ember' },
+  arc: { zh: '随机电弧', en: 'Arc' },
+  key: { zh: '单键消退', en: 'Key' },
+  neighbor: { zh: '邻近扩散', en: 'Neighbor' },
+  zone: { zh: '所属区域', en: 'Zone' },
+  edge: { zh: '边缘映射', en: 'Edge' },
+  average: { zh: '全屏主色', en: 'Average' },
+  focus: { zh: '中心聚焦', en: 'Focus' },
+  bars: { zh: '柱状', en: 'Bars' },
+  mirror: { zh: '镜像', en: 'Mirror' },
+  beat: { zh: '节拍闪烁', en: 'Beat' },
+  wave: { zh: '波浪', en: 'Wave' },
+  flash: { zh: '切换全盘提示', en: 'Flash' },
+  circle: { zh: '圆形', en: 'Circle' },
+  cross: { zh: '十字', en: 'Cross' },
+  diamond: { zh: '菱形', en: 'Diamond' },
+  square: { zh: '方波', en: 'Square' },
+  sine: { zh: '正弦', en: 'Sine' },
+  triangle: { zh: '三角波', en: 'Triangle' },
+  saw: { zh: '锯齿波', en: 'Sawtooth' },
+  heartbeat: { zh: '心跳', en: 'Heartbeat' },
+  exp: { zh: '指数', en: 'Exponential' },
+  hold: { zh: '急促', en: 'Sharp' },
+  loop: { zh: '首尾循环', en: 'Loop' },
+  stack: { zh: '叠加', en: 'Stack' },
+  reset: { zh: '重置', en: 'Reset' },
+};
+
+const TERM_CONTEXT: Record<string, { zh: string; en: string }> = {
+  'static.style.linear': { zh: '线性渐变', en: 'Linear' },
+  'wave.style.linear': { zh: '单向', en: 'Linear' },
+  'color-cycle.style.linear': { zh: '线性流动', en: 'Linear' },
+  'wave.style.mirror': { zh: '双向对冲', en: 'Mirror' },
+  'audio-viz.style.mirror': { zh: '中心对称', en: 'Mirror' },
+  'wave.style.bars': { zh: '柱状波浪', en: 'Bars' },
+  'audio-viz.style.bars': { zh: '柱状频谱', en: 'Bars' },
+  'wave.style.cliff': { zh: '海浪拍崖', en: 'Cliff' },
+  'strobe.style.sync': { zh: '同步频闪', en: 'Sync' },
+  'strobe.style.alternate': { zh: '交替闪烁', en: 'Alt' },
+  'strobe.style.random': { zh: '随机脉冲', en: 'Random' },
+  'breathing.style.alternate': { zh: '奇偶交替', en: 'Alt' },
+  'aurora.style.smooth': { zh: '平滑流动', en: 'Smooth' },
+  'aurora.style.row': { zh: '单行扩散', en: 'Row' },
+  'marquee.style.row': { zh: '行序推进', en: 'Row' },
+  'scan.style.bounce': { zh: '往返折返', en: 'Bounce' },
+  'meteor.style.random': { zh: '多轨随机', en: 'Random' },
+  'audio-viz.style.wave': { zh: '能量波浪', en: 'Wave' },
+  'sys-telemetry.style.zones': { zh: '常驻指示区', en: 'Zones' },
+  'reactive.shape.square': { zh: '方形', en: 'Square' },
+  'ripple.shape.square': { zh: '方形', en: 'Square' },
 };
 
 export const PER_KEY_STYLE_ID = 'perKey';
 
-export function localizeTerm(text: string, lang: 'zh' | 'en'): string {
-  const stable = TERM_STABLE[text];
+export function localizeTerm(text: string, lang: 'zh' | 'en', fxId?: string | null, key?: string | null): string {
+  const ctx = fxId && key ? TERM_CONTEXT[`${fxId}.${key}.${text}`] : undefined;
+  const stable = ctx || TERM_STABLE[text];
   if (stable) return lang === 'en' ? stable.en : stable.zh;
   if (lang === 'zh') return text;
   return TERM_EN[text] || text;

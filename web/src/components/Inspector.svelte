@@ -1,5 +1,6 @@
 <script lang="ts">
   import CustomSelect from './CustomSelect.svelte';
+  import ColorField from './ColorField.svelte';
   import {
     BLEND_MODES,
     EFFECT_NAME_EN,
@@ -24,7 +25,7 @@
   const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && store.paramVisible(p, layer)));
   const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && store.paramVisible(p, layer)));
   const showPaintTools = $derived(isPerKeyStyle(layer) && store.supports('PerKey'));
-  const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style) : '');
+  const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
   const visibleZones = $derived(
     (store.layout?.zones || []).filter((z) => {
@@ -103,7 +104,7 @@
         <div class="segmented" data-cols={opts.length}>
           {#each opts as o}
             <button type="button" class="seg-pill" class:is-current={val === o} onclick={() => pickOption(def, o)}>
-              {store.tt(o)}
+              {store.tt(o, fx?.id, def.key)}
             </button>
           {/each}
         </div>
@@ -114,7 +115,7 @@
         <CustomSelect
           value={val}
           ariaLabel={label}
-          options={opts.map((o) => ({ value: o, label: store.tt(o) }))}
+          options={opts.map((o) => ({ value: o, label: store.tt(o, fx?.id, def.key) }))}
           onchange={(next) => pickOption(def, next)}
         />
       </div>
@@ -130,7 +131,7 @@
     <div class="insp-row">
       <span class="insp-label">{label}</span>
       <div class="insp-control">
-        <input type="color" class="color-input" value={val} aria-label={label} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
+        <ColorField value={val} alpha={def.key === 'bgColor'} label={label} onchange={(hex) => setParam(def.key, hex)} />
       </div>
     </div>
   {:else if def.kind === 'palette'}
@@ -142,7 +143,7 @@
       <div class="palette-row">
         {#each pal as c, i}
           <span class="swatch-chip">
-            <input type="color" class="color-input" value={c} aria-label={`${label} ${i + 1}`} oninput={(e) => updatePaletteColor(def.key, i, (e.currentTarget as HTMLInputElement).value)} />
+            <ColorField value={c} compact label={`${label} ${i + 1}`} onchange={(hex) => updatePaletteColor(def.key, i, hex)} />
             {#if pal.length > min}
               <button type="button" class="swatch-remove" aria-label={store.lang === 'en' ? 'Remove color' : '删除颜色'} onclick={() => delPaletteColor(def.key, i, def)}>×</button>
             {/if}
@@ -229,7 +230,7 @@
         <div class="insp-row" style="margin-top:10px">
           <span class="insp-label">{store.t('brushColor')}</span>
           <div class="insp-control">
-            <input type="color" class="color-input" bind:value={store.brush} aria-label={store.t('brushColor')} />
+            <ColorField value={store.brush} label={store.t('brushColor')} onchange={(hex) => (store.brush = hex)} />
           </div>
         </div>
         <div class="insp-row">

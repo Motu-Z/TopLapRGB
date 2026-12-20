@@ -129,6 +129,14 @@ export interface LightingState {
   layers: WireLayerState[];
 }
 
+export interface DeviceInfo {
+  attached: boolean;
+  driverId: string;
+  key: string;
+  layoutId: string;
+  layoutName: string;
+}
+
 export interface Bootstrap {
   layout: Layout;
   effects: EffectDef[];
@@ -138,6 +146,7 @@ export interface Bootstrap {
   hardwareFaulted?: boolean;
   leaseWarning?: string;
   capabilities?: Capabilities;
+  device?: DeviceInfo;
 }
 
 /* UI layer model (numeric id, normalized blend names, Set mask). */

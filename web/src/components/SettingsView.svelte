@@ -64,6 +64,10 @@
   });
 
   const diagJson = $derived(store.diagSnapshot());
+  const deviceText = $derived.by(() => {
+    const parts = [store.device.key, store.device.layoutId].filter(Boolean);
+    return parts.length ? parts.join(' · ') : (store.layout?.id || '—');
+  });
 
   function setTempStatus(msg: string) {
     statusMsg = msg;
@@ -503,7 +507,7 @@
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Application' : '项目'}</span><span class="v">TopLapRGB</span></div>
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Version' : '版本'}</span><span class="v">{store.appVersion || '—'}</span></div>
             <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'License' : '开源许可'}</span><span class="v">Apache-2.0</span></div>
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Hardware target' : '目标硬件'}</span><span class="v">048D:600B · tongfang-ansi-101</span></div>
+            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Hardware target' : '目标硬件'}</span><span class="v">{deviceText}</span></div>
           </div>
           <div class="settings-actions">
             <a class="set-btn primary" href="https://github.com/Motu-Z/TopLapRGB/releases" target="_blank" rel="noreferrer">

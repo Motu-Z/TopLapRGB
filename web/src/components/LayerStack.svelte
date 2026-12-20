@@ -141,7 +141,7 @@
         {@const isSingle = store.layers.length === 1}
         {@const role = idx === store.layers.length - 1 ? store.t('roleMain') : store.t('roleOverlay')}
         {@const blend = store.lang === 'en' ? BLEND_MAP[layer.blend].en : BLEND_MAP[layer.blend].zh}
-        {@const stText = store.tt(layerStyle(layer, fx))}
+        {@const stText = store.tt(layerStyle(layer, fx), fx?.id, 'style')}
         {@const title = fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}
         <div
           class="card entry-card"

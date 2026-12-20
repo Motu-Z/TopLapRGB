@@ -5,7 +5,7 @@ import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, po
 import { setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
-  BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DcPolicy, EffectDef, FirmwareState,
+  BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DeviceInfo, DcPolicy, EffectDef, FirmwareState,
   GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
   ParamDef, PowerEnv, PowerSource, RunMode, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
@@ -197,6 +197,7 @@ class AppStore {
   hardwareAttached = $state(false);
   hardwareFaulted = $state(false);
   leaseWarning = $state('');
+  device = $state<DeviceInfo>({ attached: false, driverId: '', key: '', layoutId: '', layoutName: '' });
   appVersion = $state('');
   capabilities = $state<Capabilities>({
     audioAvailable: false,
@@ -321,8 +322,8 @@ class AppStore {
     return I18N[this.lang][key] ?? key;
   }
 
-  tt(text: string): string {
-    return localizeTerm(text, this.lang);
+  tt(text: string, fxId?: string | null, key?: string | null): string {
+    return localizeTerm(text, this.lang, fxId, key);
   }
 
   isDark(): boolean {
@@ -572,6 +573,7 @@ class AppStore {
     this.hardwareAttached = b.hardwareAttached ?? !!b.firmware?.supported;
     this.hardwareFaulted = b.hardwareFaulted ?? false;
     this.leaseWarning = typeof b.leaseWarning === 'string' ? b.leaseWarning : '';
+    if (b.device) this.device = { ...b.device };
     this.capabilities = b.capabilities ?? {
       audioAvailable: true,
       screenAvailable: true,
