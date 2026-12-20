@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
-          dotnet publish src/TopLapRgb.Playground/TopLapRgb.Playground.csproj `
+          dotnet publish src/TopLapRgb.App/TopLapRgb.App.csproj `
             -c Release -r win-x64 --self-contained false `
             -p:Version=$ver -p:VersionFromGit=false `
             -p:DebugType=None -p:DebugSymbols=false `
@@ -45,7 +45,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
-          dotnet publish src/TopLapRgb.Playground/TopLapRgb.Playground.csproj `
+          dotnet publish src/TopLapRgb.App/TopLapRgb.App.csproj `
             -c Release -r win-x64 --self-contained true `
             -p:Version=$ver -p:VersionFromGit=false `
             -p:DebugType=None -p:DebugSymbols=false `
@@ -73,8 +73,8 @@ jobs:
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $fdZip   = "TopLapRGB-$tag-win-x64.zip"
-          $scZip   = "TopLapRGB-$tag-win-x64-selfcontained.zip"
+          $fdZip   = "TopLapRGB-$tag-win-x64-fd.zip"
+          $scZip   = "TopLapRGB-$tag-win-x64.zip"
           $diagZip = "TopLapRgb.Diag-$tag-win-x64.zip"
           Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
