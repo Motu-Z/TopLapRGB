@@ -1,55 +1,19 @@
-# 构建与依赖
+# 构建与依赖项
 bin/
 obj/
 publish/
+**/*tmprelbuild*/
 TestResults/
 coverage/
 node_modules/
 *.coverage
 
-# 本地协作、Agent 配置与临时文件（不入库）
+# 本地工作文件
 .tmp/
 .workbuddy/
 .workbuddy-ai/
-AGENTS.md
-CLAUDE.md
-GEMINI.md
 .claude/
-.cursor/
-.windsurf/
-.aider*
 .gemini/
 .codex/
-.continue/
 docs/local/
-docs/archive/
-docs/HANDOFF_*.md
-docs/handoff-*.md
-docs/RESEARCH_PLAN_*.md
-docs/handoff/
-
-# 本地维护文档（不入库）
-docs/MASTER_BLUEPRINT.md
-docs/KNOWN_ISSUES.md
-docs/codebase/STACK.md
-docs/codebase/STRUCTURE.md
-docs/codebase/CONVENTIONS.md
-docs/codebase/INTEGRATIONS.md
-docs/codebase/TESTING.md
-docs/codebase/CONCERNS.md
-
-# IDE 与编辑器
-.vs/
-.vscode/
-.idea/
-*.user
-*.suo
-*.userprefs
-
-# 运行产物与系统文件
-*.log
-*.dmp
-*.pcap
-*.pcapng
-.DS_Store
-Thumbs.db
+AGENTS.md
