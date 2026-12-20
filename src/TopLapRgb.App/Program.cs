@@ -156,7 +156,7 @@ internal static class Program
                 break;
             }
             if (!string.IsNullOrEmpty(detail)) deviceMessage = detail;
-            if (entry is TongfangDriverEntry { LeaseWarning: { } warning }) leaseWarning = warning;
+            if (entry.LeaseWarning is { } warning) leaseWarning = warning;
         }
 
         string statePath = Path.Combine(

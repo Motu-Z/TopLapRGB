@@ -50,6 +50,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private const string ResourcePrefix = "TopLapRgb.Host.wwwroot.";
     private const int MaxStateBodyBytes = 256 * 1024;
     private const int MaxControlBodyBytes = 16 * 1024;
+    private const int SendTimeoutMs = 5000;
+    private const int CloseTimeoutMs = 2000;
 
     private static readonly Lazy<Dictionary<string, string>> ResourceMap = new(BuildResourceMap);
 
@@ -231,6 +233,14 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 hardwareAttached = _runtime.HardwareAttached,
                 hardwareFaulted = _runtime.HardwareFaulted,
                 leaseWarning = _options.LeaseWarning ?? "",
+                device = new
+                {
+                    attached = _runtime.HardwareAttached,
+                    driverId = _runtime.DeviceDriverId ?? "",
+                    key = _runtime.DeviceKey ?? "",
+                    layoutId = layout.Id,
+                    layoutName = layout.Name,
+                },
                 capabilities = new
                 {
                     audioAvailable = _options.Audio != null,
@@ -459,22 +469,23 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             }
             if (stopping)
             {
-                await socket.CloseAsync(WebSocketCloseStatus.EndpointUnavailable, null, CancellationToken.None).ConfigureAwait(false);
+                await CloseSocketAsync(socket, WebSocketCloseStatus.EndpointUnavailable).ConfigureAwait(false);
                 return;
             }
             client.Kick();
             _runtime.NotifyUserActivity();
-            var pump = client.RunAsync(RemoveClient);
+            var token = ctx.RequestAborted;
+            var pump = client.RunAsync(RemoveClient, token);
             var buffer = new byte[512];
             try
             {
                 while (socket.State == WebSocketState.Open)
                 {
-                    var result = await socket.ReceiveAsync(buffer, CancellationToken.None).ConfigureAwait(false);
+                    var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close) break;
                 }
             }
-            catch (WebSocketException)
+            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
             {
             }
             finally
@@ -694,13 +705,14 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             catch (ObjectDisposedException) { }
         }
 
-        public async Task RunAsync(Action<WsClient> onClosed)
+        public async Task RunAsync(Action<WsClient> onClosed, CancellationToken token)
         {
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             try
             {
                 while (Volatile.Read(ref _closed) == 0)
                 {
-                    await _signal.WaitAsync().ConfigureAwait(false);
+                    await _signal.WaitAsync(token).ConfigureAwait(false);
                     byte[][] events;
                     byte[]? frame = null;
                     lock (_bufLock)
@@ -719,9 +731,15 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                         }
                     }
                     foreach (var payload in events)
-                        await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    {
+                        sendCts.CancelAfter(SendTimeoutMs);
+                        await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, sendCts.Token).ConfigureAwait(false);
+                    }
                     if (frame != null)
-                        await _socket.SendAsync(new ArraySegment<byte>(frame), WebSocketMessageType.Binary, true, CancellationToken.None).ConfigureAwait(false);
+                    {
+                        sendCts.CancelAfter(SendTimeoutMs);
+                        await _socket.SendAsync(new ArraySegment<byte>(frame), WebSocketMessageType.Binary, true, sendCts.Token).ConfigureAwait(false);
+                    }
                     if (_socket.State != WebSocketState.Open) break;
                 }
             }
@@ -731,12 +749,21 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             finally
             {
                 onClosed(this);
-                if (_socket.State == WebSocketState.Open)
-                {
-                    try { await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None).ConfigureAwait(false); }
-                    catch { }
-                }
+                await CloseSocketAsync(_socket, WebSocketCloseStatus.NormalClosure).ConfigureAwait(false);
             }
+        }
+    }
+
+    private static async Task CloseSocketAsync(WebSocket socket, WebSocketCloseStatus status)
+    {
+        if (socket.State != WebSocketState.Open) return;
+        try
+        {
+            using var cts = new CancellationTokenSource(CloseTimeoutMs);
+            await socket.CloseAsync(status, null, cts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
         }
     }
 }

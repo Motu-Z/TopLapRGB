@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading.Channels;
 using TopLapRgb.Core;
@@ -51,6 +52,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         TimeSpan.FromSeconds(30),
     ];
     private static readonly TimeSpan ArrivalFirstProbeDelay = TimeSpan.FromMilliseconds(150);
+    private const int InputActivityOnly = -1;
+    private const int InputReleaseAll = -2;
 
     private readonly KeyboardLayout _layout;
     private readonly LightingEngine _engine;
@@ -72,7 +75,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly IAudioCaptureControl? _audioControl;
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly RgbColor[] _frame;
-    private readonly RgbColor[] _lastFrame;
+    private readonly LinearRgba[] _linearFrame;
+    private readonly LinearRgba[] _lastLinearFrame;
+    private readonly LinearRgba[] _hwFrame; // 帧循环拷贝、硬件线程发送的独立缓冲
+    private readonly LinearRgba[] _lastSubmittedFrame; // _hwGate，上次实际下发内容
+    private readonly ConcurrentQueue<(int Led, bool Pressed, double Time)> _inputQueue = new();
     private readonly object _firmwareGate = new();
     private readonly Channel<LightingState>? _statePersist;
     private readonly Task? _statePersistTask;
@@ -99,6 +106,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private Task? _recoveryTask; // _hwGate
     private int _hardwareGeneration; // _hwGate，宿主显式 Attach/Detach 时递增
     private volatile RunMode _runModeSnapshot;
+    private volatile bool _useGlobalInputSnapshot;
     private volatile bool _stopping;
     private bool _idleActive;
     private LightingState? _idleSnapshot;
@@ -108,6 +116,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private bool _hasLastFrame; // _gate
     private bool _forceFrame; // _gate，一次性强制下发
     private bool _demandActive; // _gate
+    private bool _hwPending; // 帧循环，已拷贝待下发的硬件帧（被节流时保留）
+    private bool _hasSubmittedFrame; // _hwGate
+    private double _lastSubmitTime; // _hwGate
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
@@ -136,10 +147,14 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (_power != null) _state.PowerEnv = _power.Current;
         NormalizeState(_state);
         _runModeSnapshot = _state.RunMode;
+        _useGlobalInputSnapshot = _state.UseGlobalInput;
         _engine = new LightingEngine(_layout, options.Audio, options.Screen, options.Telemetry);
         _engine.ApplyState(_state);
         _frame = new RgbColor[_layout.Leds.Length];
-        _lastFrame = new RgbColor[_layout.Leds.Length];
+        _linearFrame = new LinearRgba[_layout.Leds.Length];
+        _lastLinearFrame = new LinearRgba[_layout.Leds.Length];
+        _hwFrame = new LinearRgba[_layout.Leds.Length];
+        _lastSubmittedFrame = new LinearRgba[_layout.Leds.Length];
         if (options.StatePersistAsync is { } persist)
         {
             _statePersist = Channel.CreateUnbounded<LightingState>(new UnboundedChannelOptions
@@ -180,6 +195,22 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         get
         {
             lock (_hwGate) return _hardwareFaulted;
+        }
+    }
+
+    public string? DeviceDriverId
+    {
+        get
+        {
+            lock (_hwGate) return _device?.DriverId;
+        }
+    }
+
+    public string? DeviceKey
+    {
+        get
+        {
+            lock (_hwGate) return _device?.Key.Value;
         }
     }
 
@@ -233,13 +264,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
-    private RgbColor[]? SnapshotSoftwareFrame()
+    private LinearRgba[]? SnapshotSoftwareFrame()
     {
-        var pixels = new RgbColor[_frame.Length];
+        var pixels = new LinearRgba[_linearFrame.Length];
         lock (_gate)
         {
             if (_stopping) return null;
-            _engine.RenderSnapshot(_clock.Elapsed.TotalSeconds, pixels);
+            _engine.RenderSnapshotLinear(_clock.Elapsed.TotalSeconds, pixels);
         }
         return pixels;
     }
@@ -334,6 +365,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
             _state = next;
             _runModeSnapshot = next.RunMode;
+            _useGlobalInputSnapshot = next.UseGlobalInput;
             _idleActive = false;
             _idleSnapshot = null;
             _engine.ApplyState(next);
@@ -377,30 +409,37 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     public void Trigger(int led, bool pressed)
     {
-        lock (_gate)
-        {
-            double now = _clock.Elapsed.TotalSeconds;
-            _engine.NotifyUserActivity(now);
-            if (pressed) _engine.Trigger(led, now);
-            else _engine.Release(led, now);
-        }
+        _inputQueue.Enqueue((led, pressed, _clock.Elapsed.TotalSeconds));
         RequestWake();
     }
 
     public void ReleaseAll()
     {
-        lock (_gate)
-        {
-            _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
-            _engine.ReleaseAll();
-        }
+        _inputQueue.Enqueue((InputReleaseAll, false, _clock.Elapsed.TotalSeconds));
         RequestWake();
     }
 
     public void NotifyUserActivity()
     {
-        lock (_gate) _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+        _inputQueue.Enqueue((InputActivityOnly, false, _clock.Elapsed.TotalSeconds));
         RequestWake();
+    }
+
+    private void DrainInputLocked()
+    {
+        while (_inputQueue.TryDequeue(out var input))
+        {
+            double time = input.Time;
+            _engine.NotifyUserActivity(time);
+            if (input.Led == InputReleaseAll)
+            {
+                _engine.ReleaseAll();
+                continue;
+            }
+            if (input.Led == InputActivityOnly) continue;
+            if (input.Pressed) _engine.Trigger(input.Led, time);
+            else _engine.Release(input.Led, time);
+        }
     }
 
     public void SuspendOutput()
@@ -440,6 +479,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _recoveryNeeded = false;
             _recoveryImmediate = false;
             _hardwareGeneration++;
+            InvalidateSubmittedFrameLocked();
             Interlocked.Increment(ref _hardwareEpoch);
         }
         FlushReports(reports);
@@ -459,6 +499,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _recoveryNeeded = false;
             _recoveryImmediate = false;
             _hardwareGeneration++;
+            InvalidateSubmittedFrameLocked();
             Interlocked.Increment(ref _hardwareEpoch);
         }
         if (mode == RunMode.ActiveSoftware) RequestFrameNow();
@@ -524,6 +565,15 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         delaySeconds = PollIntervalSeconds;
         TryStartRecovery();
         double now = _clock.Elapsed.TotalSeconds;
+        if (!_inputQueue.IsEmpty)
+        {
+            lock (_gate)
+            {
+                if (_stopping) return false;
+                DrainInputLocked();
+            }
+            now = _clock.Elapsed.TotalSeconds;
+        }
 
         if (now >= nextPoll)
         {
@@ -570,6 +620,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         bool recorded = false;
         double frameStartMs = 0;
         double frameMs = 0;
+        double minSubmitInterval = 0.1;
         lock (_gate)
         {
             if (_stopping) return false;
@@ -583,9 +634,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             _demandActive = demand;
             if (demandEdge) _forceFrame = true;
             bool hasHardwareOutput = hardwareReady && _state.RunMode == RunMode.ActiveSoftware;
+            minSubmitInterval = 1.0 / Math.Max(1, _engine.EffectiveFps);
             if (!hasSink && !hasHardwareOutput)
             {
                 _nextFrame = 0;
+                _hwPending = false;
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                 return true;
             }
@@ -593,21 +646,34 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 if (_idleActive)
                 {
+                    if (!hasHardwareOutput) _hwPending = false;
                     delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
-                    return true;
+                    if (!_hwPending) return true;
                 }
-                _idleActive = true;
-                _idleSnapshot = CloneState(_state);
-                _nextFrame = 0;
-                // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
-                _engine.Render(now, _frame);
-                _frame.AsSpan().CopyTo(_lastFrame);
-                _hasLastFrame = true;
-                _forceFrame = false;
-                submit = hasHardwareOutput;
-                emit = hasSink;
-                if (submit) _lastHardwareEpoch = Volatile.Read(ref _hardwareEpoch);
-                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+                else
+                {
+                    _idleActive = true;
+                    _idleSnapshot = CloneState(_state);
+                    _nextFrame = 0;
+                    // 进入空闲只写一次全黑熄屏帧，之后停写直到检测到用户活动。
+                    _engine.Render(now, _frame, _linearFrame);
+                    _linearFrame.AsSpan().CopyTo(_lastLinearFrame);
+                    _hasLastFrame = true;
+                    _forceFrame = false;
+                    if (hasHardwareOutput)
+                    {
+                        _linearFrame.AsSpan().CopyTo(_hwFrame);
+                        _hwPending = true;
+                        _lastHardwareEpoch = Volatile.Read(ref _hardwareEpoch);
+                    }
+                    else
+                    {
+                        _hwPending = false;
+                    }
+                    submit = hasHardwareOutput;
+                    emit = hasSink;
+                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+                }
             }
             else
             {
@@ -621,6 +687,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         snapshot.PowerEnv = _state.PowerEnv;
                         _state = snapshot;
                         _runModeSnapshot = _state.RunMode;
+                        _useGlobalInputSnapshot = _state.UseGlobalInput;
                         _engine.ApplyState(_state);
                         _engine.NotifyUserActivity(now);
                     }
@@ -642,11 +709,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     _nextFrame = now + interval;
                 }
                 frameStartMs = _clock.Elapsed.TotalMilliseconds;
-                _engine.Render(now, _frame);
-                bool changed = !_hasLastFrame || !_frame.AsSpan().SequenceEqual(_lastFrame);
+                _engine.Render(now, _frame, _linearFrame);
+                bool changed = !_hasLastFrame || !_linearFrame.AsSpan().SequenceEqual(_lastLinearFrame);
                 if (changed)
                 {
-                    _frame.AsSpan().CopyTo(_lastFrame);
+                    _linearFrame.AsSpan().CopyTo(_lastLinearFrame);
                     _hasLastFrame = true;
                 }
                 int hardwareEpoch = Volatile.Read(ref _hardwareEpoch);
@@ -654,18 +721,27 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     && (!_softwareOutput || hardwareEpoch != _lastHardwareEpoch);
                 bool forced = _forceFrame || hardwareForced;
                 _forceFrame = false;
+                if (!hasHardwareOutput) _hwPending = false;
                 if (changed || forced)
                 {
+                    if (hasHardwareOutput)
+                    {
+                        _linearFrame.AsSpan().CopyTo(_hwFrame);
+                        _hwPending = true;
+                        _lastHardwareEpoch = hardwareEpoch;
+                    }
                     submit = hasHardwareOutput;
                     emit = hasSink;
-                    if (submit) _lastHardwareEpoch = hardwareEpoch;
                 }
                 recorded = true;
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
             }
         }
 
-        if (submit) SubmitHardware();
+        if (submit || _hwPending)
+        {
+            if (SubmitHardware(minSubmitInterval)) _hwPending = false;
+        }
         if (recorded) frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
         // FrameRendered 同步消费：回调返回前帧循环不会覆写 _frame。
         if (emit) FrameRendered?.Invoke(_frame.AsMemory());
@@ -687,15 +763,17 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         return delay > PollIntervalSeconds ? PollIntervalSeconds : delay;
     }
 
-    private void SubmitHardware()
+    private bool SubmitHardware(double minInterval)
     {
         List<string>? reports = null;
+        bool resolved;
         lock (_hwGate)
         {
-            SubmitHardwareLocked(ref reports);
+            resolved = SubmitHardwareLocked(minInterval, ref reports);
         }
         FlushReports(reports);
         TryStartRecovery();
+        return resolved;
     }
 
     private void TryStartRecovery()
@@ -712,16 +790,17 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (start) StartRecovery(immediate);
     }
 
-    private void SubmitHardwareLocked(ref List<string>? reports)
+    /// <summary>返回 true 表示本次提交已解决（写入、脏帧跳过或无需硬件）；false 表示被最小间隔节流，待下帧重试。</summary>
+    private bool SubmitHardwareLocked(double minInterval, ref List<string>? reports)
     {
-        if (_device == null) return;
-        if (_runModeSnapshot != RunMode.ActiveSoftware || _hardwareSuspended || _hardwareFaulted) return;
+        if (_device == null) return true;
+        if (_runModeSnapshot != RunMode.ActiveSoftware || _hardwareSuspended || _hardwareFaulted) return true;
         try
         {
             if (_device.Faulted)
             {
                 StopHardwareWithoutHandBackLocked();
-                return;
+                return true;
             }
             if (!_device.SoftwareStreaming)
             {
@@ -730,38 +809,58 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     if (_device.Faulted)
                     {
                         StopHardwareWithoutHandBackLocked();
-                        return;
+                        return true;
                     }
                     if (!_startFailLogged)
                     {
                         _startFailLogged = true;
                         AddReport(ref reports, "进入软件灯效模式失败，硬件输出已跳过");
                     }
-                    return;
+                    return true;
                 }
+                InvalidateSubmittedFrameLocked();
                 SetSoftwareOutputLocked(true);
             }
             else if (!_softwareOutput)
             {
+                InvalidateSubmittedFrameLocked();
                 SetSoftwareOutputLocked(true);
             }
-            if (!_device.SubmitFrame(_frame))
+            if (_hasSubmittedFrame && _hwFrame.AsSpan().SequenceEqual(_lastSubmittedFrame))
+                return true;
+            double submitAt = _clock.Elapsed.TotalSeconds;
+            if (_hasSubmittedFrame && submitAt - _lastSubmitTime < minInterval)
+                return false;
+            if (!_device.SubmitFrame(_hwFrame))
             {
                 AddReport(ref reports, "硬件帧写入失败，已停止硬件输出");
                 StopHardwareWithoutHandBackLocked();
+                return true;
             }
+            _hwFrame.AsSpan().CopyTo(_lastSubmittedFrame);
+            _hasSubmittedFrame = true;
+            _lastSubmitTime = submitAt;
+            return true;
         }
         catch (Exception ex)
         {
             AddReport(ref reports, "硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
             StopHardwareWithoutHandBackLocked();
+            return true;
         }
+    }
+
+    private void InvalidateSubmittedFrameLocked()
+    {
+        _hasSubmittedFrame = false;
+        _lastSubmitTime = 0;
     }
 
     /// <summary>写入失败后立即停写并隔离硬件，不再向可能已卡死的通道补写交还帧。</summary>
     private void StopHardwareWithoutHandBackLocked()
     {
         _hardwareFaulted = true;
+        InvalidateSubmittedFrameLocked();
         if (_hardwareRecoverer != null && !_recoveryRunning) _recoveryNeeded = true;
         SetSoftwareOutputLocked(false);
     }
@@ -839,6 +938,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                             _startFailLogged = false;
                             _recoveryNeeded = false;
                             _recoveryImmediate = false;
+                            InvalidateSubmittedFrameLocked();
                             Interlocked.Increment(ref _hardwareEpoch);
                             accepted = true;
                         }
@@ -943,6 +1043,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             }
         }
         SetSoftwareOutputLocked(false);
+        InvalidateSubmittedFrameLocked();
         return ok;
     }
 
@@ -965,7 +1066,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void RequestWake()
     {
-        try { _wake.Release(); }
+        try
+        {
+            if (_wake.CurrentCount == 0) _wake.Release();
+        }
         catch (SemaphoreFullException) { }
         catch (ObjectDisposedException) { }
     }
@@ -1265,6 +1369,10 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     if (_device.Faulted) StopHardwareWithoutHandBackLocked();
                     else AddReport(ref reports, "ACPI 热键后重进软件流失败");
                 }
+                else
+                {
+                    InvalidateSubmittedFrameLocked();
+                }
             }
             if (_recoveryNeeded)
             {
@@ -1389,14 +1497,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void OnRawKeyChanged(int led, bool pressed)
     {
-        lock (_gate)
-        {
-            if (_state.RunMode != RunMode.ActiveSoftware || !_state.UseGlobalInput) return;
-            double now = _clock.Elapsed.TotalSeconds;
-            _engine.NotifyUserActivity(now);
-            if (pressed) _engine.Trigger(led, now);
-            else _engine.Release(led, now);
-        }
+        if (_runModeSnapshot != RunMode.ActiveSoftware || !_useGlobalInputSnapshot) return;
+        _inputQueue.Enqueue((led, pressed, _clock.Elapsed.TotalSeconds));
         RequestWake();
     }
 

@@ -4,7 +4,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 
 public interface ITongfangZoneSink
 {
-    void Write(ReadOnlySpan<RgbColor> zones, HwCapability capability);
+    void Write(ReadOnlySpan<LinearRgba> zones, HwCapability capability);
 }
 
 public sealed class TongfangFrameEncoder
@@ -35,7 +35,8 @@ public sealed class TongfangFrameEncoder
     public int MappedKeyCount { get; }
     public int LedCount => _ledCount;
 
-    public int EncodePerKey(ReadOnlySpan<RgbColor> pixels, Span<byte> frame512)
+    /// <summary>线性光帧出口：每键做一次 Linear → PWM（γ≈2.2）查表量化。</summary>
+    public int EncodePerKey(ReadOnlySpan<LinearRgba> pixels, Span<byte> frame512)
     {
         if (frame512.Length < TongfangIds.FrameSize) throw new ArgumentException("目标帧必须为 512 字节", nameof(frame512));
         frame512[..TongfangIds.FrameSize].Clear();
@@ -46,14 +47,14 @@ public sealed class TongfangFrameEncoder
         {
             int offset = _ledOffsets[i];
             if (offset < 0) continue;
-            var c = pixels[i];
-            TongfangKeyMap.SetKey(buffer, offset, c.R, c.G, c.B);
+            var pwm = pixels[i].ToPwm();
+            TongfangKeyMap.SetKey(buffer, offset, pwm.R, pwm.G, pwm.B);
             mapped++;
         }
         return mapped;
     }
 
-    public static void Downsample(KeyboardLayout layout, ReadOnlySpan<RgbColor> pixels, HwCapability capability, Span<RgbColor> zoneBuffer)
+    public static void Downsample(KeyboardLayout layout, ReadOnlySpan<LinearRgba> pixels, HwCapability capability, Span<LinearRgba> zoneBuffer)
     {
         int zones = capability switch
         {
@@ -74,7 +75,7 @@ public sealed class TongfangOutputPipeline
     private readonly ITongfangZoneSink? _zoneSink;
     private readonly TongfangFrameEncoder _encoder;
     private readonly byte[] _frame = new byte[TongfangIds.FrameSize];
-    private readonly RgbColor[] _zones = new RgbColor[4];
+    private readonly LinearRgba[] _zones = new LinearRgba[4];
     private readonly int _zoneCount;
 
     public TongfangOutputPipeline(KeyboardLayout layout, HwCapability capability, TongfangKeyboard? keyboard = null, ITongfangZoneSink? zoneSink = null)
@@ -96,7 +97,7 @@ public sealed class TongfangOutputPipeline
 
     public bool SupportsSoftwareOutput => _capability == HwCapability.PerKey ? _keyboard != null : _zoneSink != null;
 
-    public bool Submit(ReadOnlySpan<RgbColor> pixels)
+    public bool Submit(ReadOnlySpan<LinearRgba> pixels)
     {
         if (pixels.Length < _layout.Leds.Length) return false;
         if (_capability == HwCapability.PerKey)

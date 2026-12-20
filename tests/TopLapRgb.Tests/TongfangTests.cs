@@ -564,8 +564,8 @@ public class TongfangDeviceTests
         var encoder = new TongfangFrameEncoder(layout);
         Assert.Equal(99, encoder.MappedKeyCount);
 
-        var pixels = new RgbColor[layout.Leds.Length];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = new RgbColor((byte)i, (byte)(i + 1), (byte)(i + 2), 255);
+        var pixels = new LinearRgba[layout.Leds.Length];
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = LinearRgba.FromRgb(new RgbColor((byte)i, (byte)(i + 1), (byte)(i + 2), 255));
         var frame = new byte[TongfangIds.FrameSize];
         Array.Fill(frame, (byte)0xEE);
         int mapped = encoder.EncodePerKey(pixels, frame);
@@ -574,7 +574,7 @@ public class TongfangDeviceTests
         int IndexOf(string id) => Array.FindIndex(layout.Leds, l => l.Id == id);
         void Expect(string id, int offset)
         {
-            var c = pixels[IndexOf(id)];
+            var c = pixels[IndexOf(id)].ToPwm();
             Assert.Equal(new[] { c.R, c.G, c.B }, frame[offset..(offset + 3)]);
         }
         Expect("Esc", 21);
@@ -583,9 +583,9 @@ public class TongfangDeviceTests
         Expect("Enter", 349);
         Expect("ShiftL", 5);
         Expect("ArrowRight", 361);
-        var enter = pixels[IndexOf("Enter")];
+        var enter = pixels[IndexOf("Enter")].ToPwm();
         Assert.Equal(new[] { enter.R, enter.G, enter.B }, frame[345..348]);
-        var shift = pixels[IndexOf("ShiftL")];
+        var shift = pixels[IndexOf("ShiftL")].ToPwm();
         Assert.Equal(new[] { shift.R, shift.G, shift.B }, frame[29..32]);
         Assert.Throws<ArgumentException>(() => encoder.EncodePerKey(pixels, new byte[511]));
     }
@@ -594,14 +594,15 @@ public class TongfangDeviceTests
     public void OutputPipeline_DownsamplesForFourZoneAndOneZone()
     {
         var layout = TestLayouts.Generic();
-        var pixels = new RgbColor[layout.Leds.Length];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = new RgbColor((byte)(i * 2), (byte)(255 - i), (byte)(i * 3 % 255), 255);
+        var pixels = new LinearRgba[layout.Leds.Length];
+        for (int i = 0; i < pixels.Length; i++)
+            pixels[i] = LinearRgba.FromRgb(new RgbColor((byte)(i * 2), (byte)(255 - i), (byte)(i * 3 % 255), 255));
 
         var four = new RecordingZoneSink();
         var fourPipeline = new TongfangOutputPipeline(layout, HwCapability.FourZone, null, four);
         Assert.True(fourPipeline.Submit(pixels));
         Assert.Equal(HwCapability.FourZone, four.Capability);
-        var expectedFour = new RgbColor[4];
+        var expectedFour = new LinearRgba[4];
         ZoneDownsampler.Downsample(pixels, layout, 4, expectedFour);
         Assert.Equal(expectedFour, four.LastZones);
 
@@ -609,7 +610,7 @@ public class TongfangDeviceTests
         var onePipeline = new TongfangOutputPipeline(layout, HwCapability.OneZone, null, one);
         Assert.True(onePipeline.Submit(pixels));
         Assert.Equal(HwCapability.OneZone, one.Capability);
-        var expectedOne = new RgbColor[1];
+        var expectedOne = new LinearRgba[1];
         ZoneDownsampler.Downsample(pixels, layout, 1, expectedOne);
         Assert.Equal(expectedOne, one.LastZones);
         Assert.Single(one.LastZones);
@@ -1326,9 +1327,9 @@ internal sealed class FakeEc(byte value) : IEcByteReader
 internal sealed class RecordingZoneSink : ITongfangZoneSink
 {
     public HwCapability Capability { get; private set; }
-    public RgbColor[] LastZones { get; private set; } = Array.Empty<RgbColor>();
+    public LinearRgba[] LastZones { get; private set; } = Array.Empty<LinearRgba>();
 
-    public void Write(ReadOnlySpan<RgbColor> zones, HwCapability capability)
+    public void Write(ReadOnlySpan<LinearRgba> zones, HwCapability capability)
     {
         Capability = capability;
         LastZones = zones.ToArray();

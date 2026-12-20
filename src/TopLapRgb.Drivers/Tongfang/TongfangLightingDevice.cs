@@ -28,13 +28,13 @@ public sealed class TongfangLightingDevice : ILightingDevice
     public bool ReenterSoftwareStreaming() => _keyboard.ReenterSoftwareStreaming();
     public void StopSoftwareStreaming() => _keyboard.StopSoftwareStreaming();
     public bool HandBackToFirmware() => _keyboard.HandBackToFirmware();
-    public bool SubmitFrame(ReadOnlySpan<RgbColor> pixels) => _pipeline.Submit(pixels);
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => _pipeline.Submit(frame);
 
-    public bool SaveStaticFrame(ReadOnlySpan<RgbColor> pixels, bool persist)
+    public bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist)
     {
-        var frame = new byte[TongfangIds.FrameSize];
-        _pipeline.Encoder.EncodePerKey(pixels, frame);
-        return _keyboard.SaveStaticFrame(frame, persist);
+        var buffer = new byte[TongfangIds.FrameSize];
+        _pipeline.Encoder.EncodePerKey(frame, buffer);
+        return _keyboard.SaveStaticFrame(buffer, persist);
     }
 
     public bool HandBackBestEffort() => _keyboard.HandBackBestEffort();
