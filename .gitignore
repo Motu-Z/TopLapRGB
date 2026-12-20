@@ -23,7 +23,6 @@ GEMINI.md
 .continue/
 docs/local/
 docs/archive/
-docs/README.md
 docs/HANDOFF_*.md
 docs/handoff-*.md
 docs/RESEARCH_PLAN_*.md
@@ -32,7 +31,12 @@ docs/handoff/
 # 本地维护文档（不入库）
 docs/MASTER_BLUEPRINT.md
 docs/KNOWN_ISSUES.md
-docs/codebase/
+docs/codebase/STACK.md
+docs/codebase/STRUCTURE.md
+docs/codebase/CONVENTIONS.md
+docs/codebase/INTEGRATIONS.md
+docs/codebase/TESTING.md
+docs/codebase/CONCERNS.md
 
 # IDE 与编辑器
 .vs/
