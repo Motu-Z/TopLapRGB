@@ -21,7 +21,7 @@ public static class TongfangIds
     public const int FeatureReportLength = 9;
     public const int MinFeatureReportLength = 8;
     public const int MaxFeatureReportLength = 64;
-    public const int KeyCount = 102;
+    public const int KeyCount = 103;
 
     public static bool IsSupportedFeatureReportLength(int length) =>
         length >= MinFeatureReportLength && length <= MaxFeatureReportLength;

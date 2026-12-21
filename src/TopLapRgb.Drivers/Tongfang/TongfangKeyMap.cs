@@ -22,7 +22,8 @@ public static class TongfangKeyMap
         ("CtrlL", 1), ("Fn", 49), ("Windows", 73), ("AltL", 97), ("Space", 169), ("AltGr", 241),
         ("CopilotKey", 289), ("ArrowUp", 337), ("Numpad0", 385), ("NumpadDecimal", 409),
         ("ArrowLeft", 313), ("ArrowDown", 433), ("ArrowRight", 361),
-        // TODO(GM5): tongfang-gm5-ansi-85 独有 4 键（Insert、ScrLk、Menu、CtrlR）待真机逐槽确认 hid_offset 后补齐。
+        ("Menu", 265),
+        // TODO(GM5): tongfang-gm5-ansi-85 其余 3 键（Insert、ScrLk、CtrlR）待真机逐槽确认 hid_offset 后补齐。
     ];
 
     private static readonly Dictionary<string, int> ById = Build();
@@ -73,7 +74,7 @@ public static class TongfangKeyMap
         buffer[offset] = r;
         buffer[offset + 1] = g;
         buffer[offset + 2] = b;
-        int mirror = offset switch { 349 => 345, 5 => 29, _ => -1 };
+        int mirror = offset switch { 349 => 345, 5 => 29, 341 => 317, _ => -1 };
         if (mirror >= 0)
         {
             buffer[mirror] = r;
