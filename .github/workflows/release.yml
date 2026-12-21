@@ -117,7 +117,10 @@ jobs:
           for ($j = $start + 1; $j -lt $lines.Count; $j++) {
             if ($lines[$j] -match '^## \[') { $end = $j; break }
           }
-          ($lines[$start..($end - 1)] -join "`n") | Out-File -FilePath release-notes.md -Encoding utf8
+          # Skip the version heading line; the Release page already shows the tag title.
+          $bodyStart = $start + 1
+          while ($bodyStart -lt $end -and [string]::IsNullOrWhiteSpace($lines[$bodyStart])) { $bodyStart++ }
+          ($lines[$bodyStart..($end - 1)] -join "`n").TrimEnd() | Out-File -FilePath release-notes.md -Encoding utf8 -NoNewline
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

@@ -42,17 +42,17 @@
   function saveCurrentPreset() {
     store.saveCustomPreset(presetName);
     presetName = '';
-    store.showToast(store.lang === 'en' ? 'Preset saved.' : '已保存预设。');
+    store.showToast(store.t('presetSaved'));
   }
 </script>
 
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
-<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? (store.lang === 'en' ? 'Firmware mode' : '固件模式') : store.t('layersTitle')}>
+<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('firmwareMode') : store.t('layersTitle')}>
   <div class="console-head">
     <div class="sec-heading-btn">
-      <h2 class="sec-heading">{isFirmwareMode ? (store.lang === 'en' ? 'Firmware mode' : '固件模式') : store.t('layersTitle')}</h2>
-      <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.lang === 'en' ? 'Toggle section' : '折叠或展开'} onclick={() => collapsed = !collapsed}>
+      <h2 class="sec-heading">{isFirmwareMode ? store.t('firmwareMode') : store.t('layersTitle')}</h2>
+      <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.t('toggleSection')} onclick={() => collapsed = !collapsed}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
@@ -69,11 +69,11 @@
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
           </svg>
-          <span>{store.lang === 'en' ? 'Presets' : '预设'}</span>
+          <span>{store.t('presetsBtn')}</span>
         </button>
 
         {#if presetOpen}
-          <div class="preset-popover" role="dialog" aria-label={store.lang === 'en' ? 'Presets' : '预设'}>
+          <div class="preset-popover" role="dialog" aria-label={store.t('presetsBtn')}>
             <div class="pp-group">
               <div class="pp-title">{store.t('presetHeading')}</div>
               {#each builtinPresets as p (p.id)}
@@ -122,15 +122,11 @@
     <div class="card fw-mode-card">
       <div class="fw-mode-head">
         <div>
-          <h3 class="fw-mode-title">{store.lang === 'en' ? 'Firmware native mode' : '固件原生模式'}</h3>
-          <p class="fw-mode-sub">
-            {store.lang === 'en'
-              ? 'Software layer stack is paused. Choose a firmware preset under Effects → Factory.'
-              : '软件图层栈已暂停。可在「灯效 → 原厂」中选择固件预设。'}
-          </p>
+          <h3 class="fw-mode-title">{store.t('firmwareNativeMode')}</h3>
+          <p class="fw-mode-sub">{store.t('firmwareNativeDesc')}</p>
         </div>
         <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>
-          {store.lang === 'en' ? 'Switch to Software' : '切回软件接管'}
+          {store.t('switchToSoftware')}
         </button>
       </div>
     </div>
@@ -158,17 +154,17 @@
             <p class="entry-meta">{isSingle ? `${role}${stText ? ` · ${stText}` : ''}` : `${role} · ${blend} · ${layer.opacity}%`}</p>
           </div>
           <div class="entry-trailing">
-            <button type="button" class="icon-btn" aria-pressed={layer.enabled} title={layer.enabled ? '隐藏图层' : '显示图层'} aria-label={layer.enabled ? '隐藏图层' : '显示图层'} onclick={(e) => { e.stopPropagation(); store.toggleLayer(layer.id); }}>
+            <button type="button" class="icon-btn" aria-pressed={layer.enabled} title={layer.enabled ? store.t('layerHide') : store.t('layerShow')} aria-label={layer.enabled ? store.t('layerHide') : store.t('layerShow')} onclick={(e) => { e.stopPropagation(); store.toggleLayer(layer.id); }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d={layer.enabled ? 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' : 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.5 6.8C4 8.5 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.8 0 3.4-.5 4.7-1.2M12 5.5c4.5 0 7.7 3.6 9.5 6.5-.5.9-1.3 2-2.4 3'} /><circle cx="12" cy="12" r={layer.enabled ? 3 : 0} /></svg>
             </button>
             {#if !isSingle}
-              <button type="button" class="icon-btn" disabled={idx === 0} title="上移图层" aria-label="上移图层" onclick={(e) => { e.stopPropagation(); store.moveLayer(layer.id, -1); }}>
+              <button type="button" class="icon-btn" disabled={idx === 0} title={store.t('layerMoveUp')} aria-label={store.t('layerMoveUp')} onclick={(e) => { e.stopPropagation(); store.moveLayer(layer.id, -1); }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
               </button>
-              <button type="button" class="icon-btn" disabled={idx === store.layers.length - 1} title="下移图层" aria-label="下移图层" onclick={(e) => { e.stopPropagation(); store.moveLayer(layer.id, 1); }}>
+              <button type="button" class="icon-btn" disabled={idx === store.layers.length - 1} title={store.t('layerMoveDown')} aria-label={store.t('layerMoveDown')} onclick={(e) => { e.stopPropagation(); store.moveLayer(layer.id, 1); }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
               </button>
-              <button type="button" class="icon-btn" title="删除图层" aria-label="删除图层" onclick={(e) => { e.stopPropagation(); store.removeLayer(layer.id); }}>
+              <button type="button" class="icon-btn" title={store.t('layerDelete')} aria-label={store.t('layerDelete')} onclick={(e) => { e.stopPropagation(); store.removeLayer(layer.id); }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg>
               </button>
             {/if}

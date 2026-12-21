@@ -248,7 +248,7 @@
     width={CANVAS_W}
     height={store.canvasH}
     data-mode={store.boardMode}
-    aria-label="键盘灯效预览"
+    aria-label={store.t('canvasAria')}
     oncontextmenu={onContextMenu}
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}

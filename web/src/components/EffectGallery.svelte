@@ -21,15 +21,15 @@
   const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
   const presetTag = (fp: FirmwarePreset) =>
     fp.isCustom
-      ? (store.lang === 'en' ? 'Custom frame' : '自定义画面')
-      : (store.lang === 'en' ? `Built-in · ${fp.id}` : `固件内置 · ${fp.id}`);
+      ? store.t('fwCustomFrame')
+      : `${store.t('fwBuiltInPrefix')}${fp.id}`;
 
   async function applyFwPreset(presetId: string) {
     if (fwBusy) return;
     fwBusy = true;
     const err = await store.switchFirmwarePreset(presetId, false);
     fwBusy = false;
-    if (!err) store.showToast(store.lang === 'en' ? 'Firmware preset applied.' : '已应用固件预设。');
+    if (!err) store.showToast(store.t('fwPresetApplied'));
   }
 </script>
 
@@ -37,11 +37,11 @@
   <div class="console-head">
     <div class="sec-heading-btn">
       <h2 class="sec-heading">{store.t('galleryTitle')}</h2>
-      <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label="折叠或展开" onclick={() => collapsed = !collapsed}>
+      <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.t('toggleSection')} onclick={() => collapsed = !collapsed}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
-    <div class="segmented wrap" role="group" aria-label="灯效分类">
+    <div class="segmented wrap" role="group" aria-label={store.t('galleryCategories')}>
       {#each visibleGroups as g (g.id)}
         <button
           type="button"
@@ -114,8 +114,8 @@
             <button
               type="button"
               class="icon-btn"
-              aria-label={`叠加 ${name}`}
-              title={`叠加为新图层：${name}`}
+              aria-label={`${store.t('overlayAddPrefix')}${name}`}
+              title={`${store.t('overlayAddTitlePrefix')}${name}`}
               onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>

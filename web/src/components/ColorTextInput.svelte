@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { HsvaColor, RgbaColor } from 'svelte-awesome-color-picker';
+  import { store } from '../lib/store.svelte';
 
   interface Props {
     isAlpha: boolean;
@@ -98,7 +99,7 @@
   </div>
 
   <div class="cp-mode-row">
-    <div class="cp-mode-seg" role="group" aria-label="颜色输入格式">
+    <div class="cp-mode-seg" role="group" aria-label={store.t('cpInputFormat')}>
       {#each textInputModes as m}
         <button type="button" class:is-current={mode === m} aria-pressed={mode === m} onclick={() => (mode = m)}>
           {texts.color[m]}
@@ -106,7 +107,7 @@
       {/each}
     </div>
     {#if canPick}
-      <button type="button" class="cp-eyedrop" onclick={pickFromScreen} aria-label="拾色器" title="拾色器（从屏幕取色）">
+      <button type="button" class="cp-eyedrop" onclick={pickFromScreen} aria-label={store.t('cpEyedropper')} title={store.t('cpEyedropperTitle')}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m2 22 1-1h3l9-9" />
           <path d="M3 21v-3l9-9" />

@@ -4,6 +4,7 @@
   import ColorTrigger from './ColorTrigger.svelte';
   import SwatchTrigger from './SwatchTrigger.svelte';
   import ColorTextInput from './ColorTextInput.svelte';
+  import { store } from '../lib/store.svelte';
 
   interface Props {
     value: string;
@@ -16,12 +17,19 @@
   let { value, label, alpha = false, compact = false, onchange }: Props = $props();
 
   const SWATCHES = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00b7ff', '#5856d6', '#b14dff', '#ff2d92'];
-  const ZH_TEXTS = {
-    label: { h: '色相', s: '饱和度', v: '明度', r: '红', g: '绿', b: '蓝', a: '透明度', hex: '十六进制', withoutColor: '无颜色' },
+  const pickerTexts = $derived({
+    label: {
+      h: store.t('cpHue'), s: store.t('cpSat'), v: store.t('cpVal'),
+      r: store.t('cpRed'), g: store.t('cpGreen'), b: store.t('cpBlue'),
+      a: store.t('cpAlpha'), hex: store.t('cpHex'), withoutColor: store.t('cpNoColor'),
+    },
     color: { rgb: 'RGB', hsv: 'HSV', hex: 'HEX' },
-    changeTo: '切换为 ',
-    swatch: { ariaTitle: '预设色块', ariaLabel: (color: string) => `选择颜色 ${color}` },
-  };
+    changeTo: store.t('cpChangeTo'),
+    swatch: {
+      ariaTitle: store.t('cpSwatchTitle'),
+      ariaLabel: (color: string) => `${store.t('cpSelectColor')}${color}`,
+    },
+  });
 
   let pickerHex = $state(toPickerHex(untrack(() => value), untrack(() => alpha)));
   let lastEmitted: string | null = null;
@@ -88,7 +96,7 @@
     position="responsive"
     sliderDirection="horizontal"
     textInputModes={['hex', 'rgb', 'hsv']}
-    texts={ZH_TEXTS}
+    texts={pickerTexts}
     swatches={SWATCHES}
     onInput={handleInput}
   />

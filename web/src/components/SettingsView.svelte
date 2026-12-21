@@ -20,20 +20,20 @@
   let recordingIdx = $state<number | null>(null);
   let diagOpen = $state(false);
 
-  const ACTION_META: Record<GlobalHotkeyAction, { zh: string; en: string }> = {
-    toggleLighting: { zh: '开关灯效', en: 'Toggle lighting' },
-    nextEffect: { zh: '切换下一灯效', en: 'Next effect' },
-    restoreSoftware: { zh: '恢复软件接管', en: 'Restore software mode' },
-    restoreAndNextEffect: { zh: '恢复接管并切换灯效', en: 'Restore & next effect' },
+  const ACTION_META: Record<GlobalHotkeyAction, string> = {
+    toggleLighting: 'setActToggleLighting',
+    nextEffect: 'setActNextEffect',
+    restoreSoftware: 'setActRestoreSoftware',
+    restoreAndNextEffect: 'setActRestoreAndNextEffect',
   };
 
-  const TABS: { id: SettingsTab; zh: string; en: string; icon: string }[] = [
-    { id: 'general', zh: '常规与输出', en: 'General & Output', icon: 'M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3M4.9 19.1 7 17M17 7l2.1-2.1' },
-    { id: 'input', zh: '快捷键与输入', en: 'Hotkeys & Input', icon: 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h2M7 14h10' },
-    { id: 'firmware', zh: '固件与硬件', en: 'Firmware & Hardware', icon: 'M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M7 7h10v10H7z' },
-    { id: 'sources', zh: '数据源能力', en: 'Data Sources', icon: 'M4 12h4l3-7 4 14 3-7h2' },
-    { id: 'data', zh: '配置与诊断', en: 'Data & Diagnostics', icon: 'M12 3a9 9 0 1 0 9 9M12 8v4l3 2' },
-    { id: 'about', zh: '关于与许可', en: 'About & License', icon: 'M12 11v5M12 8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
+  const TABS: { id: SettingsTab; labelKey: string; icon: string }[] = [
+    { id: 'general', labelKey: 'setTabGeneral', icon: 'M12 3v3M12 18v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M3 12h3M18 12h3M4.9 19.1 7 17M17 7l2.1-2.1' },
+    { id: 'input', labelKey: 'setTabInput', icon: 'M3 7h18v10H3zM7 11h1M11 11h1M15 11h2M7 14h10' },
+    { id: 'firmware', labelKey: 'setTabFirmware', icon: 'M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3M7 7h10v10H7z' },
+    { id: 'sources', labelKey: 'setTabSources', icon: 'M4 12h4l3-7 4 14 3-7h2' },
+    { id: 'data', labelKey: 'setTabData', icon: 'M12 3a9 9 0 1 0 9 9M12 8v4l3 2' },
+    { id: 'about', labelKey: 'setTabAbout', icon: 'M12 11v5M12 8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
   ];
 
   const capLabel = $derived(
@@ -105,7 +105,7 @@
     presetMsg = '';
     const err = await store.switchFirmwarePreset(presetId, false);
     presetBusy = false;
-    presetMsg = err ? store.t('fwPresetFailed') + err : (store.lang === 'en' ? 'Preview applied.' : '已预览应用。');
+    presetMsg = err ? store.t('fwPresetFailed') + err : store.t('setFwPreviewApplied');
   }
 
   async function saveFirmware() {
@@ -163,7 +163,7 @@
     parts.push(keyName);
     const combo = parts.join('+');
     const err = store.setGlobalBinding(recordingIdx, { combo });
-    globalHotkeyMsg = err || (store.lang === 'en' ? `Updated to ${combo}.` : `已记录：${combo}`);
+    globalHotkeyMsg = err || `${store.t('setShortcutRecordedPrefix')}${combo}${store.t('setShortcutRecordedSuffix')}`;
     recordingIdx = null;
   }
 
@@ -174,7 +174,7 @@
     a.download = 'toplaprgb-profile.json';
     a.click();
     URL.revokeObjectURL(a.href);
-    setTempStatus(store.lang === 'en' ? 'Profile exported.' : '已导出当前配置。');
+    setTempStatus(store.t('setProfileExported'));
   }
 
   async function handleImport(e: Event) {
@@ -182,30 +182,28 @@
     const file = inp.files?.[0];
     if (!file) return;
     const ok = store.importJson(await file.text());
-    setTempStatus(ok
-      ? (store.lang === 'en' ? 'Profile imported.' : '已导入配置。')
-      : (store.lang === 'en' ? 'Invalid profile JSON.' : '配置格式无效，未能导入。'));
+    setTempStatus(ok ? store.t('setProfileImported') : store.t('setProfileInvalid'));
     inp.value = '';
   }
 
   async function copyDiag() {
     try {
       await navigator.clipboard.writeText(diagJson);
-      setTempStatus(store.lang === 'en' ? 'Diagnostics copied.' : '诊断快照已复制。');
+      setTempStatus(store.t('setDiagCopied'));
     } catch {
-      setTempStatus(store.lang === 'en' ? 'Copy failed.' : '复制失败，请手动展开复制。');
+      setTempStatus(store.t('setDiagCopyFailed'));
     }
   }
 
   function handleReset() {
     if (!resetConfirm) {
       resetConfirm = true;
-      setTempStatus(store.lang === 'en' ? 'Click again to confirm restoring defaults.' : '再次点击确认恢复默认配置。');
+      setTempStatus(store.t('setResetConfirmHint'));
       return;
     }
     store.resetDefaults();
     resetConfirm = false;
-    setTempStatus(store.lang === 'en' ? 'Defaults restored.' : '已恢复默认配置。');
+    setTempStatus(store.t('setDefaultsRestored'));
   }
 </script>
 
@@ -227,7 +225,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d={tab.icon} />
             </svg>
-            <span>{store.lang === 'en' ? tab.en : tab.zh}</span>
+            <span>{store.t(tab.labelKey)}</span>
           </button>
         {/each}
       </nav>
@@ -236,7 +234,7 @@
     <div class="settings-body">
       {#if store.settingsTab === 'general'}
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Appearance & Startup' : '外观与启动'}</h2>
+          <h2>{store.t('setSecAppearance')}</h2>
           <div class="set-row">
             <span class="set-label">{store.t('themeLabel')}</span>
             <div class="segmented" data-cols="3">
@@ -261,7 +259,7 @@
         </div>
 
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Output & Power Policy' : '输出与供电策略'}</h2>
+          <h2>{store.t('setSecOutputPolicy')}</h2>
           <div class="set-row">
             <span class="set-label">{store.t('gOutputMode')}</span>
             <div class="segmented" data-cols="3">
@@ -310,7 +308,7 @@
 
       {:else if store.settingsTab === 'input'}
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Keyboard Input & ACPI' : '键盘输入与联动'}</h2>
+          <h2>{store.t('setSecKeyboardInput')}</h2>
           <div class="set-row">
             <span class="set-label">{store.t('gKeyHook')}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.global.keyHook} aria-label={store.t('gKeyHook')} onclick={() => store.global.keyHook = !store.global.keyHook}></button>
@@ -349,13 +347,11 @@
 
         <div class="card set-section">
           <div class="set-sec-head">
-            <h2 title={store.lang === 'en'
-              ? 'Click a shortcut button and press the desired key combination (Esc cancels). Defaults: Toggle lighting Ctrl+Alt+F9, Next effect Ctrl+Alt+F10, Restore software mode Ctrl+Shift+F6, Restore & next effect Ctrl+Shift+F7. Recorded changes and Reset are saved to the backend config.'
-              : '点击键位即可录制新组合键（Esc 取消）。默认映射：开关灯效 Ctrl+Alt+F9、下一灯效 Ctrl+Alt+F10、恢复软件接管 Ctrl+Shift+F6、恢复接管并切换灯效 Ctrl+Shift+F7；录制或恢复默认后写入后端配置。'}>
-              {store.lang === 'en' ? 'Global Shortcuts' : '应用级全局快捷键'}
+            <h2 title={store.t('setShortcutsTooltip')}>
+              {store.t('setSecGlobalShortcuts')}
             </h2>
-            <button type="button" class="set-btn" onclick={() => { store.resetGlobalBindings(); globalHotkeyMsg = store.lang === 'en' ? 'Shortcuts reset.' : '已恢复默认快捷键。'; }}>
-              {store.lang === 'en' ? 'Reset' : '恢复默认'}
+            <button type="button" class="set-btn" onclick={() => { store.resetGlobalBindings(); globalHotkeyMsg = store.t('setShortcutsResetDone'); }}>
+              {store.t('setResetDefaults')}
             </button>
           </div>
           {#each store.globalBindings as gb, idx (`${idx}-${gb.action}`)}
@@ -364,10 +360,10 @@
                 <CustomSelect
                   compact
                   value={gb.action}
-                  ariaLabel={store.lang === 'en' ? 'Shortcut action' : '快捷键动作'}
+                  ariaLabel={store.t('setShortcutActionAria')}
                   options={(Object.keys(ACTION_META) as GlobalHotkeyAction[]).map((k) => ({
                     value: k,
-                    label: store.lang === 'en' ? ACTION_META[k].en : ACTION_META[k].zh,
+                    label: store.t(ACTION_META[k]),
                   }))}
                   onchange={(val) => {
                     const err = store.setGlobalBinding(idx, { action: val as GlobalHotkeyAction });
@@ -376,7 +372,7 @@
                 />
               </div>
               <button type="button" class="set-btn key-cap-btn" class:is-recording={recordingIdx === idx} onclick={() => recordingIdx = recordingIdx === idx ? null : idx}>
-                {recordingIdx === idx ? (store.lang === 'en' ? 'Press keys…' : '请按键…') : gb.combo}
+                {recordingIdx === idx ? store.t('setPressKeys') : gb.combo}
               </button>
             </div>
           {/each}
@@ -396,7 +392,7 @@
         <div class="card set-section">
           <h2>{store.t('setFwTitle')}</h2>
           <div class="settings-kv">
-            <div class="settings-kv-row"><span class="k">{store.t('gFwSupported')}</span><span class="v">{fw?.supported ? (store.lang === 'en' ? 'Connected' : '已连接') : (store.lang === 'en' ? 'Not attached' : '未接入')}</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('gFwSupported')}</span><span class="v">{fw?.supported ? store.t('setFwConnected') : store.t('setFwNotAttached')}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('gFwRead')}</span><span class="v">{fw?.canRead ? '✓' : '—'}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('gFwPersist')}</span><span class="v">{fw?.canWritePersist ? '✓' : '—'}</span></div>
             <div class="settings-kv-row">
@@ -448,15 +444,15 @@
         </div>
 
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Screen Capture Backend' : '屏幕采样通道'}</h2>
+          <h2>{store.t('setSecScreenBackend')}</h2>
           <div class="settings-kv">
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Capture source' : '采样方式'}</span><span class="v">GDI</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setCaptureSource')}</span><span class="v">GDI</span></div>
           </div>
         </div>
 
       {:else if store.settingsTab === 'data'}
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Backup & Restore' : '配置备份与恢复'}</h2>
+          <h2>{store.t('setSecBackup')}</h2>
           <div class="settings-actions" style="margin-top:0">
             <button type="button" class="set-btn" onclick={handleExport}>{store.t('exportCfg')}</button>
             <button type="button" class="set-btn" onclick={() => fileInput?.click()}>{store.t('importCfg')}</button>
@@ -465,14 +461,14 @@
         </div>
 
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Diagnostics & Feedback' : '诊断与反馈'}</h2>
+          <h2>{store.t('setSecDiagnostics')}</h2>
           <div class="set-row">
-            <span class="set-label">{store.lang === 'en' ? 'Diagnostics & feedback' : '诊断与反馈'}</span>
+            <span class="set-label">{store.t('setSecDiagnostics')}</span>
             <div class="set-inline-actions">
               <button type="button" class="set-btn" onclick={() => diagOpen = !diagOpen}>
-                {diagOpen ? (store.lang === 'en' ? 'Hide Snapshot' : '收起诊断快照') : (store.lang === 'en' ? 'Preview TopLapRgb.Diag' : '预览诊断快照')}
+                {diagOpen ? store.t('setDiagHide') : store.t('setDiagPreview')}
               </button>
-              <button type="button" class="set-btn" onclick={copyDiag}>{store.lang === 'en' ? 'Copy JSON' : '复制诊断 JSON'}</button>
+              <button type="button" class="set-btn" onclick={copyDiag}>{store.t('setDiagCopy')}</button>
               <a
                 class="set-btn"
                 href="https://github.com/Motu-Z/TopLapRGB/issues/new?template=app_report.yml"
@@ -480,7 +476,7 @@
                 rel="noreferrer"
                 onclick={() => void copyDiag()}
               >
-                <span>{store.lang === 'en' ? 'Report Issue' : '反馈问题'}</span>
+                <span>{store.t('setDiagReport')}</span>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
               </a>
             </div>
@@ -494,7 +490,7 @@
           <div class="set-sec-head is-tight">
             <h2>{store.t('resetAllCfg')}</h2>
             <button type="button" class="set-btn danger" onclick={handleReset}>
-              {resetConfirm ? (store.lang === 'en' ? 'Confirm Reset' : '确认恢复默认') : store.t('resetAllCfg')}
+              {resetConfirm ? store.t('setResetConfirmBtn') : store.t('resetAllCfg')}
             </button>
           </div>
           {#if statusMsg}<p class="settings-inline-status">{statusMsg}</p>{/if}
@@ -502,32 +498,32 @@
 
       {:else if store.settingsTab === 'about'}
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Project & Version' : '项目与版本'}</h2>
+          <h2>{store.t('setSecProject')}</h2>
           <div class="settings-kv">
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Application' : '项目'}</span><span class="v">TopLapRGB</span></div>
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Version' : '版本'}</span><span class="v">{store.appVersion || '—'}</span></div>
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'License' : '开源许可'}</span><span class="v">Apache-2.0</span></div>
-            <div class="settings-kv-row"><span class="k">{store.lang === 'en' ? 'Hardware target' : '目标硬件'}</span><span class="v">{deviceText}</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setAppLabel')}</span><span class="v">TopLapRGB</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setVersionLabel')}</span><span class="v">{store.appVersion || '—'}</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setLicenseLabel')}</span><span class="v">Apache-2.0</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setHardwareTarget')}</span><span class="v">{deviceText}</span></div>
           </div>
           <div class="settings-actions">
             <a class="set-btn primary" href="https://github.com/Motu-Z/TopLapRGB/releases" target="_blank" rel="noreferrer">
-              <span>{store.lang === 'en' ? 'Check Releases' : '查看更新'}</span>
+              <span>{store.t('setCheckReleases')}</span>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
             </a>
             <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/blob/main/docs/COMPATIBILITY_MATRIX.md" target="_blank" rel="noreferrer">
-              <span>{store.lang === 'en' ? 'Compatibility Matrix' : '兼容矩阵'}</span>
+              <span>{store.t('setCompatMatrix')}</span>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
             </a>
           </div>
         </div>
 
         <div class="card set-section">
-          <h2>{store.lang === 'en' ? 'Maintainer & Community' : '开发者与社区'}</h2>
+          <h2>{store.t('setSecMaintainer')}</h2>
           <div class="wa-author">
             <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
             <div class="wa-author-meta">
               <div class="wa-author-name">ZMotu</div>
-              <div class="wa-author-sub">{store.lang === 'en' ? 'Creator & maintainer' : '作者与维护者'}</div>
+              <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
             </div>
           </div>
           <div class="settings-actions">
@@ -536,7 +532,7 @@
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
             </a>
             <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer">
-              <span>{store.lang === 'en' ? 'Star on GitHub' : '点个 Star'}</span>
+              <span>{store.t('setStarGithub')}</span>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
             </a>
           </div>
