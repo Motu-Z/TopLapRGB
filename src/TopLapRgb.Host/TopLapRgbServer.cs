@@ -881,7 +881,12 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         if (!long.TryParse(clHeader, out long contentLength) || contentLength < 0)
             return (null, 400);
         if (contentLength > maxBytes)
+        {
+            // 先把客户端已在发送的正文收掉（有上限），避免服务端提前关闭连接时
+            // HttpClient 在写入阶段收到 RST，导致本应拿到 413 的请求变成传输异常。
+            await DrainOversizedBodyAsync(stream, req.InitialBody.Length, contentLength, bodyCts.Token).ConfigureAwait(false);
             return (null, 413);
+        }
         if (contentLength == 0)
             return (null, 0);
 
@@ -896,6 +901,20 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             offset += read;
         }
         return (body, 0);
+    }
+
+    private static async Task DrainOversizedBodyAsync(NetworkStream stream, int initialLength, long contentLength, CancellationToken cancellationToken)
+    {
+        long remaining = contentLength - initialLength;
+        if (remaining <= 0) return;
+        long limit = Math.Min(remaining, 1024 * 1024);
+        var buffer = new byte[8192];
+        while (limit > 0)
+        {
+            int read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, limit)), cancellationToken).ConfigureAwait(false);
+            if (read == 0) return;
+            limit -= read;
+        }
     }
 
     private static async Task<(byte[]? Body, int ErrorStatus)> ReadChunkedBodyAsync(
