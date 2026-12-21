@@ -31,7 +31,7 @@
 
 1. `var server = new TopLapRgbServer(options);`
 2. `await server.StartAsync(cancellationToken);`
-3. 返回后立即读取 `server.Url`（仅监听 `127.0.0.1` 临时端口）。
+3. 返回后立即读取 `server.Url`（仅监听 `127.0.0.1` 回环端口；未指定 `PreferredPort` 时自动选用并记住上次端口）。
 4. 退出时调用 `await server.StopAsync();`（或 `DisposeAsync()`，两者等价，重复调用安全）。
 
 `StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 加超时边界，再执行交还兜底。

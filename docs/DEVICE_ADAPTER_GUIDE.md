@@ -6,7 +6,7 @@
 
 1. 在 `TopLapRgb.Core` 已有统一设备抽象 `ILightingDevice`、`IDeviceDriverEntry`、`HardwareRecoveryResult`。
 2. 数据驱动声明：
-   - **`devices.json`**：声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选）、`profile` 与 `status`。当前仅作社区声明，运行时写入仍由探测与握手校验把关。
+   - **`devices.json`**：声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选）、`dmi_boards`（可选）、`profile` 与 `status`。运行时启动按本机 DMI 主板标识匹配条目并自动选用 `profile` 指向的布局（`--layout` 参数优先），仍不参与写入判定，写入由探测与握手校验把关。
    - **`profiles/<model>.json`**：合并键帽显示布局、物理矩形 `phys: [x,y,w,h]` 与驱动偏移。
 3. 只读采集工具：`TopLapRgb.Diag` 可从 Releases 单独下载（`TopLapRgb.Diag-vX.Y.Z-win-x64.zip`），`--json` 输出结构化枚举报告。
 

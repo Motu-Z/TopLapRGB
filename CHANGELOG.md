@@ -1,24 +1,36 @@
 # 更新日志
 
-## [未发布]
+## [0.2.3] - 2026-12-22
 
 ### 新增
+
 - 新增可选设置 `openInAppWindow`（默认 `true`）：打开控制台网页时优先尝试以 Edge/Chrome `--app` 独立无地址栏小窗启动，未安装或启动失败自动静默回退至系统默认浏览器
-- 新增可选设置 `preferredPort`（默认 `0` 随机端口，允许 `0` 或 `1024–65535`）：启动时优先绑定首选回环端口，被占用或无权限时记录警告并自动回退到随机空闲端口，实际端口与 `portFallback` 状态同步返回给前端
+- 新增可选设置 `preferredPort`（默认 `0` 自动，允许 `0` 或 `1024–65535`）：启动时优先绑定首选回环端口，被占用或无权限时记录警告并自动回退到其他端口，实际端口与 `portFallback` 状态同步返回给前端
+- 新增 Intel NUC X15（LAPKC71F，`048D:6006`）最小支持：`devices.json` 登记实验性条目，`TongfangKeyMap` 补入 `Menu` 槽位并修正右 Shift 镜像槽位；`Insert` / `ScrLk` / `CtrlR` 仍待真机逐槽确认
+- `devices.json` 的 `048D:600B` 条目补入机械革命苍龙（Intel / AMD）与耀世系列的主板型号（`MECHREVO CANGLONG Series-X6xR55xY`、`MECHREVO CANGLONG Series-X6FR55xx`、`MECHREVO YAOSHI Series-X6ARxxx`、`MECHREVO YAOSHI Series-X6AR55xY`），运行时按 DMI 自动匹配 `tongfang-ansi-101`
+- 新增 Web 应用清单 `manifest.webmanifest`（Host 同步支持 `application/manifest+json` MIME），浏览器可将其安装为独立窗口应用
 
 ### 变更
+
+- 运行时启动按本机 DMI 主板标识从 `devices.json` 自动选择布局 profile（`--layout` 参数优先于自动匹配），发布包随附 `devices.json`
+- 控制台自定义帧率上限降至 60 FPS、电池省电模式最大帧率上限降至 30 FPS（前端与后端钳制同步）
+- 设置页各行统一为「左侧标题/说明 + 右侧对齐控件」，数字输入统一为内嵌单位胶囊样式；快捷控制面板滚动不再裁切顶部选项；颜色输入的 HEX 与 Alpha 行宽度对齐
+- 补齐全站界面文案的中英文对照与灯效参数术语
+- 本地服务端口在未指定时记住上次使用的端口：首次启动随机分配后记录 `lastUsedPort`，后续按 `preferredPort` > `lastUsedPort` > 18000–48000 随机探测的顺序选端口；端口被占用回退时只更新 `lastUsedPort`，不覆盖用户指定的 `preferredPort`
 - 音频采集依赖由 `NAudio` 元包改为仅引用 `NAudio.Wasapi`，发布包不再携带 `NAudio.WinForms` / `Midi` / `Asio` / `WinMM` 等无关程序集；显式声明 `Microsoft.Win32.SystemEvents` 以保证电源状态监听不受影响
 - （v0.2.3）`TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, 0)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
-- （v0.2.3）`KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备（`PublishAot=true` 暂缓启用，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定后再评估；`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`）
+- （v0.2.3）`KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备（`PublishAot=true` 推迟至 0.3.0，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定并替换不兼容 AOT 的 NAudio 后再启用；`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`）
 
 ## [0.2.2] - 2026-12-21
 
 ### 新增
+
 - `devices.json` 为 `048D:600B` 补入可选 `dmi_boards` 字段（匹配 `MECHREVO CANGLONG Series-X6xR55xY`）。GM5 同模具存在单键（如 NUC X15）与四分区（如 Umi Pro 3）两种规格，四分区通道（`048D:CE00` / `FF12`）留待之后的更新，当前不登记该规格
 - `RawInputKeyboard` 新增线程安全 `ClearPressed()` 方法，在 `TopLapRgbRuntime` 的 `ReleaseAll`、休眠/唤醒与硬件恢复路径调用，防止漏收 `RI_KEY_BREAK` 后按键永久卡死
 - `TongfangKeyMap` 标注 `tongfang-gm5-ansi-85` 独有 4 键（`Insert`、`ScrLk`、`Menu`、`CtrlR`）TODO，待真机逐槽确认 `hid_offset` 后补齐
 
 ### 变更
+
 - `TopLapRgb.App` 彻底移除 `System.Windows.Forms` 与 `System.Drawing` 依赖（去掉 `<UseWindowsForms>true</UseWindowsForms>`）：托盘改用隐藏顶层窗口（`RegisterClassExW` + `CreateWindowExW`）与 `Shell_NotifyIconW` / `RegisterWindowMessageW("TaskbarCreated")` / `WM_DPICHANGED` / `WM_SETTINGCHANGE` / `WM_DISPLAYCHANGE` / `WM_THEMECHANGED`，图标加载改用 `CreateIconFromResourceEx` 返回原生 `HICON`（支持 ICO/PNG 帧），`Program.cs` 改用 `SetProcessDpiAwarenessContext` 与标准 `GetMessageW` / `TranslateMessage` / `DispatchMessageW` 消息循环，退出通过 `PostMessageW` 投递回托盘线程并严格执行 `NIM_DELETE` / `DestroyIcon` / `DestroyWindow` / `UnregisterClassW` / `PostQuitMessage(0)` 清理
 - `tools/` 可分发工具（`TopLapRgb.Diag` `1.0.0`、`KeySlotFinder` `0.1.0`）改为独立版本号并设置 `<VersionFromGit>false</VersionFromGit>`，不再继承主项目 Git tag；`.github/workflows/release.yml` 发布 `TopLapRgb.Diag` 时改用其自身 csproj 版本号命名压缩包
 - `RippleEffect` 容量由 32 扩至 64，默认环宽由 `0.05` 放宽至 `0.06`（最小有效宽度保护 `0.02`），改为高斯软波前 + 略缓内侧余晖尾巴，并在 `age < 0.08s` 补充源按键短脉冲高亮
@@ -26,6 +38,7 @@
 - 周期性灯效（`ColorCycle`、`Wave`、`Vortex`、`Marquee`、`Breathing`、`Strobe`、`Aurora`、`Fire`）在 `double` 域做相位取模/折返后再转 `float`，避免长时运行精度退化
 
 ### 修复
+
 - `RawInputKeyboard` 去重键由裸 `vk` 改为 `(vk, extended, makeCode)` 组合键，修复左右 Ctrl/Shift/Alt 及主副 Enter 重叠按压互吞的问题
 - `TongfangProtocol.SupportedFirmwareVersions` 补入 `0x15`（`[0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x22]`），恢复 12 个原厂预设
 - 多个灯效 Render 补齐 `Math.Min(frame.Length, leds.Length)` 边界保护
@@ -33,6 +46,7 @@
 ## [0.2.1] - 2026-12-21
 
 ### 新增
+
 - 调色盘上限扩至 8 色并内置七色原厂彩虹；控制台预设改为七色彩虹、落日撞色、鲜彩极光、翠绿金橙、冰火对比五套高饱和色板，预览条与色点样式统一
 - 音频律动、闪电、涡旋补齐单色 / 双色 / 多彩三态，默认多彩开箱即见彩虹律动
 - 闪电新增自然雷暴、纯净电弧、云闪三种样式与苍穹闪光参数；涡旋新增螺旋、雷达、同心环、风车四种样式与反向开关
@@ -40,23 +54,27 @@
 - 新增 `KeySlotFinder` 工具：逐个点亮未映射 HID 槽位并记录缺失键位，便于适配新机型时补齐键映射
 
 ### 变更
+
 - 频谱分析频段收窄至 55Hz–8kHz，改用指数分布与 bin 峰值 dB 补偿；音频律动增益默认 1.0
 - 雨滴与流星轨道扩至 24 列，流星方向按主轴区分垂直 / 水平，避免 0° 与 90° 同向
 - 音频律动 beat 样式按色彩模式轮换色板，涡旋样式枚举改用语义化 ID
 
 ### 修复
+
 - 修复宽行布局（每行 21 键）下雨滴与流星同列重复命中的问题
 - 修复 DXGI 抓帧连续失败无告警、首帧全黑无法定位后端的问题
 
 ## [0.2.0] - 2026-12-21
 
 ### 新增
+
 - 键盘布局规范文档 `docs/LAYOUT_GUIDE.md`，新增 `generic-ansi-87`、`generic-ansi-104`、`tongfang-gm5-ansi-85` 布局并按规范重算 `tongfang-ansi-101`，默认回退布局改为 `generic-ansi-104`
 - 布局分区名统一为 `main` / `function` / `arrows` / `numpad`，控制台按语言显示对应中英文名称
 - 布局离线预览与校验工具 `tools/LayoutPreview.html`
 - 跑马灯边框样式按几何外框与遮挡关系构建环序，支持方向键下凸并随布局切换重新计算
 
 ### 变更
+
 - `TopLapRgbServer` 与 `TopLapRgbServerOptions` 公开签名调整：硬件改由 `ILightingDevice` 注入（`Device` / `HardwareRecoverer` / `InterfacePathFilter`），外部宿主需适配新签名
 - 灯效与合成管线改用预乘线性光（`LinearRgba`）：`ILightingDevice.SubmitFrame` / `SaveStaticFrame` 改为接收线性光帧，由驱动出口做一次 Linear→PWM 量化，Web 预览出口做一次 Linear→sRGB 编码
 - 底色统一为带 Alpha 的单一 `bgColor` 参数（`#RRGGBBAA`），移除 `bgEnabled`；静态逐键涂色未涂色键与无事件键默认透明不发光
@@ -66,12 +84,14 @@
 - `/ws` 发送与关闭增加连接取消令牌与超时保护
 
 ### 修复
+
 - 固件自定义画面预设改由 `isCustom` 标记识别，不再显示固定协议 ID
 - 修复方波扫描丢方向感、透明边缘合成出黑边/发灰以及 `bgColor` 半透明无法透出下层图层的问题
 
 ## [0.1.0] - 2026-12-20
 
 ### 新增
+
 - 独立版启动器 `TopLapRGB.exe`，无控制台窗口、托盘常驻，默认用系统浏览器打开控制台（支持 `--no-browser`）
 - 托盘左键打开控制台，右键提供全局亮度（0% / 25% / 50% / 75% / 100%）、运行模式（软件 / 固件 / 空闲）与退出，图标与菜单随任务栏明暗切换
 - 运行日志写入 `%LOCALAPPDATA%\TopLapRgb\toplaprgb.log`（超过 1 MiB 自动轮转保留一份 `.1`），支持 `--console` 调试输出
@@ -86,4 +106,5 @@
 - 外部宿主接入协议与文档（`docs/HOST_INTEGRATION_GUIDE.md`）
 
 ### 范围
+
 - 仅支持 Windows x64，当前硬件已验证范围为同方 101 键逐键 HID 机型（VID:PID `048D:600B`）
