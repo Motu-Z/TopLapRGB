@@ -22,9 +22,16 @@ public sealed class AudioVizEffect : LightEffect
     private const int Bars = 14;
     private const float MinHz = 40f;
     private const float MaxHz = 16000f;
+
     private readonly float[] _spectrum = new float[MaxBands];
+    private readonly float[] _smoothBuf = new float[MaxBands];
+    private readonly float[] _prevSmooth = new float[MaxBands];
     private readonly float[] _bands = new float[MaxBands];
+    private readonly float[] _eqWeights = new float[MaxBands];
+    private readonly int[] _barBand = new int[Bars];
     private readonly ColorSet _c = new();
+
+    private int _preparedBands;
     private int _style;
     private float _gain = 1.5f;
     private float _decay = 4f;
@@ -32,6 +39,8 @@ public sealed class AudioVizEffect : LightEffect
     private float _dir = 90f;
     private float _wavePhase;
     private float _lowAvg;
+    private float _prevAvg;
+    private float _punch;
     private float _beat;
     private float _energy;
     private bool _primed;
@@ -50,6 +59,37 @@ public sealed class AudioVizEffect : LightEffect
         _decay = MathF.Max(0.1f, p.GetFloat("decay"));
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
         _dir = p.GetFloat("direction");
+        EnsureBandTables(_preparedBands > 0 ? _preparedBands : MaxBands);
+    }
+
+    public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
+    {
+        EnsureBandTables(_preparedBands > 0 ? _preparedBands : MaxBands);
+    }
+
+    private void EnsureBandTables(int bands)
+    {
+        if (bands <= 0) bands = MaxBands;
+        if (bands > MaxBands) bands = MaxBands;
+        if (_preparedBands == bands) return;
+        _preparedBands = bands;
+
+        float denom = Math.Max(1, bands - 1);
+        for (int i = 0; i < bands; i++)
+        {
+            float t = i / denom;
+            float tilt = 0.92f + 0.08f * t;
+            float m = (t - 0.52f) / 0.24f;
+            float mid = 1f + 0.07f * MathF.Exp(-m * m);
+            float high = i >= bands - 2 ? 1.08f : 1f;
+            _eqWeights[i] = tilt * mid * high;
+        }
+
+        for (int b = 0; b < Bars; b++)
+        {
+            float barT = Bars > 1 ? b / (float)(Bars - 1) : 0f;
+            _barBand[b] = BandAtLogPosition(barT, bands);
+        }
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -60,30 +100,93 @@ public sealed class AudioVizEffect : LightEffect
             frame.Fill(_c.Bg);
             return;
         }
+
         int bands = Math.Clamp(src.BandCount, 1, MaxBands);
+        EnsureBandTables(bands);
+
         var sp = _spectrum.AsSpan(0, bands);
         sp.Clear();
         src.ReadSpectrum(sp);
 
         float dt = ctx.Dt;
-        float decayF = dt > 0f ? MathF.Exp(-dt * _decay) : 1f;
-        float sum = 0f, lowSum = 0f;
-        int lowN = Math.Max(1, bands / 4);
+        float frameUnits = dt > 0f ? Math.Clamp(dt * 60f, 0.05f, 8f) : 1f;
+        float gainNorm = Math.Clamp(_gain, 0.1f, 2f);
+        float curvePow = 0.75f + gainNorm * 0.25f;
         float gate = 1f - _noise;
-        for (int k = 0; k < bands; k++)
+        int lowN = Math.Max(1, bands / 4);
+        float lowSum = 0f;
+
+        // 1. 相邻 3 点频段平滑 + 温和均衡权重 + S 曲线动态对比度
+        for (int i = 0; i < bands; i++)
         {
-            float raw = sp[k];
-            raw = raw <= _noise ? 0f : (raw - _noise) / gate;
-            float eq = 0.75f + 0.9f * (k / (float)Math.Max(1, bands - 1));
-            raw = Math.Clamp(raw * eq * _gain, 0f, 1f);
-            float held = _bands[k] * decayF;
-            _bands[k] = raw > held ? raw : held;
-            sum += raw;
-            if (k < lowN) lowSum += raw;
+            float acc = sp[i] * 0.68f;
+            float wsum = 0.68f;
+            if (i > 0)
+            {
+                acc += sp[i - 1] * 0.16f;
+                wsum += 0.16f;
+            }
+            if (i + 1 < bands)
+            {
+                acc += sp[i + 1] * 0.16f;
+                wsum += 0.16f;
+            }
+
+            float v = acc / wsum;
+            v = v <= _noise ? 0f : (v - _noise) / gate;
+            if (_gain <= 0f)
+            {
+                v = 0f;
+            }
+            else
+            {
+                v = Math.Clamp(v * _eqWeights[i], 0f, 1f);
+                if (v > 0f && v < 1f)
+                {
+                    float vp = MathF.Pow(v, curvePow);
+                    float np = MathF.Pow(1f - v, curvePow);
+                    v = vp / (vp + np);
+                }
+            }
+
+            _smoothBuf[i] = v;
+            if (i < lowN) lowSum += v;
         }
-        float energy = sum / bands;
+
+        // 2. 瞬态能量自适应快起慢落
+        float avg = 0f;
+        float rise = 0f;
+        for (int i = 0; i < bands; i++)
+        {
+            float cur = _smoothBuf[i];
+            avg += cur;
+            float diff = cur - _prevSmooth[i];
+            if (diff > 0f) rise += diff;
+            _prevSmooth[i] = cur;
+        }
+        avg /= bands;
+        rise /= bands;
+
+        float rawPunch = Math.Clamp(rise * 5f + MathF.Abs(avg - _prevAvg) * 3f, 0f, 1f);
+        _prevAvg = avg;
+        float punchFactor = 1f - MathF.Pow(rawPunch > _punch ? 0.72f : 0.94f, frameUnits);
+        _punch += (rawPunch - _punch) * punchFactor;
+
+        float rateMul = gainNorm * 1.35f;
+        float attackStep = (0.075f + _punch * 0.12f) * frameUnits * rateMul;
+        float releaseStep = (0.025f + _punch * 0.065f) * frameUnits * rateMul * (_decay / 4f);
+        for (int i = 0; i < bands; i++)
+        {
+            float target = _smoothBuf[i];
+            float held = _bands[i];
+            if (target > held)
+                _bands[i] = MathF.Min(target, held + attackStep);
+            else
+                _bands[i] = MathF.Max(target, held - releaseStep);
+        }
+
         float low = lowSum / lowN;
-        _energy = dt > 0f ? energy + (_energy - energy) * MathF.Exp(-dt * 8f) : energy;
+        _energy = dt > 0f ? avg + (_energy - avg) * MathF.Exp(-dt * 8f) : avg;
 
         if (!_primed)
         {
@@ -111,12 +214,12 @@ public sealed class AudioVizEffect : LightEffect
                 float across = 1f - Fx.AngleV(_dir, l.X, l.Y);
                 float pos = _style == 0 ? across : MathF.Abs(across - 0.5f) * 2f;
                 int bar = Math.Clamp((int)(pos * Bars), 0, Bars - 1);
-                float barT = Bars > 1 ? bar / (float)(Bars - 1) : 0f;
-                int band = BandAtLogPosition(barT, bands);
+                int band = _barBand[bar];
                 float v = _bands[band];
-                float edge = 0.08f;
-                float fill = Math.Clamp((v * 1.04f - along) / edge, 0f, 1f);
-                level = fill * (0.55f + 0.45f * v);
+                int rows = l.Rows > 0 ? l.Rows : 7;
+                float rowFromBottom = along * Math.Max(1, rows - 1);
+                float fill = Math.Clamp(v * (rows * 1.23f) - rowFromBottom, 0f, 1f);
+                level = fill > 0.01f ? MathF.Pow(fill, 0.82f) : 0f;
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
                 col = RgbColor.Lerp(_c.C1, _c.C2, _style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }

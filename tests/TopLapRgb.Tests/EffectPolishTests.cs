@@ -16,7 +16,7 @@ public class EffectPolishTests
         (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
 
     [Fact]
-    public void RainEffect_LitKeysFollowSinglePerRowNearestDrop()
+    public void RainEffect_LitKeysUseOneColumnPerRow()
     {
         var layout = TestLayouts.Generic();
         var leds = layout.Leds;
@@ -31,38 +31,32 @@ public class EffectPolishTests
         });
         effect.AttachLayout(leds, 0);
         var frame = new RgbColor[leds.Length];
-        var dropX = Field<float[]>(effect, "_dropX");
-        var active = Field<int>(effect, "_active");
-        var medW = Field<float>(effect, "_medianW");
+        var keyCol = Field<int[]>(effect, "_keyCol");
+        var colActive = Field<bool[]>(effect, "_colActive");
+        int activeCount = 0;
+        foreach (bool active in colActive) if (active) activeCount++;
+        var rowCols = new HashSet<int>();
+        bool anyLit = false;
         double time = 0;
         for (int step = 0; step < 30; step++)
         {
             time += 0.05;
             effect.Render(frame, new EffectContext(time, 0.05f, leds));
-            var candidates = new HashSet<int>();
             for (int r = 0; r < leds[0].Rows; r++)
             {
-                int rs = -1, rl = 0;
+                rowCols.Clear();
                 for (int j = 0; j < leds.Length; j++)
-                    if (leds[j].Row == r) { if (rs < 0) rs = leds[j].RowStart; rl = leds[j].RowLen; }
-                if (rs < 0) continue;
-                int rowLit = 0;
-                for (int j = rs; j < rs + rl; j++) if (Lit(frame[j])) rowLit++;
-                Assert.True(rowLit <= active, $"row {r} lit {rowLit} > active {active}");
-                for (int k = 0; k < active; k++)
                 {
-                    int best = -1; float bestDist = float.MaxValue;
-                    for (int j = rs; j < rs + rl; j++)
-                    {
-                        float dist = MathF.Abs(leds[j].X - dropX[k]);
-                        if (dist < bestDist) { bestDist = dist; best = j; }
-                    }
-                    if (best >= 0 && bestDist <= medW * 0.65f) candidates.Add(best);
+                    if (leds[j].Row != r || !Lit(frame[j])) continue;
+                    int col = keyCol[j];
+                    Assert.True(colActive[col], $"led {j} lit on inactive column {col}");
+                    rowCols.Add(col);
+                    anyLit = true;
                 }
+                Assert.True(rowCols.Count <= activeCount, $"row {r} lit {rowCols.Count} columns > {activeCount}");
             }
-            for (int i = 0; i < leds.Length; i++)
-                if (Lit(frame[i])) Assert.Contains(i, candidates);
         }
+        Assert.True(anyLit, "no key lit during the run");
     }
 
     [Fact]

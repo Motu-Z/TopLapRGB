@@ -3,7 +3,7 @@ namespace TopLapRgb.Core.Effects;
 public sealed class RainEffect : LightEffect
 {
     public const string EffectId = "rain";
-    private const int MaxDrops = 24;
+    private const int MaxCols = 20;
 
     private static readonly string[] Styles = ["vertical", "digital", "slant"];
 
@@ -24,22 +24,21 @@ public sealed class RainEffect : LightEffect
     ];
 
     private readonly ColorSet _c = new();
-    private readonly float[] _dropX = new float[MaxDrops];
-    private readonly float[] _dropY = new float[MaxDrops];
-    private readonly float[] _dropRate = new float[MaxDrops];
-    private float[]? _level;
-    private RgbColor[]? _color;
-    private int[]? _rowStart;
-    private int[]? _rowLen;
-    private int _rows;
-    private float _medianW = 0.045f;
+    private readonly float[] _dropRow = new float[MaxCols];
+    private readonly float[] _dropSpeed = new float[MaxCols];
+    private readonly float[] _colHue = new float[MaxCols];
+    private readonly int[] _colOrder = new int[MaxCols];
+    private readonly bool[] _colActive = new bool[MaxCols];
+    private int[]? _keyCol;
+    private int[]? _rowBuf;
+    private int _colCount;
+    private int _rows = 6;
     private int _style;
     private float _dir = 60f;
     private bool _reverse;
     private float _density = 0.45f;
-    private float _trail = 0.18f;
     private float _speed = 0.45f;
-    private int _active = 2;
+    private uint _rng = 0x9E3779B9u;
     private bool _poolInit;
     private double _lastTime = double.NaN;
 
@@ -54,67 +53,153 @@ public sealed class RainEffect : LightEffect
         _dir = p.GetFloat("direction");
         _reverse = p.GetBool("reverse");
         _density = Math.Clamp(p.GetFloat("density"), 0f, 1f);
-        _trail = MathF.Max(0.02f, p.GetFloat("trail"));
         _speed = p.GetFloat("speed");
-        _active = Math.Clamp(2 + (int)MathF.Round(_density * 14f), 2, MaxDrops);
+        UpdateActiveCols();
     }
 
     public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
     {
-        if (_level == null || _level.Length != leds.Length)
+        if (_keyCol == null || _keyCol.Length != leds.Length)
+            _keyCol = new int[leds.Length];
+        if (leds.Length == 0)
         {
-            _level = new float[leds.Length];
-            _color = new RgbColor[leds.Length];
+            _colCount = 0;
+            _rows = 0;
+            return;
         }
-        if (leds.Length == 0) return;
-        int rows = leds[0].Rows;
-        if (_rowStart == null || _rowStart.Length != rows)
-        {
-            _rowStart = new int[rows];
-            _rowLen = new int[rows];
-        }
+
+        int rows = 1;
+        float minX = float.MaxValue;
+        float maxX = float.MinValue;
         for (int i = 0; i < leds.Length; i++)
         {
-            int r = leds[i].Row;
-            if ((uint)r >= (uint)rows) continue;
-            _rowStart![r] = leds[i].RowStart;
-            _rowLen![r] = leds[i].RowLen;
+            var l = leds[i];
+            if (l.Row + 1 > rows) rows = l.Row + 1;
+            if (l.X < minX) minX = l.X;
+            if (l.X > maxX) maxX = l.X;
         }
         _rows = rows;
-        var widths = new float[leds.Length];
-        for (int i = 0; i < leds.Length; i++) widths[i] = leds[i].Width;
-        Array.Sort(widths);
-        _medianW = MathF.Max(0.045f, widths[widths.Length / 2]);
+        float span = maxX - minX;
+        if (span < 1e-4f) span = 1f;
+
+        if (_rowBuf == null || _rowBuf.Length < leds.Length)
+            _rowBuf = new int[leds.Length];
+
+        // 每行按 X 升序分配唯一物理列索引（最多 20 列），确保同行无重列、错位行不歪斜。
+        int maxUsedCol = 0;
+        for (int r = 0; r < rows; r++)
+        {
+            int count = 0;
+            for (int i = 0; i < leds.Length; i++)
+            {
+                if (leds[i].Row == r) _rowBuf[count++] = i;
+            }
+            if (count == 0) continue;
+
+            // 插入排序按 X 升序（仅在 AttachLayout 执行一次）
+            for (int a = 1; a < count; a++)
+            {
+                int keyIdx = _rowBuf[a];
+                float keyX = leds[keyIdx].X;
+                int b = a - 1;
+                while (b >= 0 && leds[_rowBuf[b]].X > keyX)
+                {
+                    _rowBuf[b + 1] = _rowBuf[b];
+                    b--;
+                }
+                _rowBuf[b + 1] = keyIdx;
+            }
+
+            int prevCol = -1;
+            for (int a = 0; a < count; a++)
+            {
+                int idx = _rowBuf[a];
+                int desired = Math.Clamp((int)MathF.Round((leds[idx].X - minX) / span * (MaxCols - 1)), 0, MaxCols - 1);
+                int col = desired;
+                if (count <= MaxCols)
+                {
+                    int minCol = prevCol + 1;
+                    int maxCol = MaxCols - (count - a);
+                    col = Math.Clamp(desired, minCol, maxCol);
+                }
+                _keyCol[idx] = col;
+                prevCol = col;
+                if (col + 1 > maxUsedCol) maxUsedCol = col + 1;
+            }
+        }
+        _colCount = Math.Clamp(maxUsedCol, 1, MaxCols);
+
+        // 生成确定性均匀分布的列激活顺序
+        for (int c = 0; c < MaxCols; c++) _colOrder[c] = c;
+        for (int a = 1; a < _colCount; a++)
+        {
+            int cur = _colOrder[a];
+            float curH = Fx.Hash(cur * 733 + 17);
+            int b = a - 1;
+            while (b >= 0 && Fx.Hash(_colOrder[b] * 733 + 17) > curH)
+            {
+                _colOrder[b + 1] = _colOrder[b];
+                b--;
+            }
+            _colOrder[b + 1] = cur;
+        }
+        UpdateActiveCols();
     }
 
-    private void InitPool(float t, float rate, float speedMul)
+    private void UpdateActiveCols()
     {
-        float span = 1f + _trail;
-        for (int k = 0; k < MaxDrops; k++)
+        int total = _colCount > 0 ? _colCount : MaxCols;
+        int active = Math.Clamp((int)MathF.Round(2 + _density * (total - 2)), 1, total);
+        if (_density <= 0f) active = 0;
+        for (int c = 0; c < MaxCols; c++) _colActive[c] = false;
+        for (int i = 0; i < active; i++)
         {
-            float h1 = Fx.Hash(k * 131 + 17);
-            float h2 = Fx.Hash(k * 733 + 29);
-            _dropX[k] = h1;
-            _dropRate[k] = 0.55f + 0.9f * Fx.Hash(k * 977 + 7);
-            _dropY[k] = Fx.Frac(t * rate * speedMul * _dropRate[k] + h2) * span;
+            int col = _colOrder[i];
+            if ((uint)col < MaxCols) _colActive[col] = true;
+        }
+    }
+
+    private float NextRand()
+    {
+        uint x = _rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        _rng = x == 0 ? 0x9E3779B9u : x;
+        return (x & 0xFFFFFFu) / 16777216f;
+    }
+
+    private void InitPool()
+    {
+        for (int c = 0; c < MaxCols; c++)
+        {
+            _dropRow[c] = -Fx.Hash(c * 733 + 29) * 8f;
+            _dropSpeed[c] = 0.05f + Fx.Hash(c * 977 + 7) * 0.09f;
+            _colHue[c] = Fx.Hash(c * 131 + 13);
         }
         _poolInit = true;
     }
 
-    private void Advance(double time, float dt, float rate, float speedMul)
+    private void Advance(double time, float dt, float speedMul)
     {
-        float span = 1f + _trail;
         if (!_poolInit || double.IsNaN(_lastTime) || time < _lastTime)
         {
-            InitPool((float)time, rate, speedMul);
+            InitPool();
         }
         else if (time > _lastTime)
         {
             float step = dt > 0f ? dt : (float)(time - _lastTime);
-            for (int k = 0; k < MaxDrops; k++)
+            float frameUnits = Math.Clamp(step * 60f, 0f, 8f);
+            float rate = 0.35f + Math.Clamp(_speed, 0f, 1f) * 2.15f;
+            float limit = Math.Max(10f, _rows + 4f);
+            for (int c = 0; c < MaxCols; c++)
             {
-                float y = _dropY[k] + step * rate * speedMul * _dropRate[k];
-                _dropY[k] = y - span * MathF.Floor(y / span);
+                _dropRow[c] += _dropSpeed[c] * frameUnits * rate * speedMul;
+                if (_dropRow[c] > limit)
+                {
+                    _dropRow[c] = -NextRand() * 7f;
+                    _dropSpeed[c] = 0.05f + NextRand() * 0.09f;
+                }
             }
         }
         _lastTime = time;
@@ -122,80 +207,59 @@ public sealed class RainEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed));
         var leds = ctx.Leds;
         var bg = _c.Bg;
-        float speedMul = _style == 1 ? 1.7f : _style == 2 ? 1.25f : 1f;
-        Advance(ctx.Time, ctx.Dt, Fx.Rate(_speed), speedMul);
-        if (_level == null || _level.Length != leds.Length || _color == null) return;
-        Array.Clear(_level);
-        if (leds.Length == 0 || _rowStart == null || _rowLen == null) return;
-
-        float trail = _trail;
-        float hitLimit = _medianW * 0.65f;
-        int active = Math.Min(_active, MaxDrops);
-        for (int k = 0; k < active; k++)
+        if (leds.Length == 0 || _keyCol == null || _keyCol.Length != leds.Length)
         {
-            float dropX = _dropX[k];
-            float head = _dropY[k];
-            float h1 = Fx.Hash(k * 131 + 13), h2 = Fx.Hash(k * 733 + 7);
-            for (int r = 0; r < _rows; r++)
-            {
-                int rs = _rowStart[r], rl = _rowLen[r];
-                if (rl <= 0) continue;
-                int best = -1;
-                float bestDist = float.MaxValue, bestAlongDist = float.MaxValue;
-                for (int j = rs; j < rs + rl; j++)
-                {
-                    var cand = leds[j];
-                    float across = _style == 2 ? Fx.AngleV(_dir, cand.X, cand.Y) : cand.X;
-                    float dist = MathF.Abs(across - dropX);
-                    if (dist > bestDist + 1e-4f) continue;
-                    float alongRaw = _style == 2 ? Fx.AngleU(_dir, cand.X, cand.Y) : cand.Y;
-                    if (_reverse) alongRaw = 1f - alongRaw;
-                    float ad = MathF.Abs(alongRaw - head);
-                    if (dist < bestDist - 1e-4f || ad < bestAlongDist)
-                    {
-                        best = j;
-                        bestDist = dist;
-                        bestAlongDist = ad;
-                    }
-                }
-                if (best < 0 || bestDist > hitLimit) continue;
-                var l = leds[best];
-                float along = _style == 2 ? Fx.AngleU(_dir, l.X, l.Y) : l.Y;
-                if (_reverse) along = 1f - along;
-                float d = head - along;
-                if (d < 0f || d >= trail) continue;
-                float f;
-                if (_style == 0)
-                {
-                    f = (1f - d / trail) * (0.55f + 0.45f * h2);
-                }
-                else if (_style == 1)
-                {
-                    float fade = MathF.Pow(1f - d / trail, 1.8f);
-                    float headBoost = d < 0.035f ? 1f : 0.7f;
-                    int seg = (int)(d * 14f);
-                    float flick = 0.7f + 0.3f * Fx.Hash(k * 37 + seg * 101 + (int)MathF.Floor(t * 14f) * 13);
-                    f = fade * headBoost * flick;
-                }
-                else
-                {
-                    f = (1f - d / trail) * (0.6f + 0.4f * h2);
-                }
-                if (f <= _level[best]) continue;
-                _level[best] = f;
-                _color![best] = _c.Mode == 0 ? _c.C1
-                    : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, h2)
-                    : Fx.PaletteAt(_c.Pal, _c.PalCount, k * 0.27f + h1, _c.Bounce);
-            }
+            frame.Fill(bg);
+            return;
         }
+
+        float speedMul = _style == 1 ? 1.45f : _style == 2 ? 1.15f : 1f;
+        Advance(ctx.Time, ctx.Dt, speedMul);
+
+        float tail = _style == 1 ? 5.5f : 2.5f;
+        float t = (float)(ctx.Time * Fx.Rate(_speed));
+        int maxRow = Math.Max(0, _rows - 1);
 
         for (int i = 0; i < leds.Length; i++)
         {
-            float f = _level[i];
-            frame[i] = f > 0.01f ? Fx.Lit(_c, _color![i], MathF.Min(1f, f)) : bg;
+            int col = _keyCol[i];
+            if ((uint)col >= MaxCols || !_colActive[col])
+            {
+                frame[i] = bg;
+                continue;
+            }
+
+            var l = leds[i];
+            float rowPos = _reverse ? maxRow - l.Row : l.Row;
+            if (_style == 2)
+            {
+                float skew = (Fx.AngleU(_dir, l.X, l.Y) - l.Y) * Math.Max(1, _rows - 1);
+                rowPos += skew * 0.5f;
+            }
+
+            float d = _dropRow[col] - rowPos;
+            if (d < 0f || d >= tail)
+            {
+                frame[i] = bg;
+                continue;
+            }
+
+            float norm = 1f - d / tail;
+            float f = 0.2f + norm * 0.8f;
+            if (_style == 1)
+            {
+                float flick = 0.82f + 0.18f * Fx.Hash(col * 37 + (int)(d * 3f) * 101 + (int)MathF.Floor(t * 14f) * 13);
+                f *= flick;
+            }
+
+            float h = _colHue[col];
+            RgbColor colRgb = _c.Mode == 0 ? _c.C1
+                : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, h)
+                : Fx.PaletteAt(_c.Pal, _c.PalCount, col * 0.17f + t * 0.15f, _c.Bounce);
+
+            frame[i] = Fx.Lit(_c, colRgb, MathF.Min(1f, f));
         }
     }
 }

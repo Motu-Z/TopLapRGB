@@ -286,7 +286,10 @@ public class EffectBehaviorTests
         for (int i = 0; i < leds.Length; i++)
             if (frame[i].A != 0) lit.Add(i);
         Assert.NotEmpty(lit);
-        Assert.All(lit, i => Assert.Equal(expectedBar, Math.Clamp((int)(leds[i].X * 14), 0, 13)));
+        var bars = new HashSet<int>();
+        foreach (int i in lit) bars.Add(Math.Clamp((int)(leds[i].X * 14), 0, 13));
+        Assert.Contains(expectedBar, bars);
+        Assert.All(bars, b => Assert.InRange(Math.Abs(b - expectedBar), 0, 1));
     }
 
     private sealed class SingleBandAudio : IAudioSpectrumSource
