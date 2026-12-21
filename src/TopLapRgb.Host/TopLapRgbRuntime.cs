@@ -361,6 +361,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             // PowerEnv 与 HwCap 由电源/硬件事件驱动，不接受客户端覆盖。
             next.PowerEnv = _state.PowerEnv;
             next.HwCap = _state.HwCap;
+            // LastUsedPort 仅由服务端在绑定端口后记录，不接受客户端覆盖。
+            next.LastUsedPort = _state.LastUsedPort;
             modeChanged = next.RunMode != _state.RunMode;
             bool inputDisabled = _state.UseGlobalInput && !next.UseGlobalInput;
             _state = next;
@@ -378,6 +380,20 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         SyncAudioRecording();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
+        EnqueueStatePersist(changed);
+    }
+
+    /// <summary>记录本次实际绑定的端口，供下次启动优先复用；不广播状态。</summary>
+    public void RecordLastUsedPort(int port)
+    {
+        if (port == 0 || !IsValidPort(port)) return;
+        LightingState changed;
+        lock (_gate)
+        {
+            if (_state.LastUsedPort == port) return;
+            _state.LastUsedPort = port;
+            changed = CloneState(_state);
+        }
         EnqueueStatePersist(changed);
     }
 
@@ -1508,15 +1524,19 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void Report(string message) => Log?.Invoke("[toplaprgb] " + message);
 
+    private static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
+
     private static void NormalizeState(LightingState state)
     {
         state.Brightness = Math.Clamp(state.Brightness, 0, 1);
-        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 120);
+        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
-        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 120);
+        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
         state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
+        state.PreferredPort = IsValidPort(state.PreferredPort) ? state.PreferredPort : 0;
+        state.LastUsedPort = IsValidPort(state.LastUsedPort) ? state.LastUsedPort : 0;
         state.Layers ??= new List<LayerState>();
         state.Layers.RemoveAll(l => l == null);
     }
@@ -1535,6 +1555,9 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         DcMaxFps = s.DcMaxFps,
         DcBrightnessCap = s.DcBrightnessCap,
         DcSpeedScale = s.DcSpeedScale,
+        OpenInAppWindow = s.OpenInAppWindow,
+        PreferredPort = s.PreferredPort,
+        LastUsedPort = s.LastUsedPort,
         Layers = s.Layers.Select(l => new LayerState
         {
             Id = l.Id,

@@ -1555,7 +1555,7 @@ public class HostRuntimeTests
         var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
             Layout = TestLayouts.Generic(),
-            State = new LightingState { PowerEnv = PowerEnv.DC, HwCap = HwCapability.FourZone },
+            State = new LightingState { PowerEnv = PowerEnv.DC, HwCap = HwCapability.FourZone, LastUsedPort = 23456 },
         });
         await using (runtime)
         {
@@ -1566,13 +1566,18 @@ public class HostRuntimeTests
                 DcMaxFps = 999,
                 DcBrightnessCap = 2,
                 DcSpeedScale = 5,
+                PreferredPort = 8080,
+                OpenInAppWindow = false,
             });
             var snapshot = runtime.GetStateSnapshot();
             Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
             Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
-            Assert.Equal(120, snapshot.DcMaxFps);
+            Assert.Equal(30, snapshot.DcMaxFps);
             Assert.Equal(1, snapshot.DcBrightnessCap);
             Assert.Equal(2.0, snapshot.DcSpeedScale);
+            Assert.Equal(8080, snapshot.PreferredPort);
+            Assert.Equal(23456, snapshot.LastUsedPort);
+            Assert.False(snapshot.OpenInAppWindow);
 
             runtime.ApplyState(new LightingState
             {
@@ -1581,6 +1586,7 @@ public class HostRuntimeTests
                 DcMaxFps = 0,
                 DcBrightnessCap = -1,
                 DcSpeedScale = 0.01,
+                PreferredPort = 80,
             });
             snapshot = runtime.GetStateSnapshot();
             Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
@@ -1588,6 +1594,7 @@ public class HostRuntimeTests
             Assert.Equal(15, snapshot.DcMaxFps);
             Assert.Equal(0, snapshot.DcBrightnessCap);
             Assert.Equal(0.1, snapshot.DcSpeedScale);
+            Assert.Equal(0, snapshot.PreferredPort);
         }
     }
 
@@ -3140,10 +3147,12 @@ public class HostRuntimeTests
         blocker.Start();
         int occupiedPort = ((System.Net.IPEndPoint)blocker.LocalEndpoint).Port;
 
+        var state = DefaultState.Create();
+        state.PreferredPort = occupiedPort;
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = state,
             PreferredPort = occupiedPort,
             ServeEmbeddedUi = false,
         });
@@ -3152,6 +3161,39 @@ public class HostRuntimeTests
         Assert.True(server.PortFallback);
         Assert.NotEqual(occupiedPort, server.Port);
         Assert.InRange(server.Port, 1, 65535);
+        // 回退只更新 lastUsedPort，不覆盖用户指定的 preferredPort
+        var snapshot = server.Runtime.GetStateSnapshot();
+        Assert.Equal(occupiedPort, snapshot.PreferredPort);
+        Assert.Equal(server.Port, snapshot.LastUsedPort);
+    }
+
+    [Fact]
+    public async Task Server_ReusesLastUsedPort_WhenPreferredPortUnset()
+    {
+        var state = DefaultState.Create();
+        int firstPort;
+        await using (var first = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = state,
+            ServeEmbeddedUi = false,
+        }))
+        {
+            await first.StartAsync();
+            firstPort = first.Port;
+            Assert.Equal(firstPort, state.LastUsedPort);
+        }
+
+        await using var second = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = state,
+            PreferredPort = 0,
+            ServeEmbeddedUi = false,
+        });
+        await second.StartAsync();
+        Assert.Equal(firstPort, second.Port);
+        Assert.False(second.PortFallback);
     }
 
     private static void AssertLayersEqual(LightingState expected, LightingState actual)

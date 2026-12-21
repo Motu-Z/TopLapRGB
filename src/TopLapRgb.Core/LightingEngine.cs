@@ -90,14 +90,14 @@ public sealed class LightingEngine
     public void ApplyState(LightingState state)
     {
         _brightness = (float)Math.Clamp(state.Brightness, 0, 1);
-        _targetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 120);
+        _targetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
         _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
         _hwCap = state.HwCap;
         _runMode = state.RunMode;
         _powerEnv = state.PowerEnv;
         _dcPolicy = state.DcPolicy;
-        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 120);
+        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         _dcCap = (float)Math.Clamp(state.DcBrightnessCap, 0, 1);
         _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
         _lastActivity = _lastTime;

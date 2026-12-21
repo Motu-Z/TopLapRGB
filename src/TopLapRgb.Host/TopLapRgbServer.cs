@@ -49,6 +49,9 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private const int BodyReadTimeoutMs = 10000;
     private const int SendTimeoutMs = 5000;
     private const int CloseTimeoutMs = 2000;
+    private const int AutoPortMin = 18000;
+    private const int AutoPortMax = 48000;
+    private const int AutoPortProbeAttempts = 8;
     private const string JsonContentType = "application/json; charset=utf-8";
     private const string HtmlContentType = "text/html; charset=utf-8";
 
@@ -124,30 +127,34 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        TcpListener listener;
+        TcpListener? listener = null;
         _portFallback = false;
-        int requestedPort = _options.PreferredPort;
-        if (requestedPort != 0 && IsValidPreferredPort(requestedPort))
+        int preferredPort = _options.PreferredPort;
+        if (preferredPort != 0 && !IsValidPreferredPort(preferredPort))
         {
-            listener = new TcpListener(IPAddress.Loopback, requestedPort);
-            try
-            {
-                listener.Start();
-            }
-            catch (SocketException ex)
-            {
-                Report($"warning: preferred port {requestedPort} unavailable ({ex.SocketErrorCode}), falling back to random port");
-                listener = new TcpListener(IPAddress.Loopback, 0);
-                listener.Start();
-                _portFallback = true;
-            }
+            Report($"warning: invalid preferred port {preferredPort}, using automatic port");
+            preferredPort = 0;
         }
-        else
+        int lastUsedPort = _runtime.GetStateSnapshot().LastUsedPort;
+        if (!IsValidPreferredPort(lastUsedPort)) lastUsedPort = 0;
+
+        if (preferredPort > 0 && !TryBindLoopback(preferredPort, out listener))
         {
-            if (requestedPort != 0)
-            {
-                Report($"warning: invalid preferred port {requestedPort}, using random port");
-            }
+            Report($"warning: preferred port {preferredPort} unavailable, falling back");
+            _portFallback = true;
+        }
+        if (listener == null && lastUsedPort > 0 && lastUsedPort != preferredPort
+            && !TryBindLoopback(lastUsedPort, out listener))
+        {
+            Report($"warning: last used port {lastUsedPort} unavailable, picking a new port");
+        }
+        if (listener == null)
+        {
+            for (int attempt = 0; attempt < AutoPortProbeAttempts && listener == null; attempt++)
+                TryBindLoopback(Random.Shared.Next(AutoPortMin, AutoPortMax + 1), out listener);
+        }
+        if (listener == null)
+        {
             listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
         }
@@ -158,9 +165,27 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         _serverCts = cts;
         _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cts.Token), CancellationToken.None);
         _runtime.Start();
+        _runtime.RecordLastUsedPort(_port);
         StartDeviceChangeMonitor();
         Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Device != null ? "user" : "none")}");
         return Task.CompletedTask;
+    }
+
+    private static bool TryBindLoopback(int port, out TcpListener? listener)
+    {
+        listener = null;
+        var candidate = new TcpListener(IPAddress.Loopback, port);
+        try
+        {
+            candidate.Start();
+            listener = candidate;
+            return true;
+        }
+        catch (SocketException)
+        {
+            candidate.Stop();
+            return false;
+        }
     }
 
     private void StartDeviceChangeMonitor()
@@ -1076,6 +1101,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         ".ico" => "image/x-icon",
         ".woff2" => "font/woff2",
         ".woff" => "font/woff",
+        ".webmanifest" => "application/manifest+json",
         ".json" => JsonContentType,
         _ => "application/octet-stream",
     };

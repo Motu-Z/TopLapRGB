@@ -128,6 +128,7 @@ export interface LightingState {
   dcSpeedScale: number;
   openInAppWindow?: boolean;
   preferredPort?: number;
+  lastUsedPort?: number;
   layers: WireLayerState[];
 }
 
