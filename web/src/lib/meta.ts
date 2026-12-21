@@ -228,7 +228,7 @@ export interface PalettePreset {
 }
 
 export const PALETTE_PRESETS: PalettePreset[] = [
-  { id: 'ice-cyber', nameKey: 'paletteIceCyber', zh: '冰蓝霓虹', en: 'Ice & Cyber', colors: ['#00FFFF', '#0044FF', '#8800FF', '#FF00AA'] },
+  { id: 'rainbow', nameKey: 'paletteRainbow', zh: '七色彩虹', en: 'Rainbow', colors: ['#FF0000', '#FFA500', '#FFFF00', '#00FF00', '#00FFFF', '#0000FF', '#8800FF'] },
   { id: 'sunset-pop', nameKey: 'paletteSunsetPop', zh: '落日撞色', en: 'Sunset Pop', colors: ['#FF2200', '#FFAA00', '#FF00CC', '#4400FF'] },
   { id: 'aurora-vivid', nameKey: 'paletteAuroraVivid', zh: '鲜彩极光', en: 'Vivid Aurora', colors: ['#00FF66', '#00FFFF', '#0055FF', '#AA00FF'] },
   { id: 'emerald-gold', nameKey: 'paletteEmeraldGold', zh: '翠绿金橙', en: 'Emerald Gold', colors: ['#00FF00', '#00FFFF', '#FFFF00', '#FF6600'] },
@@ -292,7 +292,7 @@ const TERM_EN: Record<string, string> = {
   方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 色彩模式: 'Color Mode', 启用底色: 'Background', 底色: 'Background Color',
   亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y',
   纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 暗部亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
-  升温灵敏度: 'Sensitivity', 烈度: 'Intensity', 衰减: 'Decay', 并发上限: 'Bolts', 电弧宽度: 'Width', 重触发: 'Retrigger',
+  升温灵敏度: 'Sensitivity', 烈度: 'Intensity', 衰减: 'Decay', 并发上限: 'Bolts', 电弧宽度: 'Width', 苍穹闪光: 'Sky Flash', 重触发: 'Retrigger',
   按住保持常亮: 'Hold Pressed', 扩散半径: 'Radius', 环宽: 'Width', 扩散速度: 'Speed', 扫光宽度: 'Width', 光带数: 'Bands',
   轨道密度: 'Density', 密度: 'Density', 尾迹长度: 'Trail', 冷却时长: 'Cooldown', 平滑: 'Smoothing',
   最低亮度: 'Min Bright', 忽略黑边: 'Ignore Black Bars', 增益: 'Gain', 噪声门限: 'Noise Floor', 系统负载色: 'Load Color', 亮度呼吸: 'Pulse',
@@ -387,7 +387,17 @@ const TERM_STABLE: Record<string, { zh: string; en: string }> = {
 const TERM_CONTEXT: Record<string, { zh: string; en: string }> = {
   'static.style.linear': { zh: '线性渐变', en: 'Linear' },
   'wave.style.linear': { zh: '单向', en: 'Linear' },
+  'color-cycle.style.sync': { zh: '全局同步', en: 'Sync' },
   'color-cycle.style.linear': { zh: '线性流动', en: 'Linear' },
+  'color-cycle.style.radial': { zh: '径向旋转', en: 'Radial' },
+  'color-cycle.style.expand': { zh: '中心扩散', en: 'Expand' },
+  'lightning.style.storm': { zh: '自然雷暴', en: 'Storm' },
+  'lightning.style.arc': { zh: '纯净电弧', en: 'Arc' },
+  'lightning.style.sheet': { zh: '云闪', en: 'Sheet' },
+  'vortex.style.spiral': { zh: '螺旋', en: 'Spiral' },
+  'vortex.style.radar': { zh: '雷达', en: 'Radar' },
+  'vortex.style.ripple': { zh: '同心环', en: 'Ripple' },
+  'vortex.style.pinwheel': { zh: '风车', en: 'Pinwheel' },
   'wave.style.mirror': { zh: '双向对冲', en: 'Mirror' },
   'audio-viz.style.mirror': { zh: '中心对称', en: 'Mirror' },
   'wave.style.bars': { zh: '柱状波浪', en: 'Bars' },

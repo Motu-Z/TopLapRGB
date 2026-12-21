@@ -1398,17 +1398,41 @@ main {
 .insp-row.stack .insp-control { justify-content: stretch; }
 .insp-control .segmented { width: 100%; }
 
+/* 38px 与分段控件底槽同高（seg-pill 32px + padding 3px×2）。 */
 .palette-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px;
+  height: 38px;
+  width: 100%;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+}
+.palette-row .swatch-chip,
+.palette-row .cp-field { flex: 0 0 auto; }
+.palette-row .cp-trigger-swatch,
+.palette-row .cp-trigger-swatch .cp-dot {
+  width: 28px !important;
+  height: 28px !important;
+}
+.palette-row .icon-btn {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.palette-row .icon-btn svg {
+  width: 14px;
+  height: 14px;
 }
 
-.palette-presets-row {
+.insp-row.stack.palette-presets-row {
   min-height: auto;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .palette-presets {
@@ -1420,19 +1444,22 @@ main {
 
 .palette-preset {
   width: 100%;
-  height: 18px;
+  height: 26px;
   padding: 0;
-  border: 1px solid var(--key-stroke);
+  border: 0;
   border-radius: 999px;
   background-image: var(--preset);
-  box-shadow: var(--shadow-card);
+  background-origin: border-box;
+  background-clip: border-box;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
   cursor: pointer;
   transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
 }
 
-.palette-preset:hover {
+.palette-preset:hover,
+.palette-preset[aria-pressed="true"] {
   transform: translateY(-1px);
-  box-shadow: var(--shadow-card-hover);
+  box-shadow: 0 0 0 2px var(--accent-strong);
 }
 
 .palette-preset:focus-visible {

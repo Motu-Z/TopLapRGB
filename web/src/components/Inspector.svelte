@@ -144,7 +144,7 @@
     {@const pal = parsePalette(val, effectDefaultsPalette(fx))}
     {@const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX))}
     {@const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN))}
-    <div class="insp-row">
+    <div class="insp-row stack">
       <span class="insp-label">{label}</span>
       <div class="palette-row">
         {#each pal as c, i}
@@ -156,8 +156,8 @@
           </span>
         {/each}
         {#if pal.length < max}
-          <button type="button" class="icon-btn" style="width:30px;height:30px" title={store.lang === 'en' ? 'Add color' : '添加颜色'} aria-label={store.lang === 'en' ? 'Add color' : '添加颜色'} onclick={() => addPaletteColor(def.key, def)}>
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <button type="button" class="icon-btn" title={store.lang === 'en' ? 'Add color' : '添加颜色'} aria-label={store.lang === 'en' ? 'Add color' : '添加颜色'} onclick={() => addPaletteColor(def.key, def)}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         {/if}
       </div>
@@ -171,6 +171,7 @@
             class="palette-preset"
             title={presetName}
             aria-label={`${store.t('palettePresets')}: ${presetName}`}
+            aria-pressed={pal.map((c) => c.toLowerCase()).join(',') === preset.colors.map((c) => c.toLowerCase()).join(',')}
             style={`--preset: linear-gradient(90deg, ${preset.colors.join(', ')})`}
             onclick={() => applyPalettePreset(def, preset.colors)}
           ></button>
