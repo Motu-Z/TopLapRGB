@@ -139,7 +139,7 @@ internal static class Program
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
-        GdiScreenSampleSource.TryCreate(out var screenSource, out string? screenError, 9, 4);
+        IScreenSampleSource? screenSource = CreateScreenSampleSource(out string? screenError, 9, 4);
         var powerMonitor = new SystemPowerStatusMonitor();
         var idleMonitor = new GlobalIdleMonitor();
         using var rawInput = new RawInputKeyboard(layout);
@@ -292,7 +292,7 @@ internal static class Program
             device?.Dispose();
             foreach (var entry in drivers) (entry as IDisposable)?.Dispose();
             audioSource?.Dispose();
-            screenSource?.Dispose();
+            (screenSource as IDisposable)?.Dispose();
         }
 
         const int resumeRecoveryDelayMs = 1500;
@@ -348,6 +348,36 @@ internal static class Program
             ShutdownAsync().GetAwaiter().GetResult();
         }
         return 0;
+    }
+
+    private static IScreenSampleSource? CreateScreenSampleSource(out string? error, int columns, int rows)
+    {
+        const int dxgiFirstFrameTimeoutMs = 1000;
+        const int pollStepMs = 50;
+
+        if (DxgiScreenSampleSource.TryCreate(out var dxgi, out string? dxgiError, columns, rows, Console.WriteLine) && dxgi != null)
+        {
+            var sw = Stopwatch.StartNew();
+            while (dxgi.FrameCount == 0 && sw.ElapsedMilliseconds < dxgiFirstFrameTimeoutMs)
+            {
+                Thread.Sleep(pollStepMs);
+            }
+            if (dxgi.FrameCount > 0)
+            {
+                error = null;
+                return dxgi;
+            }
+            Console.WriteLine($"DXGI 启动 {dxgiFirstFrameTimeoutMs}ms 内未抓到有效帧，自动释放并回退至 GDI");
+            dxgi.Dispose();
+        }
+        else if (!string.IsNullOrEmpty(dxgiError))
+        {
+            Console.WriteLine($"DXGI 初始化失败（{dxgiError}），自动回退至 GDI");
+        }
+
+        if (GdiScreenSampleSource.TryCreate(out var gdi, out error, columns, rows, Console.WriteLine) && gdi != null)
+            return gdi;
+        return null;
     }
 
     private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);

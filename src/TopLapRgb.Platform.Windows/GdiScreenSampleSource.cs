@@ -17,6 +17,8 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
 
     private readonly object _sync = new();
     private readonly RgbColor[] _grid;
+    private readonly Action<string>? _log;
+    private volatile bool _hasFirstFrame;
     private IntPtr _screen;
     private IntPtr _memory;
     private IntPtr _bitmap;
@@ -28,15 +30,17 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
 
     public int Columns { get; }
     public int Rows { get; }
+    public bool HasFirstFrame => _hasFirstFrame;
 
-    private GdiScreenSampleSource(int columns, int rows)
+    private GdiScreenSampleSource(int columns, int rows, Action<string>? log)
     {
         Columns = columns;
         Rows = rows;
+        _log = log;
         _grid = new RgbColor[columns * rows];
     }
 
-    public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4)
+    public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
     {
         source = null;
         error = null;
@@ -45,7 +49,7 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
             error = "网格尺寸无效";
             return false;
         }
-        var instance = new GdiScreenSampleSource(columns, rows);
+        var instance = new GdiScreenSampleSource(columns, rows, log);
         if (!instance.Initialize(out error))
         {
             instance.Dispose();
@@ -111,6 +115,14 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
                 {
                     _hasCapture = true;
                     SampleGridLocked();
+                    if (!_hasFirstFrame)
+                    {
+                        _hasFirstFrame = true;
+                        int avg = ComputeAverageBrightness(_grid);
+                        string msg = $"屏幕取色后端已启用：GDI（首帧均亮 {avg}）";
+                        if (_log != null) _log(msg);
+                        else Console.WriteLine(msg);
+                    }
                 }
             }
             int n = Math.Min(grid.Length, _grid.Length);
@@ -159,6 +171,15 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
                     : new RgbColor(0, 0, 0, 255);
             }
         }
+    }
+
+    private static int ComputeAverageBrightness(RgbColor[] grid)
+    {
+        if (grid.Length == 0) return 0;
+        long sum = 0;
+        for (int i = 0; i < grid.Length; i++)
+            sum += (grid[i].R + grid[i].G + grid[i].B) / 3;
+        return (int)(sum / grid.Length);
     }
 
     public void Dispose()

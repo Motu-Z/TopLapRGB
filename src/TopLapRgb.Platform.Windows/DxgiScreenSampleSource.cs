@@ -18,6 +18,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
     private int _front;
     private long _frameCount;
     private long _lastFrameTicks;
+    private volatile bool _hasFirstFrame;
     private Thread? _thread;
     private volatile bool _stop;
     private bool _disposed;
@@ -30,8 +31,9 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 
     public int Columns { get; }
     public int Rows { get; }
-    public long FrameCount => Interlocked.Read(ref _frameCount);
-    public long LastFrameTicks => Interlocked.Read(ref _lastFrameTicks);
+    public long FrameCount => Volatile.Read(ref _frameCount);
+    public long LastFrameTicks => Volatile.Read(ref _lastFrameTicks);
+    public bool HasFirstFrame => _hasFirstFrame;
     public string? InitializeError { get; private set; }
 
     private DxgiScreenSampleSource(int columns, int rows, Action<string>? log)
@@ -161,8 +163,15 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 {
                     SampleGrid(mapped, (int)desc.Width, (int)desc.Height, desc.Format);
                     consecutiveFailures = 0;
-                    Interlocked.Increment(ref _frameCount);
-                    Interlocked.Exchange(ref _lastFrameTicks, Environment.TickCount64);
+                    long count = Interlocked.Increment(ref _frameCount);
+                    Volatile.Write(ref _lastFrameTicks, Environment.TickCount64);
+                    if (!_hasFirstFrame)
+                    {
+                        _hasFirstFrame = true;
+                        int avg = ComputeAverageBrightness(_grids[_front]);
+                        ReportInfo($"屏幕取色后端已启用：DXGI（首帧均亮 {avg}）");
+                    }
+                    _ = count;
                 }
                 finally
                 {
@@ -184,10 +193,25 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         }
     }
 
+    private void ReportInfo(string message)
+    {
+        if (_log != null) _log(message);
+        else Console.WriteLine(message);
+    }
+
     private void ReportCaptureError(string message)
     {
         if (_log != null) _log(message);
         else Console.Error.WriteLine("[DXGI] " + message);
+    }
+
+    private static int ComputeAverageBrightness(RgbColor[] grid)
+    {
+        if (grid.Length == 0) return 0;
+        long sum = 0;
+        for (int i = 0; i < grid.Length; i++)
+            sum += (grid[i].R + grid[i].G + grid[i].B) / 3;
+        return (int)(sum / grid.Length);
     }
 
     private unsafe void SampleGrid(MappedSubresource mapped, int width, int height, Format format)
