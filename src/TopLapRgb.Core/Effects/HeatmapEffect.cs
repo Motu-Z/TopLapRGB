@@ -6,13 +6,13 @@ public sealed class HeatmapEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        new("palette", "冷→暖色阶", ParamKind.Palette, Fx.GroupColor, "#10204a,#1e78ff,#ffd23f,#ff3b1f", 2, 6, 1),
+        new("palette", "冷→暖色阶", ParamKind.Palette, Fx.GroupColor, "#10204a,#1e78ff,#ffd23f,#ff3b1f", 2, 8, 1),
         S.Slider("decayTime", "冷却时长", "8", 0.5, 30, 0.5),
         S.Slider("sensitivity", "升温灵敏度", "0.3", 0.05, 1, 0.05),
         S.BgColor(),
     ];
 
-    private readonly RgbColor[] _pal = new RgbColor[6];
+    private readonly RgbColor[] _pal = new RgbColor[8];
     private int _palCount = 2;
     private RgbColor _bg = RgbColor.Transparent;
     private float[]? _heat;

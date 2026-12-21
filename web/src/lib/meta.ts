@@ -55,10 +55,10 @@ export const EFFECT_GROUP: Record<string, string> = {
 export const groupOf = (fx: EffectDef | null | undefined): string =>
   fx ? EFFECT_GROUP[fx.id] || 'other' : 'other';
 
-export const PALETTE_MAX = 6;
+export const PALETTE_MAX = 8;
 export const PALETTE_MIN = 1;
 export const PALETTE_FALLBACK = [
-  '#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff', '#b14dff', '#ff2d7a',
+  '#FF0000', '#FFA500', '#FFFF00', '#00FF00', '#00FFFF', '#0000FF', '#8800FF',
 ];
 
 const COLOR_MODES = ['single', 'dual', 'multi'];
@@ -228,11 +228,11 @@ export interface PalettePreset {
 }
 
 export const PALETTE_PRESETS: PalettePreset[] = [
-  { id: 'warm-desk', nameKey: 'paletteWarmDesk', zh: '暖白书桌', en: 'Warm Desk', colors: ['#fff1d6', '#ffd8a6', '#ffb870', '#e89b5a'] },
-  { id: 'ice-aurora', nameKey: 'paletteIceAurora', zh: '冰青极光', en: 'Ice Aurora', colors: ['#9bc0c9', '#588a97', '#7de2d1', '#3d6e8c'] },
-  { id: 'sunset-glow', nameKey: 'paletteSunsetGlow', zh: '日落余晖', en: 'Sunset Glow', colors: ['#ff7e5f', '#feb47b', '#d86c8a', '#5a4b81'] },
-  { id: 'forest-moss', nameKey: 'paletteForestMoss', zh: '森林萤火', en: 'Forest Moss', colors: ['#1d3b2f', '#3e7c59', '#8fd19e', '#d8f3a2'] },
-  { id: 'soft-neon', nameKey: 'paletteSoftNeon', zh: '低饱和霓虹', en: 'Soft Neon', colors: ['#6cb8d6', '#8b9fe8', '#c98fd6', '#e88aa4'] },
+  { id: 'ice-cyber', nameKey: 'paletteIceCyber', zh: '冰蓝霓虹', en: 'Ice & Cyber', colors: ['#00FFFF', '#0044FF', '#8800FF', '#FF00AA'] },
+  { id: 'sunset-pop', nameKey: 'paletteSunsetPop', zh: '落日撞色', en: 'Sunset Pop', colors: ['#FF2200', '#FFAA00', '#FF00CC', '#4400FF'] },
+  { id: 'aurora-vivid', nameKey: 'paletteAuroraVivid', zh: '鲜彩极光', en: 'Vivid Aurora', colors: ['#00FF66', '#00FFFF', '#0055FF', '#AA00FF'] },
+  { id: 'emerald-gold', nameKey: 'paletteEmeraldGold', zh: '翠绿金橙', en: 'Emerald Gold', colors: ['#00FF00', '#00FFFF', '#FFFF00', '#FF6600'] },
+  { id: 'fire-ice', nameKey: 'paletteFireIce', zh: '冰火对比', en: 'Fire & Ice', colors: ['#00FFFF', '#0033FF', '#FF6600', '#FF0000'] },
 ];
 
 /** One-line description of what each effect actually does (shown on gallery cards). */

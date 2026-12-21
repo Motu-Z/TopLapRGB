@@ -95,8 +95,9 @@ internal static class Fx
 
     public static readonly RgbColor[] Rainbow =
     [
-        RgbColor.FromHex("#ff3b30"), RgbColor.FromHex("#ffcc00"), RgbColor.FromHex("#34c759"),
-        RgbColor.FromHex("#00b7ff"), RgbColor.FromHex("#5856d6"), RgbColor.FromHex("#ff2d92"),
+        RgbColor.FromHex("#FF0000"), RgbColor.FromHex("#FFA500"), RgbColor.FromHex("#FFFF00"),
+        RgbColor.FromHex("#00FF00"), RgbColor.FromHex("#00FFFF"), RgbColor.FromHex("#0000FF"),
+        RgbColor.FromHex("#8800FF"),
     ];
 
     public static readonly RgbColor[] AuroraPal =
@@ -195,7 +196,7 @@ internal static class Fx
         {
             for (int i = 0; i < fallback.Length && i < dest.Length; i++) dest[n++] = fallback[i];
         }
-        return Math.Clamp(n, 1, 6);
+        return Math.Clamp(n, 1, 8);
     }
 
     public static RgbColor PaletteAt(ReadOnlySpan<RgbColor> pal, int count, float t, bool bounce)
@@ -253,7 +254,7 @@ internal sealed class ColorSet
     public RgbColor Bg = RgbColor.Transparent;
     public bool Bounce = true;
     public int Mode;
-    public readonly RgbColor[] Pal = new RgbColor[6];
+    public readonly RgbColor[] Pal = new RgbColor[8];
     public int PalCount = 2;
 
     public void Load(ParamReader p, ReadOnlySpan<RgbColor> fallbackPalette, bool hasBg = true, bool hasLoop = true)
@@ -272,7 +273,7 @@ internal sealed class ColorSet
         else
         {
             PalCount = 0;
-            for (int i = 0; i < fallbackPalette.Length && i < 6; i++) Pal[PalCount++] = fallbackPalette[i];
+            for (int i = 0; i < fallbackPalette.Length && i < 8; i++) Pal[PalCount++] = fallbackPalette[i];
         }
         if (PalCount < 1)
         {

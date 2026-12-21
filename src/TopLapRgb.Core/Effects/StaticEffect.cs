@@ -10,12 +10,12 @@ public sealed class StaticEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "single", Fx.GroupColor),
         S.Color("color", "主色", "#ffffff"),
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 2, 6, 1, VisibleWhen: S.When("style", "linear", "zones")),
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 2, 8, 1, VisibleWhen: S.When("style", "linear", "zones")),
         S.Direction(v: S.When("style", "linear")),
         S.BgColor(v: S.When("style", "perKey")),
     ];
 
-    private readonly RgbColor[] _pal = new RgbColor[6];
+    private readonly RgbColor[] _pal = new RgbColor[8];
     private int _palCount = 2;
     private RgbColor _base = new(255, 255, 255);
     private RgbColor _bg = RgbColor.Transparent;

@@ -81,14 +81,14 @@ internal static class Opts
 
 internal static class S
 {
-    public const string Rainbow = "#ff3b30,#ffcc00,#34c759,#00b7ff,#5856d6,#ff2d92";
+    public const string Rainbow = "#FF0000,#FFA500,#FFFF00,#00FF00,#00FFFF,#0000FF,#8800FF";
 
     public static ParamDef Color(string key, string label, string def) => new(key, label, ParamKind.Color, Fx.GroupColor, def);
 
     public static ParamDef Mode(string[] opts, string def) => new("colorMode", "色彩模式", ParamKind.Enum, Fx.GroupColor, def, Options: opts);
 
     public static ParamDef Palette(string def, string[]? visibleColorModes = null) =>
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 6, 1,
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 8, 1,
             VisibleWhen: visibleColorModes == null ? null : new ParamVisibleWhen("colorMode", visibleColorModes));
 
     public static ParamDef Loop() => new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, "bounce", Options: Opts.Loop);

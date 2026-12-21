@@ -19,7 +19,7 @@ public sealed class AuroraEffect : LightEffect
         S.BgColor(),
     ];
 
-    private readonly RgbColor[] _pal = new RgbColor[6];
+    private readonly RgbColor[] _pal = new RgbColor[8];
     private int _palCount = 2;
     private bool _bounce = true;
     private RgbColor _bg = RgbColor.Transparent;

@@ -144,7 +144,7 @@
     {@const pal = parsePalette(val, effectDefaultsPalette(fx))}
     {@const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX))}
     {@const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN))}
-    <div class="insp-row stack">
+    <div class="insp-row">
       <span class="insp-label">{label}</span>
       <div class="palette-row">
         {#each pal as c, i}
@@ -161,6 +161,8 @@
           </button>
         {/if}
       </div>
+    </div>
+    <div class="insp-row stack palette-presets-row">
       <div class="palette-presets" role="group" aria-label={store.t('palettePresets')}>
         {#each PALETTE_PRESETS as preset (preset.id)}
           {@const presetName = store.t(preset.nameKey)}
@@ -169,7 +171,7 @@
             class="palette-preset"
             title={presetName}
             aria-label={`${store.t('palettePresets')}: ${presetName}`}
-            style={`--preset: linear-gradient(135deg, ${preset.colors.join(', ')})`}
+            style={`--preset: linear-gradient(90deg, ${preset.colors.join(', ')})`}
             onclick={() => applyPalettePreset(def, preset.colors)}
           ></button>
         {/each}
