@@ -3,7 +3,7 @@ namespace TopLapRgb.Core.Effects;
 public sealed class MeteorEffect : LightEffect
 {
     public const string EffectId = "meteor";
-    private const int MaxCols = 20;
+    private const int MaxCols = 24;
 
     private static readonly string[] Styles = ["random", "volley"];
 
@@ -84,7 +84,7 @@ public sealed class MeteorEffect : LightEffect
         if (_rowBuf == null || _rowBuf.Length < leds.Length)
             _rowBuf = new int[leds.Length];
 
-        // 每行按 X 升序分配唯一物理列索引（最多 20 列），确保同行最多命中 1 键。
+        // 每行按 X 升序分配唯一物理列索引（最多 24 列），确保同行最多命中 1 键。
         int maxUsedCol = 0;
         for (int r = 0; r < rows; r++)
         {
@@ -217,26 +217,42 @@ public sealed class MeteorEffect : LightEffect
 
         float tail = Math.Clamp(_tail * 15f, 2f, 6.5f);
         float t = (float)(ctx.Time * Fx.Rate(_speed));
-        bool tilted = MathF.Abs(_dir % 360f) > 1e-2f;
+        float rad = _dir * (MathF.PI / 180f);
+        float dirCos = MathF.Cos(rad);
+        float dirSin = MathF.Sin(rad);
+        bool verticalAxis = MathF.Abs(dirSin) >= MathF.Abs(dirCos);
+        bool reverseVert = dirSin < 0f;
+        bool tiltedVert = verticalAxis && MathF.Abs(dirCos) > 1e-2f;
+        int maxRow = Math.Max(0, _rows - 1);
+        float spanScale = Math.Max(1, _rows - 1);
 
         for (int i = 0; i < leds.Length; i++)
         {
-            int col = _keyCol[i];
-            if ((uint)col >= MaxCols || !_colActive[col])
+            var l = leds[i];
+            int lane = verticalAxis ? _keyCol[i] : Math.Clamp(l.Row, 0, MaxCols - 1);
+            if ((uint)lane >= MaxCols || !_colActive[lane])
             {
                 frame[i] = bg;
                 continue;
             }
 
-            var l = leds[i];
-            float rowPos = l.Row;
-            if (tilted)
+            float pos;
+            if (verticalAxis)
             {
-                float skew = (Fx.AngleU(_dir, l.X, l.Y) - l.Y) * Math.Max(1, _rows - 1);
-                rowPos += skew * 0.5f;
+                pos = reverseVert ? maxRow - l.Row : l.Row;
+                if (tiltedVert)
+                {
+                    float baseY = reverseVert ? 1f - l.Y : l.Y;
+                    float skew = (Fx.AngleU(_dir, l.X, l.Y) - baseY) * spanScale;
+                    pos += skew * 0.5f;
+                }
+            }
+            else
+            {
+                pos = Fx.AngleU(_dir, l.X, l.Y) * spanScale;
             }
 
-            float d = _dropRow[col] - rowPos;
+            float d = _dropRow[lane] - pos;
             if (d < 0f || d >= tail)
             {
                 frame[i] = bg;
@@ -247,7 +263,7 @@ public sealed class MeteorEffect : LightEffect
             float inten = 0.2f + norm * 0.8f;
             RgbColor colRgb = _c.Mode == 0 ? _c.C1
                 : _c.Mode == 1 ? RgbColor.Lerp(_c.C2, _c.C1, norm)
-                : Fx.PaletteAt(_c.Pal, _c.PalCount, col * 0.23f + _colHue[col] + t * 0.1f, _c.Bounce);
+                : Fx.PaletteAt(_c.Pal, _c.PalCount, lane * 0.23f + _colHue[lane] + t * 0.1f, _c.Bounce);
 
             frame[i] = Fx.Lit(_c, colRgb, MathF.Min(1f, inten));
         }

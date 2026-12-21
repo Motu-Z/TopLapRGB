@@ -13,15 +13,15 @@ public sealed class AudioVizEffect : LightEffect
         S.Color("color", "低频主色", "#00e5ff"),
         S.Color("color2", "高频辅色", "#ff2d7a"),
         S.BgColor(),
-        S.Slider("gain", "增益", "1.5", 0, 4, 0.1),
+        S.Slider("gain", "增益", "1.0", 0.1, 3.0, 0.1),
         S.Slider("decay", "衰减", "4", 0.5, 12, 0.5),
         S.Slider("noiseFloor", "噪声门限", "0.05", 0, 0.5, 0.01),
     ];
 
     private const int MaxBands = 64;
     private const int Bars = 14;
-    private const float MinHz = 40f;
-    private const float MaxHz = 16000f;
+    private const float MinHz = 55f;
+    private const float MaxHz = 8000f;
 
     private readonly float[] _spectrum = new float[MaxBands];
     private readonly float[] _smoothBuf = new float[MaxBands];
@@ -33,7 +33,7 @@ public sealed class AudioVizEffect : LightEffect
 
     private int _preparedBands;
     private int _style;
-    private float _gain = 1.5f;
+    private float _gain = 1.0f;
     private float _decay = 4f;
     private float _noise = 0.05f;
     private float _dir = 90f;
@@ -110,7 +110,7 @@ public sealed class AudioVizEffect : LightEffect
 
         float dt = ctx.Dt;
         float frameUnits = dt > 0f ? Math.Clamp(dt * 60f, 0.05f, 8f) : 1f;
-        float gainNorm = Math.Clamp(_gain, 0.1f, 2f);
+        float gainNorm = Math.Clamp(_gain, 0.1f, 3f);
         float curvePow = 0.75f + gainNorm * 0.25f;
         float gate = 1f - _noise;
         int lowN = Math.Max(1, bands / 4);
@@ -240,7 +240,7 @@ public sealed class AudioVizEffect : LightEffect
         }
     }
 
-    // 与 SpectrumAnalyzer 的 40Hz–16kHz 对数频段边界保持一致。
+    // 与 SpectrumAnalyzer 的 55Hz–8kHz 指数频段边界保持一致。
     private static int BandAtLogPosition(float t, int bands)
     {
         t = Math.Clamp(t, 0f, 1f);
@@ -248,7 +248,7 @@ public sealed class AudioVizEffect : LightEffect
         float freq = MinHz * MathF.Pow(ratio, t);
         for (int b = 1; b < bands; b++)
         {
-            float edge = MinHz * MathF.Pow(ratio, b / (float)bands);
+            float edge = MinHz * MathF.Pow(ratio, MathF.Pow(b / (float)bands, 0.94f));
             if (freq < edge) return b - 1;
         }
         return bands - 1;

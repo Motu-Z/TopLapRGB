@@ -3,7 +3,7 @@ namespace TopLapRgb.Core.Effects;
 public sealed class RainEffect : LightEffect
 {
     public const string EffectId = "rain";
-    private const int MaxCols = 20;
+    private const int MaxCols = 24;
 
     private static readonly string[] Styles = ["vertical", "digital", "slant"];
 
@@ -85,7 +85,7 @@ public sealed class RainEffect : LightEffect
         if (_rowBuf == null || _rowBuf.Length < leds.Length)
             _rowBuf = new int[leds.Length];
 
-        // 每行按 X 升序分配唯一物理列索引（最多 20 列），确保同行无重列、错位行不歪斜。
+        // 每行按 X 升序分配唯一物理列索引（最多 24 列），确保同行无重列、错位行不歪斜。
         int maxUsedCol = 0;
         for (int r = 0; r < rows; r++)
         {

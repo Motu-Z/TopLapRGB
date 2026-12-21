@@ -6,8 +6,8 @@ public static class SpectrumAnalyzer
 {
     public const int BandCount = 16;
     public const int FftSize = 2048;
-    private const float MinHz = 40f;
-    private const float MaxHz = 16000f;
+    private const float MinHz = 55f;
+    private const float MaxHz = 8000f;
 
     private static readonly float[] Window = BuildWindow();
 
@@ -33,19 +33,28 @@ public static class SpectrumAnalyzer
 
         int maxBand = Math.Min(bands.Length, BandCount);
         float nyquist = sampleRate * 0.5f;
-        float high = MathF.Min(MaxHz, nyquist);
+        float high = MathF.Min(MaxHz, nyquist * 0.92f);
+        if (high <= MinHz || maxBand <= 0) return;
         float ratio = high / MinHz;
+        float denom = Math.Max(1, maxBand - 1);
         for (int b = 0; b < maxBand; b++)
         {
-            float f0 = MinHz * MathF.Pow(ratio, b / (float)maxBand);
-            float f1 = MinHz * MathF.Pow(ratio, (b + 1) / (float)maxBand);
+            float y0 = MathF.Pow(b / (float)maxBand, 0.94f);
+            float y1 = MathF.Pow((b + 1) / (float)maxBand, 0.94f);
+            float f0 = MinHz * MathF.Pow(ratio, y0);
+            float f1 = MinHz * MathF.Pow(ratio, y1);
             int bin0 = Math.Clamp((int)(f0 / nyquist * (FftSize / 2)), 1, FftSize / 2 - 1);
             int bin1 = Math.Clamp((int)MathF.Ceiling(f1 / nyquist * (FftSize / 2)), bin0, FftSize / 2 - 1);
-            float power = 0f;
+            float peak = 0f;
             for (int bin = bin0; bin <= bin1; bin++)
-                power += re[bin] * re[bin] + im[bin] * im[bin];
-            float mag = MathF.Sqrt(power) * 4f / FftSize;
-            bands[b] = Math.Clamp(mag, 0f, 1f);
+            {
+                float mag = MathF.Sqrt(re[bin] * re[bin] + im[bin] * im[bin]) / 1024f;
+                if (mag > peak) peak = mag;
+            }
+            float db = 20f * MathF.Log10(peak + 1e-9f);
+            float t = b / denom;
+            float val = (db + 10f * MathF.Pow(t, 1.15f) + 52f) / 46f;
+            bands[b] = MathF.Pow(Math.Clamp(val, 0f, 1f), 1.12f);
         }
     }
 

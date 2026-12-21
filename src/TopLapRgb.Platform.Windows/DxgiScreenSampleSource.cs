@@ -9,9 +9,15 @@ namespace TopLapRgb.Platform.Windows;
 
 public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 {
+    private const int SamplesPerAxis = 4;
+    private const int FailureLogThreshold = 5;
+
     private readonly object _sync = new();
     private readonly RgbColor[][] _grids;
+    private readonly Action<string>? _log;
     private int _front;
+    private long _frameCount;
+    private long _lastFrameTicks;
     private Thread? _thread;
     private volatile bool _stop;
     private bool _disposed;
@@ -24,20 +30,23 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 
     public int Columns { get; }
     public int Rows { get; }
+    public long FrameCount => Interlocked.Read(ref _frameCount);
+    public long LastFrameTicks => Interlocked.Read(ref _lastFrameTicks);
     public string? InitializeError { get; private set; }
 
-    private DxgiScreenSampleSource(int columns, int rows)
+    private DxgiScreenSampleSource(int columns, int rows, Action<string>? log)
     {
         Columns = columns;
         Rows = rows;
+        _log = log;
         _grids = [new RgbColor[columns * rows], new RgbColor[columns * rows]];
     }
 
-    public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4)
+    public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
     {
         source = null;
         error = null;
-        var instance = new DxgiScreenSampleSource(columns, rows);
+        var instance = new DxgiScreenSampleSource(columns, rows, log);
         if (!instance.Initialize(out error))
         {
             instance.Dispose();
@@ -106,6 +115,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 
     private unsafe void CaptureLoop()
     {
+        int consecutiveFailures = 0;
         while (!_stop)
         {
             if (_duplication == null || _device == null || _context == null) break;
@@ -113,6 +123,9 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
             if (result.Failure || resource == null)
             {
                 if (result.Code == unchecked((int)0x887A0027)) continue; // DXGI_ERROR_WAIT_TIMEOUT
+                consecutiveFailures++;
+                if (consecutiveFailures > FailureLogThreshold && (consecutiveFailures == FailureLogThreshold + 1 || consecutiveFailures % 50 == 0))
+                    ReportCaptureError($"DXGI AcquireNextFrame 连续失败 {consecutiveFailures} 次：0x{result.Code:X8}");
                 Thread.Sleep(100);
                 continue;
             }
@@ -147,14 +160,20 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 try
                 {
                     SampleGrid(mapped, (int)desc.Width, (int)desc.Height, desc.Format);
+                    consecutiveFailures = 0;
+                    Interlocked.Increment(ref _frameCount);
+                    Interlocked.Exchange(ref _lastFrameTicks, Environment.TickCount64);
                 }
                 finally
                 {
                     _context.Unmap(_staging, 0);
                 }
             }
-            catch (SharpGenException)
+            catch (SharpGenException ex)
             {
+                consecutiveFailures++;
+                if (consecutiveFailures > FailureLogThreshold && (consecutiveFailures == FailureLogThreshold + 1 || consecutiveFailures % 50 == 0))
+                    ReportCaptureError($"DXGI 抓帧异常连续 {consecutiveFailures} 次：0x{ex.HResult:X8} {ex.Message}");
                 Thread.Sleep(50);
             }
             finally
@@ -165,24 +184,55 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         }
     }
 
+    private void ReportCaptureError(string message)
+    {
+        if (_log != null) _log(message);
+        else Console.Error.WriteLine("[DXGI] " + message);
+    }
+
     private unsafe void SampleGrid(MappedSubresource mapped, int width, int height, Format format)
     {
         var grid = _grids[_front ^ 1];
         byte* data = (byte*)mapped.DataPointer;
         int pitch = (int)mapped.RowPitch;
         bool bgr = format != Format.R8G8B8A8_UNorm;
+        const int sampleCount = SamplesPerAxis * SamplesPerAxis;
         for (int r = 0; r < Rows; r++)
         {
-            int y = Math.Clamp((int)((r + 0.5f) / Rows * height), 0, height - 1);
-            byte* row = data + (long)y * pitch;
+            float cellY0 = r * (float)height / Rows;
+            float cellY1 = (r + 1) * (float)height / Rows;
             for (int c = 0; c < Columns; c++)
             {
-                int x = Math.Clamp((int)((c + 0.5f) / Columns * width), 0, width - 1);
-                byte* px = row + (long)x * 4;
-                byte b = px[0], g = px[1], rr = px[2];
-                grid[r * Columns + c] = bgr
-                    ? new RgbColor(rr, g, b, 255)
-                    : new RgbColor(px[0], px[1], px[2], 255);
+                float cellX0 = c * (float)width / Columns;
+                float cellX1 = (c + 1) * (float)width / Columns;
+                int sumR = 0, sumG = 0, sumB = 0;
+                for (int sy = 0; sy < SamplesPerAxis; sy++)
+                {
+                    int y = Math.Clamp((int)(cellY0 + (sy + 0.5f) / SamplesPerAxis * (cellY1 - cellY0)), 0, height - 1);
+                    byte* row = data + (long)y * pitch;
+                    for (int sx = 0; sx < SamplesPerAxis; sx++)
+                    {
+                        int x = Math.Clamp((int)(cellX0 + (sx + 0.5f) / SamplesPerAxis * (cellX1 - cellX0)), 0, width - 1);
+                        byte* px = row + (long)x * 4;
+                        if (bgr)
+                        {
+                            sumB += px[0];
+                            sumG += px[1];
+                            sumR += px[2];
+                        }
+                        else
+                        {
+                            sumR += px[0];
+                            sumG += px[1];
+                            sumB += px[2];
+                        }
+                    }
+                }
+                grid[r * Columns + c] = new RgbColor(
+                    (byte)(sumR / sampleCount),
+                    (byte)(sumG / sampleCount),
+                    (byte)(sumB / sampleCount),
+                    255);
             }
         }
         lock (_sync) _front ^= 1;
