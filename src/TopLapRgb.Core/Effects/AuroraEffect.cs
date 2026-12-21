@@ -13,7 +13,7 @@ public sealed class AuroraEffect : LightEffect
         S.Loop(),
         S.Slider("scale", "纹理密度", "1", 0.2, 3, 0.05, S.When("style", "smooth", "cloud", "sand")),
         S.Slider("tail", "拖尾长度", "0.4", 0.1, 1, 0.05, S.When("style", "row")),
-        S.Speed("速度", "0.35"),
+        S.Speed("速度", "0.2"),
         S.Slider("brightness", "亮度", "1", 0, 1, 0.05),
         S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
         S.BgColor(),
@@ -26,7 +26,7 @@ public sealed class AuroraEffect : LightEffect
     private int _style;
     private float _scale = 1f;
     private float _tail = 0.4f;
-    private float _speed = 0.35f;
+    private float _speed = 0.2f;
     private float _brightness = 1f;
     private float _minBright = 0.05f;
 
@@ -59,16 +59,20 @@ public sealed class AuroraEffect : LightEffect
             float level;
             if (_style == 0)
             {
-                float p = x * _scale * 0.9f + 0.25f * MathF.Sin(y * _scale * 5f + t * 2f) + t * 0.35f;
-                float m = 0.5f + 0.5f * MathF.Sin((x * _scale * 2.2f - y * _scale * 1.7f + t) * MathF.Tau * 0.25f);
+                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + t * 0.7f) + 0.04f * MathF.Cos(x * 7.1f * _scale - t * 0.5f);
+                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + t * 0.6f);
+                float p = wx * _scale * 0.9f + 0.25f * MathF.Sin(wy * _scale * 5f + t * 2f) + t * 0.35f;
+                float m = 0.5f + 0.5f * MathF.Sin((wx * _scale * 2.2f - wy * _scale * 1.7f + t) * MathF.Tau * 0.25f);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
                 level = _minBright + (1f - _minBright) * m;
             }
             else if (_style == 1)
             {
-                float warp = 0.55f * MathF.Sin(x * _scale * 3.1f + t * 0.6f) + 0.45f * MathF.Sin(y * _scale * 2.3f - t * 0.45f + 1.3f);
-                float p = (x + y) * 0.25f * _scale + warp * 0.22f + t * 0.12f;
-                float cloud = 0.5f + 0.5f * MathF.Sin((warp + x * _scale) * MathF.Tau * 0.5f);
+                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + t * 0.7f) + 0.04f * MathF.Cos(x * 7.1f * _scale - t * 0.5f);
+                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + t * 0.6f);
+                float warp = 0.55f * MathF.Sin(wx * _scale * 3.1f + t * 0.6f) + 0.45f * MathF.Sin(wy * _scale * 2.3f - t * 0.45f + 1.3f);
+                float p = (wx + wy) * 0.25f * _scale + warp * 0.22f + t * 0.12f;
+                float cloud = 0.5f + 0.5f * MathF.Sin((warp + wx * _scale) * MathF.Tau * 0.5f);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
                 level = _minBright + (1f - _minBright) * cloud;
             }

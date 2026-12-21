@@ -66,9 +66,8 @@ public sealed class SparkleEffect : LightEffect
                 float h1 = Fx.Hash(l.Index * 131 + 1), h2 = Fx.Hash(l.Index * 733 + 9);
                 float cycle = MathF.Max(0.12f, _fade * (0.7f + 0.6f * h2)) / speedMul;
                 float ph = Fx.Frac(time / cycle + h1 * 7f);
-                float s = MathF.Sin(ph * MathF.PI);
-                float inten = s * s;
-                inten *= inten;
+                float active = ph < 0.4f ? ph / 0.4f : -1f;
+                float inten = active >= 0f ? MathF.Pow(MathF.Sin(active * MathF.PI), 3f) : 0f;
                 frame[i] = inten > 0.01f ? Fx.Lit(_c, StarColor(l.Index, 0f), inten) : bg;
             }
             return;

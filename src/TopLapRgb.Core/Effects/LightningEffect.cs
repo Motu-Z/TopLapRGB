@@ -49,19 +49,25 @@ public sealed class LightningEffect : LightEffect
             float st = t + Fx.Hash(s * 977 + 31) * 5f + s * 0.27f;
             int cyc = (int)MathF.Floor(st);
             float local = st - cyc;
-            if (local >= 0.30f) continue;
-            float peak = local < 0.10f ? 1f : MathF.Exp(-(local - 0.10f) * 14f);
+            if (local >= 0.36f) continue;
+            float peak;
+            if (local < 0.06f) peak = 1f;
+            else if (local < 0.11f) peak = 0.12f;
+            else if (local < 0.17f) peak = 0.85f;
+            else peak = 0.85f * MathF.Exp(-(local - 0.17f) * 12f);
             if (peak < 0.01f) continue;
             float bx = Fx.Hash(cyc * 131 + s * 977 + 7);
             float slant = (Fx.Hash(cyc * 733 + s * 311 + 3) - 0.5f) * 0.22f;
-            float bendAmp = 0.025f + 0.035f * Fx.Hash(cyc * 977 + s * 151 + 5);
-            float bendFreq = 9f + 6f * Fx.Hash(cyc * 311 + s * 733 + 11);
-            float bendPhase = Fx.Hash(cyc * 53 + s * 99 + 2) * MathF.Tau;
             float flick = 0.8f + 0.2f * MathF.Sin(local * 140f + s);
+            bool ambient = local < 0.17f;
+            float ambLevel = peak * 0.14f;
             for (int i = 0; i < leds.Length; i++)
             {
+                if (ambient) Fx.Glow(ref frame[i], _c.C2, ambLevel);
                 float y = leds[i].Y;
-                float pathX = bx + slant * (y - 0.5f) + bendAmp * MathF.Sin(y * bendFreq + bendPhase);
+                int seg = Math.Clamp((int)(y * 6f), 0, 5);
+                float jitter = (Fx.Hash(cyc * 311 + s * 977 + seg * 53) - 0.5f) * 0.14f;
+                float pathX = bx + slant * (y - 0.5f) + jitter;
                 float dist = MathF.Abs(leds[i].X - pathX);
                 float w = _width * (1.15f - 0.45f * y) * (0.7f + 0.3f * peak);
                 float core = MathF.Exp(-(dist * dist) / (w * w));

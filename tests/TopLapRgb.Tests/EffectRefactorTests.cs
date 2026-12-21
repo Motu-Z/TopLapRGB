@@ -30,7 +30,7 @@ public class EffectRefactorTests
             ("wave", new() { ["style"] = "mirror" }, new() { ["style"] = "mirror", ["waveform"] = "sine" }),
             ("wave", new() { ["style"] = "bars" }, new() { ["style"] = "bars", ["waveform"] = "sine" }),
             ("color-cycle", new() { ["style"] = "radial" }, new() { ["style"] = "radial", ["waveform"] = "saw" }),
-            ("scan", new() { ["style"] = "oneway" }, new() { ["style"] = "oneway", ["waveform"] = "saw" }),
+            ("scan", new() { ["style"] = "oneway", ["waveform"] = "sine" }, new() { ["style"] = "oneway" }),
         };
 
         foreach (var (effect, oldParams, newParams) in pairs)

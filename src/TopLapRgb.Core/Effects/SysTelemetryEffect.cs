@@ -28,6 +28,10 @@ public sealed class SysTelemetryEffect : LightEffect
     private float _lowBattery = 20f;
     private int _lastMode = -1;
     private double _flashTime = double.NegativeInfinity;
+    private int _capsIndex = -1;
+    private int _escIndex = -1;
+    private int[]? _tempKeys;
+    private int _tempCount;
 
     public override string Id => EffectId;
     public override string Name => "系统状态";
@@ -44,6 +48,24 @@ public sealed class SysTelemetryEffect : LightEffect
         _tempMin = p.GetFloat("tempMin");
         _tempMax = MathF.Max(_tempMin + 1f, p.GetFloat("tempMax"));
         _lowBattery = p.GetFloat("lowBattery");
+    }
+
+    public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
+    {
+        _capsIndex = -1;
+        _escIndex = -1;
+        var bar = new List<(int Index, float X)>();
+        for (int i = 0; i < leds.Length; i++)
+        {
+            var l = leds[i];
+            if (l.Id == "Caps" || l.Id == "CapsLock") _capsIndex = i;
+            if (l.Id == "Esc") _escIndex = i;
+            if (l.Row == 0 && l.Zone == 1) bar.Add((i, l.X));
+        }
+        bar.Sort((a, b) => a.X.CompareTo(b.X));
+        if (_tempKeys == null || _tempKeys.Length < bar.Count) _tempKeys = new int[bar.Count];
+        for (int k = 0; k < bar.Count; k++) _tempKeys[k] = bar[k].Index;
+        _tempCount = bar.Count;
     }
 
     private RgbColor PerfColor(PowerMode mode) => mode switch
@@ -66,22 +88,24 @@ public sealed class SysTelemetryEffect : LightEffect
         var leds = ctx.Leds;
         if (_style == 0)
         {
-            RgbColor tempColor = RgbColor.Lerp(_cool, _hot, Math.Clamp((t.CpuTemperatureC - _tempMin) / (_tempMax - _tempMin), 0f, 1f));
-            bool lowBat = t.PowerEnv == PowerEnv.DC && t.BatteryPercent <= _lowBattery;
-            RgbColor capColor = t.CapsLock ? Fx.Compose(_highlight, _bg) : _bg;
-            RgbColor batColor = lowBat ? Fx.Compose(_highlight, _bg) : _bg;
-            RgbColor perfColor = Fx.Compose(PerfColor(t.PowerMode), _bg);
-            tempColor = Fx.Compose(tempColor, _bg);
-            for (int i = 0; i < leds.Length; i++)
+            for (int i = 0; i < leds.Length; i++) frame[i] = _bg;
+            float tNorm = Math.Clamp((t.CpuTemperatureC - _tempMin) / (_tempMax - _tempMin), 0f, 1f);
+            int litBar = _tempCount > 0 ? (int)MathF.Ceiling(_tempCount * tNorm) : 0;
+            if (_tempKeys != null)
             {
-                int z = ((leds[i].Zone % 4) + 4) % 4;
-                frame[i] = z switch
+                for (int r = 0; r < litBar; r++)
                 {
-                    0 => perfColor,
-                    1 => tempColor,
-                    2 => capColor,
-                    _ => batColor,
-                };
+                    int idx = _tempKeys[r];
+                    float keyPos = _tempCount > 1 ? r / (float)(_tempCount - 1) : 0f;
+                    frame[idx] = Fx.Compose(RgbColor.Lerp(_cool, _hot, keyPos), _bg);
+                }
+            }
+            if (_capsIndex >= 0 && t.CapsLock) frame[_capsIndex] = Fx.Compose(_highlight, _bg);
+            bool lowBat = t.PowerEnv == PowerEnv.DC && t.BatteryPercent <= _lowBattery;
+            if (_escIndex >= 0 && lowBat)
+            {
+                float pulse = 0.25f + 0.75f * (0.5f + 0.5f * MathF.Sin((float)ctx.Time * 3.5f));
+                frame[_escIndex] = Fx.Lit(_bg, _highlight, pulse);
             }
             return;
         }

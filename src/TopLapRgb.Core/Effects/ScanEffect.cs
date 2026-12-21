@@ -9,7 +9,7 @@ public sealed class ScanEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "oneway"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "saw"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
         S.Mode(Opts.ColorSingleMulti, "single"),
         S.Color("color", "扫光色", "#00e5ff"),
         S.Palette(S.Rainbow, ["multi"]),

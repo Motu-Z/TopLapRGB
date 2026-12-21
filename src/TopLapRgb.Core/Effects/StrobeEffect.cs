@@ -68,8 +68,7 @@ public sealed class StrobeEffect : LightEffect
             }
             else
             {
-                int cell = (int)(leds[i].X * 14f);
-                if (Fx.Hash(cell * 131 + leds[i].Row * 17 + cycle * 7919) >= _duty)
+                if (Fx.Hash(leds[i].Index * 131 + cycle * 7919) >= _duty)
                 {
                     frame[i] = bg;
                     continue;
