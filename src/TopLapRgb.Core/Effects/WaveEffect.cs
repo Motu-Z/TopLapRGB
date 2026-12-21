@@ -27,12 +27,17 @@ public sealed class WaveEffect : LightEffect
     private int _style;
     private WaveformKind _waveform;
     private float _dir;
+    private float _dirPrev;
     private float _wavelength = 0.6f;
     private float _height = 0.7f;
     private float _litWidth = 0.35f;
     private float _speed = 0.35f;
+    private float _medianW = 0.045f;
+    private int _cols = 16;
     private float[]? _u;
     private float[]? _uCol;
+    private float[]? _layoutX;
+    private float[]? _layoutY;
 
     public override string Id => EffectId;
     public override string Name => "波浪";
@@ -48,6 +53,8 @@ public sealed class WaveEffect : LightEffect
         _height = Math.Clamp(p.GetFloat("height"), 0.05f, 1f);
         _litWidth = Math.Clamp(p.GetFloat("litWidth"), 0.05f, 0.95f);
         _speed = p.GetFloat("speed");
+        if (_layoutX != null && MathF.Abs(_dir - _dirPrev) > 0.01f) RecomputeU();
+        _dirPrev = _dir;
     }
 
     public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
@@ -57,14 +64,39 @@ public sealed class WaveEffect : LightEffect
         {
             _u = new float[leds.Length];
             _uCol = new float[leds.Length];
+            _layoutX = new float[leds.Length];
+            _layoutY = new float[leds.Length];
         }
+        if (leds.Length == 0)
+        {
+            _medianW = 0.045f;
+            _cols = 16;
+            return;
+        }
+        var widths = new float[leds.Length];
         for (int i = 0; i < leds.Length; i++)
         {
-            float x = leds[i].X;
-            float y = leds[i].Y;
-            _u[i] = Fx.AngleU(_dir, x, y);
-            float colX = (MathF.Floor(x * 16f) + 0.5f) / 16f;
-            _uCol![i] = Fx.AngleU(_dir, colX, 0.5f);
+            _layoutX![i] = leds[i].X;
+            _layoutY![i] = leds[i].Y;
+            widths[i] = leds[i].Width;
+        }
+        Array.Sort(widths);
+        _medianW = MathF.Max(0.03f, widths[widths.Length / 2]);
+        _cols = Math.Clamp((int)MathF.Round(1f / _medianW), 8, 24);
+        RecomputeU();
+        _dirPrev = _dir;
+    }
+
+    private void RecomputeU()
+    {
+        if (_u == null || _uCol == null || _layoutX == null || _layoutY == null) return;
+        int n = _u.Length;
+        for (int i = 0; i < n; i++)
+        {
+            float x = _layoutX[i];
+            _u[i] = Fx.AngleU(_dir, x, _layoutY[i]);
+            float colX = (MathF.Floor(x * _cols) + 0.5f) / _cols;
+            _uCol[i] = Fx.AngleU(_dir, colX, 0.5f);
         }
     }
 
@@ -89,7 +121,7 @@ public sealed class WaveEffect : LightEffect
             if (_style == 2)
             {
                 // 柱状波浪：后浪推前浪，浪峰亮、水面暗，按列量化成柱。
-                float uCol = cached ? uColArr![i] : Fx.AngleU(_dir, (MathF.Floor(x * 16f) + 0.5f) / 16f, 0.5f);
+                float uCol = cached ? uColArr![i] : Fx.AngleU(_dir, (MathF.Floor(x * _cols) + 0.5f) / _cols, 0.5f);
                 float w = EvalWave(uCol / _wavelength - t);
                 float cut = 1f - _litWidth;
                 float crest = Math.Clamp((w - cut) / _litWidth, 0f, 1f);
@@ -130,7 +162,7 @@ public sealed class WaveEffect : LightEffect
                 float w2 = EvalWave((1f - uu) / _wavelength - t);
                 wv = MathF.Max(w1, w2);
             }
-            frame[i] = Fx.Lit(_c, ColorAt(wv, uu), 1f);
+            frame[i] = Fx.Lit(_c, ColorAt(wv, uu), 0.28f + 0.72f * wv);
         }
     }
 }

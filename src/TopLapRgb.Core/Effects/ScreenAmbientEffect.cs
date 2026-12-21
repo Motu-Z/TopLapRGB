@@ -10,9 +10,9 @@ public sealed class ScreenAmbientEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "edge"),
         S.Slider("smoothing", "平滑", "0.5", 0, 0.95, 0.05),
-        S.Slider("saturation", "饱和度", "1", 0.1, 1, 0.05),
+        S.Slider("saturation", "饱和度", "1.5", 0.1, 2.5, 0.05),
         S.Slider("brightness", "亮度", "1", 0.1, 1, 0.05),
-        S.Slider("minBrightness", "最低亮度", "0", 0, 0.5, 0.01),
+        S.Slider("minBrightness", "最低亮度", "0.08", 0, 0.5, 0.01),
         S.Bool("ignoreBlackBars", "忽略黑边", "true"),
         S.BgColor(),
     ];
@@ -38,7 +38,7 @@ public sealed class ScreenAmbientEffect : LightEffect
     {
         _style = p.GetEnum("style");
         _smoothing = Math.Clamp(p.GetFloat("smoothing"), 0f, 0.95f);
-        _saturation = Math.Clamp(p.GetFloat("saturation"), 0.1f, 1f);
+        _saturation = Math.Clamp(p.GetFloat("saturation"), 0.1f, 2.5f);
         _brightness = Math.Clamp(p.GetFloat("brightness"), 0.05f, 1f);
         _minBrightness = Math.Clamp(p.GetFloat("minBrightness"), 0f, 0.5f);
         _ignoreBlack = p.GetBool("ignoreBlackBars");
@@ -61,8 +61,7 @@ public sealed class ScreenAmbientEffect : LightEffect
 
     private RgbColor Average(ReadOnlySpan<RgbColor> grid, int cols, int rows, int x0, int y0, int x1, int y1)
     {
-        float r = 0, g = 0, b = 0;
-        int n = 0;
+        float r = 0, g = 0, b = 0, wsum = 0f;
         for (int y = y0; y <= y1; y++)
         {
             int row = y * cols;
@@ -70,11 +69,13 @@ public sealed class ScreenAmbientEffect : LightEffect
             {
                 var p = grid[row + x];
                 if (_ignoreBlack && p.R < 10 && p.G < 10 && p.B < 10) continue;
-                r += p.R; g += p.G; b += p.B;
-                n++;
+                int mx = Math.Max(p.R, Math.Max(p.G, p.B));
+                int mn = Math.Min(p.R, Math.Min(p.G, p.B));
+                float w = 0.15f + (mx - mn) / 255f;
+                r += p.R * w; g += p.G * w; b += p.B * w; wsum += w;
             }
         }
-        if (n == 0)
+        if (wsum <= 0f)
         {
             for (int y = y0; y <= y1; y++)
             {
@@ -82,12 +83,15 @@ public sealed class ScreenAmbientEffect : LightEffect
                 for (int x = x0; x <= x1; x++)
                 {
                     var p = grid[row + x];
-                    r += p.R; g += p.G; b += p.B;
+                    int mx = Math.Max(p.R, Math.Max(p.G, p.B));
+                    int mn = Math.Min(p.R, Math.Min(p.G, p.B));
+                    float w = 0.15f + (mx - mn) / 255f;
+                    r += p.R * w; g += p.G * w; b += p.B * w; wsum += w;
                 }
             }
-            n = Math.Max(1, (x1 - x0 + 1) * (y1 - y0 + 1));
         }
-        return new RgbColor(RgbColor.ToByte(r / n), RgbColor.ToByte(g / n), RgbColor.ToByte(b / n), 255);
+        float inv = wsum > 0f ? 1f / wsum : 0f;
+        return new RgbColor(RgbColor.ToByte(r * inv), RgbColor.ToByte(g * inv), RgbColor.ToByte(b * inv), 255);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -125,9 +129,22 @@ public sealed class ScreenAmbientEffect : LightEffect
         {
             for (int i = 0; i < leds.Length; i++)
             {
-                int gx = Math.Clamp((int)(leds[i].X * cols), 0, cols - 1);
-                int gy = Math.Clamp((int)(leds[i].Y * rows), 0, rows - 1);
-                frame[i] = Smooth(i, Fx.Compose(Adjust(grid[gy * cols + gx]), _bg), a, sr, sg, sb);
+                float fx = Math.Clamp(leds[i].X * (cols - 1), 0f, cols - 1);
+                float fy = Math.Clamp(leds[i].Y * (rows - 1), 0f, rows - 1);
+                int x0 = (int)fx, y0 = (int)fy;
+                int x1 = Math.Min(x0 + 1, cols - 1), y1 = Math.Min(y0 + 1, rows - 1);
+                float tx = fx - x0, ty = fy - y0;
+                var c00 = grid[y0 * cols + x0];
+                var c10 = grid[y0 * cols + x1];
+                var c01 = grid[y1 * cols + x0];
+                var c11 = grid[y1 * cols + x1];
+                float w00 = (1f - tx) * (1f - ty), w10 = tx * (1f - ty);
+                float w01 = (1f - tx) * ty, w11 = tx * ty;
+                var mixed = new RgbColor(
+                    RgbColor.ToByte(c00.R * w00 + c10.R * w10 + c01.R * w01 + c11.R * w11),
+                    RgbColor.ToByte(c00.G * w00 + c10.G * w10 + c01.G * w01 + c11.G * w11),
+                    RgbColor.ToByte(c00.B * w00 + c10.B * w10 + c01.B * w01 + c11.B * w11), 255);
+                frame[i] = Smooth(i, Fx.Compose(Adjust(mixed), _bg), a, sr, sg, sb);
             }
         }
         else if (_style == 1)

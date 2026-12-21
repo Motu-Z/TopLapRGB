@@ -8,7 +8,8 @@ public sealed class AudioVizEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "bars"),
+        S.Enum("style", "样式", Styles, "mirror"),
+        S.Direction("90"),
         S.Color("color", "低频主色", "#00e5ff"),
         S.Color("color2", "高频辅色", "#ff2d7a"),
         S.BgColor(),
@@ -28,6 +29,7 @@ public sealed class AudioVizEffect : LightEffect
     private float _gain = 1.5f;
     private float _decay = 4f;
     private float _noise = 0.05f;
+    private float _dir = 90f;
     private float _wavePhase;
     private float _lowAvg;
     private float _beat;
@@ -47,6 +49,7 @@ public sealed class AudioVizEffect : LightEffect
         _gain = MathF.Max(0f, p.GetFloat("gain"));
         _decay = MathF.Max(0.1f, p.GetFloat("decay"));
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
+        _dir = p.GetFloat("direction");
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
@@ -71,7 +74,8 @@ public sealed class AudioVizEffect : LightEffect
         {
             float raw = sp[k];
             raw = raw <= _noise ? 0f : (raw - _noise) / gate;
-            raw = Math.Clamp(raw * _gain, 0f, 1f);
+            float eq = 0.75f + 0.9f * (k / (float)Math.Max(1, bands - 1));
+            raw = Math.Clamp(raw * eq * _gain, 0f, 1f);
             float held = _bands[k] * decayF;
             _bands[k] = raw > held ? raw : held;
             sum += raw;
@@ -103,13 +107,16 @@ public sealed class AudioVizEffect : LightEffect
             RgbColor col;
             if (_style == 0 || _style == 1)
             {
-                float pos = _style == 0 ? l.X : MathF.Abs(l.X - 0.5f) * 2f;
+                float along = 1f - Fx.AngleU(_dir, l.X, l.Y);
+                float across = 1f - Fx.AngleV(_dir, l.X, l.Y);
+                float pos = _style == 0 ? across : MathF.Abs(across - 0.5f) * 2f;
                 int bar = Math.Clamp((int)(pos * Bars), 0, Bars - 1);
                 float barT = Bars > 1 ? bar / (float)(Bars - 1) : 0f;
                 int band = BandAtLogPosition(barT, bands);
                 float v = _bands[band];
-                float h = 1f - (l.Y - l.Height * 0.5f);
-                level = h <= v * 1.04f ? 0.55f + 0.45f * v : 0f;
+                float edge = 0.08f;
+                float fill = Math.Clamp((v * 1.04f - along) / edge, 0f, 1f);
+                level = fill * (0.55f + 0.45f * v);
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
                 col = RgbColor.Lerp(_c.C1, _c.C2, _style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }

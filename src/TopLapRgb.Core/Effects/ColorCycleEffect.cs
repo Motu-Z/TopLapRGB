@@ -8,8 +8,8 @@ public sealed class ColorCycleEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "sync"),
-        S.Enum("waveform", "波形曲线", Waveform.Options, "saw"),
+        S.Enum("style", "样式", Styles, "linear"),
+        S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
         S.Color("color", "基色", "#2f7bff"),
         S.Slider("saturation", "饱和度", "1", 0.1, 1, 0.05),
         S.Slider("brightness", "明度", "1", 0, 1, 0.05),
@@ -18,6 +18,7 @@ public sealed class ColorCycleEffect : LightEffect
         S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01, S.When("style", "radial", "expand")),
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01, S.When("style", "radial", "expand")),
         S.Bool("reverse", "反向", "false"),
+        S.Bool("pulse", "亮度呼吸", "false"),
         S.Speed("速度", "0.35"),
         S.BgColor(),
     ];
@@ -33,6 +34,7 @@ public sealed class ColorCycleEffect : LightEffect
     private float _cx = 0.5f;
     private float _cy = 0.5f;
     private bool _reverse;
+    private bool _pulse;
     private float _speed = 0.35f;
 
     public override string Id => EffectId;
@@ -53,6 +55,7 @@ public sealed class ColorCycleEffect : LightEffect
         _cx = p.GetFloat("cx");
         _cy = p.GetFloat("cy");
         _reverse = p.GetBool("reverse");
+        _pulse = p.GetBool("pulse");
         _speed = p.GetFloat("speed");
     }
 
@@ -73,7 +76,7 @@ public sealed class ColorCycleEffect : LightEffect
             };
             // 色相连续绕行，波形只调制明暗：低谷显示可调底色。
             var col = RgbColor.FromHsv(_baseHue + phase, _saturation, _brightness);
-            float level = Waveform.Eval(_waveform, phase);
+            float level = _pulse ? Waveform.Eval(_waveform, phase) : 1f;
             frame[i] = Fx.Lit(_c, col, level);
         }
     }

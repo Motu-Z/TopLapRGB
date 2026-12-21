@@ -79,7 +79,9 @@ public sealed class VortexEffect : LightEffect
             float v = Fx.Frac(a * _arms + r * _twist * 2.5f - dir * t * 2f);
             if (_c.Mode == 1)
             {
-                frame[i] = Fx.Lit(_c, RgbColor.Lerp(_c.C2, _c.C1, 0.5f + 0.5f * MathF.Cos(v * MathF.Tau)), 1f);
+                float wave = 0.5f + 0.5f * MathF.Cos(v * MathF.Tau);
+                float level = _minBright + (1f - _minBright) * MathF.Pow(wave, 1.8f);
+                frame[i] = Fx.Lit(_c, RgbColor.Lerp(_c.C2, _c.C1, wave), level);
             }
             else
             {
