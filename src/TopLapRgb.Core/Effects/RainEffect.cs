@@ -221,8 +221,9 @@ public sealed class RainEffect : LightEffect
         float tail = _style == 1 ? 5.5f : 2.5f;
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         int maxRow = Math.Max(0, _rows - 1);
+        int count = Math.Min(frame.Length, leds.Length);
 
-        for (int i = 0; i < leds.Length; i++)
+        for (int i = 0; i < count; i++)
         {
             int col = _keyCol[i];
             if ((uint)col >= MaxCols || !_colActive[col])

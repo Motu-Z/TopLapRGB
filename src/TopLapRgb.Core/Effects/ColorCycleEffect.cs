@@ -61,7 +61,8 @@ public sealed class ColorCycleEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
+        double td = ctx.Time * Fx.Rate(_speed) * (_reverse ? -1.0 : 1.0);
+        float t = (float)(td - Math.Floor(td));
         float aspect = ctx.Aspect;
         var leds = ctx.Leds;
         for (int i = 0; i < leds.Length; i++)

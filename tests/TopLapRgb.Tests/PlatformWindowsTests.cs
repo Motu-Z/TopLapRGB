@@ -220,6 +220,34 @@ public class WindowsPlatformTests
     private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
     [Fact]
+    public void RawInputKeyboard_DistinguishesExtendedAndMakeCode_AndClearPressedAllowsRetrigger()
+    {
+        var layout = TestLayouts.Generic();
+        using var raw = new RawInputKeyboard(layout);
+        var events = new List<(int Led, bool Pressed)>();
+        raw.KeyChanged += (led, pressed) => events.Add((led, pressed));
+
+        // 同一 vk（如 Enter）不同 extended 标志，以及不同 makeCode，均应独立去重
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x0D, false, 0x1C), RawInputKeyboard.MakePressKey(0x0D, true, 0x1C));
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x11, false, 0x1D), RawInputKeyboard.MakePressKey(0x11, true, 0x1D));
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x10, false, 0x2A), RawInputKeyboard.MakePressKey(0x10, false, 0x36));
+
+        raw.HandleKeyEvent(0x0D, false, 0x1C, up: false);
+        raw.HandleKeyEvent(0x0D, false, 0x1C, up: false); // 重复按下被去重
+        raw.HandleKeyEvent(0x0D, true, 0x1C, up: false);  // 扩展键不应被主键吞掉
+        Assert.Equal(2, events.Count);
+        Assert.All(events, e => Assert.True(e.Pressed));
+        Assert.NotEqual(events[0].Led, events[1].Led);
+
+        // 漏收 Break 后调用 ClearPressed()，再次按下必须重新触发
+        raw.ClearPressed();
+        raw.HandleKeyEvent(0x0D, false, 0x1C, up: false);
+        Assert.Equal(3, events.Count);
+        Assert.True(events[2].Pressed);
+        Assert.Equal(events[0].Led, events[2].Led);
+    }
+
+    [Fact]
     public void RawInputKeyboard_DisposeExitsPromptly()
     {
         using var raw = new RawInputKeyboard(TestLayouts.Generic());

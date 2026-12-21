@@ -47,11 +47,28 @@ public sealed class AuroraEffect : LightEffect
         _minBright = Math.Clamp(p.GetFloat("minBright"), 0f, 0.6f);
     }
 
+    private static float WrapUnit(double v) => (float)(v - Math.Floor(v));
+    private static float WrapTau(double v) => (float)(v - Math.Floor(v / Math.Tau) * Math.Tau);
+
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed));
+        double td = ctx.Time * Fx.Rate(_speed);
+        float p07 = WrapTau(td * 0.7);
+        float p05 = WrapTau(td * 0.5);
+        float p06 = WrapTau(td * 0.6);
+        float p045 = WrapTau(td * 0.45);
+        float p14 = WrapTau(td * 1.4);
+        float p20 = WrapTau(td * 2.0);
+        float p10 = WrapTau(td);
+        float pal035 = WrapUnit(td * 0.35);
+        float pal012 = WrapUnit(td * 0.12);
+        float pal16 = WrapUnit(td * 1.6);
+        float mPhase = WrapUnit(td * 0.25);
+        double sBase = td * 0.55;
+        int grainTick = (int)Math.Floor(td * 12.0);
         var leds = ctx.Leds;
-        for (int i = 0; i < leds.Length; i++)
+        int count = Math.Min(frame.Length, leds.Length);
+        for (int i = 0; i < count; i++)
         {
             var l = leds[i];
             float x = l.X, y = l.Y;
@@ -59,19 +76,19 @@ public sealed class AuroraEffect : LightEffect
             float level;
             if (_style == 0)
             {
-                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + t * 0.7f) + 0.04f * MathF.Cos(x * 7.1f * _scale - t * 0.5f);
-                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + t * 0.6f);
-                float p = wx * _scale * 0.9f + 0.25f * MathF.Sin(wy * _scale * 5f + t * 2f) + t * 0.35f;
-                float m = 0.5f + 0.5f * MathF.Sin((wx * _scale * 2.2f - wy * _scale * 1.7f + t) * MathF.Tau * 0.25f);
+                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + p07) + 0.04f * MathF.Cos(x * 7.1f * _scale - p05);
+                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + p06);
+                float p = wx * _scale * 0.9f + 0.25f * MathF.Sin(wy * _scale * 5f + p20) + pal035;
+                float m = 0.5f + 0.5f * MathF.Sin(((wx * _scale * 2.2f - wy * _scale * 1.7f) * 0.25f + mPhase) * MathF.Tau);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
                 level = _minBright + (1f - _minBright) * m;
             }
             else if (_style == 1)
             {
-                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + t * 0.7f) + 0.04f * MathF.Cos(x * 7.1f * _scale - t * 0.5f);
-                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + t * 0.6f);
-                float warp = 0.55f * MathF.Sin(wx * _scale * 3.1f + t * 0.6f) + 0.45f * MathF.Sin(wy * _scale * 2.3f - t * 0.45f + 1.3f);
-                float p = (wx + wy) * 0.25f * _scale + warp * 0.22f + t * 0.12f;
+                float wx = x + 0.08f * MathF.Sin(y * 5.3f * _scale + p07) + 0.04f * MathF.Cos(x * 7.1f * _scale - p05);
+                float wy = y + 0.06f * MathF.Cos(x * 4.7f * _scale + p06);
+                float warp = 0.55f * MathF.Sin(wx * _scale * 3.1f + p06) + 0.45f * MathF.Sin(wy * _scale * 2.3f - p045 + 1.3f);
+                float p = (wx + wy) * 0.25f * _scale + warp * 0.22f + pal012;
                 float cloud = 0.5f + 0.5f * MathF.Sin((warp + wx * _scale) * MathF.Tau * 0.5f);
                 c = Fx.PaletteAt(_pal, _palCount, p, _bounce);
                 level = _minBright + (1f - _minBright) * cloud;
@@ -80,9 +97,10 @@ public sealed class AuroraEffect : LightEffect
             {
                 int row = l.Row;
                 float h1 = Fx.Hash(row * 131 + 7);
-                float s = t * 0.55f + h1 * 3f;
-                int cycle = (int)MathF.Floor(s);
-                float local = s - cycle;
+                double s = sBase + h1 * 3.0;
+                double cycleD = Math.Floor(s);
+                int cycle = (int)cycleD;
+                float local = (float)(s - cycleD);
                 float origin = Fx.Hash(row * 977 + cycle * 31 + 5);
                 float bound = MathF.Max(origin, 1f - origin);
                 float r = local * bound * 1.15f;
@@ -96,10 +114,10 @@ public sealed class AuroraEffect : LightEffect
             }
             else
             {
-                float wave = MathF.Sin(x * _scale * 6.5f + t * 1.4f + y * 2.2f) * 0.12f;
-                float band = y * _scale * 2.2f - t * 1.6f + wave + 0.08f * MathF.Sin(x * _scale * 11f - t);
+                float wave = MathF.Sin(x * _scale * 6.5f + p14 + y * 2.2f) * 0.12f;
+                float band = y * _scale * 2.2f - pal16 + wave + 0.08f * MathF.Sin(x * _scale * 11f - p10);
                 c = Fx.PaletteAt(_pal, _palCount, band, _bounce);
-                float grain = 0.82f + 0.18f * Fx.Hash(l.Index * 7 + (int)MathF.Floor(t * 12f) * 131);
+                float grain = 0.82f + 0.18f * Fx.Hash(l.Index * 7 + grainTick * 131);
                 float bandLevel = 0.5f + 0.5f * MathF.Sin(band * MathF.Tau);
                 level = grain * (_minBright + (1f - _minBright) * bandLevel);
             }

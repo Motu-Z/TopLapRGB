@@ -48,9 +48,10 @@ public sealed class StrobeEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed));
-        int cycle = (int)MathF.Floor(t);
-        float phase = t - cycle;
+        double td = ctx.Time * Fx.Rate(_speed);
+        double cycleD = Math.Floor(td);
+        int cycle = (int)cycleD;
+        float phase = (float)(td - cycleD);
         var leds = ctx.Leds;
         float evenLevel = _style != 2 ? LevelAt(phase) : 0f;
         float oddLevel = _style == 1 ? LevelAt(phase + 0.5f) : 0f;

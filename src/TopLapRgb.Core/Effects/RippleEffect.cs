@@ -12,13 +12,13 @@ public sealed class RippleEffect : LightEffect
         S.Color("color", "涟漪色", "#00e5ff"),
         S.Color("color2", "次色", "#ff2d92"),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Slider("width", "环宽", "0.05", 0.01, 0.2, 0.01),
+        S.Slider("width", "环宽", "0.06", 0.01, 0.2, 0.01),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "stack", Fx.GroupColor),
         S.Speed("扩散速度", "0.45"),
         S.BgColor(),
     ];
 
-    private const int Capacity = 32;
+    private const int Capacity = 64;
     private struct Pulse
     {
         public int Led;
@@ -35,7 +35,7 @@ public sealed class RippleEffect : LightEffect
     private readonly ColorSet _c = new();
     private ShapeKind _shape;
     private FalloffKind _falloff;
-    private float _width = 0.05f;
+    private float _width = 0.06f;
     private int _retrigger;
     private float _speed = 0.45f;
 
@@ -48,7 +48,7 @@ public sealed class RippleEffect : LightEffect
         _c.Load(p, Fx.Rainbow);
         _shape = (ShapeKind)p.GetEnum("shape");
         _falloff = (FalloffKind)p.GetEnum("falloff");
-        _width = MathF.Max(0.005f, p.GetFloat("width"));
+        _width = MathF.Max(0.02f, p.GetFloat("width"));
         _retrigger = p.GetEnum("retriggerMode");
         _speed = p.GetFloat("speed");
     }
@@ -93,7 +93,9 @@ public sealed class RippleEffect : LightEffect
         float maxR = compact ? 0.85f * aspect
             : _shape == ShapeKind.Column ? 1.05f
             : 1.05f * aspect;
-        float width = _width;
+        float width = MathF.Max(_width, 0.02f);
+        float tailWidth = width * 1.45f;
+        int ledCount = Math.Min(frame.Length, leds.Length);
         for (int i = 0; i < Capacity; i++)
         {
             ref var slot = ref _pulses[i];
@@ -117,16 +119,24 @@ public sealed class RippleEffect : LightEffect
             float fade = Falloff.Eval(_falloff, radius / maxR);
             int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
             float px = pulse.X, py = pulse.Y;
+            float originBoost = age < 0.08 ? (1f - (float)(age / 0.08)) : 0f;
             var col = PulseFx.ColorAt(_c, pulse.Slot);
-            for (int i = 0; i < leds.Length; i++)
+            for (int i = 0; i < ledCount; i++)
             {
+                float inten = 0f;
                 var l = leds[i];
                 float dist = Shape.EvalDistance(_shape, (l.X - px) * aspect, l.Y - py, l.Row == pRow, 0.045f * aspect);
-                if (float.IsPositiveInfinity(dist)) continue;
-                float d = MathF.Abs(dist - radius);
-                if (d >= width) continue;
-                float inten = (1f - d / width) * fade;
-                Fx.Glow(ref frame[i], col, inten);
+                if (!float.IsPositiveInfinity(dist))
+                {
+                    float signed = dist - radius;
+                    float sigma = signed >= 0f ? width : tailWidth;
+                    float norm = signed / sigma;
+                    if (norm * norm <= 9f)
+                        inten = MathF.Exp(-norm * norm * 2.2f) * fade;
+                }
+                if (i == pulse.Led && originBoost > inten) inten = originBoost;
+                if (inten > 0.001f)
+                    Fx.Glow(ref frame[i], col, inten);
             }
         }
     }

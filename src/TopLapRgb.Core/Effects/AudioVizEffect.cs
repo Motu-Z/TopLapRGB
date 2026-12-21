@@ -23,6 +23,7 @@ public sealed class AudioVizEffect : LightEffect
 
     private const int MaxBands = 64;
     private const int Bars = 14;
+    private const int PosLutSize = 256;
     private const float MinHz = 55f;
     private const float MaxHz = 8000f;
 
@@ -32,6 +33,7 @@ public sealed class AudioVizEffect : LightEffect
     private readonly float[] _bands = new float[MaxBands];
     private readonly float[] _eqWeights = new float[MaxBands];
     private readonly int[] _barBand = new int[Bars];
+    private readonly int[] _posBand = new int[PosLutSize];
     private readonly ColorSet _c = new();
 
     private int _preparedBands;
@@ -94,6 +96,12 @@ public sealed class AudioVizEffect : LightEffect
             float barT = Bars > 1 ? b / (float)(Bars - 1) : 0f;
             _barBand[b] = BandAtLogPosition(barT, bands);
         }
+
+        for (int i = 0; i < PosLutSize; i++)
+        {
+            float posT = i / (float)(PosLutSize - 1);
+            _posBand[i] = BandAtLogPosition(posT, bands);
+        }
     }
 
     private RgbColor MixColor(float t) => _c.Mode switch
@@ -119,7 +127,7 @@ public sealed class AudioVizEffect : LightEffect
         sp.Clear();
         src.ReadSpectrum(sp);
 
-        float dt = ctx.Dt;
+        float dt = Math.Clamp(ctx.Dt, 0f, 0.25f);
         float frameUnits = dt > 0f ? Math.Clamp(dt * 60f, 0.05f, 8f) : 1f;
         float gainNorm = Math.Clamp(_gain, 0.1f, 3f);
         float curvePow = 0.75f + gainNorm * 0.25f;
@@ -218,7 +226,8 @@ public sealed class AudioVizEffect : LightEffect
 
         var bg = _c.Bg;
         var leds = ctx.Leds;
-        for (int i = 0; i < leds.Length; i++)
+        int count = Math.Min(frame.Length, leds.Length);
+        for (int i = 0; i < count; i++)
         {
             var l = leds[i];
             float level;
@@ -240,7 +249,8 @@ public sealed class AudioVizEffect : LightEffect
             }
             else if (_style == 2)
             {
-                int band = BandAtLogPosition(l.X, bands);
+                int lutIdx = Math.Clamp((int)(l.X * (PosLutSize - 1) + 0.5f), 0, PosLutSize - 1);
+                int band = _posBand[lutIdx];
                 level = _beat * (0.35f + 0.65f * _energy) + _bands[band] * 0.25f;
                 col = _c.Mode switch
                 {

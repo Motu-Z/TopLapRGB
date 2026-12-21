@@ -18,6 +18,7 @@ public sealed class RawInputKeyboard : IDisposable
     private static readonly IntPtr HwndMessage = new(-3);
     private static int _classSequence;
     private readonly LayoutResolver _resolver;
+    private readonly object _pressedLock = new();
     private readonly HashSet<int> _pressed = new();
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
@@ -40,6 +41,11 @@ public sealed class RawInputKeyboard : IDisposable
         return _started;
     }
 
+    public void ClearPressed()
+    {
+        lock (_pressedLock) _pressed.Clear();
+    }
+
     public void Dispose()
     {
         if (_thread == null) return;
@@ -47,6 +53,7 @@ public sealed class RawInputKeyboard : IDisposable
         _thread.Join(1000);
         _thread = null;
         _started = false;
+        ClearPressed();
     }
 
     private void MessageLoop()
@@ -139,14 +146,26 @@ public sealed class RawInputKeyboard : IDisposable
         var kb = raw.keyboard;
         bool up = (kb.Flags & RiKeyBreak) != 0;
         bool extended = (kb.Flags & RiKeyE0) != 0;
-        int vk = kb.VKey;
+        HandleKeyEvent(kb.VKey, extended, kb.MakeCode, up);
+    }
+
+    internal static int MakePressKey(int vk, bool extended, ushort makeCode) =>
+        (vk & 0xFFFF) | (extended ? 1 << 16 : 0) | ((makeCode & 0x7FFF) << 17);
+
+    internal void HandleKeyEvent(int vk, bool extended, ushort makeCode, bool up)
+    {
+        int key = MakePressKey(vk, extended, makeCode);
         if (up)
         {
-            if (_pressed.Remove(vk) && _resolver.TryResolve(vk, extended, out int led))
+            bool removed;
+            lock (_pressedLock) removed = _pressed.Remove(key);
+            if (removed && _resolver.TryResolve(vk, extended, out int led))
                 KeyChanged?.Invoke(led, false);
             return;
         }
-        if (!_pressed.Add(vk)) return;
+        bool added;
+        lock (_pressedLock) added = _pressed.Add(key);
+        if (!added) return;
         if (_resolver.TryResolve(vk, extended, out int index))
             KeyChanged?.Invoke(index, true);
     }

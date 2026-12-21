@@ -53,7 +53,8 @@ public sealed class VortexEffect : LightEffect
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        float t = (float)(ctx.Time * Fx.Rate(_speed));
+        double td = ctx.Time * Fx.Rate(_speed);
+        float t = (float)(td - Math.Floor(td));
         float dir = _reverse ? -1f : 1f;
         var leds = ctx.Leds;
         float aspect = ctx.Aspect;

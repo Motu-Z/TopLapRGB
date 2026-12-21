@@ -133,8 +133,9 @@ public sealed class MarqueeEffect : LightEffect
     {
         var leds = ctx.Leds;
         var bg = _c.Bg;
-        float t = (float)(ctx.Time * Fx.Rate(_speed)) * (_reverse ? -1f : 1f);
-        int n = leds.Length;
+        double td = ctx.Time * Fx.Rate(_speed) * (_reverse ? -1.0 : 1.0);
+        float t = (float)(td - Math.Floor(td));
+        int n = Math.Min(frame.Length, leds.Length);
         if (_style == 3) EnsureRing(leds);
         float rowsF = n > 0 ? MathF.Max(1, leds[0].Rows) : 1f;
         float headMain = Fx.Frac(t);

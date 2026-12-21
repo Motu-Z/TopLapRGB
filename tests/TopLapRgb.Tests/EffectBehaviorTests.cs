@@ -102,6 +102,40 @@ public class EffectBehaviorTests
     }
 
     [Fact]
+    public void RippleEffect_Capacity64_OriginPulseAndNoBoundsErrors()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var effect = Configure(new RippleEffect(), new()
+        {
+            ["shape"] = "circle",
+            ["retriggerMode"] = "stack",
+            ["width"] = "0.06",
+            ["speed"] = "0.45",
+        });
+        var frame = new RgbColor[leds.Length];
+        for (int i = 0; i < 80; i++)
+        {
+            var p = leds[i % leds.Length];
+            effect.Trigger(p.Index, p.Zone, p.X, p.Y, 0.0);
+        }
+        Assert.Equal(64, PulseCount(effect));
+
+        effect.Render(frame, new EffectContext(0.02, 0.016f, leds));
+        Assert.Contains(frame, Lit);
+
+        // 验证源键短脉冲高亮（age < 0.08s）
+        effect.Reset();
+        var origin = leds[leds.Length / 2];
+        effect.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 1.0);
+        effect.Render(frame, new EffectContext(1.02, 0.016f, leds));
+        Assert.True(Lit(frame[origin.Index]));
+
+        // 验证短 frame 缓冲不越界
+        var shortFrame = new RgbColor[Math.Max(1, leds.Length / 2)];
+        effect.Render(shortFrame, new EffectContext(1.05, 0.016f, leds));
+    }
+
+    [Fact]
     public void ReactiveEffect_PulseCountCapsOnRetriggersAndReturnsToZeroAfterExpiry()
     {
         var leds = TestLayouts.Generic().Leds;
@@ -251,14 +285,14 @@ public class EffectBehaviorTests
             ["speed"] = "0.45",
         });
         var frame = new RgbColor[leds.Length];
-        for (int i = 0; i < 40; i++)
+        for (int i = 0; i < 80; i++)
         {
             var p = leds[i % leds.Length];
             effect.Trigger(p.Index, p.Zone, p.X, p.Y, 0);
         }
-        Assert.Equal(32, PulseCount(effect));
+        Assert.Equal(64, PulseCount(effect));
         effect.Render(frame, new EffectContext(0, 0.066f, leds));
-        Assert.Equal(32, PulseCount(effect));
+        Assert.Equal(64, PulseCount(effect));
         effect.Render(frame, new EffectContext(7.0, 0.066f, leds));
         Assert.Equal(0, PulseCount(effect));
         Assert.All(frame, c => Assert.Equal(new RgbColor(0, 0, 0, 0), c));

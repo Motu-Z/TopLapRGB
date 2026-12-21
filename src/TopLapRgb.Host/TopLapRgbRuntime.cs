@@ -415,6 +415,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     public void ReleaseAll()
     {
+        _rawInput?.ClearPressed();
         _inputQueue.Enqueue((InputReleaseAll, false, _clock.Elapsed.TotalSeconds));
         RequestWake();
     }
@@ -445,6 +446,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public void SuspendOutput()
     {
         List<string>? reports = null;
+        _rawInput?.ClearPressed();
         lock (_hwGate)
         {
             _hardwareSuspended = true;
@@ -456,6 +458,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     public bool ResumeOutput()
     {
+        _rawInput?.ClearPressed();
         lock (_hwGate)
         {
             if (_stopping || !_hardwareSuspended) return false;
@@ -950,6 +953,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         return;
                     }
                     if (!ReferenceEquals(replaced, result.Device)) replaced?.Dispose();
+                    _rawInput?.ClearPressed();
                     Report("硬件已恢复");
                     RunMode mode;
                     lock (_gate) mode = _state.RunMode;
