@@ -9,8 +9,11 @@ public sealed class LightningEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "arc"),
+        S.Mode(Opts.Color3, "dual"),
         S.Color("color", "电光色", "#9fe8ff"),
         S.Color("color2", "电弧辅色", "#3b6bff"),
+        S.Palette(S.Rainbow, ["multi"]),
+        S.Loop(),
         S.Slider("concurrent", "并发上限", "2", 1, 4, 1, S.When("style", "multi")),
         S.Slider("width", "电弧宽度", "0.08", 0.02, 0.2, 0.01),
         S.Speed("速度", "0.55"),
@@ -35,6 +38,13 @@ public sealed class LightningEffect : LightEffect
         _width = MathF.Max(0.01f, p.GetFloat("width"));
         _speed = p.GetFloat("speed");
     }
+
+    private RgbColor MixColor(float t) => _c.Mode switch
+    {
+        0 => _c.C1,
+        1 => RgbColor.Lerp(_c.C2, _c.C1, t),
+        _ => Fx.PaletteAt(_c.Pal, _c.PalCount, t, _c.Bounce),
+    };
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
@@ -63,7 +73,7 @@ public sealed class LightningEffect : LightEffect
             float ambLevel = peak * 0.14f;
             for (int i = 0; i < leds.Length; i++)
             {
-                if (ambient) Fx.Glow(ref frame[i], _c.C2, ambLevel);
+                if (ambient) Fx.Glow(ref frame[i], MixColor(0f), ambLevel);
                 float y = leds[i].Y;
                 int seg = Math.Clamp((int)(y * 6f), 0, 5);
                 float jitter = (Fx.Hash(cyc * 311 + s * 977 + seg * 53) - 0.5f) * 0.14f;
@@ -73,7 +83,7 @@ public sealed class LightningEffect : LightEffect
                 float core = MathF.Exp(-(dist * dist) / (w * w));
                 float inten = core * peak * flick;
                 if (inten < 0.015f) continue;
-                var col = RgbColor.Lerp(_c.C2, _c.C1, Math.Clamp(core * 1.25f, 0f, 1f));
+                var col = MixColor(Math.Clamp(core * 1.25f, 0f, 1f));
                 Fx.Glow(ref frame[i], col, inten);
             }
         }

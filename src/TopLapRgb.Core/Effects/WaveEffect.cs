@@ -10,7 +10,7 @@ public sealed class WaveEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "linear"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
-        S.Mode(Opts.Color2, "dual"),
+        S.Mode(Opts.Color3, "dual"),
         S.Color("color", "主色", "#ff7a1a"),
         S.Color("color2", "次色", "#12204a"),
         S.Palette(S.Rainbow, ["multi"]),
@@ -105,8 +105,12 @@ public sealed class WaveEffect : LightEffect
             ? 0.5f + 0.5f * MathF.Sin(phase * MathF.Tau)
             : Waveform.Eval(_waveform, phase + 0.25f);
 
-    private RgbColor ColorAt(float w, float u) =>
-        _c.Mode == 1 ? RgbColor.Lerp(_c.C2, _c.C1, w) : Fx.PaletteAt(_c.Pal, _c.PalCount, w * 0.6f + u * 0.2f, _c.Bounce);
+    private RgbColor ColorAt(float w, float u) => _c.Mode switch
+    {
+        0 => _c.C1,
+        1 => RgbColor.Lerp(_c.C2, _c.C1, w),
+        _ => Fx.PaletteAt(_c.Pal, _c.PalCount, w * 0.6f + u * 0.2f, _c.Bounce),
+    };
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {

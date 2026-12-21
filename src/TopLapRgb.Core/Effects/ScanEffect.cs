@@ -10,8 +10,9 @@ public sealed class ScanEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "oneway"),
         S.Enum("waveform", "波形曲线", Waveform.Options, "sine"),
-        S.Mode(Opts.ColorSingleMulti, "single"),
+        S.Mode(Opts.Color3, "single"),
         S.Color("color", "扫光色", "#00e5ff"),
+        S.Color("color2", "辅色", "#ff2d7a"),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.Slider("count", "光带数", "1", 1, 3, 1),
@@ -44,10 +45,13 @@ public sealed class ScanEffect : LightEffect
         _speed = p.GetFloat("speed");
     }
 
-    private RgbColor BeamColor(int k, float u) =>
-        _c.Mode == 0 ? _c.C1
-            : _count > 1 ? _c.Pal[k % _c.PalCount]
-            : Fx.PaletteAt(_c.Pal, _c.PalCount, u, _c.Bounce);
+    private RgbColor BeamColor(int k, float u) => _c.Mode switch
+    {
+        0 => _c.C1,
+        1 => RgbColor.Lerp(_c.C1, _c.C2, u),
+        _ => _count > 1 ? _c.Pal[k % _c.PalCount]
+            : Fx.PaletteAt(_c.Pal, _c.PalCount, u, _c.Bounce),
+    };
 
     private float Band(float behind)
     {

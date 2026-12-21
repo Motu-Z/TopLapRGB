@@ -9,7 +9,7 @@ public sealed class VortexEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "cw"),
-        S.Mode(Opts.Color2, "dual"),
+        S.Mode(Opts.Color3, "dual"),
         S.Color("color", "主色", "#00e5ff"),
         S.Color("color2", "次色", "#12204a"),
         S.Palette(S.Rainbow, ["multi"]),
@@ -77,7 +77,13 @@ public sealed class VortexEffect : LightEffect
             }
             float dir = _style == 0 ? 1f : -1f;
             float v = Fx.Frac(a * _arms + r * _twist * 2.5f - dir * t * 2f);
-            if (_c.Mode == 1)
+            if (_c.Mode == 0)
+            {
+                float wave = 0.5f + 0.5f * MathF.Cos(v * MathF.Tau);
+                float level = _minBright + (1f - _minBright) * MathF.Pow(wave, 1.8f);
+                frame[i] = Fx.Lit(_c, _c.C1, level);
+            }
+            else if (_c.Mode == 1)
             {
                 float wave = 0.5f + 0.5f * MathF.Cos(v * MathF.Tau);
                 float level = _minBright + (1f - _minBright) * MathF.Pow(wave, 1.8f);

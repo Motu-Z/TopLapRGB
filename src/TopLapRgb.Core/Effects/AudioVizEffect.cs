@@ -9,9 +9,12 @@ public sealed class AudioVizEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "mirror"),
+        S.Mode(Opts.Color3, "multi"),
         S.Direction("90"),
         S.Color("color", "低频主色", "#00e5ff"),
         S.Color("color2", "高频辅色", "#ff2d7a"),
+        S.Palette(S.Rainbow, ["multi"]),
+        S.Loop(),
         S.BgColor(),
         S.Slider("gain", "增益", "1.0", 0.1, 3.0, 0.1),
         S.Slider("decay", "衰减", "4", 0.5, 12, 0.5),
@@ -91,6 +94,13 @@ public sealed class AudioVizEffect : LightEffect
             _barBand[b] = BandAtLogPosition(barT, bands);
         }
     }
+
+    private RgbColor MixColor(float t) => _c.Mode switch
+    {
+        0 => _c.C1,
+        1 => RgbColor.Lerp(_c.C1, _c.C2, t),
+        _ => Fx.PaletteAt(_c.Pal, _c.PalCount, t, _c.Bounce),
+    };
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
@@ -221,19 +231,19 @@ public sealed class AudioVizEffect : LightEffect
                 float fill = Math.Clamp(v * (rows * 1.23f) - rowFromBottom, 0f, 1f);
                 level = fill > 0.01f ? MathF.Pow(fill, 0.82f) : 0f;
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
-                col = RgbColor.Lerp(_c.C1, _c.C2, _style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
+                col = MixColor(_style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }
             else if (_style == 2)
             {
                 int band = BandAtLogPosition(l.X, bands);
                 level = _beat * (0.35f + 0.65f * _energy) + _bands[band] * 0.25f;
-                col = RgbColor.Lerp(_c.C1, _c.C2, Math.Clamp(_beat, 0f, 1f));
+                col = MixColor(Math.Clamp(_beat, 0f, 1f));
             }
             else
             {
                 float w = 0.5f + 0.5f * MathF.Sin((l.X * 2.5f - _wavePhase) * MathF.Tau);
                 level = (0.12f + 0.88f * _energy) * (0.35f + 0.65f * w);
-                col = RgbColor.Lerp(_c.C1, _c.C2, w);
+                col = MixColor(w);
             }
             level = Math.Clamp(level, 0f, 1f);
             frame[i] = level > 0.015f ? Fx.Lit(_c, col, level) : bg;
