@@ -26,12 +26,6 @@ public static class TongfangModeMarker
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "TopLapRgb");
     private static string MarkerPath => Path.Combine(StoreDirectory, FileName);
 
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
-
     public static bool Exists => File.Exists(MarkerPath);
 
     /// <summary>进入软件流前原子写入脏标记；返回 false 时调用方应放弃进入软件流。</summary>
@@ -192,7 +186,7 @@ public static class TongfangModeMarker
         {
             string path = MarkerPath;
             if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<MarkerSnapshot>(File.ReadAllText(path), JsonOpts);
+            return JsonSerializer.Deserialize(File.ReadAllText(path), TongfangJsonContext.Default.MarkerSnapshot);
         }
         catch
         {
@@ -209,7 +203,7 @@ public static class TongfangModeMarker
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
-                File.WriteAllText(temp, JsonSerializer.Serialize(snapshot, JsonOpts));
+                File.WriteAllText(temp, JsonSerializer.Serialize(snapshot, TongfangJsonContext.Default.MarkerSnapshot));
                 File.Move(temp, path, overwrite: true);
                 return true;
             }

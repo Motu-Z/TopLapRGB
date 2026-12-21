@@ -179,7 +179,7 @@ public static class HotkeyConfigJson
     {
         try
         {
-            var config = node.ValueKind == JsonValueKind.Object ? node.Deserialize<HotkeyConfig>(LightingJson.Options) : null;
+            var config = node.ValueKind == JsonValueKind.Object ? node.Deserialize(HostJsonContext.Default.HotkeyConfig) : null;
             if (config == null)
             {
                 log?.Invoke("热键配置无效，使用默认值");
@@ -202,14 +202,14 @@ public static class HotkeyConfigJson
             State = state,
             Hotkeys = hotkeys ?? HotkeyConfig.CreateDefault(),
         };
-        return JsonSerializer.Serialize(document, LightingJson.Options);
+        return JsonSerializer.Serialize(document, HostJsonContext.Default.StateDocument);
     }
 
     public static void WriteHotkeysToStateFile(string path, HotkeyConfig? hotkeys, Action<string>? log = null)
     {
         try
         {
-            var node = JsonSerializer.SerializeToNode(hotkeys ?? HotkeyConfig.CreateDefault(), LightingJson.Options);
+            var node = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(hotkeys ?? HotkeyConfig.CreateDefault(), HostJsonContext.Default.HotkeyConfig));
             System.Text.Json.Nodes.JsonObject root;
             if (File.Exists(path))
             {
@@ -231,7 +231,7 @@ public static class HotkeyConfigJson
         }
     }
 
-    private sealed class StateDocument
+    internal sealed class StateDocument
     {
         public string LayoutId { get; set; } = "";
         public LightingState? State { get; set; }

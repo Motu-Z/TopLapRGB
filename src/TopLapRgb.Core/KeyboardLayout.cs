@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TopLapRgb.Core;
 
@@ -22,7 +23,7 @@ public sealed class KeyboardLayout
 
     public static KeyboardLayout FromJson(string json)
     {
-        var dto = JsonSerializer.Deserialize<LayoutDto>(json, JsonOpts) ?? throw new InvalidDataException("Empty layout JSON.");
+        var dto = JsonSerializer.Deserialize(json, KeyboardLayoutJsonContext.Default.LayoutDto) ?? throw new InvalidDataException("Empty layout JSON.");
         var zones = BuildZones(dto.Zones);
         if (dto.Leds is { Length: > 0 }) return FromNormalized(dto, zones);
         if (dto.Rows == null || dto.Rows.Length == 0) throw new InvalidDataException("Layout has no rows.");
@@ -169,9 +170,7 @@ public sealed class KeyboardLayout
         ];
     }
 
-    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
-
-    private sealed class LayoutDto
+    internal sealed class LayoutDto
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
@@ -185,7 +184,7 @@ public sealed class KeyboardLayout
         public LedDto[]? Leds { get; set; }
     }
 
-    private sealed class LedDto
+    internal sealed class LedDto
     {
         public int Index { get; set; }
         public string Id { get; set; } = "";
@@ -198,19 +197,19 @@ public sealed class KeyboardLayout
         public int Row { get; set; } = -1;
     }
 
-    private sealed class ZoneDto
+    internal sealed class ZoneDto
     {
         public int Id { get; set; }
         public string Name { get; set; } = "";
     }
 
-    private sealed class RowDto
+    internal sealed class RowDto
     {
         public float Y { get; set; }
         public KeyDto[]? Keys { get; set; }
     }
 
-    private sealed class KeyDto
+    internal sealed class KeyDto
     {
         public string Id { get; set; } = "";
         public string Label { get; set; } = "";
@@ -219,3 +218,7 @@ public sealed class KeyboardLayout
         public int Zone { get; set; } = -1;
     }
 }
+
+[JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(KeyboardLayout.LayoutDto))]
+internal sealed partial class KeyboardLayoutJsonContext : JsonSerializerContext;

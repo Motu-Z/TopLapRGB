@@ -1717,7 +1717,7 @@ public class HostRuntimeTests
     [Fact]
     public void LightingJson_SharedOptions_PreserveConverterContract()
     {
-        Assert.Equal(5, LightingJson.Options.Converters.Count);
+        Assert.Equal(6, LightingJson.Options.Converters.Count);
         Assert.Equal(JsonNamingPolicy.CamelCase, LightingJson.Options.PropertyNamingPolicy);
         Assert.True(LightingJson.Options.PropertyNameCaseInsensitive);
         var state = new LightingState { RunMode = RunMode.Idle, DcPolicy = DcPolicy.PowerSave };

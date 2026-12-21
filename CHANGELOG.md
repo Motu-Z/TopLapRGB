@@ -1,5 +1,11 @@
 # 更新日志
 
+## [未发布]
+
+### 变更
+- （v0.2.3）`TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, 0)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
+- （v0.2.3）`KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备（`PublishAot=true` 暂缓启用，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定后再评估；`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`）
+
 ## [0.2.2] - 2026-12-21
 
 ### 新增

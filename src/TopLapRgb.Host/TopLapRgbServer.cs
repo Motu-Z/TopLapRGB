@@ -205,10 +205,13 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     internal static HotkeyConfig? ParseHotkeyConfigRequest(byte[] body, HotkeyConfig current)
     {
         var root = JsonNode.Parse(body) as JsonObject;
-        if (root == null) return JsonSerializer.Deserialize<HotkeyConfig>(body, LightingJson.Options);
+        if (root == null) return JsonSerializer.Deserialize(body, HostJsonContext.Default.HotkeyConfig);
         if (!root.Any(p => string.Equals(p.Key, "globalBindings", StringComparison.OrdinalIgnoreCase)))
-            root["globalBindings"] = JsonSerializer.SerializeToNode(current.GlobalBindings ?? [], LightingJson.Options);
-        return root.Deserialize<HotkeyConfig>(LightingJson.Options);
+        {
+            string bindingsJson = JsonSerializer.Serialize(current.GlobalBindings ?? [], HostJsonContext.Default.ListGlobalHotkeyBinding);
+            root["globalBindings"] = JsonNode.Parse(bindingsJson);
+        }
+        return root.Deserialize(HostJsonContext.Default.HotkeyConfig);
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)
@@ -311,7 +314,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             {
                 var version = typeof(TopLapRgbServer).Assembly
                     .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { version }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new VersionPayload(version), HostJsonContext.Default.VersionPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
             case "/api/state":
@@ -319,47 +322,39 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 var layout = _runtime.Layout;
                 var state = _runtime.GetStateSnapshot();
                 var firmware = _runtime.Firmware.State;
-                var payload = new
-                {
-                    layout = new
-                    {
-                        id = layout.Id,
-                        name = layout.Name,
-                        width = layout.Width,
-                        height = layout.Height,
-                        zones = layout.Zones.Select(z => new { id = z.Id, name = z.Name }),
-                        leds = layout.Leds.Select(l => new { index = l.Index, id = l.Id, label = l.Label, x = l.X, y = l.Y, width = l.Width, height = l.Height, zone = l.Zone }),
-                    },
-                    effects = _runtime.Effects.Select(e => new { id = e.Id, name = e.Name, minCap = e.MinCap, schema = e.Schema }),
-                    firmware,
-                    hardwareAttached = _runtime.HardwareAttached,
-                    hardwareFaulted = _runtime.HardwareFaulted,
-                    leaseWarning = _options.LeaseWarning ?? "",
-                    device = new
-                    {
-                        attached = _runtime.HardwareAttached,
-                        driverId = _runtime.DeviceDriverId ?? "",
-                        key = _runtime.DeviceKey ?? "",
-                        layoutId = layout.Id,
-                        layoutName = layout.Name,
-                    },
-                    capabilities = new
-                    {
-                        audioAvailable = _options.Audio != null,
-                        screenAvailable = _options.Screen != null,
-                        telemetryAvailable = _options.Telemetry != null,
-                        firmwareRead = firmware.CanRead,
-                        firmwarePersist = firmware.CanWritePersist,
-                    },
-                    state,
-                };
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                var payload = new StateResponsePayload(
+                    Layout: new LayoutPayload(
+                        layout.Id,
+                        layout.Name,
+                        layout.Width,
+                        layout.Height,
+                        layout.Zones.Select(z => new ZonePayload(z.Id, z.Name)).ToArray(),
+                        layout.Leds.Select(l => new LedPayload(l.Index, l.Id, l.Label, l.X, l.Y, l.Width, l.Height, l.Zone)).ToArray()),
+                    Effects: _runtime.Effects.Select(e => new EffectPayload(e.Id, e.Name, e.MinCap, e.Schema)).ToArray(),
+                    Firmware: firmware,
+                    HardwareAttached: _runtime.HardwareAttached,
+                    HardwareFaulted: _runtime.HardwareFaulted,
+                    LeaseWarning: _options.LeaseWarning ?? "",
+                    Device: new DevicePayload(
+                        _runtime.HardwareAttached,
+                        _runtime.DeviceDriverId ?? "",
+                        _runtime.DeviceKey ?? "",
+                        layout.Id,
+                        layout.Name),
+                    Capabilities: new CapabilitiesPayload(
+                        _options.Audio != null,
+                        _options.Screen != null,
+                        _options.Telemetry != null,
+                        firmware.CanRead,
+                        firmware.CanWritePersist),
+                    State: state);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
             case "/api/hotkeys":
             {
                 var config = _runtime.GetHotkeys();
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
             default:
@@ -426,7 +421,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
         try
         {
-            var next = JsonSerializer.Deserialize<LightingState>(body, LightingJson.Options);
+            var next = JsonSerializer.Deserialize(body, HostJsonContext.Default.LightingState);
             if (next == null) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
             next.Layers ??= new List<LayerState>();
             next.Layers = next.Layers.Where(l => l != null).ToList();
@@ -519,7 +514,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         switch (status)
         {
             case FirmwareOperationStatus.Ok:
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwarePresetPayload(presetId!, persist), HostJsonContext.Default.FirmwarePresetPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 break;
             case FirmwareOperationStatus.Unavailable:
                 await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用", cancellationToken).ConfigureAwait(false);
@@ -571,7 +566,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         switch (status)
         {
             case FirmwareOperationStatus.Ok:
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { persist }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwareSavePayload(persist), HostJsonContext.Default.FirmwareSavePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 break;
             case FirmwareOperationStatus.Unavailable:
                 await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，无法写入固件", cancellationToken).ConfigureAwait(false);
@@ -617,7 +612,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             return;
         }
         _options.HotkeysChanged?.Invoke(applied);
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(applied, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(applied, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<bool> HandleWebSocketAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
@@ -710,7 +705,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     }
 
     private void OnStateDirty(string reason) =>
-        BroadcastEvent(JsonSerializer.Serialize(new { type = "state-dirty", reason }, LightingJson.Options));
+        BroadcastEvent(JsonSerializer.Serialize(new StateDirtyEventPayload("state-dirty", reason), HostJsonContext.Default.StateDirtyEventPayload));
 
     private void OnRuntimeLog(string line)
     {
@@ -726,7 +721,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 || message.Contains("自动恢复失败", StringComparison.Ordinal) ? "error" : "warn";
         else level = null;
         if (level == null) return;
-        BroadcastEvent(JsonSerializer.Serialize(new { type = "hw-event", level, message }, LightingJson.Options));
+        BroadcastEvent(JsonSerializer.Serialize(new HwEventPayload("hw-event", level, message), HostJsonContext.Default.HwEventPayload));
     }
 
     private void BroadcastEvent(string json)
@@ -907,7 +902,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     }
 
     private static Task WriteControlErrorAsync(NetworkStream stream, int statusCode, string error, string message, CancellationToken cancellationToken) =>
-        WriteTextAsync(stream, statusCode, JsonSerializer.Serialize(new { error, message }, LightingJson.Options), JsonContentType, null, cancellationToken);
+        WriteTextAsync(stream, statusCode, JsonSerializer.Serialize(new ControlErrorPayload(error, message), HostJsonContext.Default.ControlErrorPayload), JsonContentType, null, cancellationToken);
 
     private static async Task WriteStatusAsync(NetworkStream stream, int statusCode, CancellationToken cancellationToken)
     {

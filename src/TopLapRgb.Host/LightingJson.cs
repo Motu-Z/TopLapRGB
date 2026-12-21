@@ -4,20 +4,75 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Host;
 
-/// <summary>Host 统一 JSON 选项：camelCase、忽略大小写、5 个枚举转换器（顺序固定）。</summary>
+internal sealed class CamelCaseParamKindConverter() : JsonStringEnumConverter<ParamKind>(JsonNamingPolicy.CamelCase);
+internal sealed class CamelCaseHotkeyActionConverter() : JsonStringEnumConverter<HotkeyAction>(JsonNamingPolicy.CamelCase);
+
+internal sealed record VersionPayload(string Version);
+internal sealed record ZonePayload(int Id, string Name);
+internal sealed record LedPayload(int Index, string Id, string Label, float X, float Y, float Width, float Height, int Zone);
+internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
+internal sealed record EffectPayload(string Id, string Name, string MinCap, IReadOnlyList<ParamDef> Schema);
+internal sealed record DevicePayload(bool Attached, string DriverId, string Key, string LayoutId, string LayoutName);
+internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, bool FirmwareRead, bool FirmwarePersist);
+internal sealed record StateResponsePayload(
+    LayoutPayload Layout,
+    EffectPayload[] Effects,
+    FirmwareState Firmware,
+    bool HardwareAttached,
+    bool HardwareFaulted,
+    string LeaseWarning,
+    DevicePayload Device,
+    CapabilitiesPayload Capabilities,
+    LightingState State);
+internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
+internal sealed record FirmwareSavePayload(bool Persist);
+internal sealed record ControlErrorPayload(string Error, string Message);
+internal sealed record StateDirtyEventPayload(string Type, string Reason);
+internal sealed record HwEventPayload(string Type, string Level, string Message);
+
+/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、4 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    Converters =
+    [
+        typeof(JsonStringEnumConverter<HwCapability>),
+        typeof(JsonStringEnumConverter<RunMode>),
+        typeof(JsonStringEnumConverter<PowerEnv>),
+        typeof(JsonStringEnumConverter<DcPolicy>),
+        typeof(CamelCaseParamKindConverter),
+        typeof(CamelCaseHotkeyActionConverter),
+    ])]
+[JsonSerializable(typeof(LightingState))]
+[JsonSerializable(typeof(LayerState))]
+[JsonSerializable(typeof(List<LayerState>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<int, string>))]
+[JsonSerializable(typeof(int[]))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(HotkeyConfig))]
+[JsonSerializable(typeof(HotkeyBinding))]
+[JsonSerializable(typeof(List<HotkeyBinding>))]
+[JsonSerializable(typeof(GlobalHotkeyBinding))]
+[JsonSerializable(typeof(List<GlobalHotkeyBinding>))]
+[JsonSerializable(typeof(HotkeyConfigJson.StateDocument))]
+[JsonSerializable(typeof(FirmwareState))]
+[JsonSerializable(typeof(FirmwarePreset))]
+[JsonSerializable(typeof(IReadOnlyList<FirmwarePreset>))]
+[JsonSerializable(typeof(ParamDef))]
+[JsonSerializable(typeof(IReadOnlyList<ParamDef>))]
+[JsonSerializable(typeof(ParamVisibleWhen))]
+[JsonSerializable(typeof(VersionPayload))]
+[JsonSerializable(typeof(StateResponsePayload))]
+[JsonSerializable(typeof(FirmwarePresetPayload))]
+[JsonSerializable(typeof(FirmwareSavePayload))]
+[JsonSerializable(typeof(ControlErrorPayload))]
+[JsonSerializable(typeof(StateDirtyEventPayload))]
+[JsonSerializable(typeof(HwEventPayload))]
+internal sealed partial class HostJsonContext : JsonSerializerContext;
+
+/// <summary>Host 统一 JSON 选项（委托给源生成 <see cref="HostJsonContext"/>，零反射）。</summary>
 public static class LightingJson
 {
-    public static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        Converters =
-        {
-            new JsonStringEnumConverter<HwCapability>(),
-            new JsonStringEnumConverter<RunMode>(),
-            new JsonStringEnumConverter<PowerEnv>(),
-            new JsonStringEnumConverter<DcPolicy>(),
-            new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
-        },
-    };
+    public static readonly JsonSerializerOptions Options = HostJsonContext.Default.Options;
 }

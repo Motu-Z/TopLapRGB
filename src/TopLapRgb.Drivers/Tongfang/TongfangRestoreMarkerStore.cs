@@ -12,12 +12,6 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
 
     private const string FilePrefix = "restore-";
 
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-    };
-
     // 与 TongfangModeMarker 共用目录重定向，测试可同时隔离旧标记与新格式文件。
     private static string StoreDirectory => TongfangModeMarker.DirectoryOverride
         ?? TongfangSharedDirectory.DefaultDirectory;
@@ -36,7 +30,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
             }
             string path = FilePath(deviceKey);
             if (!File.Exists(path)) return false;
-            StoredSnapshot? stored = JsonSerializer.Deserialize<StoredSnapshot>(File.ReadAllText(path), JsonOpts);
+            StoredSnapshot? stored = JsonSerializer.Deserialize(File.ReadAllText(path), TongfangJsonContext.Default.StoredSnapshot);
             if (stored == null || string.IsNullOrWhiteSpace(stored.DeviceKey)) return false;
             if (!string.Equals(stored.DeviceKey, deviceKey, StringComparison.Ordinal)) return false;
             snapshot = new DeviceRestoreSnapshot(stored.DeviceKey, stored.DriverId ?? "", stored.PayloadJson ?? "", stored.Version);
@@ -66,7 +60,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
                     PayloadJson = snapshot.PayloadJson ?? "",
                     Version = snapshot.Version,
                 };
-                File.WriteAllText(temp, JsonSerializer.Serialize(stored, JsonOpts));
+                File.WriteAllText(temp, JsonSerializer.Serialize(stored, TongfangJsonContext.Default.StoredSnapshot));
                 File.Move(temp, path, overwrite: true);
                 return true;
             }
@@ -120,7 +114,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
                 RawBrightnessByte = marker.RawBrightnessByte,
             };
             string key = TongfangDeviceKeyFormat.Format(marker.VendorId, marker.ProductId, marker.UsagePage, marker.InterfaceNumber);
-            return new DeviceRestoreSnapshot(key, DriverId, JsonSerializer.Serialize(payload, JsonOpts), marker.Version);
+            return new DeviceRestoreSnapshot(key, DriverId, JsonSerializer.Serialize(payload, TongfangJsonContext.Default.LegacyPayload), marker.Version);
         }
         catch
         {
@@ -134,7 +128,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         return Path.Combine(StoreDirectory, FilePrefix + hash + ".json");
     }
 
-    private sealed class StoredSnapshot
+    internal sealed class StoredSnapshot
     {
         public string DeviceKey { get; init; } = "";
         public string DriverId { get; init; } = "";
@@ -142,7 +136,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         public int Version { get; init; } = 1;
     }
 
-    private sealed class LegacyPayload
+    internal sealed class LegacyPayload
     {
         public ushort VendorId { get; init; }
         public ushort ProductId { get; init; }
