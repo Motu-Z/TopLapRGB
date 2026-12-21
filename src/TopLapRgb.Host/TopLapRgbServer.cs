@@ -1,19 +1,11 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows;
 
@@ -44,16 +36,24 @@ public sealed class TopLapRgbServerOptions
     public bool ServeEmbeddedUi { get; init; } = true;
 }
 
-/// <summary>进程内 127.0.0.1 HTTP + WebSocket 控制台宿主，薄适配 TopLapRgbRuntime。</summary>
+/// <summary>进程内 127.0.0.1 HTTP + WebSocket 控制台宿主（基于 TcpListener），薄适配 TopLapRgbRuntime。</summary>
 public sealed class TopLapRgbServer : IAsyncDisposable
 {
     private const string ResourcePrefix = "TopLapRgb.Host.wwwroot.";
+    private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private const int MaxStateBodyBytes = 256 * 1024;
     private const int MaxControlBodyBytes = 16 * 1024;
+    private const int MaxHeaderBytes = 16 * 1024;
+    private const int HeaderReadTimeoutMs = 5000;
+    private const int BodyReadTimeoutMs = 10000;
     private const int SendTimeoutMs = 5000;
     private const int CloseTimeoutMs = 2000;
+    private const string JsonContentType = "application/json; charset=utf-8";
+    private const string HtmlContentType = "text/html; charset=utf-8";
 
     private static readonly Lazy<Dictionary<string, string>> ResourceMap = new(BuildResourceMap);
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly byte[] HeaderTerminator = "\r\n\r\n"u8.ToArray();
 
     private readonly TopLapRgbRuntime _runtime;
     private readonly TopLapRgbServerOptions _options;
@@ -65,9 +65,12 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private readonly object _gate = new();
     private readonly RgbColor[] _latestFrame;
     private bool _hasLatestFrame;
-    private WebApplication? _app;
+    private TcpListener? _listener;
+    private CancellationTokenSource? _serverCts;
+    private Task? _acceptTask;
     private HidDeviceChangeMonitor? _deviceChanges;
     private string _url = "";
+    private int _port;
     private int _clientCount;
     private bool _stopping;
 
@@ -112,20 +115,21 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     public KeyboardLayout Layout => _runtime.Layout;
     public TopLapRgbRuntime Runtime => _runtime;
 
-    public async Task StartAsync(CancellationToken cancellationToken = default)
+    public Task StartAsync(CancellationToken cancellationToken = default)
     {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
-        var app = builder.Build();
-        app.UseWebSockets();
-        MapRoutes(app);
-        _app = app;
-        await app.StartAsync(cancellationToken).ConfigureAwait(false);
-        _url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First().TrimEnd('/');
+        cancellationToken.ThrowIfCancellationRequested();
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _url = $"http://127.0.0.1:{_port}";
+        _listener = listener;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _serverCts = cts;
+        _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cts.Token), CancellationToken.None);
         _runtime.Start();
         StartDeviceChangeMonitor();
         Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Device != null ? "user" : "none")}");
+        return Task.CompletedTask;
     }
 
     private void StartDeviceChangeMonitor()
@@ -171,15 +175,28 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Interlocked.Exchange(ref _clientCount, 0);
         }
         foreach (var client in clients) client.Close();
-        var app = _app;
-        _app = null;
-        if (app != null)
+        var cts = _serverCts;
+        _serverCts = null;
+        if (cts != null)
         {
-            try { await app.StopAsync().ConfigureAwait(false); }
-            catch { }
-            try { await app.DisposeAsync().ConfigureAwait(false); }
+            try { cts.Cancel(); }
             catch { }
         }
+        var listener = _listener;
+        _listener = null;
+        if (listener != null)
+        {
+            try { listener.Stop(); }
+            catch { }
+        }
+        var acceptTask = _acceptTask;
+        _acceptTask = null;
+        if (acceptTask != null)
+        {
+            try { await acceptTask.ConfigureAwait(false); }
+            catch { }
+        }
+        cts?.Dispose();
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
@@ -194,322 +211,487 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         return root.Deserialize<HotkeyConfig>(LightingJson.Options);
     }
 
-    private void MapRoutes(WebApplication app)
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)
     {
-        app.MapGet("/", (HttpContext ctx) =>
+        while (!cancellationToken.IsCancellationRequested)
         {
-            if (!_serveUi) return Results.NotFound();
-            var index = LoadText("index.html")?.Replace("__TOKEN__", _token);
-            if (index == null) return Results.NotFound();
-            ctx.Response.Headers["Cache-Control"] = "no-store";
-            return Results.Text(index, "text/html; charset=utf-8");
-        });
-
-        app.MapGet("/api/version", () =>
-        {
-            var version = typeof(TopLapRgbServer).Assembly
-                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-            return Results.Text(JsonSerializer.Serialize(new { version }, LightingJson.Options), "application/json; charset=utf-8");
-        });
-
-        app.MapGet("/api/state", () =>
-        {
-            var layout = _runtime.Layout;
-            var state = _runtime.GetStateSnapshot();
-            var firmware = _runtime.Firmware.State;
-            var payload = new
-            {
-                layout = new
-                {
-                    id = layout.Id,
-                    name = layout.Name,
-                    width = layout.Width,
-                    height = layout.Height,
-                    zones = layout.Zones.Select(z => new { id = z.Id, name = z.Name }),
-                    leds = layout.Leds.Select(l => new { index = l.Index, id = l.Id, label = l.Label, x = l.X, y = l.Y, width = l.Width, height = l.Height, zone = l.Zone }),
-                },
-                effects = _runtime.Effects.Select(e => new { id = e.Id, name = e.Name, minCap = e.MinCap, schema = e.Schema }),
-                firmware,
-                hardwareAttached = _runtime.HardwareAttached,
-                hardwareFaulted = _runtime.HardwareFaulted,
-                leaseWarning = _options.LeaseWarning ?? "",
-                device = new
-                {
-                    attached = _runtime.HardwareAttached,
-                    driverId = _runtime.DeviceDriverId ?? "",
-                    key = _runtime.DeviceKey ?? "",
-                    layoutId = layout.Id,
-                    layoutName = layout.Name,
-                },
-                capabilities = new
-                {
-                    audioAvailable = _options.Audio != null,
-                    screenAvailable = _options.Screen != null,
-                    telemetryAvailable = _options.Telemetry != null,
-                    firmwareRead = firmware.CanRead,
-                    firmwarePersist = firmware.CanWritePersist,
-                },
-                state,
-            };
-            return Results.Text(JsonSerializer.Serialize(payload, LightingJson.Options), "application/json; charset=utf-8");
-        });
-
-        app.MapPost("/api/state", async (HttpContext ctx) =>
-        {
-            if (!Authorized(ctx)) return Results.StatusCode(403);
-            if (ctx.Request.ContentLength is long declared && declared > MaxStateBodyBytes)
-                return Results.StatusCode(413);
+            TcpClient client;
             try
             {
-                using var buffer = new MemoryStream();
-                var chunk = new byte[8192];
-                int read;
-                while ((read = await ctx.Request.Body.ReadAsync(chunk.AsMemory(), ctx.RequestAborted).ConfigureAwait(false)) > 0)
-                {
-                    if (buffer.Length + read > MaxStateBodyBytes) return Results.StatusCode(413);
-                    buffer.Write(chunk, 0, read);
-                }
-                buffer.Position = 0;
-                var next = await JsonSerializer.DeserializeAsync<LightingState>(buffer, LightingJson.Options).ConfigureAwait(false);
-                if (next == null) return Results.BadRequest();
-                next.Layers ??= new List<LayerState>();
-                next.Layers = next.Layers.Where(l => l != null).ToList();
-                _runtime.ApplyState(next);
-                return Results.Ok();
+                client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException or SocketException)
             {
-                return Results.BadRequest();
+                break;
             }
-        });
+            client.NoDelay = true;
+            _ = Task.Run(() => HandleConnectionAsync(client, cancellationToken), CancellationToken.None);
+        }
+    }
 
-        app.MapPost("/api/trigger", async (HttpContext ctx) =>
+    private async Task HandleConnectionAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        bool keepOpen = false;
+        NetworkStream? stream = null;
+        try
         {
-            if (!Authorized(ctx)) return Results.StatusCode(403);
-            try
+            stream = client.GetStream();
+            var parsed = await ReadHttpRequestAsync(stream, cancellationToken).ConfigureAwait(false);
+            if (parsed.ErrorStatus != 0)
             {
-                using var doc = await JsonDocument.ParseAsync(ctx.Request.Body).ConfigureAwait(false);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) return Results.Ok();
-                if (doc.RootElement.TryGetProperty("releaseAll", out var ra) && ra.ValueKind == JsonValueKind.True)
-                {
-                    _runtime.ReleaseAll();
-                    return Results.Ok();
-                }
-                if (doc.RootElement.TryGetProperty("led", out var el) && el.TryGetInt32(out int led))
-                {
-                    bool pressed = !(doc.RootElement.TryGetProperty("pressed", out var p) && p.ValueKind == JsonValueKind.False);
-                    _runtime.Trigger(led, pressed);
-                }
-                return Results.Ok();
-            }
-            catch (JsonException)
-            {
-                return Results.BadRequest();
-            }
-        });
-
-        app.MapPost("/api/firmware/preset", async (HttpContext ctx) =>
-        {
-            if (!Authorized(ctx)) return Results.StatusCode(403);
-            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
-                return Results.StatusCode(413);
-            byte[]? body;
-            try
-            {
-                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
-            }
-            catch (InvalidDataException)
-            {
-                return Results.StatusCode(413);
-            }
-            if (body == null) return Results.BadRequest();
-            string? presetId = null;
-            bool persist = false;
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) return ControlError(400, "invalid_request", "请求体必须是 JSON 对象");
-                if (!doc.RootElement.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
-                    return ControlError(400, "invalid_request", "缺少 presetId");
-                presetId = presetEl.GetString();
-                if (string.IsNullOrWhiteSpace(presetId))
-                    return ControlError(400, "invalid_request", "presetId 不能为空");
-                if (doc.RootElement.TryGetProperty("persist", out var persistEl))
-                {
-                    if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
-                        return ControlError(400, "invalid_request", "persist 必须是布尔值");
-                    persist = persistEl.ValueKind == JsonValueKind.True;
-                }
-            }
-            catch (JsonException)
-            {
-                return ControlError(400, "invalid_request", "请求体不是有效 JSON");
-            }
-
-            var status = _runtime.SwitchFirmwarePreset(presetId!, persist);
-            return status switch
-            {
-                FirmwareOperationStatus.Ok => Results.Text(JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), "application/json; charset=utf-8"),
-                FirmwareOperationStatus.Unavailable => ControlError(409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用"),
-                FirmwareOperationStatus.PresetNotFound => ControlError(404, "preset_not_found", $"未知固件预设：{presetId}"),
-                FirmwareOperationStatus.PersistUnavailable => ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档"),
-                _ => ControlError(409, "switch_failed", "固件预设切换失败"),
-            };
-        });
-
-        app.MapPost("/api/firmware/save", async (HttpContext ctx) =>
-        {
-            if (!Authorized(ctx)) return Results.StatusCode(403);
-            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
-                return Results.StatusCode(413);
-            byte[]? body;
-            try
-            {
-                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
-            }
-            catch (InvalidDataException)
-            {
-                return Results.StatusCode(413);
-            }
-            if (body == null) return Results.BadRequest();
-            bool persist = false;
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object) return ControlError(400, "invalid_request", "请求体必须是 JSON 对象");
-                if (doc.RootElement.TryGetProperty("persist", out var persistEl))
-                {
-                    if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
-                        return ControlError(400, "invalid_request", "persist 必须是布尔值");
-                    persist = persistEl.ValueKind == JsonValueKind.True;
-                }
-            }
-            catch (JsonException)
-            {
-                return ControlError(400, "invalid_request", "请求体不是有效 JSON");
-            }
-            var status = _runtime.SaveFirmwareFrame(persist);
-            return status switch
-            {
-                FirmwareOperationStatus.Ok => Results.Text(JsonSerializer.Serialize(new { persist }, LightingJson.Options), "application/json; charset=utf-8"),
-                FirmwareOperationStatus.Unavailable => ControlError(409, "firmware_unavailable", "未检测到兼容硬件，无法写入固件"),
-                FirmwareOperationStatus.PersistUnavailable => ControlError(409, "persist_unavailable", "当前硬件不支持写入闪存存档"),
-                _ => ControlError(409, "save_failed", "当前画面写入固件失败"),
-            };
-        });
-
-        app.MapGet("/api/hotkeys", () =>
-        {
-            var config = _runtime.GetHotkeys();
-            return Results.Text(JsonSerializer.Serialize(config, LightingJson.Options), "application/json; charset=utf-8");
-        });
-
-        app.MapPost("/api/hotkeys", async (HttpContext ctx) =>
-        {
-            if (!Authorized(ctx)) return Results.StatusCode(403);
-            if (ctx.Request.ContentLength is long declared && declared > MaxControlBodyBytes)
-                return Results.StatusCode(413);
-            byte[]? body;
-            try
-            {
-                body = await ReadBodyAsync(ctx.Request, MaxControlBodyBytes, ctx.RequestAborted).ConfigureAwait(false);
-            }
-            catch (InvalidDataException)
-            {
-                return Results.StatusCode(413);
-            }
-            if (body == null) return Results.BadRequest();
-            HotkeyConfig? config;
-            try
-            {
-                config = ParseHotkeyConfigRequest(body, _runtime.GetHotkeys());
-            }
-            catch (JsonException)
-            {
-                return ControlError(400, "invalid_request", "热键配置 JSON 无效");
-            }
-            if (config == null) return ControlError(400, "invalid_request", "热键配置不能为空");
-            HotkeyConfig applied;
-            try
-            {
-                applied = await _runtime.ApplyHotkeysAsync(config).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                return ControlError(500, "hotkey_apply_failed", $"热键配置应用失败：{ex.GetType().Name} {ex.Message}");
-            }
-            _options.HotkeysChanged?.Invoke(applied);
-            return Results.Text(JsonSerializer.Serialize(applied, LightingJson.Options), "application/json; charset=utf-8");
-        });
-
-        app.Map("/ws", async (HttpContext ctx) =>
-        {
-            if (!AuthorizedOrigin(ctx) || !TokenMatches(ctx.Request.Query["token"].ToString()))
-            {
-                ctx.Response.StatusCode = 403;
+                await WriteStatusAsync(stream, parsed.ErrorStatus, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (!ctx.WebSockets.IsWebSocketRequest)
+            if (parsed.Request == null) return;
+
+            var req = parsed.Request;
+            if (string.Equals(req.Path, "/ws", StringComparison.Ordinal))
             {
-                ctx.Response.StatusCode = 400;
+                keepOpen = await HandleWebSocketAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            using var socket = await ctx.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-            var client = new WsClient(socket, _runtime.Layout.Leds.Length);
-            bool stopping;
-            lock (_gate)
+
+            if (string.Equals(req.Method, "GET", StringComparison.Ordinal))
             {
-                stopping = _stopping;
-                if (!stopping)
-                {
-                    if (_hasLatestFrame) client.CopyFrame(_latestFrame);
-                    _clients.Add(client);
-                    Interlocked.Increment(ref _clientCount);
-                }
-            }
-            if (stopping)
-            {
-                await CloseSocketAsync(socket, WebSocketCloseStatus.EndpointUnavailable).ConfigureAwait(false);
+                await HandleGetAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             }
-            client.Kick();
-            _runtime.NotifyUserActivity();
-            var token = ctx.RequestAborted;
-            var pump = client.RunAsync(RemoveClient, token);
-            var buffer = new byte[512];
-            try
+
+            if (string.Equals(req.Method, "POST", StringComparison.Ordinal))
             {
-                while (socket.State == WebSocketState.Open)
-                {
-                    var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
-                    if (result.MessageType == WebSocketMessageType.Close) break;
-                }
+                await HandlePostAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
             }
-            catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+
+            await WriteStatusAsync(stream, 405, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        catch (Exception ex)
+        {
+            Report($"http error: {ex.GetType().Name} {ex.Message}");
+            if (stream != null)
             {
-            }
-            finally
-            {
-                RemoveClient(client);
-                client.Close();
-                try { await pump.ConfigureAwait(false); }
+                try { await WriteStatusAsync(stream, 500, CancellationToken.None).ConfigureAwait(false); }
                 catch { }
             }
-        });
-
-        if (_serveUi)
-        {
-            app.MapGet("/{**path}", (HttpContext ctx) =>
-            {
-                string path = (ctx.Request.RouteValues["path"] as string ?? "").Replace('\\', '/').TrimStart('/');
-                if (path.Length == 0) return Results.NotFound();
-                string key = path.Replace('/', '.');
-                if (!ResourceMap.Value.TryGetValue(key, out string? resource)) return Results.NotFound();
-                var stream = typeof(TopLapRgbServer).Assembly.GetManifestResourceStream(resource);
-                if (stream == null) return Results.NotFound();
-                return Results.Stream(stream, ContentType(path));
-            });
         }
+        finally
+        {
+            if (!keepOpen)
+            {
+                try { stream?.Dispose(); } catch { }
+                try { client.Dispose(); } catch { }
+            }
+        }
+    }
+
+    private async Task HandleGetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        switch (req.Path)
+        {
+            case "/":
+            {
+                if (!_serveUi)
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                var index = LoadText("index.html")?.Replace("__TOKEN__", _token);
+                if (index == null)
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                await WriteTextAsync(stream, 200, index, HtmlContentType, "no-store", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/version":
+            {
+                var version = typeof(TopLapRgbServer).Assembly
+                    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { version }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/state":
+            {
+                var layout = _runtime.Layout;
+                var state = _runtime.GetStateSnapshot();
+                var firmware = _runtime.Firmware.State;
+                var payload = new
+                {
+                    layout = new
+                    {
+                        id = layout.Id,
+                        name = layout.Name,
+                        width = layout.Width,
+                        height = layout.Height,
+                        zones = layout.Zones.Select(z => new { id = z.Id, name = z.Name }),
+                        leds = layout.Leds.Select(l => new { index = l.Index, id = l.Id, label = l.Label, x = l.X, y = l.Y, width = l.Width, height = l.Height, zone = l.Zone }),
+                    },
+                    effects = _runtime.Effects.Select(e => new { id = e.Id, name = e.Name, minCap = e.MinCap, schema = e.Schema }),
+                    firmware,
+                    hardwareAttached = _runtime.HardwareAttached,
+                    hardwareFaulted = _runtime.HardwareFaulted,
+                    leaseWarning = _options.LeaseWarning ?? "",
+                    device = new
+                    {
+                        attached = _runtime.HardwareAttached,
+                        driverId = _runtime.DeviceDriverId ?? "",
+                        key = _runtime.DeviceKey ?? "",
+                        layoutId = layout.Id,
+                        layoutName = layout.Name,
+                    },
+                    capabilities = new
+                    {
+                        audioAvailable = _options.Audio != null,
+                        screenAvailable = _options.Screen != null,
+                        telemetryAvailable = _options.Telemetry != null,
+                        firmwareRead = firmware.CanRead,
+                        firmwarePersist = firmware.CanWritePersist,
+                    },
+                    state,
+                };
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/hotkeys":
+            {
+                var config = _runtime.GetHotkeys();
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            default:
+            {
+                if (!_serveUi)
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                string rel = req.Path.Replace('\\', '/').TrimStart('/');
+                if (rel.Length == 0 || rel.Contains("..", StringComparison.Ordinal) || rel.IndexOf('\0') >= 0)
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                string key = rel.Replace('/', '.');
+                if (!ResourceMap.Value.TryGetValue(key, out string? resource))
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                using var resStream = typeof(TopLapRgbServer).Assembly.GetManifestResourceStream(resource);
+                if (resStream == null)
+                {
+                    await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                await WriteStreamAsync(stream, 200, resStream, ContentType(rel), cancellationToken).ConfigureAwait(false);
+                return;
+            }
+        }
+    }
+
+    private async Task HandlePostAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        switch (req.Path)
+        {
+            case "/api/state":
+                await HandlePostStateAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/trigger":
+                await HandlePostTriggerAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/firmware/preset":
+                await HandlePostFirmwarePresetAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/firmware/save":
+                await HandlePostFirmwareSaveAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/hotkeys":
+                await HandlePostHotkeysAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            default:
+                await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
+                return;
+        }
+    }
+
+    private async Task HandlePostStateAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, status) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (status != 0) { await WriteStatusAsync(stream, status, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        try
+        {
+            var next = JsonSerializer.Deserialize<LightingState>(body, LightingJson.Options);
+            if (next == null) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+            next.Layers ??= new List<LayerState>();
+            next.Layers = next.Layers.Where(l => l != null).ToList();
+            _runtime.ApplyState(next);
+            await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandlePostTriggerAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, status) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (status != 0) { await WriteStatusAsync(stream, status, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (doc.RootElement.TryGetProperty("releaseAll", out var ra) && ra.ValueKind == JsonValueKind.True)
+            {
+                _runtime.ReleaseAll();
+                await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (doc.RootElement.TryGetProperty("led", out var el) && el.TryGetInt32(out int led))
+            {
+                bool pressed = !(doc.RootElement.TryGetProperty("pressed", out var p) && p.ValueKind == JsonValueKind.False);
+                _runtime.Trigger(led, pressed);
+            }
+            await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
+        }
+        catch (JsonException)
+        {
+            await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandlePostFirmwarePresetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        string? presetId = null;
+        bool persist = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (!doc.RootElement.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少 presetId", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            presetId = presetEl.GetString();
+            if (string.IsNullOrWhiteSpace(presetId))
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "presetId 不能为空", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (doc.RootElement.TryGetProperty("persist", out var persistEl))
+            {
+                if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "persist 必须是布尔值", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                persist = persistEl.ValueKind == JsonValueKind.True;
+            }
+        }
+        catch (JsonException)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var status = _runtime.SwitchFirmwarePreset(presetId!, persist);
+        switch (status)
+        {
+            case FirmwareOperationStatus.Ok:
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { presetId, persist }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                break;
+            case FirmwareOperationStatus.Unavailable:
+                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用", cancellationToken).ConfigureAwait(false);
+                break;
+            case FirmwareOperationStatus.PresetNotFound:
+                await WriteControlErrorAsync(stream, 404, "preset_not_found", $"未知固件预设：{presetId}", cancellationToken).ConfigureAwait(false);
+                break;
+            case FirmwareOperationStatus.PersistUnavailable:
+                await WriteControlErrorAsync(stream, 409, "persist_unavailable", "当前硬件不支持写入闪存存档", cancellationToken).ConfigureAwait(false);
+                break;
+            default:
+                await WriteControlErrorAsync(stream, 409, "switch_failed", "固件预设切换失败", cancellationToken).ConfigureAwait(false);
+                break;
+        }
+    }
+
+    private async Task HandlePostFirmwareSaveAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        bool persist = false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (doc.RootElement.TryGetProperty("persist", out var persistEl))
+            {
+                if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "persist 必须是布尔值", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                persist = persistEl.ValueKind == JsonValueKind.True;
+            }
+        }
+        catch (JsonException)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var status = _runtime.SaveFirmwareFrame(persist);
+        switch (status)
+        {
+            case FirmwareOperationStatus.Ok:
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new { persist }, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                break;
+            case FirmwareOperationStatus.Unavailable:
+                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，无法写入固件", cancellationToken).ConfigureAwait(false);
+                break;
+            case FirmwareOperationStatus.PersistUnavailable:
+                await WriteControlErrorAsync(stream, 409, "persist_unavailable", "当前硬件不支持写入闪存存档", cancellationToken).ConfigureAwait(false);
+                break;
+            default:
+                await WriteControlErrorAsync(stream, 409, "save_failed", "当前画面写入固件失败", cancellationToken).ConfigureAwait(false);
+                break;
+        }
+    }
+
+    private async Task HandlePostHotkeysAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        HotkeyConfig? config;
+        try
+        {
+            config = ParseHotkeyConfigRequest(body, _runtime.GetHotkeys());
+        }
+        catch (JsonException)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "热键配置 JSON 无效", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (config == null)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "热键配置不能为空", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        HotkeyConfig applied;
+        try
+        {
+            applied = await _runtime.ApplyHotkeysAsync(config).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await WriteControlErrorAsync(stream, 500, "hotkey_apply_failed", $"热键配置应用失败：{ex.GetType().Name} {ex.Message}", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        _options.HotkeysChanged?.Invoke(applied);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(applied, LightingJson.Options), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<bool> HandleWebSocketAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!AuthorizedOrigin(req) || !TokenMatches(GetQueryValue(req.Query, "token")))
+        {
+            await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        string upgrade = req.GetHeader("Upgrade");
+        string connection = req.GetHeader("Connection");
+        string wsKey = req.GetHeader("Sec-WebSocket-Key").Trim();
+        if (!string.Equals(req.Method, "GET", StringComparison.Ordinal)
+            || !string.Equals(upgrade, "websocket", StringComparison.OrdinalIgnoreCase)
+            || !connection.Contains("upgrade", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrEmpty(wsKey))
+        {
+            await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+
+        byte[] acceptHash = SHA1.HashData(Encoding.ASCII.GetBytes(wsKey + WebSocketGuid));
+        string acceptKey = Convert.ToBase64String(acceptHash);
+        byte[] handshake = Encoding.ASCII.GetBytes(
+            "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            $"Sec-WebSocket-Accept: {acceptKey}\r\n\r\n");
+        await stream.WriteAsync(handshake, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+        using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(30));
+        var client = new WsClient(socket, _runtime.Layout.Leds.Length);
+        bool stopping;
+        lock (_gate)
+        {
+            stopping = _stopping;
+            if (!stopping)
+            {
+                if (_hasLatestFrame) client.CopyFrame(_latestFrame);
+                _clients.Add(client);
+                Interlocked.Increment(ref _clientCount);
+            }
+        }
+        if (stopping)
+        {
+            await CloseSocketAsync(socket, WebSocketCloseStatus.EndpointUnavailable).ConfigureAwait(false);
+            return false;
+        }
+
+        client.Kick();
+        _runtime.NotifyUserActivity();
+        var pump = client.RunAsync(RemoveClient, cancellationToken);
+        var buffer = new byte[512];
+        try
+        {
+            while (socket.State == WebSocketState.Open)
+            {
+                var result = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close) break;
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            RemoveClient(client);
+            client.Close();
+            try { await pump.ConfigureAwait(false); }
+            catch { }
+        }
+        return false;
     }
 
     private void OnFrameRendered(ReadOnlyMemory<RgbColor> frame)
@@ -563,21 +745,246 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         foreach (var client in targets) client.Kick();
     }
 
-    private static async Task<byte[]?> ReadBodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
+    private static async Task<(HttpRequestData? Request, int ErrorStatus)> ReadHttpRequestAsync(NetworkStream stream, CancellationToken cancellationToken)
     {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[4096];
-        int read;
-        while ((read = await request.Body.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        headerCts.CancelAfter(HeaderReadTimeoutMs);
+
+        var buf = new byte[MaxHeaderBytes + 4];
+        int total = 0;
+        int headerEnd = -1;
+        while (total < MaxHeaderBytes)
         {
-            if (buffer.Length + read > maxBytes) throw new InvalidDataException();
-            buffer.Write(chunk, 0, read);
+            int read = await stream.ReadAsync(buf.AsMemory(total, Math.Min(2048, MaxHeaderBytes - total)), headerCts.Token).ConfigureAwait(false);
+            if (read == 0) return (null, 0);
+            int searchFrom = Math.Max(0, total - 3);
+            total += read;
+            int idx = buf.AsSpan(searchFrom, total - searchFrom).IndexOf(HeaderTerminator);
+            if (idx >= 0)
+            {
+                headerEnd = searchFrom + idx;
+                break;
+            }
         }
-        return buffer.Length == 0 ? null : buffer.ToArray();
+        if (headerEnd < 0) return (null, total >= MaxHeaderBytes ? 431 : 400);
+
+        int bodyStart = headerEnd + HeaderTerminator.Length;
+        byte[] leftover = bodyStart < total ? buf.AsSpan(bodyStart, total - bodyStart).ToArray() : [];
+        string headerText = Encoding.ASCII.GetString(buf, 0, headerEnd);
+        string[] lines = headerText.Split("\r\n", StringSplitOptions.None);
+        if (lines.Length == 0) return (null, 400);
+
+        string[] requestLine = lines[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (requestLine.Length < 3) return (null, 400);
+        string method = requestLine[0];
+        string target = requestLine[1];
+        if (!target.StartsWith('/')) return (null, 400);
+
+        int qIdx = target.IndexOf('?');
+        string rawPath = qIdx >= 0 ? target[..qIdx] : target;
+        string query = qIdx >= 0 ? target[(qIdx + 1)..] : "";
+        string path;
+        try
+        {
+            path = Uri.UnescapeDataString(rawPath);
+        }
+        catch
+        {
+            return (null, 400);
+        }
+
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 1; i < lines.Length; i++)
+        {
+            int colon = lines[i].IndexOf(':');
+            if (colon <= 0) return (null, 400);
+            string name = lines[i][..colon].Trim();
+            string value = lines[i][(colon + 1)..].Trim();
+            headers[name] = headers.TryGetValue(name, out string? existing) ? $"{existing}, {value}" : value;
+        }
+
+        return (new HttpRequestData(method, path, query, headers, leftover), 0);
     }
 
-    private static IResult ControlError(int statusCode, string error, string message) =>
-        Results.Json(new { error, message }, LightingJson.Options, statusCode: statusCode);
+    private static async Task<(byte[]? Body, int ErrorStatus)> TryReadBodyAsync(
+        NetworkStream stream,
+        HttpRequestData req,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var bodyCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bodyCts.CancelAfter(BodyReadTimeoutMs);
+
+        string transferEncoding = req.GetHeader("Transfer-Encoding");
+        if (transferEncoding.Contains("chunked", StringComparison.OrdinalIgnoreCase))
+        {
+            return await ReadChunkedBodyAsync(stream, req.InitialBody, maxBytes, bodyCts.Token).ConfigureAwait(false);
+        }
+
+        string clHeader = req.GetHeader("Content-Length");
+        if (string.IsNullOrEmpty(clHeader))
+        {
+            return req.InitialBody.Length == 0 ? (null, 0) : (null, 400);
+        }
+        if (!long.TryParse(clHeader, out long contentLength) || contentLength < 0)
+            return (null, 400);
+        if (contentLength > maxBytes)
+            return (null, 413);
+        if (contentLength == 0)
+            return (null, 0);
+
+        var body = new byte[(int)contentLength];
+        int copied = Math.Min(req.InitialBody.Length, body.Length);
+        Buffer.BlockCopy(req.InitialBody, 0, body, 0, copied);
+        int offset = copied;
+        while (offset < body.Length)
+        {
+            int read = await stream.ReadAsync(body.AsMemory(offset, body.Length - offset), bodyCts.Token).ConfigureAwait(false);
+            if (read == 0) return (null, 400);
+            offset += read;
+        }
+        return (body, 0);
+    }
+
+    private static async Task<(byte[]? Body, int ErrorStatus)> ReadChunkedBodyAsync(
+        NetworkStream stream,
+        byte[] initial,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var pending = new List<byte>(initial);
+        var chunkBuf = new byte[4096];
+        using var output = new MemoryStream();
+
+        async Task<bool> FillAsync()
+        {
+            int read = await stream.ReadAsync(chunkBuf.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0) return false;
+            pending.AddRange(chunkBuf.AsSpan(0, read));
+            return true;
+        }
+
+        async Task<string?> ReadLineAsync()
+        {
+            while (true)
+            {
+                for (int i = 0; i < pending.Count - 1; i++)
+                {
+                    if (pending[i] == '\r' && pending[i + 1] == '\n')
+                    {
+                        string line = Encoding.ASCII.GetString(pending.GetRange(0, i).ToArray());
+                        pending.RemoveRange(0, i + 2);
+                        return line;
+                    }
+                }
+                if (pending.Count > 256) return null;
+                if (!await FillAsync().ConfigureAwait(false)) return null;
+            }
+        }
+
+        while (true)
+        {
+            string? sizeLine = await ReadLineAsync().ConfigureAwait(false);
+            if (sizeLine == null) return (null, 400);
+            int semi = sizeLine.IndexOf(';');
+            if (semi >= 0) sizeLine = sizeLine[..semi];
+            if (!int.TryParse(sizeLine.Trim(), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out int chunkSize) || chunkSize < 0)
+                return (null, 400);
+            if (chunkSize == 0) break;
+            if (output.Length + chunkSize > maxBytes) return (null, 413);
+
+            int need = chunkSize + 2;
+            while (pending.Count < need)
+            {
+                if (!await FillAsync().ConfigureAwait(false)) return (null, 400);
+            }
+            output.Write(pending.GetRange(0, chunkSize).ToArray(), 0, chunkSize);
+            if (pending[chunkSize] != '\r' || pending[chunkSize + 1] != '\n') return (null, 400);
+            pending.RemoveRange(0, need);
+        }
+
+        return output.Length == 0 ? (null, 0) : (output.ToArray(), 0);
+    }
+
+    private static Task WriteControlErrorAsync(NetworkStream stream, int statusCode, string error, string message, CancellationToken cancellationToken) =>
+        WriteTextAsync(stream, statusCode, JsonSerializer.Serialize(new { error, message }, LightingJson.Options), JsonContentType, null, cancellationToken);
+
+    private static async Task WriteStatusAsync(NetworkStream stream, int statusCode, CancellationToken cancellationToken)
+    {
+        byte[] header = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {statusCode} {ReasonPhrase(statusCode)}\r\n" +
+            "Content-Length: 0\r\n" +
+            "Connection: close\r\n\r\n");
+        await stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task WriteTextAsync(
+        NetworkStream stream,
+        int statusCode,
+        string body,
+        string contentType,
+        string? cacheControl,
+        CancellationToken cancellationToken)
+    {
+        byte[] payload = Utf8NoBom.GetBytes(body);
+        var sb = new StringBuilder(160);
+        sb.Append($"HTTP/1.1 {statusCode} {ReasonPhrase(statusCode)}\r\n");
+        sb.Append($"Content-Type: {contentType}\r\n");
+        sb.Append($"Content-Length: {payload.Length}\r\n");
+        if (!string.IsNullOrEmpty(cacheControl))
+            sb.Append($"Cache-Control: {cacheControl}\r\n");
+        sb.Append("Connection: close\r\n\r\n");
+        byte[] header = Encoding.ASCII.GetBytes(sb.ToString());
+        await stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task WriteStreamAsync(
+        NetworkStream stream,
+        int statusCode,
+        Stream content,
+        string contentType,
+        CancellationToken cancellationToken)
+    {
+        long length = content.Length;
+        byte[] header = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {statusCode} {ReasonPhrase(statusCode)}\r\n" +
+            $"Content-Type: {contentType}\r\n" +
+            $"Content-Length: {length}\r\n" +
+            "Connection: close\r\n\r\n");
+        await stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
+        await content.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
+        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string ReasonPhrase(int statusCode) => statusCode switch
+    {
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        _ => "Error",
+    };
+
+    private static string GetQueryValue(string query, string key)
+    {
+        if (string.IsNullOrEmpty(query)) return "";
+        foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            int eq = pair.IndexOf('=');
+            string k = eq >= 0 ? pair[..eq] : pair;
+            if (!string.Equals(Uri.UnescapeDataString(k), key, StringComparison.OrdinalIgnoreCase)) continue;
+            return eq >= 0 ? Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' ')) : "";
+        }
+        return "";
+    }
 
     private void RemoveClient(WsClient client)
     {
@@ -587,22 +994,22 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         }
     }
 
-    private bool Authorized(HttpContext ctx)
+    private bool Authorized(HttpRequestData req)
     {
-        if (!TokenMatches(ctx.Request.Headers["X-Token"].ToString())) return false;
-        return AuthorizedOrigin(ctx);
+        if (!TokenMatches(req.GetHeader("X-Token"))) return false;
+        return AuthorizedOrigin(req);
     }
 
     private bool TokenMatches(string supplied) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(supplied), _tokenBytes);
 
-    private static bool AuthorizedOrigin(HttpContext ctx)
+    private bool AuthorizedOrigin(HttpRequestData req)
     {
-        string origin = ctx.Request.Headers.Origin.ToString();
+        string origin = req.GetHeader("Origin");
         if (string.IsNullOrEmpty(origin)) return true;
         return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
             && (uri.Host == "127.0.0.1" || uri.Host == "localhost")
-            && ctx.Request.Host.Port == uri.Port;
+            && uri.Port == _port;
     }
 
     private void Report(string message) => _log?.Invoke(message.StartsWith("[toplaprgb]", StringComparison.Ordinal) ? message : "[toplaprgb] " + message);
@@ -632,7 +1039,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     private static string ContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
-        ".html" => "text/html; charset=utf-8",
+        ".html" => HtmlContentType,
         ".js" or ".mjs" => "text/javascript; charset=utf-8",
         ".css" => "text/css; charset=utf-8",
         ".svg" => "image/svg+xml",
@@ -642,9 +1049,23 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         ".ico" => "image/x-icon",
         ".woff2" => "font/woff2",
         ".woff" => "font/woff",
-        ".json" => "application/json; charset=utf-8",
+        ".json" => JsonContentType,
         _ => "application/octet-stream",
     };
+
+    private sealed class HttpRequestData(
+        string method,
+        string path,
+        string query,
+        Dictionary<string, string> headers,
+        byte[] initialBody)
+    {
+        public string Method { get; } = method;
+        public string Path { get; } = path;
+        public string Query { get; } = query;
+        public byte[] InitialBody { get; } = initialBody;
+        public string GetHeader(string name) => headers.TryGetValue(name, out string? value) ? value : "";
+    }
 
     private sealed class WsClient
     {
