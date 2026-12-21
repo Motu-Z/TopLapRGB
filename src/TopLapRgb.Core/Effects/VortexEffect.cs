@@ -4,20 +4,21 @@ public sealed class VortexEffect : LightEffect
 {
     public const string EffectId = "vortex";
 
-    private static readonly string[] Styles = ["cw", "ccw", "radar"];
+    private static readonly string[] Styles = ["spiral", "radar", "ripple", "pinwheel"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "cw"),
+        S.Enum("style", "样式", Styles, "spiral"),
         S.Mode(Opts.Color3, "dual"),
         S.Color("color", "主色", "#00e5ff"),
         S.Color("color2", "次色", "#12204a"),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
+        S.Bool("reverse", "反向", "false"),
         S.Slider("cx", "中心 X", "0.5", 0, 1, 0.01),
         S.Slider("cy", "中心 Y", "0.5", 0, 1, 0.01),
-        S.Slider("arms", "扇叶数", "2", 1, 4, 1, S.When("style", "cw", "ccw")),
-        S.Slider("twist", "扭曲度", "0.5", 0.1, 2, 0.05, S.When("style", "cw", "ccw")),
+        S.Slider("arms", "扇叶数", "2", 1, 4, 1, S.When("style", "spiral", "pinwheel")),
+        S.Slider("twist", "扭曲度", "0.5", 0.1, 2, 0.05, S.When("style", "spiral", "ripple")),
         S.Slider("speed", "速度", "0.35", 0, 1, 0.05),
         S.Slider("minBright", "暗部亮度", "0.05", 0, 0.6, 0.01),
         S.BgColor(),
@@ -25,6 +26,7 @@ public sealed class VortexEffect : LightEffect
 
     private readonly ColorSet _c = new();
     private int _style;
+    private bool _reverse;
     private float _cx = 0.5f;
     private float _cy = 0.5f;
     private float _arms = 2f;
@@ -40,6 +42,7 @@ public sealed class VortexEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
+        _reverse = p.GetBool("reverse");
         _cx = p.GetFloat("cx");
         _cy = p.GetFloat("cy");
         _arms = MathF.Max(1f, p.GetFloat("arms"));
@@ -51,6 +54,7 @@ public sealed class VortexEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         float t = (float)(ctx.Time * Fx.Rate(_speed));
+        float dir = _reverse ? -1f : 1f;
         var leds = ctx.Leds;
         float aspect = ctx.Aspect;
         for (int i = 0; i < leds.Length; i++)
@@ -58,9 +62,9 @@ public sealed class VortexEffect : LightEffect
             float dx = (leds[i].X - _cx) * aspect, dy = leds[i].Y - _cy;
             float r = MathF.Sqrt(dx * dx + dy * dy);
             float a = Fx.Frac(MathF.Atan2(dy, dx) * (1f / MathF.Tau));
-            if (_style == 2)
+            if (_style == 1)
             {
-                float rel = Fx.Frac(Fx.Frac(t) - a);
+                float rel = Fx.Frac(Fx.Frac(dir * t) - a);
                 if (rel < 0.24f)
                 {
                     float inten = MathF.Exp(-rel * 19f);
@@ -75,8 +79,12 @@ public sealed class VortexEffect : LightEffect
                 }
                 continue;
             }
-            float dir = _style == 0 ? 1f : -1f;
-            float v = Fx.Frac(a * _arms + r * _twist * 2.5f - dir * t * 2f);
+            float v = _style switch
+            {
+                2 => Fx.Frac(r * _twist * 3f - dir * t * 1.5f),
+                3 => Fx.Frac(a * _arms - dir * t * 1.5f),
+                _ => Fx.Frac(a * _arms + r * _twist * 2.5f - dir * t * 2f),
+            };
             if (_c.Mode == 0)
             {
                 float wave = 0.5f + 0.5f * MathF.Cos(v * MathF.Tau);

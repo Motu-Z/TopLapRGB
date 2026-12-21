@@ -45,6 +45,7 @@ public sealed class AudioVizEffect : LightEffect
     private float _prevAvg;
     private float _punch;
     private float _beat;
+    private int _beatIndex;
     private float _energy;
     private bool _primed;
 
@@ -205,7 +206,11 @@ public sealed class AudioVizEffect : LightEffect
         }
         else
         {
-            if (low > _lowAvg * 1.35f + 0.02f && low > 0.08f) _beat = 1f;
+            if (low > _lowAvg * 1.35f + 0.02f && low > 0.08f)
+            {
+                if (_beat < 0.7f) _beatIndex++;
+                _beat = 1f;
+            }
             else if (dt > 0f) _beat *= MathF.Exp(-dt * _decay * 1.5f);
             if (dt > 0f) _lowAvg = low + (_lowAvg - low) * MathF.Exp(-dt * 2.5f);
         }
@@ -237,7 +242,12 @@ public sealed class AudioVizEffect : LightEffect
             {
                 int band = BandAtLogPosition(l.X, bands);
                 level = _beat * (0.35f + 0.65f * _energy) + _bands[band] * 0.25f;
-                col = MixColor(Math.Clamp(_beat, 0f, 1f));
+                col = _c.Mode switch
+                {
+                    0 => _c.C1,
+                    1 => (_beatIndex & 1) == 0 ? _c.C1 : _c.C2,
+                    _ => Fx.PaletteAt(_c.Pal, _c.PalCount, _c.PalCount > 0 ? _beatIndex / (float)_c.PalCount : 0f, _c.Bounce),
+                };
             }
             else
             {
