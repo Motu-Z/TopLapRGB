@@ -36,19 +36,19 @@
         <div class="console-head">
           <div class="sec-heading-btn">
             <h2 class="sec-heading">{store.t('boardTitle')}</h2>
-            <button type="button" class="sec-collapse-btn" aria-expanded={!boardCollapsed} aria-label={store.lang === 'en' ? 'Toggle section' : '折叠或展开'} onclick={() => boardCollapsed = !boardCollapsed}>
+            <button type="button" class="sec-collapse-btn" aria-expanded={!boardCollapsed} aria-label={store.t('toggleSection')} onclick={() => boardCollapsed = !boardCollapsed}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </div>
           <div class="console-tools">
             {#if store.paintSessionActive}
               <span class="paint-session-badge">
-                <span>{store.lang === 'en' ? 'Painting' : '涂色会话中'}</span>
-                <button type="button" class="btn-text" onclick={() => store.savePaintSession()}>{store.lang === 'en' ? 'Save & Exit' : '保存退出'}</button>
-                <button type="button" class="btn-text danger" onclick={() => store.cancelPaintSession()}>{store.lang === 'en' ? 'Cancel' : '取消'}</button>
+                <span>{store.t('painting')}</span>
+                <button type="button" class="btn-text" onclick={() => store.savePaintSession()}>{store.t('saveAndExit')}</button>
+                <button type="button" class="btn-text danger" onclick={() => store.cancelPaintSession()}>{store.t('cancel')}</button>
               </span>
             {:else}
-              <div class="segmented" data-cols="2" role="group" aria-label={store.lang === 'en' ? 'Canvas mode' : '画布模式'}>
+              <div class="segmented" data-cols="2" role="group" aria-label={store.t('canvasMode')}>
                 <button type="button" class="seg-pill" class:is-current={store.boardMode === 'trigger'} onclick={() => store.setBoardMode('trigger')}>{store.t('modeTrigger')}</button>
                 <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
               </div>
@@ -72,7 +72,7 @@
       <LayerStack />
     </div>
 
-    <aside class="console-side" class:is-docked={sideDocked} aria-label={store.lang === 'en' ? 'Effect inspector' : '灯效调节'} bind:this={sideEl}>
+    <aside class="console-side" class:is-docked={sideDocked} aria-label={store.t('inspectorAria')} bind:this={sideEl}>
       <Inspector />
     </aside>
   </div>

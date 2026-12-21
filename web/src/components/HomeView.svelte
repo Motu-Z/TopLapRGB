@@ -41,7 +41,9 @@
       </div>
 
       <div class="welcome-copy">
-        <p class="welcome-kicker">PER-KEY LIGHTING</p>
+        <p class="welcome-kicker">
+          {store.appVersion ? `TLR · V${store.appVersion.replace(/^v/i, '')}` : 'TLR'}
+        </p>
         <h1 class="welcome-title">TopLapRGB</h1>
         <p class="welcome-sub">{store.t('heroSub')}</p>
         <div class="welcome-actions">
@@ -66,38 +68,38 @@
     </div>
 
     <button type="button" class="welcome-scroll-btn" aria-expanded={aboutOpen} aria-controls="welcome-about" onclick={toggleAbout}>
-      <span>SCROLL</span>
+      <span>{store.t('scrollLabel')}</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={aboutOpen ? 'transform:rotate(180deg)' : ''}>
         <path d="m6 9 6 6 6-6" />
       </svg>
     </button>
   </div>
 
-  <section id="welcome-about" class="welcome-about" hidden={!aboutOpen} bind:this={aboutEl} aria-label={store.lang === 'en' ? 'About TopLapRGB' : '关于 TopLapRGB'}>
+  <section id="welcome-about" class="welcome-about" hidden={!aboutOpen} bind:this={aboutEl} aria-label={store.t('aboutAria')}>
     <div class="wa-inner">
       <div class="wa-lead-block">
-        <p class="wa-kicker">ABOUT</p>
-        <h2 class="wa-title">{store.lang === 'en' ? 'A calm, local-first RGB console for laptop keyboards.' : '克制、本地优先的笔记本键盘灯效控制台。'}</h2>
+        <p class="wa-kicker">{store.t('aboutKicker')}</p>
+        <h2 class="wa-title">{store.t('heroTitle')}</h2>
         <p class="wa-desc">{store.t('aboutLead')}</p>
       </div>
 
       <div class="wa-cols">
         <div class="wa-col">
-          <p class="wa-label">{store.lang === 'en' ? 'MAINTAINER' : '开发者'}</p>
-          <div class="wa-author">
+          <p class="wa-label">{store.t('maintainerLabel')}</p>
+          <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
             <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
             <div class="wa-author-meta">
               <div class="wa-author-name">ZMotu</div>
-              <div class="wa-author-sub">{store.lang === 'en' ? 'Creator & maintainer' : '作者与维护者'}</div>
+              <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
             </div>
-          </div>
+          </a>
           <div class="wa-links">
             <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer">
               <span>GitHub</span>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
             </a>
             <button type="button" class="set-btn" onclick={() => store.setView('settings', 'about')}>
-              <span>{store.lang === 'en' ? 'Licenses & details' : '许可与详情'}</span>
+              <span>{store.t('licensesDetails')}</span>
             </button>
           </div>
         </div>
@@ -110,7 +112,7 @@
 
       <div class="wa-footer">
         <button type="button" class="set-btn" onclick={backToTop}>
-          <span>{store.lang === 'en' ? 'Back to top' : '回到顶部'}</span>
+          <span>{store.t('backToTop')}</span>
           <span aria-hidden="true">↑</span>
         </button>
       </div>

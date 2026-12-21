@@ -75,7 +75,7 @@
 <div class="text-input">
   <div class="input-container">
     {#if mode === 'hex'}
-      <input aria-label={texts.label.hex} value={hex} oninput={updateHex} style:flex={3} />
+      <input aria-label={texts.label.hex} value={hex} oninput={updateHex} />
     {:else if mode === 'rgb'}
       <input aria-label={texts.label.r} value={rgb.r} type="number" min="0" max="255" oninput={updateRgb('r')} />
       <input aria-label={texts.label.g} value={rgb.g} type="number" min="0" max="255" oninput={updateRgb('g')} />
@@ -86,15 +86,18 @@
       <input aria-label={texts.label.v} value={v} type="number" min="0" max="100" oninput={updateHsv('v')} />
     {/if}
     {#if isAlpha}
-      <input
-        aria-label={texts.label.a}
-        value={a}
-        type="number"
-        min="0"
-        max="1"
-        step="0.01"
-        oninput={mode === 'hsv' ? updateHsv('a') : updateRgb('a')}
-      />
+      <span class="cp-inline-num">
+        <input
+          aria-label={texts.label.a}
+          value={a}
+          type="number"
+          min="0"
+          max="1"
+          step="0.01"
+          oninput={mode === 'hsv' ? updateHsv('a') : updateRgb('a')}
+        />
+        <span class="cp-inline-unit" aria-hidden="true">A</span>
+      </span>
     {/if}
   </div>
 

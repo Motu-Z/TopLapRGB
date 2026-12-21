@@ -260,35 +260,38 @@
             <span class="set-label">{store.t('setOpenInAppWindow')}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.openInAppWindow} aria-label={store.t('setOpenInAppWindow')} onclick={() => store.openInAppWindow = !store.openInAppWindow}></button>
           </div>
-          <div class="set-row stack">
-            <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px;">
+          <div class="set-row">
+            <div class="set-label-col">
               <span class="set-label">{store.t('setLocalPort')}</span>
-              <input
-                type="number"
-                class="num-input"
-                min="0"
-                max="65535"
-                step="1"
-                value={store.preferredPort}
-                aria-label={store.t('setLocalPort')}
-                onchange={(e) => {
-                  const raw = Number((e.currentTarget as HTMLInputElement).value);
-                  const valid = Number.isInteger(raw) && (raw === 0 || (raw >= 1024 && raw <= 65535));
-                  if (valid) {
-                    store.preferredPort = raw;
-                  } else {
-                    store.showToast(store.t('setLocalPortInvalid'));
-                    (e.currentTarget as HTMLInputElement).value = String(store.preferredPort);
-                  }
-                }}
-              />
+              <p class="set-note">
+                {store.t('setLocalPortHint')}{#if store.serverInfo.portFallback || (store.serverInfo.preferredPort > 0 && store.serverInfo.actualPort !== store.serverInfo.preferredPort)}{' '}{store.t('setLocalPortFallbackPrefix')}{store.serverInfo.actualPort}{/if}
+              </p>
             </div>
-            <p class="set-note" style="margin:4px 0 0;opacity:0.78;font-size:12px;">
-              {store.t('setLocalPortHint')}
-              {#if store.serverInfo.portFallback || (store.serverInfo.preferredPort > 0 && store.serverInfo.actualPort !== store.serverInfo.preferredPort)}
-                {' '}{store.t('setLocalPortFallbackPrefix')}{store.serverInfo.actualPort}
-              {/if}
-            </p>
+            <div class="set-control">
+              <span class="num-field is-wide">
+                <input
+                  type="number"
+                  min="0"
+                  max="65535"
+                  step="1"
+                  value={store.preferredPort}
+                  aria-label={store.t('setLocalPort')}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                  }}
+                  onchange={(e) => {
+                    const raw = Number((e.currentTarget as HTMLInputElement).value);
+                    const valid = Number.isInteger(raw) && (raw === 0 || (raw >= 1024 && raw <= 65535));
+                    if (valid) {
+                      store.preferredPort = raw;
+                    } else {
+                      store.showToast(store.t('setLocalPortInvalid'));
+                      (e.currentTarget as HTMLInputElement).value = String(store.preferredPort);
+                    }
+                  }}
+                />
+              </span>
+            </div>
           </div>
         </div>
 
@@ -316,17 +319,21 @@
           {#if store.global.fpsCustom}
             <div class="set-row">
               <span class="set-label">{store.t('gCustomFps')}</span>
-              <div class="slider-wrap" style="max-width:240px">
-                <input type="range" class="md-slider" min="1" max="120" step="1" bind:value={store.global.fps} style={pctStyle(store.global.fps, 1, 120)} />
-                <span class="slider-val">{store.global.fps}</span>
+              <div class="set-control">
+                <div class="slider-wrap">
+                  <input type="range" class="md-slider" min="1" max="60" step="1" bind:value={store.global.fps} style={pctStyle(store.global.fps, 1, 60)} />
+                  <span class="slider-val">{store.global.fps}</span>
+                </div>
               </div>
             </div>
           {/if}
           <div class="set-row">
             <span class="set-label">{store.t('gSpeed')}</span>
-            <div class="slider-wrap" style="max-width:240px">
-              <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
-              <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
+            <div class="set-control">
+              <div class="slider-wrap">
+                <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
+                <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
+              </div>
             </div>
           </div>
           <div class="set-row">
@@ -353,15 +360,17 @@
           </div>
           <div class="set-row">
             <span class="set-label">{store.t('setHotkeyStep')}</span>
-            <span class="settings-control">
-              <input type="number" class="num-input" min="1" max="100" step="1" value={store.hotkeys.brightnessStepPercent} disabled={hotkeyBusy} aria-label={store.t('setHotkeyStep')} onchange={setStep} />
-              <span>%</span>
-            </span>
+            <div class="set-control">
+              <span class="num-field">
+                <input type="number" min="1" max="100" step="1" value={store.hotkeys.brightnessStepPercent} disabled={hotkeyBusy} aria-label={store.t('setHotkeyStep')} onchange={setStep} />
+                <span class="num-unit">%</span>
+              </span>
+            </div>
           </div>
           {#each hotkeyBindings as b, i (b.code)}
             <div class="set-row">
               <span class="set-label">ACPI {b.code}</span>
-              <div style="width:170px">
+              <div class="set-control" style="width:170px">
                 <CustomSelect
                   compact
                   value={b.action}
@@ -390,7 +399,7 @@
           </div>
           {#each store.globalBindings as gb, idx (`${idx}-${gb.action}`)}
             <div class="set-row">
-              <div style="width:200px">
+              <div class="set-control" style="width:200px">
                 <CustomSelect
                   compact
                   value={gb.action}
@@ -432,7 +441,7 @@
             <div class="settings-kv-row">
               <span class="k">{store.t('gFwPreset')}</span>
               {#if presetAvailable}
-                <div style="width:220px">
+                <div class="settings-kv-control" style="width:220px">
                   <CustomSelect
                     compact
                     value={fw?.activePreset ?? ''}
@@ -486,18 +495,25 @@
 
       {:else if store.settingsTab === 'data'}
         <div class="card set-section">
-          <h2>{store.t('setSecBackup')}</h2>
-          <div class="settings-actions" style="margin-top:0">
-            <button type="button" class="set-btn" onclick={handleExport}>{store.t('exportCfg')}</button>
-            <button type="button" class="set-btn" onclick={() => fileInput?.click()}>{store.t('importCfg')}</button>
-            <input type="file" bind:this={fileInput} accept="application/json,.json" hidden onchange={handleImport} />
+          <div class="set-row-head">
+            <div class="set-label-col">
+              <h2>{store.t('setSecBackup')}</h2>
+              <p class="set-note">{store.t('setSecBackupDesc')}</p>
+            </div>
+            <div class="set-inline-actions">
+              <button type="button" class="set-btn" onclick={handleExport}>{store.t('exportCfg')}</button>
+              <button type="button" class="set-btn" onclick={() => fileInput?.click()}>{store.t('importCfg')}</button>
+              <input type="file" bind:this={fileInput} accept="application/json,.json" hidden onchange={handleImport} />
+            </div>
           </div>
         </div>
 
         <div class="card set-section">
-          <h2>{store.t('setSecDiagnostics')}</h2>
-          <div class="set-row">
-            <span class="set-label">{store.t('setSecDiagnostics')}</span>
+          <div class="set-row-head">
+            <div class="set-label-col">
+              <h2>{store.t('setSecDiagnostics')}</h2>
+              <p class="set-note">{store.t('setSecDiagnosticsDesc')}</p>
+            </div>
             <div class="set-inline-actions">
               <button type="button" class="set-btn" onclick={() => diagOpen = !diagOpen}>
                 {diagOpen ? store.t('setDiagHide') : store.t('setDiagPreview')}
@@ -521,11 +537,16 @@
         </div>
 
         <div class="card set-section">
-          <div class="set-sec-head is-tight">
-            <h2>{store.t('resetAllCfg')}</h2>
-            <button type="button" class="set-btn danger" onclick={handleReset}>
-              {resetConfirm ? store.t('setResetConfirmBtn') : store.t('resetAllCfg')}
-            </button>
+          <div class="set-row-head">
+            <div class="set-label-col">
+              <h2>{store.t('resetAllCfg')}</h2>
+              <p class="set-note">{store.t('setResetDesc')}</p>
+            </div>
+            <div class="set-inline-actions">
+              <button type="button" class="set-btn danger" onclick={handleReset}>
+                {resetConfirm ? store.t('setResetConfirmBtn') : store.t('resetAllCfg')}
+              </button>
+            </div>
           </div>
           {#if statusMsg}<p class="settings-inline-status">{statusMsg}</p>{/if}
         </div>
@@ -553,13 +574,13 @@
 
         <div class="card set-section">
           <h2>{store.t('setSecMaintainer')}</h2>
-          <div class="wa-author">
+          <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
             <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
             <div class="wa-author-meta">
               <div class="wa-author-name">ZMotu</div>
               <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
             </div>
-          </div>
+          </a>
           <div class="settings-actions">
             <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer">
               <span>GitHub</span>

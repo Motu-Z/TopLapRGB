@@ -313,6 +313,7 @@ const TERM_EN: Record<string, string> = {
   边缘映射: 'Edge', 全屏主色: 'Average', 中心聚焦: 'Focus', 柱状频谱: 'Bars', 中心对称: 'Mirror',
   节拍闪烁: 'Beat', 能量波浪: 'Wave', 常驻指示区: 'Zones', 切换全盘提示: 'Flash', 分区涂色: 'Zones', 逐键涂色: 'Per-Key',
   线性渐变: 'Linear', 主键区: 'Alpha', 功能区: 'Function', 功能键: 'Function', 方向键: 'Arrows', 小键盘: 'Numpad',
+  焰色阶: 'Flame Palette', '冷→暖色阶': 'Cool → Warm Palette',
 };
 
 export const EFFECT_NAME_EN: Record<string, string> = {

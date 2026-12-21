@@ -8,11 +8,7 @@
   let themeEl = $state<HTMLDetailsElement>();
   let langEl = $state<HTMLDetailsElement>();
 
-  const powerLabel = $derived(
-    store.detected.hasBattery && store.detected.power === 'dc' ? store.t('powerDC') : store.t('powerAC')
-  );
   const isIdle = $derived(store.global.outputMode === 'idle');
-  const isDc = $derived(!isIdle && store.detected.hasBattery && store.detected.power === 'dc');
   const modeLabel = $derived(
     isIdle ? store.t('connIdle') : store.global.outputMode === 'firmware' ? store.t('connFw') : store.t('connOn')
   );
@@ -33,7 +29,7 @@
     writeFailed || store.hardwareFaulted ? 'is-error'
       : linkLost || syncing ? 'is-warn'
       : virtualPreview || isIdle ? 'is-off'
-      : isDc ? 'is-dc' : ''
+      : ''
   );
   const statusTitle = $derived(
     writeFailed ? `${store.t('connFail')}${store.syncError ? `：${store.syncError}` : ''}`
@@ -87,7 +83,7 @@
       <span class="brand-status" title={statusTitle}>
         <span class="status-dot {dotClass}" aria-hidden="true"></span>
         <span>
-          {connLabel}{#if !writeFailed && !store.hardwareFaulted && !linkLost && !virtualPreview}<span class="status-extra">{isIdle ? ` · ${powerLabel}` : ` · ${store.effectiveFps} FPS · ${powerLabel}`}</span>{/if}
+          {connLabel}{#if !writeFailed && !store.hardwareFaulted && !linkLost && !virtualPreview}<span class="status-extra"> · {store.effectiveFps} FPS</span>{/if}
         </span>
       </span>
     </div>
@@ -95,7 +91,7 @@
 
   <div class="header-trailing">
     {#if !store.embed}
-      <nav class="main-nav" aria-label={store.lang === 'en' ? 'Main navigation' : '主导航'}>
+      <nav class="main-nav" aria-label={store.t('navAria')}>
         <button type="button" class="nav-item" aria-current={store.view === 'home' ? 'page' : 'false'} onclick={() => pickNav('home')}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 10.5 12 3l9.2 7.5M5.3 9.1v11.1h13.4V9.1"/><path d="M9.3 20v-7.2h5.4V20Z"/></svg>
           <span>{store.t('navHome')}</span>
@@ -113,12 +109,12 @@
 
     <div class="header-actions">
       <details class="header-menu console-global" bind:this={globalEl}>
-        <summary class="header-action-trigger" title={store.lang === 'en' ? 'Quick global controls' : '快捷控制'} aria-label={store.lang === 'en' ? 'Quick global controls' : '快捷控制'}>
+        <summary class="header-action-trigger" title={store.t('quickControls')} aria-label={store.t('quickControls')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5"/>
           </svg>
         </summary>
-        <div class="header-menu-panel" role="group" aria-label={store.lang === 'en' ? 'Quick global controls' : '快捷控制'}>
+        <div class="header-menu-panel" role="group" aria-label={store.t('quickControls')}>
           <div class="console-gsec">
             <h4>{store.t('gOutputMode')}</h4>
             <div class="segmented" data-cols="3">
@@ -158,7 +154,7 @@
             <div class="g-row" hidden={!store.global.fpsCustom}>
               <span class="insp-label">{store.t('gCustomFps')}</span>
               <div class="slider-wrap">
-                <input type="range" class="md-slider" min="1" max="120" step="1" bind:value={store.global.fps} style={pctStyle(store.global.fps, 1, 120)} />
+                <input type="range" class="md-slider" min="1" max="60" step="1" bind:value={store.global.fps} style={pctStyle(store.global.fps, 1, 60)} />
                 <span class="slider-val">{store.global.fps}</span>
               </div>
             </div>
@@ -173,10 +169,10 @@
             </div>
             <div class="g-row" hidden={!store.global.idleCustom}>
               <span class="insp-label">{store.t('gCustomIdle')}</span>
-              <div class="num-wrap">
-                <input type="number" class="num-input" min="1" max="86400" step="1" bind:value={store.global.idleCustomSec} />
-                <span>{store.t('secondsUnit')}</span>
-              </div>
+              <span class="num-field">
+                <input type="number" min="1" max="86400" step="1" bind:value={store.global.idleCustomSec} aria-label={store.t('gCustomIdle')} />
+                <span class="num-unit">{store.t('secondsUnit')}</span>
+              </span>
             </div>
           </div>
 
@@ -197,7 +193,7 @@
                 <div class="g-row">
                   <span class="insp-label">{store.t('gBatFps')}</span>
                   <div class="slider-wrap">
-                    <input type="range" class="md-slider" min="1" max="60" step="1" bind:value={store.global.batFps} style={pctStyle(store.global.batFps, 1, 60)} />
+                    <input type="range" class="md-slider" min="1" max="30" step="1" bind:value={store.global.batFps} style={pctStyle(store.global.batFps, 1, 30)} />
                     <span class="slider-val">{store.global.batFps}</span>
                   </div>
                 </div>
@@ -259,7 +255,7 @@
       </details>
 
       {#if !store.embed}
-        <button type="button" class="drawer-trigger" aria-label={store.lang === 'en' ? 'Open menu' : '打开导航'} onclick={() => drawerEl?.showModal()}>
+        <button type="button" class="drawer-trigger" aria-label={store.t('openMenu')} onclick={() => drawerEl?.showModal()}>
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h12"/></svg>
         </button>
       {/if}
@@ -274,7 +270,7 @@
         <TrLogo variant="full" size={22} class="site-mark" />
         <span>TopLapRGB</span>
       </span>
-      <button type="button" class="icon-btn" aria-label={store.lang === 'en' ? 'Close menu' : '关闭导航'} onclick={() => drawerEl?.close()}>✕</button>
+      <button type="button" class="icon-btn" aria-label={store.t('closeMenu')} onclick={() => drawerEl?.close()}>✕</button>
     </div>
     <nav class="drawer-nav">
       <button type="button" class="nav-item" aria-current={store.view === 'home' ? 'page' : 'false'} onclick={() => pickNav('home')}>{store.t('navHome')}</button>

@@ -1,0 +1,16 @@
+{
+  "name": "TopLapRGB",
+  "short_name": "TopLapRGB",
+  "start_url": "./",
+  "display": "standalone",
+  "theme_color": "#11161f",
+  "background_color": "#11161f",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

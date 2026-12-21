@@ -19,6 +19,8 @@ const RUN_FROM_WIRE: Record<string, UIRunMode> = { ActiveSoftware: 'software', F
 const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', firmware: 'FirmwareNative', idle: 'Idle' };
 
 const FPS_PRESETS = [15, 30, 60];
+const MAX_TARGET_FPS = 60;
+const MAX_DC_FPS = 30;
 const IDLE_PRESETS = [0, 10, 180];
 
 type ScalarFields = Pick<LightingState,
@@ -286,7 +288,7 @@ class AppStore {
 
     prop(g, 'outputMode', () => RUN_FROM_WIRE[s.runMode] || 'software', (v) => { s.runMode = RUN_TO_WIRE[v as UIRunMode] || 'ActiveSoftware'; });
     prop(g, 'fps', () => s.targetFps, (v) => {
-      const n = clamp(Math.round(Number(v) || 0), 1, 120);
+      const n = clamp(Math.round(Number(v) || 0), 1, MAX_TARGET_FPS);
       if (!FPS_PRESETS.includes(n)) s._fpsCustom = true;
       s.targetFps = n;
     });
@@ -311,7 +313,7 @@ class AppStore {
     });
     prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 86400); });
     prop(g, 'batMode', () => BAT_FROM_WIRE[s.dcPolicy] || 'normal', (v) => { s.dcPolicy = BAT_TO_WIRE[v as BatteryMode] || 'Normal'; });
-    prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, 120); });
+    prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, MAX_DC_FPS); });
     prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 0, 100) / 100; });
     prop(g, 'batSpeed', () => s.dcSpeedScale, (v) => { s.dcSpeedScale = clamp(Number(v) || 0.1, 0.1, 2); });
     this.global = g;
@@ -467,14 +469,14 @@ class AppStore {
       runMode: this.runMode,
       powerEnv: this.powerEnv,
       brightness: clamp(this.brightness, 0, 1),
-      targetFps: clamp(Math.round(this.targetFps), 1, 120),
+      targetFps: clamp(Math.round(this.targetFps), 1, MAX_TARGET_FPS),
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
       openInAppWindow: this.openInAppWindow,
       preferredPort: this.preferredPort,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       dcPolicy: this.dcPolicy,
-      dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, 120),
+      dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
       dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
       layers,
@@ -491,7 +493,7 @@ class AppStore {
     this.runMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
     this.powerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
     this.brightness = clamp(num(st.brightness, 1), 0, 1);
-    this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
+    this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
     this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     this.useGlobalInput = st.useGlobalInput !== false;
     this.openInAppWindow = st.openInAppWindow !== false;
@@ -499,7 +501,7 @@ class AppStore {
     this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
-    this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
+    this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
     this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
     this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
     this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
@@ -667,7 +669,7 @@ class AppStore {
     const runMode: RunMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
     const powerEnv: PowerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
     const brightness = clamp(num(st.brightness, 1), 0, 1);
-    const targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
+    const targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
     const globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     const useGlobalInput = st.useGlobalInput !== false;
     const openInAppWindow = st.openInAppWindow !== false;
@@ -675,7 +677,7 @@ class AppStore {
     const preferredPort = (ppRaw === 0 || (ppRaw >= 1024 && ppRaw <= 65535)) ? ppRaw : 0;
     const idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     const dcPolicy: DcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
-    const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
+    const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
     const dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
     const dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
 
@@ -779,9 +781,7 @@ class AppStore {
     const prevBindings = this.globalBindings;
     const { wire, skipped } = this.buildGlobalWire();
     if (skipped.length) {
-      const msg = this.lang === 'en'
-        ? `Skipped invalid shortcut(s): ${skipped.join(', ')}`
-        : `已跳过无法识别的快捷键：${skipped.join('、')}`;
+      const msg = `${this.t('shortcutSkippedPrefix')}${skipped.join(this.t('listSep'))}`;
       console.warn('[hotkeys] ' + msg);
       this.toast(msg);
     }
@@ -1108,7 +1108,7 @@ class AppStore {
     this.paintSnapshot = null;
     this.paintSessionActive = false;
     this.boardMode = 'trigger';
-    this.showToast(this.lang === 'en' ? 'Per-key paint saved.' : '已保存逐键涂色。');
+    this.showToast(this.t('toastPaintSaved'));
   }
 
   cancelPaintSession(): void {
@@ -1120,7 +1120,7 @@ class AppStore {
     this.paintSnapshot = null;
     this.paintSessionActive = false;
     this.boardMode = 'trigger';
-    this.showToast(this.lang === 'en' ? 'Changes discarded.' : '已撤销本次涂色改动。');
+    this.showToast(this.t('toastPaintDiscarded'));
   }
 
   /* ---------- custom zones (local frontend storage) ---------- */
@@ -1163,7 +1163,7 @@ class AppStore {
     const l = this.selectedLayer;
     if (!l) return null;
     const keys = l.mask === null ? this.keys.map((k) => k.idx) : [...l.mask];
-    return this.createCustomZone(name || (this.lang === 'en' ? `Zone ${this.customZones.length + 1}` : `自定义分区 ${this.customZones.length + 1}`), keys);
+    return this.createCustomZone(name || `${this.t('zoneDefaultPrefix')}${this.customZones.length + 1}`, keys);
   }
 
   deleteCustomZone(id: string): void {
@@ -1210,7 +1210,7 @@ class AppStore {
     const combo = (next.combo ?? cur.combo).trim();
     const action = next.action ?? cur.action;
     if (combo && this.globalBindings.some((b, i) => i !== index && b.combo.toLowerCase() === combo.toLowerCase())) {
-      return this.lang === 'en' ? `Shortcut conflict: ${combo}` : `快捷键冲突：${combo}`;
+      return `${this.t('shortcutConflictPrefix')}${combo}`;
     }
     this.globalBindings[index] = { combo, action };
     this.persistGlobalBindings();
