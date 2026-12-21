@@ -105,6 +105,27 @@ internal static class TongfangTestData
 public class TongfangProtocolTests
 {
     [Fact]
+    public void SupportedFirmwareVersions_Includes0x15AndReturns12Presets()
+    {
+        Assert.Contains((byte)0x15, FirmwareCodec.SupportedFirmwareVersions);
+        var allowed = FirmwareCodec.AllowedEffects(0x15, hasPerKeyHid: true).ToList();
+        Assert.Equal(12, allowed.Count);
+    }
+
+    [Fact]
+    public void ChannelInspector_When6005AndCe00Present_Selects6005AsPrimaryPerKey()
+    {
+        var keyboard = TongfangTestData.Descriptor(pid: 0x6005, usagePage: 0xFF03, usage: 1, iface: 1, outLen: 65, featureLen: 9);
+        var lightbar = TongfangTestData.Descriptor(pid: 0xCE00, usagePage: 0xFF12, usage: 1, iface: 0, outLen: 65, featureLen: 9);
+        var channels = TongfangChannelInspector.Inspect([lightbar, keyboard]);
+
+        Assert.True(channels.FourZone);
+        var selected = Assert.Single(channels.PerKeyCandidates);
+        Assert.Equal(0x6005, selected.ProductId);
+        Assert.Equal(0xFF03, selected.UsagePage);
+    }
+
+    [Fact]
     public void CustomFrame512_SplitsIntoEightChunksAndHonorsPersist()
     {
         var frame = TongfangTestData.Frame();

@@ -46,6 +46,30 @@ public class DiagReportTests
         Assert.Contains("\"group\": \"other\"", json);
     }
 
+    [Fact]
+    public void DeviceRegistry_MatchesCanglongByDmiBoardsAndRejectsMissingDmi()
+    {
+        string root = FindRoot();
+        var registry = DeviceRegistry.Load(Path.Combine(root, "devices.json"));
+        Assert.True(registry.Configured, registry.Error);
+        Assert.Single(registry.Devices);
+
+        var canglongDesc = new HidDeviceDescriptor(0x048D, 0x600B, 0xFF03, 0x0001, 1, 65, 9,
+            @"\?\hid#vid_048d&pid_600b&mi_01#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
+        var canglongMatch = registry.Match(canglongDesc, "MECHREVO CANGLONG Series-X6xR55xY");
+        Assert.NotNull(canglongMatch);
+        Assert.Equal("tongfang-ansi-101", canglongMatch!.Profile);
+        Assert.Equal(DeviceRegistry.StatusExperimental, canglongMatch.Status);
+
+        // 带 dmi_boards 约束的条目在无 DMI 信息时不应误匹配
+        Assert.Null(registry.Match(canglongDesc, null));
+        Assert.Null(registry.Match(canglongDesc, "OTHER BOARD"));
+
+        var ce00Desc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9,
+            @"\?\hid#vid_048d&pid_ce00&mi_00#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
+        Assert.Null(registry.Match(ce00Desc, "MECHREVO CANGLONG Series-X6xR55xY"));
+    }
+
     private static string FindRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

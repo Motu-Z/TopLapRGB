@@ -66,6 +66,9 @@ internal sealed class DeviceRegistry
             if (entry.InterfaceNumber != descriptor.InterfaceNumber) continue;
             if (!string.IsNullOrWhiteSpace(entry.DmiBoard)
                 && !string.Equals(entry.DmiBoard.Trim(), dmiBoard?.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+            if (entry.DmiBoards is { Count: > 0 }
+                && !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b)
+                    && string.Equals(b.Trim(), dmiBoard?.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
             return entry;
         }
         return null;
@@ -130,6 +133,9 @@ internal sealed class DeviceRegistration
 
     [JsonPropertyName("dmi_board")]
     public string? DmiBoard { get; set; }
+
+    [JsonPropertyName("dmi_boards")]
+    public List<string>? DmiBoards { get; set; }
 
     [JsonPropertyName("profile")]
     public string Profile { get; set; } = "";

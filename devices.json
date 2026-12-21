@@ -8,6 +8,7 @@
       "interface_number": 1,
       "protocol": "hid_8x65",
       "dmi_board": null,
+      "dmi_boards": ["MECHREVO CANGLONG Series-X6xR55xY"],
       "profile": "tongfang-ansi-101",
       "status": "experimental"
     }

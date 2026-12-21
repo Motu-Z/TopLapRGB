@@ -60,7 +60,7 @@ public static class FirmwareCodec
         new(CustomFrameCode, "自定义画面", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
     ];
 
-    public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x16, 0x20, 0x22];
+    public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x22];
 
     private const byte HandshakeCommand = 0x80;
     private const byte ReadLightingCommand = 0x88;
