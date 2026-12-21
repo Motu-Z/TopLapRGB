@@ -219,6 +219,22 @@ export const EFFECT_PALETTE: Record<string, string[]> = {
   'sys-telemetry': ['#73b09c', '#c9b473', '#c97b7b'],
 };
 
+export interface PalettePreset {
+  id: string;
+  nameKey: string;
+  zh: string;
+  en: string;
+  colors: string[];
+}
+
+export const PALETTE_PRESETS: PalettePreset[] = [
+  { id: 'warm-desk', nameKey: 'paletteWarmDesk', zh: '暖白书桌', en: 'Warm Desk', colors: ['#fff1d6', '#ffd8a6', '#ffb870', '#e89b5a'] },
+  { id: 'ice-aurora', nameKey: 'paletteIceAurora', zh: '冰青极光', en: 'Ice Aurora', colors: ['#9bc0c9', '#588a97', '#7de2d1', '#3d6e8c'] },
+  { id: 'sunset-glow', nameKey: 'paletteSunsetGlow', zh: '日落余晖', en: 'Sunset Glow', colors: ['#ff7e5f', '#feb47b', '#d86c8a', '#5a4b81'] },
+  { id: 'forest-moss', nameKey: 'paletteForestMoss', zh: '森林萤火', en: 'Forest Moss', colors: ['#1d3b2f', '#3e7c59', '#8fd19e', '#d8f3a2'] },
+  { id: 'soft-neon', nameKey: 'paletteSoftNeon', zh: '低饱和霓虹', en: 'Soft Neon', colors: ['#6cb8d6', '#8b9fe8', '#c98fd6', '#e88aa4'] },
+];
+
 /** One-line description of what each effect actually does (shown on gallery cards). */
 export const EFFECT_DESC: Record<string, { zh: string; en: string }> = {
   static: { zh: '整盘单色、渐变或分区涂色', en: 'Solid, gradient or zone fill' },

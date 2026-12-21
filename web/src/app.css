@@ -1405,6 +1405,36 @@ main {
   justify-content: flex-end;
   gap: 6px;
 }
+
+.palette-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.palette-preset {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--key-stroke);
+  border-radius: var(--radius-control);
+  background-image: var(--preset);
+  box-shadow: var(--shadow-card);
+  cursor: pointer;
+  transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.palette-preset:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.palette-preset:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
 .swatch-chip {
   position: relative;
   display: inline-flex;

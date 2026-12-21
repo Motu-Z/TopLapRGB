@@ -10,6 +10,7 @@
     PALETTE_FALLBACK,
     PALETTE_MAX,
     PALETTE_MIN,
+    PALETTE_PRESETS,
     PER_KEY_STYLE_ID,
   } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
@@ -69,6 +70,11 @@
     if (pal.length >= max) return;
     pal.push(PALETTE_FALLBACK[pal.length % PALETTE_FALLBACK.length]);
     layer.params[key] = pal.join(',');
+  }
+  function applyPalettePreset(def: ParamDef, colors: string[]) {
+    if (!layer) return;
+    const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX));
+    layer.params[def.key] = colors.slice(0, max).join(',');
   }
   function delPaletteColor(key: string, idx: number, def: ParamDef) {
     if (!layer) return;
@@ -154,6 +160,19 @@
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
           </button>
         {/if}
+      </div>
+      <div class="palette-presets" role="group" aria-label={store.t('palettePresets')}>
+        {#each PALETTE_PRESETS as preset (preset.id)}
+          {@const presetName = store.t(preset.nameKey)}
+          <button
+            type="button"
+            class="palette-preset"
+            title={presetName}
+            aria-label={`${store.t('palettePresets')}: ${presetName}`}
+            style={`--preset: linear-gradient(135deg, ${preset.colors.join(', ')})`}
+            onclick={() => applyPalettePreset(def, preset.colors)}
+          ></button>
+        {/each}
       </div>
     </div>
   {:else}
