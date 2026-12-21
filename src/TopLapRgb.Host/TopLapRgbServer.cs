@@ -33,6 +33,7 @@ public sealed class TopLapRgbServerOptions
     public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
     public string? Token { get; init; }
+    public int PreferredPort { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
 }
 
@@ -71,6 +72,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private HidDeviceChangeMonitor? _deviceChanges;
     private string _url = "";
     private int _port;
+    private bool _portFallback;
     private int _clientCount;
     private bool _stopping;
 
@@ -110,6 +112,10 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     }
 
     public string Url => _url;
+    public int Port => _port;
+    public bool PortFallback => _portFallback;
+
+    public static bool IsValidPreferredPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
     public string Token => _token;
     public IFirmwareController Firmware => _runtime.Firmware;
     public KeyboardLayout Layout => _runtime.Layout;
@@ -118,8 +124,33 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     public Task StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
+        TcpListener listener;
+        _portFallback = false;
+        int requestedPort = _options.PreferredPort;
+        if (requestedPort != 0 && IsValidPreferredPort(requestedPort))
+        {
+            listener = new TcpListener(IPAddress.Loopback, requestedPort);
+            try
+            {
+                listener.Start();
+            }
+            catch (SocketException ex)
+            {
+                Report($"warning: preferred port {requestedPort} unavailable ({ex.SocketErrorCode}), falling back to random port");
+                listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                _portFallback = true;
+            }
+        }
+        else
+        {
+            if (requestedPort != 0)
+            {
+                Report($"warning: invalid preferred port {requestedPort}, using random port");
+            }
+            listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+        }
         _port = ((IPEndPoint)listener.LocalEndpoint).Port;
         _url = $"http://127.0.0.1:{_port}";
         _listener = listener;
@@ -347,6 +378,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                         _options.Telemetry != null,
                         firmware.CanRead,
                         firmware.CanWritePersist),
+                    Server: new ServerPayload(_options.PreferredPort, _port, _portFallback),
                     State: state);
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;

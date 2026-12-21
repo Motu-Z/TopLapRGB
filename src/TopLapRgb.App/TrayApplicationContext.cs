@@ -363,7 +363,7 @@ internal sealed class TrayApplicationContext : IDisposable
     }
 
     private void OpenConsole() =>
-        Process.Start(new ProcessStartInfo(_consoleUrl) { UseShellExecute = true });
+        ConsoleBrowserLauncher.Open(_consoleUrl, _server.Runtime.GetStateSnapshot().OpenInAppWindow);
 
     private void SetBrightness(int percent)
     {

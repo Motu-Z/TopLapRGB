@@ -14,6 +14,8 @@ public sealed class LightingState
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;
     public double DcSpeedScale { get; set; } = 0.7;
+    public bool OpenInAppWindow { get; set; } = true;
+    public int PreferredPort { get; set; }
     public List<LayerState> Layers { get; set; } = new();
 }
 

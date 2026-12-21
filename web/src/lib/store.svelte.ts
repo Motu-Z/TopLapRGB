@@ -23,7 +23,7 @@ const IDLE_PRESETS = [0, 10, 180];
 
 type ScalarFields = Pick<LightingState,
   'hwCap' | 'runMode' | 'powerEnv' | 'brightness' | 'targetFps' | 'globalSpeedScale'
-  | 'useGlobalInput' | 'idleTimeoutSeconds' | 'dcPolicy' | 'dcMaxFps' | 'dcBrightnessCap' | 'dcSpeedScale'>;
+  | 'useGlobalInput' | 'idleTimeoutSeconds' | 'dcPolicy' | 'dcMaxFps' | 'dcBrightnessCap' | 'dcSpeedScale' | 'openInAppWindow' | 'preferredPort'>;
 const PRESET_KEY = 'tlr.presets';
 const PRESET_BAK_KEY = 'tlr.presets.bak';
 const SKIP_KEY = 'tlr.skipHome';
@@ -199,6 +199,7 @@ class AppStore {
   leaseWarning = $state('');
   device = $state<DeviceInfo>({ attached: false, driverId: '', key: '', layoutId: '', layoutName: '' });
   appVersion = $state('');
+  serverInfo = $state<{ preferredPort: number; actualPort: number; portFallback: boolean }>({ preferredPort: 0, actualPort: 0, portFallback: false });
   capabilities = $state<Capabilities>({
     audioAvailable: false,
     screenAvailable: false,
@@ -230,6 +231,8 @@ class AppStore {
   targetFps = $state(15);
   globalSpeedScale = $state(1);
   useGlobalInput = $state(true);
+  openInAppWindow = $state(true);
+  preferredPort = $state(0);
   idleTimeoutSeconds = $state(0);
   dcPolicy = $state<DcPolicy>('Normal');
   dcMaxFps = $state(15);
@@ -261,6 +264,8 @@ class AppStore {
     targetFps: 15,
     globalSpeedScale: 1,
     useGlobalInput: true,
+    openInAppWindow: true,
+    preferredPort: 0,
     idleTimeoutSeconds: 0,
     dcPolicy: 'Normal',
     dcMaxFps: 15,
@@ -465,6 +470,8 @@ class AppStore {
       targetFps: clamp(Math.round(this.targetFps), 1, 120),
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
+      openInAppWindow: this.openInAppWindow,
+      preferredPort: this.preferredPort,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, 120),
@@ -487,6 +494,9 @@ class AppStore {
     this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
     this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     this.useGlobalInput = st.useGlobalInput !== false;
+    this.openInAppWindow = st.openInAppWindow !== false;
+    const pp = Math.round(num(st.preferredPort, 0));
+    this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
     this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
@@ -574,6 +584,7 @@ class AppStore {
     this.hardwareFaulted = b.hardwareFaulted ?? false;
     this.leaseWarning = typeof b.leaseWarning === 'string' ? b.leaseWarning : '';
     if (b.device) this.device = { ...b.device };
+    if (b.server) this.serverInfo = { ...b.server };
     this.capabilities = b.capabilities ?? {
       audioAvailable: true,
       screenAvailable: true,
@@ -642,6 +653,8 @@ class AppStore {
       dcMaxFps: this.dcMaxFps,
       dcBrightnessCap: this.dcBrightnessCap,
       dcSpeedScale: this.dcSpeedScale,
+      openInAppWindow: this.openInAppWindow,
+      preferredPort: this.preferredPort,
     };
   }
 
@@ -657,6 +670,9 @@ class AppStore {
     const targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, 120);
     const globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     const useGlobalInput = st.useGlobalInput !== false;
+    const openInAppWindow = st.openInAppWindow !== false;
+    const ppRaw = Math.round(num(st.preferredPort, 0));
+    const preferredPort = (ppRaw === 0 || (ppRaw >= 1024 && ppRaw <= 65535)) ? ppRaw : 0;
     const idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     const dcPolicy: DcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
     const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, 120);
@@ -669,6 +685,8 @@ class AppStore {
     const takeTargetFps = this.targetFps === c.targetFps;
     const takeGlobalSpeedScale = this.globalSpeedScale === c.globalSpeedScale;
     const takeUseGlobalInput = this.useGlobalInput === c.useGlobalInput;
+    const takeOpenInAppWindow = this.openInAppWindow === c.openInAppWindow;
+    const takePreferredPort = this.preferredPort === c.preferredPort;
     const takeIdleTimeout = this.idleTimeoutSeconds === c.idleTimeoutSeconds;
     const takeDcPolicy = this.dcPolicy === c.dcPolicy;
     const takeDcMaxFps = this.dcMaxFps === c.dcMaxFps;
@@ -681,6 +699,8 @@ class AppStore {
       targetFps: takeTargetFps ? targetFps : this.targetFps,
       globalSpeedScale: takeGlobalSpeedScale ? globalSpeedScale : this.globalSpeedScale,
       useGlobalInput: takeUseGlobalInput ? useGlobalInput : this.useGlobalInput,
+      openInAppWindow: takeOpenInAppWindow ? openInAppWindow : this.openInAppWindow,
+      preferredPort: takePreferredPort ? preferredPort : this.preferredPort,
       idleTimeoutSeconds: takeIdleTimeout ? idleTimeoutSeconds : this.idleTimeoutSeconds,
       dcPolicy: takeDcPolicy ? dcPolicy : this.dcPolicy,
       dcMaxFps: takeDcMaxFps ? dcMaxFps : this.dcMaxFps,
@@ -690,6 +710,7 @@ class AppStore {
     const changed = this.hwCap !== hwCap || this.powerEnv !== powerEnv
       || this.runMode !== next.runMode || this.brightness !== next.brightness || this.targetFps !== next.targetFps
       || this.globalSpeedScale !== next.globalSpeedScale || this.useGlobalInput !== next.useGlobalInput
+      || this.openInAppWindow !== next.openInAppWindow || this.preferredPort !== next.preferredPort
       || this.idleTimeoutSeconds !== next.idleTimeoutSeconds || this.dcPolicy !== next.dcPolicy
       || this.dcMaxFps !== next.dcMaxFps || this.dcBrightnessCap !== next.dcBrightnessCap
       || this.dcSpeedScale !== next.dcSpeedScale;
@@ -702,6 +723,8 @@ class AppStore {
     this.targetFps = next.targetFps;
     this.globalSpeedScale = next.globalSpeedScale;
     this.useGlobalInput = next.useGlobalInput;
+    this.openInAppWindow = next.openInAppWindow;
+    this.preferredPort = next.preferredPort;
     this.idleTimeoutSeconds = next.idleTimeoutSeconds;
     this.dcPolicy = next.dcPolicy;
     this.dcMaxFps = next.dcMaxFps;
@@ -716,6 +739,8 @@ class AppStore {
     if (takeTargetFps) c.targetFps = targetFps;
     if (takeGlobalSpeedScale) c.globalSpeedScale = globalSpeedScale;
     if (takeUseGlobalInput) c.useGlobalInput = useGlobalInput;
+    if (takeOpenInAppWindow) c.openInAppWindow = openInAppWindow;
+    if (takePreferredPort) c.preferredPort = preferredPort;
     if (takeIdleTimeout) c.idleTimeoutSeconds = idleTimeoutSeconds;
     if (takeDcPolicy) c.dcPolicy = dcPolicy;
     if (takeDcMaxFps) c.dcMaxFps = dcMaxFps;
@@ -730,6 +755,8 @@ class AppStore {
     c.targetFps = snapshot.targetFps;
     c.globalSpeedScale = snapshot.globalSpeedScale;
     c.useGlobalInput = snapshot.useGlobalInput;
+    c.openInAppWindow = snapshot.openInAppWindow;
+    c.preferredPort = snapshot.preferredPort;
     c.idleTimeoutSeconds = snapshot.idleTimeoutSeconds;
     c.dcPolicy = snapshot.dcPolicy;
     c.dcMaxFps = snapshot.dcMaxFps;
@@ -818,7 +845,7 @@ class AppStore {
   private trackAll(): void {
     void [
       this.hwCap, this.runMode, this.powerEnv, this.brightness, this.targetFps,
-      this.globalSpeedScale, this.useGlobalInput, this.idleTimeoutSeconds,
+      this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow, this.preferredPort, this.idleTimeoutSeconds,
       this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
     ];
     for (const l of this.layers) {
@@ -1332,6 +1359,8 @@ class AppStore {
       targetFps: 15,
       globalSpeedScale: 1,
       useGlobalInput: true,
+      openInAppWindow: this.openInAppWindow,
+      preferredPort: this.preferredPort,
       idleTimeoutSeconds: 0,
       dcPolicy: 'Normal',
       dcMaxFps: 15,

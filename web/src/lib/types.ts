@@ -126,6 +126,8 @@ export interface LightingState {
   dcMaxFps: number;
   dcBrightnessCap: number;
   dcSpeedScale: number;
+  openInAppWindow?: boolean;
+  preferredPort?: number;
   layers: WireLayerState[];
 }
 
@@ -135,6 +137,12 @@ export interface DeviceInfo {
   key: string;
   layoutId: string;
   layoutName: string;
+}
+
+export interface ServerInfo {
+  preferredPort: number;
+  actualPort: number;
+  portFallback: boolean;
 }
 
 export interface Bootstrap {
@@ -147,6 +155,7 @@ export interface Bootstrap {
   leaseWarning?: string;
   capabilities?: Capabilities;
   device?: DeviceInfo;
+  server?: ServerInfo;
 }
 
 /* UI layer model (numeric id, normalized blend names, Set mask). */

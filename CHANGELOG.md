@@ -2,7 +2,12 @@
 
 ## [未发布]
 
+### 新增
+- 新增可选设置 `openInAppWindow`（默认 `true`）：打开控制台网页时优先尝试以 Edge/Chrome `--app` 独立无地址栏小窗启动，未安装或启动失败自动静默回退至系统默认浏览器
+- 新增可选设置 `preferredPort`（默认 `0` 随机端口，允许 `0` 或 `1024–65535`）：启动时优先绑定首选回环端口，被占用或无权限时记录警告并自动回退到随机空闲端口，实际端口与 `portFallback` 状态同步返回给前端
+
 ### 变更
+- 音频采集依赖由 `NAudio` 元包改为仅引用 `NAudio.Wasapi`，发布包不再携带 `NAudio.WinForms` / `Midi` / `Asio` / `WinMM` 等无关程序集；显式声明 `Microsoft.Win32.SystemEvents` 以保证电源状态监听不受影响
 - （v0.2.3）`TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, 0)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
 - （v0.2.3）`KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备（`PublishAot=true` 暂缓启用，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定后再评估；`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`）
 

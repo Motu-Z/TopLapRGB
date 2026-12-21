@@ -226,6 +226,7 @@ internal static class Program
                     saveGate.Release();
                 }
             },
+            PreferredPort = state.PreferredPort,
             LeaseWarning = leaseWarning,
             Log = msg => Console.WriteLine(msg),
             StatePersistAsync = PersistStateAsync,
@@ -331,7 +332,7 @@ internal static class Program
             server.StartAsync().GetAwaiter().GetResult();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             Console.WriteLine($"TopLapRGB: {server.Url}");
-            if (!args.Contains("--no-browser")) OpenBrowser(server.Url);
+            if (!args.Contains("--no-browser")) OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
             if (consoleMode)
             {
                 exit.Task.GetAwaiter().GetResult();
@@ -381,17 +382,8 @@ internal static class Program
 
     private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
 
-    private static void OpenBrowser(string url)
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"无法自动打开浏览器: {ex.Message}");
-        }
-    }
+    private static void OpenBrowser(string url, bool openInAppWindow) =>
+        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => Console.Error.WriteLine(msg));
 
     private static string FindLayoutFile(string[] args, IDeviceDriverEntry[] drivers)
     {

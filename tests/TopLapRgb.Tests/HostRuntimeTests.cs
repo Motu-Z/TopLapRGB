@@ -3119,6 +3119,41 @@ public class HostRuntimeTests
         }
     }
 
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(1024, true)]
+    [InlineData(8080, true)]
+    [InlineData(65535, true)]
+    [InlineData(-1, false)]
+    [InlineData(80, false)]
+    [InlineData(1023, false)]
+    [InlineData(65536, false)]
+    public void PreferredPort_Validation(int port, bool expected)
+    {
+        Assert.Equal(expected, TopLapRgbServer.IsValidPreferredPort(port));
+    }
+
+    [Fact]
+    public async Task Server_FallsBackToRandomPort_WhenPreferredPortOccupied()
+    {
+        using var blocker = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        blocker.Start();
+        int occupiedPort = ((System.Net.IPEndPoint)blocker.LocalEndpoint).Port;
+
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            PreferredPort = occupiedPort,
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+
+        Assert.True(server.PortFallback);
+        Assert.NotEqual(occupiedPort, server.Port);
+        Assert.InRange(server.Port, 1, 65535);
+    }
+
     private static void AssertLayersEqual(LightingState expected, LightingState actual)
     {
         Assert.Equal(expected.Brightness, actual.Brightness, 6);

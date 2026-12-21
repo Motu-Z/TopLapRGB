@@ -256,6 +256,40 @@
             <span class="set-label">{store.t('skipHome')}</span>
             <button type="button" class="md-switch" role="switch" aria-checked={store.skipHome} aria-label={store.t('skipHome')} onclick={() => store.setSkipHome(!store.skipHome)}></button>
           </div>
+          <div class="set-row">
+            <span class="set-label">{store.t('setOpenInAppWindow')}</span>
+            <button type="button" class="md-switch" role="switch" aria-checked={store.openInAppWindow} aria-label={store.t('setOpenInAppWindow')} onclick={() => store.openInAppWindow = !store.openInAppWindow}></button>
+          </div>
+          <div class="set-row stack">
+            <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:12px;">
+              <span class="set-label">{store.t('setLocalPort')}</span>
+              <input
+                type="number"
+                class="num-input"
+                min="0"
+                max="65535"
+                step="1"
+                value={store.preferredPort}
+                aria-label={store.t('setLocalPort')}
+                onchange={(e) => {
+                  const raw = Number((e.currentTarget as HTMLInputElement).value);
+                  const valid = Number.isInteger(raw) && (raw === 0 || (raw >= 1024 && raw <= 65535));
+                  if (valid) {
+                    store.preferredPort = raw;
+                  } else {
+                    store.showToast(store.t('setLocalPortInvalid'));
+                    (e.currentTarget as HTMLInputElement).value = String(store.preferredPort);
+                  }
+                }}
+              />
+            </div>
+            <p class="set-note" style="margin:4px 0 0;opacity:0.78;font-size:12px;">
+              {store.t('setLocalPortHint')}
+              {#if store.serverInfo.portFallback || (store.serverInfo.preferredPort > 0 && store.serverInfo.actualPort !== store.serverInfo.preferredPort)}
+                {' '}{store.t('setLocalPortFallbackPrefix')}{store.serverInfo.actualPort}
+              {/if}
+            </p>
+          </div>
         </div>
 
         <div class="card set-section">

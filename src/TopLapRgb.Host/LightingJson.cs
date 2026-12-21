@@ -14,6 +14,7 @@ internal sealed record LayoutPayload(string Id, string Name, float Width, float 
 internal sealed record EffectPayload(string Id, string Name, string MinCap, IReadOnlyList<ParamDef> Schema);
 internal sealed record DevicePayload(bool Attached, string DriverId, string Key, string LayoutId, string LayoutName);
 internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, bool FirmwareRead, bool FirmwarePersist);
+internal sealed record ServerPayload(int PreferredPort, int ActualPort, bool PortFallback);
 internal sealed record StateResponsePayload(
     LayoutPayload Layout,
     EffectPayload[] Effects,
@@ -23,6 +24,7 @@ internal sealed record StateResponsePayload(
     string LeaseWarning,
     DevicePayload Device,
     CapabilitiesPayload Capabilities,
+    ServerPayload Server,
     LightingState State);
 internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
 internal sealed record FirmwareSavePayload(bool Persist);
