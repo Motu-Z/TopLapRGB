@@ -52,7 +52,7 @@ public class DiagReportTests
         string root = FindRoot();
         var registry = DeviceRegistry.Load(Path.Combine(root, "devices.json"));
         Assert.True(registry.Configured, registry.Error);
-        Assert.Single(registry.Devices);
+        Assert.Equal(2, registry.Devices.Count);
 
         var canglongDesc = new HidDeviceDescriptor(0x048D, 0x600B, 0xFF03, 0x0001, 1, 65, 9,
             @"\?\hid#vid_048d&pid_600b&mi_01#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
@@ -60,10 +60,21 @@ public class DiagReportTests
         Assert.NotNull(canglongMatch);
         Assert.Equal("tongfang-ansi-101", canglongMatch!.Profile);
         Assert.Equal(DeviceRegistry.StatusExperimental, canglongMatch.Status);
+        Assert.Equal("tongfang-ansi-101", registry.Match(canglongDesc, "MECHREVO YAOSHI Series-X6AR55xY")?.Profile);
+        Assert.Equal("tongfang-ansi-101", registry.Match(canglongDesc, "MECHREVO CANGLONG Series-X6FR55xx")?.Profile);
 
         // 带 dmi_boards 约束的条目在无 DMI 信息时不应误匹配
         Assert.Null(registry.Match(canglongDesc, null));
         Assert.Null(registry.Match(canglongDesc, "OTHER BOARD"));
+
+        var nucDesc = new HidDeviceDescriptor(0x048D, 0x6006, 0xFF03, 0x0001, 1, 65, 9,
+            @"\?\hid#vid_048d&pid_6006&mi_01#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
+        var nucMatch = registry.Match(nucDesc, "Intel Corporation LAPKC71F");
+        Assert.NotNull(nucMatch);
+        Assert.Equal("tongfang-gm5-ansi-85", nucMatch!.Profile);
+        Assert.Equal(DeviceRegistry.StatusExperimental, nucMatch.Status);
+        Assert.Null(registry.Match(nucDesc, null));
+        Assert.Null(registry.Match(nucDesc, "MECHREVO CANGLONG Series-X6xR55xY"));
 
         var ce00Desc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9,
             @"\?\hid#vid_048d&pid_ce00&mi_00#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");

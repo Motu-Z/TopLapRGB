@@ -410,6 +410,8 @@ internal static class Program
             return FindLayoutByName("generic-ansi-104.json")
                 ?? throw new FileNotFoundException("layouts/generic-ansi-104.json not found.");
         }
+        string? dmiLayout = FindDmiLayout();
+        if (dmiLayout != null) return dmiLayout;
         foreach (var driver in drivers)
         {
             string? path = FindLayoutByName(driver.DefaultLayoutId + ".json");
@@ -419,12 +421,36 @@ internal static class Program
             ?? throw new FileNotFoundException("layouts/generic-ansi-104.json not found.");
     }
 
-    private static string? FindLayoutByName(string name)
+    private static string? FindDmiLayout()
+    {
+        try
+        {
+            string? devicesPath = FindFileUp("devices.json");
+            if (devicesPath == null) return null;
+            string? board = SystemBoardInfo.ReadBoard();
+            if (string.IsNullOrWhiteSpace(board)) return null;
+            string? profile = DeviceLayoutMap.ResolveProfile(File.ReadAllText(devicesPath), board,
+                name => FindLayoutByName(name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json") != null);
+            if (profile == null) return null;
+            string fileName = profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json";
+            string? path = FindLayoutByName(fileName);
+            if (path != null) Console.WriteLine($"[布局] DMI 主板 {board} 匹配 {profile}");
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string? FindLayoutByName(string name) => FindFileUp(Path.Combine("layouts", name));
+
+    private static string? FindFileUp(string relativePath)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null)
         {
-            string candidate = Path.Combine(dir.FullName, "layouts", name);
+            string candidate = Path.Combine(dir.FullName, relativePath);
             if (File.Exists(candidate)) return candidate;
             dir = dir.Parent;
         }

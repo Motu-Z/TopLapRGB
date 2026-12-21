@@ -15,6 +15,23 @@ public sealed class DeviceCompatibilityTests
         + "\"effectCode\":2,\"speed\":5,\"brightness\":100,\"directionByte\":0,\"rawSpeedByte\":5,\"rawBrightnessByte\":50}";
 
     [Fact]
+    public void DeviceLayoutMap_ResolvesProfileByDmiBoardAndSkipsMissingLayout()
+    {
+        string root = Path.GetDirectoryName(Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!)!;
+        string json = File.ReadAllText(Path.Combine(root, "devices.json"));
+        bool HasLayout(string name) => File.Exists(TestLayouts.FindLayoutFile(name + ".json"));
+
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6xR55xY", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO YAOSHI Series-X6AR55xY", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6FR55xx", HasLayout));
+        Assert.Equal("tongfang-gm5-ansi-85", DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "OTHER BOARD", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, null, HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", _ => false));
+        Assert.Null(DeviceLayoutMap.ResolveProfile("not json", "Intel Corporation LAPKC71F", HasLayout));
+    }
+
+    [Fact]
     public void RestoreStore_ReadsLegacyTongfangMarker()
     {
         using var scope = new TempMarkerScope();

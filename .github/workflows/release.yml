@@ -80,6 +80,8 @@ jobs:
           Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force
+          Copy-Item -Path devices.json -Destination dist/fd/TopLapRGB/devices.json -Force
+          Copy-Item -Path devices.json -Destination dist/sc/TopLapRGB/devices.json -Force
           Copy-Item -Path devices.json -Destination dist/diag/TopLapRgb.Diag/devices.json -Force
           Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
           Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
