@@ -1,19 +1,41 @@
 using System.Diagnostics;
-using System.Drawing;
-using System.Windows.Forms;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using TopLapRgb.Core;
 using TopLapRgb.Host;
 
 namespace TopLapRgb.App;
 
-internal sealed class TrayApplicationContext : ApplicationContext
+internal sealed class TrayApplicationContext : IDisposable
 {
     private const int TooltipMaxLength = 63;
+    private const uint TrayIconId = 1;
     private const string TrayIconResourceName = "TopLapRgb.App.Assets.TopLapRGB.ico";
     private const string TrayDarkResourceName = "TopLapRgb.App.Assets.tray-on-dark.bin";
     private const string TrayLightResourceName = "TopLapRgb.App.Assets.tray-on-light.bin";
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+
+    private const uint WmDestroy = 0x0002;
+    private const uint WmSettingChange = 0x001A;
+    private const uint WmDisplayChange = 0x007E;
+    private const uint WmLButtonUp = 0x0202;
+    private const uint WmRButtonUp = 0x0205;
+    private const uint WmDpiChanged = 0x02E0;
+    private const uint WmThemeChanged = 0x031A;
+    private const uint WmTrayIcon = 0x8000 + 1;
+    private const uint WmExitTray = 0x8000 + 2;
+
+    private const uint NimAdd = 0x00000000;
+    private const uint NimModify = 0x00000001;
+    private const uint NimDelete = 0x00000002;
+
+    private const uint NifMessage = 0x00000001;
+    private const uint NifIcon = 0x00000002;
+    private const uint NifTip = 0x00000004;
+
+    private const int SmCxSmIcon = 49;
+    private static readonly IntPtr IdiApplication = new(32512);
+    private static int _classSequence;
 
     private readonly TopLapRgbServer _server;
     private readonly string _consoleUrl;
@@ -21,14 +43,21 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly string? _deviceMessage;
     private readonly string _leaseWarning;
     private readonly Func<Task> _shutdownAsync;
-    private readonly NotifyIcon _notifyIcon;
     private readonly TrayIconSet _onDark = TrayIconSet.Load(TrayDarkResourceName);
     private readonly TrayIconSet _onLight = TrayIconSet.Load(TrayLightResourceName);
-    private readonly Icon? _fallbackIcon;
-    private readonly ThemeChangeWindow _themeWindow;
-    private Icon? _currentIcon;
+    private readonly uint _wmTaskbarCreated;
+    private readonly WndProc _wndProc;
+    private readonly IntPtr _hInstance;
+    private readonly string _className;
+
+    private IntPtr _hwnd;
+    private bool _classRegistered;
+    private IntPtr _fallbackIcon;
+    private bool _ownsFallbackIcon;
+    private IntPtr _currentIcon;
     private bool _darkTaskbar;
     private int _iconSize;
+    private bool _disposed;
 
     public TrayApplicationContext(
         TopLapRgbServer server,
@@ -45,31 +74,81 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _leaseWarning = leaseWarning ?? "";
         _shutdownAsync = shutdownAsync;
 
-        _fallbackIcon = LoadTrayIcon();
-        _darkTaskbar = !IsTaskbarLight();
-        _iconSize = SystemInformation.SmallIconSize.Width;
-        _currentIcon = SelectTrayIcon();
-        _notifyIcon = new NotifyIcon
+        _wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        _hInstance = GetModuleHandleW(null);
+        _className = "TopLapRgbTray_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _classSequence);
+        _wndProc = WindowProc;
+
+        var wc = new WndClassEx
         {
-            Icon = _currentIcon ?? SystemIcons.Application,
-            Visible = true,
+            cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
+            lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_wndProc),
+            hInstance = _hInstance,
+            lpszClassName = _className,
         };
-        _notifyIcon.MouseClick += OnTrayMouseClick;
-        _themeWindow = new ThemeChangeWindow(OnEnvironmentChanged);
+        if (RegisterClassExW(ref wc) == 0)
+            throw new InvalidOperationException("RegisterClassExW 失败 Win32 " + Marshal.GetLastWin32Error());
+        _classRegistered = true;
+
+        // 必须使用隐藏顶级窗口（而非 HWND_MESSAGE），否则收不到 WM_SETTINGCHANGE 与 TaskbarCreated。
+        _hwnd = CreateWindowExW(0, _className, "TopLapRGB.Tray", 0, 0, 0, 0, 0,
+            IntPtr.Zero, IntPtr.Zero, _hInstance, IntPtr.Zero);
+        if (_hwnd == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            UnregisterClassW(_className, _hInstance);
+            _classRegistered = false;
+            throw new InvalidOperationException("CreateWindowExW 失败 Win32 " + err);
+        }
+
+        _darkTaskbar = !IsTaskbarLight();
+        _iconSize = GetSmallIconSize(_hwnd);
+        _fallbackIcon = LoadFallbackIcon(_iconSize, out _ownsFallbackIcon);
+        _currentIcon = SelectTrayIcon(_darkTaskbar, _iconSize);
+        AddTrayIcon();
         Log("托盘图标：" + (_darkTaskbar ? "深色" : "浅色") + "任务栏 " + _iconSize + "px");
         RefreshStatus();
     }
 
-    private static Icon? LoadTrayIcon()
+    private static IntPtr LoadFallbackIcon(int size, out bool ownsHandle)
     {
         // 兜底图标同样来自嵌入资源，运行时不依赖外部文件。
         using var stream = typeof(TrayApplicationContext).Assembly.GetManifestResourceStream(TrayIconResourceName);
-        if (stream == null) return null;
-        return new Icon(stream, SystemInformation.SmallIconSize);
+        if (stream != null)
+        {
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            IntPtr icon = TrayIconSet.CreateIconFromIcoBytes(ms.ToArray(), size);
+            if (icon != IntPtr.Zero)
+            {
+                ownsHandle = true;
+                return icon;
+            }
+        }
+        ownsHandle = false;
+        return LoadIconW(IntPtr.Zero, IdiApplication);
     }
 
-    private Icon? SelectTrayIcon() =>
-        (_darkTaskbar ? _onDark : _onLight).CreateIcon(_iconSize) ?? _fallbackIcon;
+    private IntPtr SelectTrayIcon(bool dark, int size)
+    {
+        IntPtr icon = (dark ? _onDark : _onLight).CreateIcon(size);
+        return icon != IntPtr.Zero ? icon : _fallbackIcon;
+    }
+
+    private static int GetSmallIconSize(IntPtr hwnd)
+    {
+        try
+        {
+            uint dpi = hwnd != IntPtr.Zero ? GetDpiForWindow(hwnd) : 0;
+            if (dpi == 0) dpi = GetDpiForSystem();
+            if (dpi > 0) return Math.Clamp(GetSystemMetricsForDpi(SmCxSmIcon, dpi), 16, 48);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // 旧版系统缺少 DPI API 时回退到标准 GetSystemMetrics。
+        }
+        return Math.Clamp(GetSystemMetrics(SmCxSmIcon), 16, 48);
+    }
 
     private static bool IsTaskbarLight()
     {
@@ -87,39 +166,104 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return false;
     }
 
+    private IntPtr WindowProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        if (msg == WmTrayIcon)
+        {
+            uint mouseMsg = (uint)((long)lParam & 0xFFFF);
+            if (mouseMsg == WmLButtonUp)
+            {
+                RunUi(OpenConsole);
+                return IntPtr.Zero;
+            }
+            if (mouseMsg == WmRButtonUp)
+            {
+                ShowTrayMenu();
+                return IntPtr.Zero;
+            }
+        }
+        else if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated)
+        {
+            AddTrayIcon();
+            Log("检测到资源管理器重启，已重新注册托盘图标");
+            return IntPtr.Zero;
+        }
+        else if (msg is WmSettingChange or WmDisplayChange or WmThemeChanged or WmDpiChanged)
+        {
+            OnEnvironmentChanged();
+        }
+        else if (msg == WmExitTray)
+        {
+            ExitTray();
+            return IntPtr.Zero;
+        }
+        else if (msg == WmDestroy)
+        {
+            PostQuitMessage(0);
+            return IntPtr.Zero;
+        }
+        return DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+
+    private void AddTrayIcon()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        var nid = CreateNotifyIconData();
+        nid.uFlags = NifMessage | NifIcon | NifTip;
+        nid.hIcon = _currentIcon;
+        nid.szTip = BuildTooltip();
+        Shell_NotifyIconW(NimAdd, ref nid);
+    }
+
+    private void RemoveTrayIcon()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        var nid = CreateNotifyIconData();
+        Shell_NotifyIconW(NimDelete, ref nid);
+    }
+
+    private NotifyIconData CreateNotifyIconData() => new()
+    {
+        cbSize = (uint)Marshal.SizeOf<NotifyIconData>(),
+        hWnd = _hwnd,
+        uID = TrayIconId,
+        uCallbackMessage = WmTrayIcon,
+        szTip = "",
+    };
+
     private void OnEnvironmentChanged()
     {
         bool dark = !IsTaskbarLight();
-        int size = Math.Clamp(SystemInformation.SmallIconSize.Width, 16, 48);
+        int size = GetSmallIconSize(_hwnd);
         if (dark == _darkTaskbar && size == _iconSize) return;
 
-        Icon? next = (dark ? _onDark : _onLight).CreateIcon(size) ?? _fallbackIcon;
-        if (next == null) return;
+        IntPtr next = SelectTrayIcon(dark, size);
+        if (next == IntPtr.Zero) return;
 
-        Icon? previous = _currentIcon;
+        IntPtr previous = _currentIcon;
         _currentIcon = next;
         _darkTaskbar = dark;
         _iconSize = size;
-        _notifyIcon.Icon = next;
-        if (previous != null && previous != _fallbackIcon) previous.Dispose();
+
+        var nid = CreateNotifyIconData();
+        nid.uFlags = NifIcon | NifTip;
+        nid.hIcon = _currentIcon;
+        nid.szTip = BuildTooltip();
+        Shell_NotifyIconW(NimModify, ref nid);
+
+        if (previous != IntPtr.Zero && previous != _fallbackIcon)
+            TrayIconSet.DestroyIconSafe(previous);
         Log("托盘图标切换：" + (dark ? "深色" : "浅色") + "任务栏 " + size + "px");
-        RefreshStatus();
     }
 
-    private void OnTrayMouseClick(object? sender, MouseEventArgs e)
+    private void ShowTrayMenu()
     {
-        if (e.Button == MouseButtons.Left)
-        {
-            RunUi(OpenConsole);
-            return;
-        }
-        if (e.Button != MouseButtons.Right) return;
         try
         {
             _darkTaskbar = !IsTaskbarLight();
             var state = _server.Runtime.GetStateSnapshot();
             int activeTier = NearestBrightnessTier(state.Brightness);
-            int command = NativeTrayMenu.Show(_themeWindow.Handle, _darkTaskbar, activeTier, state.RunMode);
+            int command = NativeTrayMenu.Show(_hwnd, _darkTaskbar, activeTier, state.RunMode);
             switch (command)
             {
                 case NativeTrayMenu.CommandOpenConsole:
@@ -153,22 +297,45 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
     }
 
-    protected override void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (disposing)
+        if (_disposed) return;
+        _disposed = true;
+
+        try { RemoveTrayIcon(); } catch { }
+        if (_currentIcon != IntPtr.Zero && _currentIcon != _fallbackIcon)
         {
-            _themeWindow.Destroy();
-            try { _notifyIcon.Visible = false; } catch { }
-            _notifyIcon.MouseClick -= OnTrayMouseClick;
-            _notifyIcon.Dispose();
-            if (_currentIcon != null && _currentIcon != _fallbackIcon) _currentIcon.Dispose();
-            _fallbackIcon?.Dispose();
+            TrayIconSet.DestroyIconSafe(_currentIcon);
+            _currentIcon = IntPtr.Zero;
         }
-        base.Dispose(disposing);
+        if (_ownsFallbackIcon && _fallbackIcon != IntPtr.Zero)
+        {
+            TrayIconSet.DestroyIconSafe(_fallbackIcon);
+            _fallbackIcon = IntPtr.Zero;
+        }
+        if (_hwnd != IntPtr.Zero)
+        {
+            DestroyWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
+        if (_classRegistered)
+        {
+            UnregisterClassW(_className, _hInstance);
+            _classRegistered = false;
+        }
+        GC.KeepAlive(_wndProc);
     }
 
-    private void RefreshStatus() =>
-        _notifyIcon.Text = Truncate("TopLapRGB - " + BuildStatusText(), TooltipMaxLength);
+    private void RefreshStatus()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        var nid = CreateNotifyIconData();
+        nid.uFlags = NifTip;
+        nid.szTip = BuildTooltip();
+        Shell_NotifyIconW(NimModify, ref nid);
+    }
+
+    private string BuildTooltip() => Truncate("TopLapRGB - " + BuildStatusText(), TooltipMaxLength);
 
     private string BuildStatusText()
     {
@@ -217,7 +384,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private async Task OnExitClick()
     {
-        var ui = SynchronizationContext.Current;
         try
         {
             await _shutdownAsync().ConfigureAwait(false);
@@ -226,14 +392,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Log("退出清理失败：" + ex.GetType().Name + " " + ex.Message);
         }
-        if (ui != null) ui.Post(_ => ExitTray(), null);
+        if (_hwnd != IntPtr.Zero) PostMessageW(_hwnd, WmExitTray, IntPtr.Zero, IntPtr.Zero);
         else ExitTray();
     }
 
     private void ExitTray()
     {
-        try { _notifyIcon.Visible = false; } catch { }
-        ExitThread();
+        try { RemoveTrayIcon(); } catch { }
+        PostQuitMessage(0);
     }
 
     private void RunUi(Action action)
@@ -253,26 +419,85 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static void Log(string message) => Console.Error.WriteLine("[托盘] " + message);
 
-    /// <summary>隐藏窗口接收系统设置/显示变更消息，按消息刷新托盘图标（不定时轮询）。</summary>
-    private sealed class ThemeChangeWindow : NativeWindow
+    private delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WndClassEx
     {
-        private const int WmSettingChange = 0x001A;
-        private const int WmDisplayChange = 0x007E;
-        private const int WmThemeChanged = 0x031A;
-        private readonly Action _onChange;
-
-        public ThemeChangeWindow(Action onChange)
-        {
-            _onChange = onChange;
-            CreateHandle(new CreateParams());
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-            if (m.Msg is WmSettingChange or WmDisplayChange or WmThemeChanged) _onChange();
-        }
-
-        public void Destroy() => DestroyHandle();
+        public uint cbSize;
+        public uint style;
+        public IntPtr lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public IntPtr hInstance;
+        public IntPtr hIcon;
+        public IntPtr hCursor;
+        public IntPtr hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public IntPtr hIconSm;
     }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NotifyIconData
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Shell_NotifyIconW(uint dwMessage, ref NotifyIconData lpData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern ushort RegisterClassExW(ref WndClassEx wc);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterClassW(string className, IntPtr instance);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint exStyle, string className, string windowName, uint style,
+        int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr param);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DefWindowProcW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern void PostQuitMessage(int nExitCode);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr GetModuleHandleW(string? moduleName);
 }

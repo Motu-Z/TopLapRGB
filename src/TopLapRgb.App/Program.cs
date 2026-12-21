@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Forms;
 using Microsoft.Win32;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
@@ -24,7 +23,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        TryEnablePerMonitorV2DpiAwareness();
         bool consoleMode = args.Contains("--console");
         if (consoleMode || args.Contains("--watch-acpi"))
         {
@@ -340,7 +339,7 @@ internal static class Program
             else
             {
                 using var tray = new TrayApplicationContext(server, server.Url, hardwareAttached, deviceMessage, leaseWarning, ShutdownAsync);
-                Application.Run(tray);
+                RunMessageLoop();
             }
         }
         finally
@@ -456,6 +455,58 @@ internal static class Program
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AllocConsole();
+
+    private static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new(-4);
+
+    private static void TryEnablePerMonitorV2DpiAwareness()
+    {
+        try
+        {
+            SetProcessDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2);
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        catch (DllNotFoundException)
+        {
+        }
+    }
+
+    private static void RunMessageLoop()
+    {
+        while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
+        {
+            TranslateMessage(ref msg);
+            DispatchMessageW(ref msg);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Msg
+    {
+        public IntPtr Hwnd;
+        public uint Message;
+        public IntPtr WParam;
+        public IntPtr LParam;
+        public uint Time;
+        public int PtX;
+        public int PtY;
+        public uint LPrivate;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll", EntryPoint = "GetMessageW", SetLastError = true)]
+    private static extern int GetMessageW(out Msg lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TranslateMessage(ref Msg lpMsg);
+
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")]
+    private static extern IntPtr DispatchMessageW(ref Msg lpMsg);
 }
 
 /// <summary>托盘模式日志落盘：追加写单个文本文件，超限轮转到 .1 保留一份；写失败静默丢弃。</summary>

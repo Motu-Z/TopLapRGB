@@ -2,7 +2,6 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>WinExe</OutputType>
-    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>TopLapRGB</AssemblyName>
     <RootNamespace>TopLapRgb.App</RootNamespace>
     <ApplicationIcon>Assets\TopLapRGB.ico</ApplicationIcon>
