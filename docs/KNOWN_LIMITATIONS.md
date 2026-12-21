@@ -6,8 +6,8 @@
 
 | 限制 | 说明 |
 | --- | --- |
-| 机型范围 | 当前仅支持同方 101 键逐键 HID 机型（VID:PID `048D:600B`）。4 区 / 1 区键盘需社区提供设备 PID 与协议信息后适配。 |
-| 运行时依赖 | 框架依赖版当前需要同时安装 .NET 10 Desktop Runtime 与 ASP.NET Core Runtime（仅本地 HTTP/WebSocket 服务使用了 Kestrel）。 |
+| 机型范围 | 主验证机型为同方 101 键逐键 HID（VID:PID `048D:600B`）；Intel NUC X15（`048D:6006`，85 键 ANSI）为实验性最小支持。4 区 / 1 区键盘需社区提供设备 PID 与协议信息后适配。 |
+| 运行时依赖 | 框架依赖版（`fd`）仅需安装 .NET 10 Desktop Runtime，无需 ASP.NET Core Runtime。 |
 | 熄灯过渡 | 无操作熄灯为直接关闭，暂无渐暗过渡，后续计划提供可选时长。 |
 | 睡眠唤醒 | 已实现挂起交还与唤醒恢复，但缺少睡眠环境下的实测记录。 |
 | 热插拔 | 目标键盘重新插入后自动恢复；笔记本内置键盘无法物理拔插，相关场景未实测。 |
@@ -17,8 +17,8 @@
 
 ## 后续规划
 
-- 移除 `Microsoft.AspNetCore.App` 依赖（改用 `TcpListener` + `WebSocket.CreateFromStream`），让框架依赖版仅需安装 **.NET 10 Desktop Runtime**
 - 分区键盘适配（依赖社区提供设备信息）
+- NativeAOT 发布（计划 0.3.0，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定并替换不兼容 AOT 的 NAudio 后再启用）
 - 熄灯渐暗过渡与可选时长
 - 固件参数编辑与写入界面
 - 内嵌控制台（当前启动默认浏览器）

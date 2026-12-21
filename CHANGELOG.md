@@ -18,8 +18,8 @@
 - 补齐全站界面文案的中英文对照与灯效参数术语
 - 本地服务端口在未指定时记住上次使用的端口：首次启动随机分配后记录 `lastUsedPort`，后续按 `preferredPort` > `lastUsedPort` > 18000–48000 随机探测的顺序选端口；端口被占用回退时只更新 `lastUsedPort`，不覆盖用户指定的 `preferredPort`
 - 音频采集依赖由 `NAudio` 元包改为仅引用 `NAudio.Wasapi`，发布包不再携带 `NAudio.WinForms` / `Midi` / `Asio` / `WinMM` 等无关程序集；显式声明 `Microsoft.Win32.SystemEvents` 以保证电源状态监听不受影响
-- （v0.2.3）`TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, 0)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
-- （v0.2.3）`KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备（`PublishAot=true` 推迟至 0.3.0，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定并替换不兼容 AOT 的 NAudio 后再启用；`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`）
+- `TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, port)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
+- `KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备；`PublishAot=true` 推迟至 0.3.0，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定并替换不兼容 AOT 的 NAudio 后再启用，`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`
 
 ## [0.2.2] - 2026-12-21
 

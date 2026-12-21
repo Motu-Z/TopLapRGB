@@ -23,6 +23,7 @@
 | `StateChanged` | `Action<LightingState>` | 否 | 状态变更回调（克隆快照，锁外触发） |
 | `Log` | `Action<string>` | 否 | 运行日志回调 |
 | `Token` | `string` | 否 | 控制台鉴权令牌；为空时自动生成 |
+| `PreferredPort` | `int` | 否 | 首选回环端口（`0` 表示自动，有效范围 `1024–65535`）；未指定时优先复用状态中记录的 `LastUsedPort` |
 | `ServeEmbeddedUi` | `bool` | 否 | 是否提供内嵌控制台静态资源（默认 `true`） |
 
 信号源类输入均可空；不可用时对应灯效静默退化，不影响运行时启动与控制台访问。宿主负责创建、启动与释放这些平台对象。
@@ -72,7 +73,7 @@ TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", wait, out var leas
 
 当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`、`/api/trigger`、`/ws`（含 `?token=` 与同源校验）以及 `web/src/lib/types.ts`。契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
-宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖，并在运行时配置中声明 `Microsoft.AspNetCore.App` 框架引用（后续移除计划见 [`KNOWN_LIMITATIONS.md`](./KNOWN_LIMITATIONS.md)）。
+宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 
 ## 7. 扩展其他品牌
 
