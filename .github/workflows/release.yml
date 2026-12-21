@@ -57,10 +57,8 @@ jobs:
       - name: Publish TopLapRgb.Diag (standalone tool)
         shell: pwsh
         run: |
-          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
           dotnet publish tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj `
             -c Release -r win-x64 --self-contained true `
-            -p:Version=$ver -p:VersionFromGit=false `
             -p:DebugType=None -p:DebugSymbols=false `
             -p:PublishDocumentationFiles=false `
             -p:SatelliteResourceLanguages=zh-Hans%3Ben `
@@ -75,7 +73,10 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $fdZip   = "TopLapRGB-$tag-win-x64-fd.zip"
           $scZip   = "TopLapRGB-$tag-win-x64.zip"
-          $diagZip = "TopLapRgb.Diag-$tag-win-x64.zip"
+          [xml]$diagProj = Get-Content -Path "tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" -Raw
+          $diagVer = $diagProj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if (-not $diagVer) { throw "Missing <Version> in tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" }
+          $diagZip = "TopLapRgb.Diag-$diagVer-win-x64.zip"
           Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force

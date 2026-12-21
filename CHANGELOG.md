@@ -1,5 +1,24 @@
 # 更新日志
 
+## [0.2.2] - 2026-12-21
+
+### 新增
+- `devices.json` 为 `048D:600B` 补入可选 `dmi_boards` 字段（匹配 `MECHREVO CANGLONG Series-X6xR55xY`）。GM5 同模具存在单键（如 NUC X15）与四分区（如 Umi Pro 3）两种规格，四分区通道（`048D:CE00` / `FF12`）留待之后的更新，当前不登记该规格
+- `RawInputKeyboard` 新增线程安全 `ClearPressed()` 方法，在 `TopLapRgbRuntime` 的 `ReleaseAll`、休眠/唤醒与硬件恢复路径调用，防止漏收 `RI_KEY_BREAK` 后按键永久卡死
+- `TongfangKeyMap` 标注 `tongfang-gm5-ansi-85` 独有 4 键（`Insert`、`ScrLk`、`Menu`、`CtrlR`）TODO，待真机逐槽确认 `hid_offset` 后补齐
+
+### 变更
+- `TopLapRgb.App` 彻底移除 `System.Windows.Forms` 与 `System.Drawing` 依赖（去掉 `<UseWindowsForms>true</UseWindowsForms>`）：托盘改用隐藏顶层窗口（`RegisterClassExW` + `CreateWindowExW`）与 `Shell_NotifyIconW` / `RegisterWindowMessageW("TaskbarCreated")` / `WM_DPICHANGED` / `WM_SETTINGCHANGE` / `WM_DISPLAYCHANGE` / `WM_THEMECHANGED`，图标加载改用 `CreateIconFromResourceEx` 返回原生 `HICON`（支持 ICO/PNG 帧），`Program.cs` 改用 `SetProcessDpiAwarenessContext` 与标准 `GetMessageW` / `TranslateMessage` / `DispatchMessageW` 消息循环，退出通过 `PostMessageW` 投递回托盘线程并严格执行 `NIM_DELETE` / `DestroyIcon` / `DestroyWindow` / `UnregisterClassW` / `PostQuitMessage(0)` 清理
+- `tools/` 可分发工具（`TopLapRgb.Diag` `1.0.0`、`KeySlotFinder` `0.1.0`）改为独立版本号并设置 `<VersionFromGit>false</VersionFromGit>`，不再继承主项目 Git tag；`.github/workflows/release.yml` 发布 `TopLapRgb.Diag` 时改用其自身 csproj 版本号命名压缩包
+- `RippleEffect` 容量由 32 扩至 64，默认环宽由 `0.05` 放宽至 `0.06`（最小有效宽度保护 `0.02`），改为高斯软波前 + 略缓内侧余晖尾巴，并在 `age < 0.08s` 补充源按键短脉冲高亮
+- `AudioVizEffect` 的 `beat` 样式改用预计算 256 项对数频段查找表消除每键 `BandAtLogPosition` 循环与 `MathF.Pow` 开销，并对 `dt` 限幅至 `[0, 0.25]`
+- 周期性灯效（`ColorCycle`、`Wave`、`Vortex`、`Marquee`、`Breathing`、`Strobe`、`Aurora`、`Fire`）在 `double` 域做相位取模/折返后再转 `float`，避免长时运行精度退化
+
+### 修复
+- `RawInputKeyboard` 去重键由裸 `vk` 改为 `(vk, extended, makeCode)` 组合键，修复左右 Ctrl/Shift/Alt 及主副 Enter 重叠按压互吞的问题
+- `TongfangProtocol.SupportedFirmwareVersions` 补入 `0x15`（`[0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x22]`），恢复 12 个原厂预设
+- 多个灯效 Render 补齐 `Math.Min(frame.Length, leds.Length)` 边界保护
+
 ## [0.2.1] - 2026-12-21
 
 ### 新增
@@ -7,6 +26,7 @@
 - 音频律动、闪电、涡旋补齐单色 / 双色 / 多彩三态，默认多彩开箱即见彩虹律动
 - 闪电新增自然雷暴、纯净电弧、云闪三种样式与苍穹闪光参数；涡旋新增螺旋、雷达、同心环、风车四种样式与反向开关
 - 屏幕取色优先尝试 DXGI，启动 1000ms 内无有效帧自动回退 GDI，并记录首帧均亮日志便于排查
+- 新增 `KeySlotFinder` 工具：逐个点亮未映射 HID 槽位并记录缺失键位，便于适配新机型时补齐键映射
 
 ### 变更
 - 频谱分析频段收窄至 55Hz–8kHz，改用指数分布与 bin 峰值 dB 补偿；音频律动增益默认 1.0
