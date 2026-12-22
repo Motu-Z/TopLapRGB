@@ -8,6 +8,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
 
     private readonly TongfangKeyboard _keyboard;
     private readonly TongfangOutputPipeline _pipeline;
+    private readonly TongfangSlotProfile _profile;
 
     public TongfangLightingDevice(KeyboardLayout layout, TongfangKeyboard keyboard, DeviceKey key,
         HwCapability capability = HwCapability.PerKey)
@@ -15,6 +16,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
         _keyboard = keyboard;
         Key = key;
         _pipeline = new TongfangOutputPipeline(layout, capability, keyboard);
+        _profile = TongfangKeyMap.ForLayout(layout);
     }
 
     public DeviceKey Key { get; }
@@ -53,15 +55,15 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
     public IReadOnlyDictionary<string, int> GetReferenceKeyMap()
     {
         var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (string keyId in TongfangKeyMap.KeyIds)
+        foreach (string keyId in _profile.KeyIds)
         {
-            if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
+            if (_profile.TryGetOffset(keyId, out int offset))
                 map.TryAdd(keyId, offset);
         }
         return map;
     }
 
-    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int> { 29, 317 };
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>(_profile.Mirrors.Values);
 
     public bool HandBackBestEffort() => _keyboard.HandBackBestEffort();
 

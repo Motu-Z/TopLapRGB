@@ -11,6 +11,7 @@ public sealed class RawInputKeyboard : IDisposable
     private const uint RidInput = 0x10000003;
     private const uint RiKeyBreak = 0x0001;
     private const uint RiKeyE0 = 0x0002;
+    private const uint RiKeyE1 = 0x0004;
     private const uint RidevInputSink = 0x00000100;
     private const ushort UsagePageGenericDesktop = 0x01;
     private const ushort UsageKeyboard = 0x06;
@@ -23,13 +24,14 @@ public sealed class RawInputKeyboard : IDisposable
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
     private IntPtr _window;
+    private bool _e1PausePending;
     private bool _started;
     private WndProc? _proc;
 
     public RawInputKeyboard(KeyboardLayout layout) => _resolver = new LayoutResolver(layout);
 
     public event Action<int, bool>? KeyChanged;
-    public event Action<int, bool, ushort, bool>? RawKeyEvent;
+    public event Action<int, bool, ushort, bool, bool>? RawKeyEvent;
 
     public string? LastError { get; private set; }
 
@@ -147,23 +149,65 @@ public sealed class RawInputKeyboard : IDisposable
         var kb = raw.keyboard;
         bool up = (kb.Flags & RiKeyBreak) != 0;
         bool extended = (kb.Flags & RiKeyE0) != 0;
-        HandleKeyEvent(kb.VKey, extended, kb.MakeCode, up);
+        bool e1 = (kb.Flags & RiKeyE1) != 0;
+        HandleRawKeyPacket(kb.VKey, extended, kb.MakeCode, up, e1);
     }
 
-    internal static int MakePressKey(int vk, bool extended, ushort makeCode) =>
-        (vk & 0xFFFF) | (extended ? 1 << 16 : 0) | ((makeCode & 0x7FFF) << 17);
+    internal static int MakePressKey(ushort makeCode, bool extended, bool pause = false) =>
+        (makeCode & 0xFFFF) | (extended ? 1 << 16 : 0) | (pause ? 1 << 17 : 0);
 
-    internal void HandleKeyEvent(int vk, bool extended, ushort makeCode, bool up)
+    internal void HandleRawKeyPacket(int vk, bool extended, ushort makeCode, bool up, bool e1 = false)
     {
-        int key = MakePressKey(vk, extended, makeCode);
+        if (e1)
+        {
+            if (!extended && makeCode == 0x1D)
+            {
+                _e1PausePending = true;
+                return;
+            }
+            if (_e1PausePending && !extended && makeCode == 0x45)
+            {
+                _e1PausePending = false;
+                HandleKeyEvent(vk, false, 0x45, up, pause: true);
+                return;
+            }
+            _e1PausePending = false;
+            return;
+        }
+        if (_e1PausePending)
+        {
+            _e1PausePending = false;
+            if (!extended && makeCode == 0x45)
+            {
+                HandleKeyEvent(vk, false, 0x45, up, pause: true);
+                return;
+            }
+        }
+        // 过滤伪包放在 E1 状态机之后，避免误吞 Pause 首包。
+        if (vk == 0xFF) return;
+        HandleKeyEvent(vk, extended, makeCode, up);
+    }
+
+    internal void HandleKeyEvent(int vk, bool extended, ushort makeCode, bool up, bool pause = false)
+    {
+        int key = MakePressKey(makeCode, extended, pause);
         if (up)
         {
             bool removed;
-            lock (_pressedLock) removed = _pressed.Remove(key);
+            lock (_pressedLock)
+            {
+                removed = _pressed.Remove(key);
+                if (!removed && !pause)
+                {
+                    key = MakePressKey(makeCode, extended, pause: true);
+                    removed = _pressed.Remove(key);
+                    if (removed) pause = true;
+                }
+            }
             if (removed)
             {
-                RawKeyEvent?.Invoke(vk, extended, makeCode, true);
-                if (_resolver.TryResolve(vk, extended, out int led))
+                RawKeyEvent?.Invoke(vk, extended, makeCode, true, pause);
+                if (_resolver.TryResolve(extended, makeCode, pause, out int led))
                     KeyChanged?.Invoke(led, false);
             }
             return;
@@ -171,15 +215,15 @@ public sealed class RawInputKeyboard : IDisposable
         bool added;
         lock (_pressedLock) added = _pressed.Add(key);
         if (!added) return;
-        RawKeyEvent?.Invoke(vk, extended, makeCode, false);
-        if (_resolver.TryResolve(vk, extended, out int index))
+        RawKeyEvent?.Invoke(vk, extended, makeCode, false, pause);
+        if (_resolver.TryResolve(extended, makeCode, pause, out int index))
             KeyChanged?.Invoke(index, true);
     }
 
     private sealed class LayoutResolver(KeyboardLayout layout)
     {
-        public bool TryResolve(int virtualKey, bool extended, out int ledIndex) =>
-            WindowsKeyResolver.TryResolveLedIndex(layout, virtualKey, extended, out ledIndex);
+        public bool TryResolve(bool extended, ushort makeCode, bool pause, out int ledIndex) =>
+            WindowsKeyResolver.TryResolveLedIndex(layout, makeCode, extended, out ledIndex, pause);
     }
 
     [StructLayout(LayoutKind.Sequential)]

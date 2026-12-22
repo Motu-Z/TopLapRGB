@@ -153,7 +153,7 @@ internal static class Program
                 ? TongfangDiagHook.DeviceNote(descriptor, group)
                 : null;
 
-            var match = registry.Match(descriptor, dmiInfo.Board);
+            var match = registry.Match(descriptor, dmiInfo.Board, dmiInfo.BiosVersion);
             string status = match != null
                 ? match.Status
                 : registry.Configured ? DeviceRegistry.StatusUnlisted : DeviceRegistry.StatusUnconfigured;
@@ -195,7 +195,8 @@ internal static class Program
                 notes.Add("devices.json 引用的布局文件不存在：" + string.Join("、", missingProfiles));
             bool hasNullDmi = registry.Devices.Any(entry =>
                 string.IsNullOrWhiteSpace(entry.DmiBoard)
-                && (entry.DmiBoards == null || !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b))));
+                && (entry.DmiBoards == null || !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b)))
+                && (entry.BiosPrefixes == null || !entry.BiosPrefixes.Any(b => !string.IsNullOrWhiteSpace(b))));
             if (hasNullDmi && !string.IsNullOrWhiteSpace(dmiInfo.Board))
                 notes.Add("devices.json 中 dmi_board 为空，可补填本机 DMI 主板：" + dmiInfo.Board);
         }

@@ -9,10 +9,13 @@
 - `KeySlotFinder` 新增 `--all` 全槽位扫描（默认仍为 `unknown-only`）与 `--verify <键名|offset>` 按指令点亮验证
 - `TopLapRgb.Diag` 新增 `--save`：将报告保存到桌面
 - 两个诊断工具均采集 DMI 主板、系统型号与 BIOS 版本，并输出可直接提交 Issue 的 Markdown 报告
+- `devices.json` 的 `dmi_boards` 支持通配符匹配，同系列机型无需逐一登记主板型号
 
 ### 修复
 
 - 修正 `Enter` 与 `Backslash` 的键位映射，两个物理按键不再随相邻键误亮
+- 调整按键涟漪默认环宽与起点高亮，避免 15 FPS 下跳键漏亮
+- 修正按键识别：左右 Shift/Ctrl/Alt 与小键盘不再串键或失效，Pause 键状态正确复位
 
 ## [0.2.3] - 2026-12-22
 

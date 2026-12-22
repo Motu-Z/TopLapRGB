@@ -24,11 +24,136 @@ public sealed class DeviceCompatibilityTests
         Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6xR55xY", HasLayout));
         Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO YAOSHI Series-X6AR55xY", HasLayout));
         Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6FR55xx", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO ANYTHING Series-X6TEST", HasLayout));
         Assert.Equal("tongfang-gm5-ansi-85", DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, "OTHER BOARD", HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, null, HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", _ => false));
         Assert.Null(DeviceLayoutMap.ResolveProfile("not json", "Intel Corporation LAPKC71F", HasLayout));
+    }
+
+    [Fact]
+    public void DeviceLayoutMap_WildcardPriorityBiosPrefixUsageScopeAndDefault()
+    {
+        const string json = """
+        {
+          "version": 1,
+          "devices": [
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "profile": "fallback.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_boards": ["MECHREVO * Series-X6*"], "profile": "wild-long.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_boards": ["MECHREVO *X6*"], "profile": "wild-short.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "bios_prefixes": ["N.1."], "profile": "bios.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_board": "MECHREVO CANGLONG Series-X6xR55xY", "profile": "exact.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF12", "interface_number": 0, "dmi_boards": ["MECHREVO * Series-X6*"], "profile": "wrong-page.json", "status": "experimental" }
+          ]
+        }
+        """;
+        Assert.True(DeviceLayoutMap.WildcardMatch("MECHREVO * Series-X6*", "MECHREVO CANGLONG Series-X6xR55xY"));
+        Assert.True(DeviceLayoutMap.WildcardMatch("mechrevo * series-x6*", "MECHREVO YAOSHI Series-X6AR55xY"));
+        Assert.False(DeviceLayoutMap.WildcardMatch("MECHREVO * Series-X7*", "MECHREVO CANGLONG Series-X6xR55xY"));
+
+        // 精确主板优先于通配与 BIOS
+        Assert.Equal("exact.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            "MECHREVO CANGLONG Series-X6xR55xY", "N.1.07", _ => true));
+        // 通配按字面量长度优先，且限定在同一 (vid, pid, usage_page)
+        Assert.Equal("wild-long.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            "MECHREVO CANGLONG Series-X6FR55xx", "M.0", _ => true));
+        // 不匹配主板时 BIOS 前缀兜底
+        Assert.Equal("bios.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            "OTHER BOARD", "N.1.07", _ => true));
+        // 缺失/不匹配 DMI 时默认 profile 兜底
+        Assert.Equal("fallback.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            null, null, _ => true));
+        Assert.Equal("fallback.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            "OTHER BOARD", "M.0", _ => true));
+        // 跨 usage_page 隔离
+        Assert.Equal("wrong-page.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF12,
+            "MECHREVO CANGLONG Series-X6xR55xY", "N.1.07", _ => true));
+        // 布局缺失时跳过该条继续回退
+        Assert.Equal("wild-short.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03,
+            "MECHREVO CANGLONG Series-X6FR55xx", "N.1.07", name => name is not ("wild-long.json" or "exact.json")));
+    }
+
+    [Fact]
+    public void AllLayouts_HaveUniqueLedIds()
+    {
+        string layoutsDir = Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!;
+        foreach (string file in Directory.GetFiles(layoutsDir, "*.json"))
+        {
+            var layout = KeyboardLayout.LoadFile(file);
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var led in layout.Leds)
+                Assert.True(ids.Add(led.Id), $"{layout.Id} 重复 Led.Id：{led.Id}");
+        }
+    }
+
+    [Fact]
+    public void TongfangProfiles_NonMirrorKeysMapToUniqueOffsets()
+    {
+        string layoutsDir = Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!;
+        foreach (string file in Directory.GetFiles(layoutsDir, "*.json"))
+        {
+            var layout = KeyboardLayout.LoadFile(file);
+            var profile = TongfangKeyMap.ForLayout(layout);
+            Assert.Equal(29, profile.MirrorOffset(5));
+            Assert.Equal(317, profile.MirrorOffset(341));
+            var used = new Dictionary<int, string>();
+            foreach (string id in profile.KeyIds)
+            {
+                Assert.True(profile.TryGetOffset(id, out int offset));
+                if (profile.IsMirrorTarget(offset)) continue;
+                Assert.False(used.TryGetValue(offset, out string? existing),
+                    $"{layout.Id} 槽位冲突 offset={offset}: {existing} / {id}");
+                used[offset] = id;
+            }
+        }
+    }
+
+    [Fact]
+    public void TongfangProfile_AppliesOverridesMirrorsAndUnlit()
+    {
+        const string json = """
+        {
+          "id": "override-test",
+          "name": "Override Test",
+          "category": "keyboard",
+          "width": 1.0,
+          "height": 0.25,
+          "coordOrigin": "topLeft",
+          "zones": [{ "id": 0, "name": "main" }],
+          "mirrors": { "5": 29, "341": 317 },
+          "slot_overrides": { "A": 333 },
+          "unlit": ["B"],
+          "leds": [
+            { "index": 0, "id": "A", "label": "A", "x": 0.0, "y": 0.0, "width": 0.2, "height": 0.2, "zone": 0 },
+            { "index": 1, "id": "B", "label": "B", "x": 0.25, "y": 0.0, "width": 0.2, "height": 0.2, "zone": 0 },
+            { "index": 2, "id": "C", "label": "C", "x": 0.5, "y": 0.0, "width": 0.2, "height": 0.2, "zone": 0 }
+          ]
+        }
+        """;
+        var layout = KeyboardLayout.FromJson(json);
+        var profile = TongfangKeyMap.ForLayout(layout);
+        Assert.True(profile.TryGetOffset("A", out int a));
+        Assert.Equal(333, a);
+        Assert.True(profile.TryGetOffset("C", out int c));
+        Assert.Equal(125, c);
+        Assert.False(profile.TryGetOffset("B", out _));
+        Assert.True(profile.IsUnlit("B"));
+        Assert.Equal(29, profile.MirrorOffset(5));
+        Assert.Equal(317, profile.MirrorOffset(341));
+    }
+
+    [Fact]
+    public void DevicesJson_ReferencedProfilesExist()
+    {
+        string root = Path.GetDirectoryName(Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!)!;
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "devices.json")));
+        foreach (var entry in document.RootElement.GetProperty("devices").EnumerateArray())
+        {
+            string profile = entry.GetProperty("profile").GetString()!;
+            string fileName = Path.GetFileName(profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json");
+            Assert.True(File.Exists(TestLayouts.FindLayoutFile(fileName)), $"devices.json 引用的 profile 不存在：{profile}");
+        }
     }
 
     [Fact]

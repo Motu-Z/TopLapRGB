@@ -123,11 +123,15 @@ public class EffectBehaviorTests
         effect.Render(frame, new EffectContext(0.02, 0.016f, leds));
         Assert.Contains(frame, Lit);
 
-        // 验证源键短脉冲高亮（age < 0.08s）
+        // 验证源键短脉冲高亮（age < 0.16s）
         effect.Reset();
         var origin = leds[leds.Length / 2];
         effect.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 1.0);
         effect.Render(frame, new EffectContext(1.02, 0.016f, leds));
+        Assert.True(Lit(frame[origin.Index]));
+
+        // 15 FPS 第 1 帧（age = 0.066s）仍应可见
+        effect.Render(frame, new EffectContext(1.066, 0.066f, leds));
         Assert.True(Lit(frame[origin.Index]));
 
         // 验证短 frame 缓冲不越界

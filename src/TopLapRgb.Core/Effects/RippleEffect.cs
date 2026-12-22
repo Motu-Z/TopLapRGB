@@ -12,7 +12,7 @@ public sealed class RippleEffect : LightEffect
         S.Color("color", "涟漪色", "#00e5ff"),
         S.Color("color2", "次色", "#ff2d92"),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Slider("width", "环宽", "0.06", 0.01, 0.2, 0.01),
+        S.Slider("width", "环宽", "0.10", 0.01, 0.2, 0.01),
         S.Enum("retriggerMode", "重触发", Opts.Retrigger, "stack", Fx.GroupColor),
         S.Speed("扩散速度", "0.45"),
         S.BgColor(),
@@ -35,7 +35,7 @@ public sealed class RippleEffect : LightEffect
     private readonly ColorSet _c = new();
     private ShapeKind _shape;
     private FalloffKind _falloff;
-    private float _width = 0.06f;
+    private float _width = 0.10f;
     private int _retrigger;
     private float _speed = 0.45f;
 
@@ -119,7 +119,7 @@ public sealed class RippleEffect : LightEffect
             float fade = Falloff.Eval(_falloff, radius / maxR);
             int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
             float px = pulse.X, py = pulse.Y;
-            float originBoost = age < 0.08 ? (1f - (float)(age / 0.08)) : 0f;
+            float originBoost = age < 0.16 ? (1f - (float)(age / 0.16)) : 0f;
             var col = PulseFx.ColorAt(_c, pulse.Slot);
             for (int i = 0; i < ledCount; i++)
             {

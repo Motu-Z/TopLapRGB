@@ -1797,11 +1797,11 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
-    private void OnRawKeyEvent(int vk, bool extended, ushort makeCode, bool up)
+    private void OnRawKeyEvent(int vk, bool extended, ushort makeCode, bool up, bool e1)
     {
         if (up) return;
         if (!_calibration.IsActive) return;
-        if (_calibration.HandleRawKeyDown(vk, extended, makeCode, out var snapshot) && snapshot != null)
+        if (_calibration.HandleRawKeyDown(vk, extended, makeCode, out var snapshot, e1) && snapshot != null)
         {
             ApplyCalibrationOutput(snapshot);
             CalibrationChanged?.Invoke(snapshot);

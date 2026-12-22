@@ -79,6 +79,68 @@ public class DiagReportTests
         var ce00Desc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9,
             @"\?\hid#vid_048d&pid_ce00&mi_00#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
         Assert.Null(registry.Match(ce00Desc, "MECHREVO CANGLONG Series-X6xR55xY"));
+        Assert.Equal("tongfang-ansi-101", registry.Match(canglongDesc, "MECHREVO NEWMODEL Series-X6TEST")?.Profile);
+    }
+
+    [Fact]
+    public void DeviceRegistry_PrioritizesProfileAndIsolatesUsagePage()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "TopLapRgb-Diag-" + Guid.NewGuid().ToString("N") + ".json");
+        const string json = """
+        {
+          "version": 1,
+          "devices": [
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "profile": "fallback.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_boards": ["MECHREVO * X6*"], "profile": "wild-short.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_boards": ["MECHREVO * Series-X6*"], "profile": "wild-long.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "bios_prefixes": ["N.1."], "profile": "bios.json", "status": "experimental" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "dmi_board": "MECHREVO CANGLONG Series-X6xR55xY", "profile": "exact.json", "status": "verified" },
+            { "vid": "048D", "pid": "C193", "usage_page": "0059", "interface_number": 0, "profile": "legion-lamp.json", "status": "experimental" },
+            { "vid": "048D", "pid": "CE00", "usage_page": "FF12", "interface_number": 0, "profile": "umi-fourzone.json", "status": "experimental" }
+          ]
+        }
+        """;
+        File.WriteAllText(path, json);
+        try
+        {
+            var registry = DeviceRegistry.Load(path);
+            Assert.True(registry.Configured, registry.Error);
+            string desk1 = @"\\?\hid#vid_048d&pid_600b&mi_01#1";
+            var boardDesc = new HidDeviceDescriptor(0x048D, 0x600B, 0xFF03, 0x0001, 1, 65, 9, desk1);
+
+            Assert.Equal("exact.json", registry.Match(boardDesc, "MECHREVO CANGLONG Series-X6xR55xY", "N.1.07")?.Profile);
+            Assert.Equal("wild-long.json", registry.Match(boardDesc, "MECHREVO CANGLONG Series-X6FR55xx", "M.0")?.Profile);
+            Assert.Equal("bios.json", registry.Match(boardDesc, "OTHER BOARD", "N.1.07")?.Profile);
+            Assert.Equal("fallback.json", registry.Match(boardDesc, null, null)?.Profile);
+            Assert.Null(registry.Match(new HidDeviceDescriptor(0x048D, 0x600B, 0xFF12, 0x0001, 1, 65, 9, desk1), null, null));
+
+            var lampDesc = new HidDeviceDescriptor(0x048D, 0xC193, 0x0059, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_c193");
+            var fourDesc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_ce00");
+            Assert.Equal("legion-lamp.json", registry.Match(lampDesc, "LENOVO 83F5")?.Profile);
+            Assert.Equal("umi-fourzone.json", registry.Match(fourDesc, "MECHREVO GM5TG0Y")?.Profile);
+            Assert.Null(registry.Match(new HidDeviceDescriptor(0x048D, 0xC193, 0xFF12, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_c193"), null, null));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Diag_ReportIncludesBiosVersionAndDistinctNotes()
+    {
+        string root = FindRoot();
+        var descriptor = new HidDeviceDescriptor(0x046D, 0xC52B, 0x0001, 0x0006, 0, 8, 0,
+            @"\\?\hid#vid_046d&pid_c52b&mi_00#7&1a2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
+        var dmi = new DmiInfo("BoardMaker", "BoardModel", "SystemMaker", "SystemModel", "BoardMaker BoardModel", null, "N.1.07");
+        var report = Program.BuildReport(root, LayoutInspector.DefaultLayoutName, new[] { descriptor }, 1894, dmi, new MissingEcReader());
+        string json = Program.SerializeJson(report);
+        Assert.Contains("\"bios_version\": \"N.1.07\"", json);
+
+        var lampDesc = new HidDeviceDescriptor(0x048D, 0xC193, 0x0059, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_c193");
+        var fourDesc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_ce00");
+        Assert.Equal("HID LampArray（Windows 动态光效）", TongfangDiagHook.DeviceNote(lampDesc, "other"));
+        Assert.Equal("同方四分区 / 灯带通道", TongfangDiagHook.DeviceNote(fourDesc, "candidate"));
     }
 
     private static string FindRoot()

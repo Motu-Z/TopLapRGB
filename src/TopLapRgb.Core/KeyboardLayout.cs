@@ -17,6 +17,12 @@ public sealed class KeyboardLayout
     public required float Height { get; init; }
     public required ZoneInfo[] Zones { get; init; }
     public required LedPoint[] Leds { get; init; }
+    public IReadOnlyDictionary<string, int> SlotOverrides { get; init; } = EmptySlotOverrides;
+    public IReadOnlyDictionary<int, int> Mirrors { get; init; } = EmptyMirrors;
+    public IReadOnlyList<string> Unlit { get; init; } = Array.Empty<string>();
+
+    private static readonly Dictionary<string, int> EmptySlotOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<int, int> EmptyMirrors = new();
 
     /// <summary>物理宽高比（宽/高），用于等比例距离计算。</summary>
     public float AspectRatio => Width > 0f && Height > 0f ? Width / Height : 1f;
@@ -28,6 +34,7 @@ public sealed class KeyboardLayout
         if (dto.Leds is { Length: > 0 }) return FromNormalized(dto, zones);
         if (dto.Rows == null || dto.Rows.Length == 0) throw new InvalidDataException("Layout has no rows.");
         if (dto.UnitsW <= 0 || dto.UnitsH <= 0) throw new InvalidDataException("Layout units must be positive.");
+        var profile = BuildProfile(dto);
 
         int zoneCount = zones.Length;
         int rowCount = dto.Rows.Length;
@@ -61,6 +68,9 @@ public sealed class KeyboardLayout
             Height = dto.UnitsH,
             Zones = zones,
             Leds = leds.ToArray(),
+            SlotOverrides = profile.Overrides,
+            Mirrors = profile.Mirrors,
+            Unlit = profile.Unlit,
         };
     }
 
@@ -69,6 +79,7 @@ public sealed class KeyboardLayout
     private static KeyboardLayout FromNormalized(LayoutDto dto, ZoneInfo[] zones)
     {
         if (dto.Width <= 0 || dto.Height <= 0) throw new InvalidDataException("Layout dimensions must be positive.");
+        var profile = BuildProfile(dto);
         var source = dto.Leds!;
         int count = source.Length;
         int zoneCount = zones.Length;
@@ -133,7 +144,36 @@ public sealed class KeyboardLayout
             Height = dto.Height,
             Zones = zones,
             Leds = leds,
+            SlotOverrides = profile.Overrides,
+            Mirrors = profile.Mirrors,
+            Unlit = profile.Unlit,
         };
+    }
+
+    private static (Dictionary<string, int> Overrides, Dictionary<int, int> Mirrors, string[] Unlit) BuildProfile(LayoutDto dto)
+    {
+        var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (dto.SlotOverrides != null)
+        {
+            foreach (var (key, value) in dto.SlotOverrides)
+            {
+                string id = key?.Trim() ?? string.Empty;
+                if (id.Length > 0) overrides[id] = value;
+            }
+        }
+        var mirrors = new Dictionary<int, int>();
+        if (dto.Mirrors != null)
+        {
+            foreach (var (key, value) in dto.Mirrors)
+            {
+                if (int.TryParse(key, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int source))
+                    mirrors[source] = value;
+            }
+        }
+        string[] unlit = dto.Unlit == null
+            ? Array.Empty<string>()
+            : dto.Unlit.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return (overrides, mirrors, unlit);
     }
 
     private static bool IsTopLeft(LayoutDto dto) => string.Equals(dto.CoordOrigin, "topLeft", StringComparison.OrdinalIgnoreCase);
@@ -182,6 +222,12 @@ public sealed class KeyboardLayout
         public ZoneDto[]? Zones { get; set; }
         public RowDto[]? Rows { get; set; }
         public LedDto[]? Leds { get; set; }
+        [JsonPropertyName("slot_overrides")]
+        public Dictionary<string, int>? SlotOverrides { get; set; }
+        [JsonPropertyName("mirrors")]
+        public Dictionary<string, int>? Mirrors { get; set; }
+        [JsonPropertyName("unlit")]
+        public string[]? Unlit { get; set; }
     }
 
     internal sealed class LedDto

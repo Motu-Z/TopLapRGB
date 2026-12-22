@@ -9,23 +9,37 @@ namespace TopLapRgb.Tests;
 public class WindowsPlatformTests
 {
     [Fact]
-    public void KeyResolver_ResolvesTongfang101Aliases()
+    public void KeyResolver_ResolvesBySet1ScanCode()
     {
         var layout = KeyboardLayout.LoadFile(TestLayouts.FindLayoutFile("tongfang-ansi-101.json"));
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x31, false, out int d1));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x02, false, out int d1));
         Assert.Equal("D1", layout.Leds[d1].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x26, false, out int up));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x48, true, out int up));
         Assert.Equal("Up", layout.Leds[up].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x6E, false, out int dot));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x48, false, out int num8));
+        Assert.Equal("Num8", layout.Leds[num8].Id);
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x53, false, out int dot));
         Assert.Equal("NumDot", layout.Leds[dot].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0xBB, false, out int equal));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x0D, false, out int equal));
         Assert.Equal("Equal", layout.Leds[equal].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x5B, false, out int win));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x5B, true, out int win));
         Assert.Equal("WinL", layout.Leds[win].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x2E, false, out int del));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x53, true, out int del));
         Assert.Equal("Del", layout.Leds[del].Id);
-        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x0D, true, out int numEnter));
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x1C, true, out int numEnter));
         Assert.Equal("NumEnter", layout.Leds[numEnter].Id);
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(layout, 0x1D, false, out int ctrlL));
+        Assert.Equal("CtrlL", layout.Leds[ctrlL].Id);
+        Assert.False(WindowsKeyResolver.TryResolveLedIndex(layout, 0x1D, true, out _));
+        Assert.False(WindowsKeyResolver.TryResolveLedIndex(layout, 0x7F, false, out _));
+
+        var generic = TestLayouts.Generic();
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(generic, 0x1D, true, out int ctrlR));
+        Assert.Equal("CtrlR", generic.Leds[ctrlR].Id);
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(generic, 0x45, false, out int numLock));
+        Assert.Equal("NumLock", generic.Leds[numLock].Id);
+        Assert.True(WindowsKeyResolver.TryResolveLedIndex(generic, 0x45, false, out int pause, e1: true));
+        Assert.Equal("Pause", generic.Leds[pause].Id);
     }
 
     [Fact]
@@ -227,10 +241,10 @@ public class WindowsPlatformTests
         var events = new List<(int Led, bool Pressed)>();
         raw.KeyChanged += (led, pressed) => events.Add((led, pressed));
 
-        // 同一 vk（如 Enter）不同 extended 标志，以及不同 makeCode，均应独立去重
-        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x0D, false, 0x1C), RawInputKeyboard.MakePressKey(0x0D, true, 0x1C));
-        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x11, false, 0x1D), RawInputKeyboard.MakePressKey(0x11, true, 0x1D));
-        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x10, false, 0x2A), RawInputKeyboard.MakePressKey(0x10, false, 0x36));
+        // 同一扫描码不同 extended/暂停标志，以及不同 makeCode，均应独立去重
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x1C, false), RawInputKeyboard.MakePressKey(0x1C, true));
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x45, false), RawInputKeyboard.MakePressKey(0x45, false, pause: true));
+        Assert.NotEqual(RawInputKeyboard.MakePressKey(0x2A, false), RawInputKeyboard.MakePressKey(0x36, false));
 
         raw.HandleKeyEvent(0x0D, false, 0x1C, up: false);
         raw.HandleKeyEvent(0x0D, false, 0x1C, up: false); // 重复按下被去重
@@ -245,6 +259,50 @@ public class WindowsPlatformTests
         Assert.Equal(3, events.Count);
         Assert.True(events[2].Pressed);
         Assert.Equal(events[0].Led, events[2].Led);
+    }
+
+    [Fact]
+    public void RawInputKeyboard_NormalizesE1PauseAndFiltersInvalidPackets()
+    {
+        var layout = TestLayouts.Generic();
+        using var raw = new RawInputKeyboard(layout);
+        var events = new List<(int Led, bool Pressed)>();
+        var rawEvents = new List<(int Vk, bool Extended, ushort MakeCode, bool Up, bool Pause)>();
+        raw.KeyChanged += (led, pressed) => events.Add((led, pressed));
+        raw.RawKeyEvent += (vk, ext, sc, up, pause) => rawEvents.Add((vk, ext, sc, up, pause));
+
+        // vk == 0xFF 的普通伪包被过滤
+        raw.HandleRawKeyPacket(0xFF, false, 0x1C, false);
+        Assert.Empty(rawEvents);
+        Assert.Empty(events);
+
+        // E1 首包（可能带 0xFF 伪 vk）先进入状态机，不能被 vk 过滤吞掉
+        raw.HandleRawKeyPacket(0xFF, false, 0x1D, false, e1: true);
+        Assert.Empty(rawEvents);
+        raw.HandleRawKeyPacket(0x13, false, 0x45, false);
+        var pauseIndex = Array.FindIndex(layout.Leds, l => l.Id == "Pause");
+        Assert.Single(events);
+        Assert.Equal(pauseIndex, events[0].Led);
+        Assert.True(events[0].Pressed);
+        Assert.Single(rawEvents);
+        Assert.True(rawEvents[0].Pause);
+        Assert.Equal((ushort)0x45, rawEvents[0].MakeCode);
+
+        raw.HandleRawKeyPacket(0x13, false, 0x45, true);
+        Assert.Equal(2, events.Count);
+        Assert.False(events[1].Pressed);
+
+        // 非法 E1 伪包被丢弃
+        raw.HandleRawKeyPacket(0x13, false, 0x45, false, e1: true);
+        Assert.Equal(2, rawEvents.Count);
+        Assert.Equal(2, events.Count);
+
+        // NumLock 仍按 !E0,!E1 独立识别
+        raw.HandleRawKeyPacket(0x90, false, 0x45, false);
+        var numLockIndex = Array.FindIndex(layout.Leds, l => l.Id == "NumLock");
+        Assert.Equal(3, rawEvents.Count);
+        Assert.False(rawEvents[2].Pause);
+        Assert.Equal(numLockIndex, events[2].Led);
     }
 
     [Fact]

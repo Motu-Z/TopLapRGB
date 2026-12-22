@@ -11,15 +11,17 @@ public sealed class TongfangFrameEncoder
 {
     private readonly int[] _ledOffsets;
     private readonly int _ledCount;
+    private readonly TongfangSlotProfile _profile;
 
     public TongfangFrameEncoder(KeyboardLayout layout)
     {
         _ledCount = layout.Leds.Length;
         _ledOffsets = new int[_ledCount];
+        _profile = TongfangKeyMap.ForLayout(layout);
         int mapped = 0;
         for (int i = 0; i < _ledCount; i++)
         {
-            if (TongfangKeyMap.TryGetOffset(layout.Leds[i].Id, out int offset))
+            if (_profile.TryGetOffset(layout.Leds[i].Id, out int offset))
             {
                 _ledOffsets[i] = offset;
                 mapped++;
@@ -30,9 +32,11 @@ public sealed class TongfangFrameEncoder
             }
         }
         MappedKeyCount = mapped;
+        Profile = _profile;
     }
 
     public int MappedKeyCount { get; }
+    public TongfangSlotProfile Profile { get; }
     public int LedCount => _ledCount;
 
     /// <summary>线性光帧出口：每键做一次 Linear → PWM（γ≈2.2）查表量化。</summary>
@@ -48,7 +52,7 @@ public sealed class TongfangFrameEncoder
             int offset = _ledOffsets[i];
             if (offset < 0) continue;
             var pwm = pixels[i].ToPwm();
-            TongfangKeyMap.SetKey(buffer, offset, pwm.R, pwm.G, pwm.B);
+            TongfangKeyMap.SetKey(buffer, offset, pwm.R, pwm.G, pwm.B, _profile.MirrorOffset(offset));
             mapped++;
         }
         return mapped;

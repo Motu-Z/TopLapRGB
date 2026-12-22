@@ -121,70 +121,11 @@ public static class KeyCalibrationFileNaming
     }
 }
 
-/// <summary>纯函数按键映射：(vk, extended, makeCode) -> 规范 keyId。不依赖任何平台 API。</summary>
+/// <summary>纯函数按键映射：Set 1 扫描码 → 规范 keyId。不依赖任何平台 API。</summary>
 public static class KeyCalibrationKeyMapper
 {
-    public static string? ToKeyId(int vk, bool extended, ushort makeCode)
-    {
-        if (vk is >= 0x41 and <= 0x5A) return ((char)vk).ToString();
-        if (vk is >= 0x30 and <= 0x39) return ((char)vk).ToString();
-        if (vk is >= 0x70 and <= 0x7B) return "F" + (vk - 0x6F);
-        if (vk is >= 0x60 and <= 0x69) return "Numpad" + (vk - 0x60);
-
-        return vk switch
-        {
-            0x08 => "Backspace",
-            0x09 => "Tab",
-            0x0D => extended ? "NumEnter" : "Enter",
-            0x10 => makeCode == 0x36 ? "ShiftR" : "ShiftL",
-            0x11 => extended ? "CtrlR" : "CtrlL",
-            0x12 => extended ? "AltR" : "AltL",
-            0x13 => "Pause",
-            0x14 => "CapsLock",
-            0x1B => "Esc",
-            0x20 => "Space",
-            0x21 => "PgUp",
-            0x22 => "PgDn",
-            0x23 => "End",
-            0x24 => "Home",
-            0x25 => "ArrowLeft",
-            0x26 => "ArrowUp",
-            0x27 => "ArrowRight",
-            0x28 => "ArrowDown",
-            0x2C => "PrtSc",
-            0x2D => "Insert",
-            0x2E => "Delete",
-            0x5B => "WinL",
-            0x5C => "WinR",
-            0x5D => "Menu",
-            0x6A => "NumpadMul",
-            0x6B => "NumpadPlus",
-            0x6D => "NumpadMinus",
-            0x6E => "NumpadDecimal",
-            0x6F => "NumpadDiv",
-            0x90 => "NumLock",
-            0x91 => "ScrLk",
-            0xA0 => "ShiftL",
-            0xA1 => "ShiftR",
-            0xA2 => "CtrlL",
-            0xA3 => "CtrlR",
-            0xA4 => "AltL",
-            0xA5 => "AltR",
-            0xBA => "Semicolon",
-            0xBB => "Equals",
-            0xBC => "Comma",
-            0xBD => "Minus",
-            0xBE => "Period",
-            0xBF => extended ? "NumpadDiv" : "Slash",
-            0xC0 => "Grave",
-            0xDB => "BracketL",
-            0xDC => "Backslash",
-            0xDD => "BracketR",
-            0xDE => "Quote",
-            0xE2 => "ISO_Backslash",
-            _ => null,
-        };
-    }
+    public static string? ToKeyId(ushort makeCode, bool extended, bool e1 = false) =>
+        ScanCodeMap.ScanCodeToKeyId(makeCode, extended, e1);
 
     public static string DescribeKey(int vk, bool extended, ushort makeCode, string? keyId) =>
         keyId ?? $"VK_0x{vk:X2}_E{(extended ? 1 : 0)}_SC_0x{makeCode:X2}";
@@ -293,7 +234,7 @@ public sealed class KeyCalibrationSession
     private readonly HashSet<int> _skippedOffsets = new();
     private readonly List<CalibrationRecentEntry> _recent = new();
     private readonly List<CalibrationCapturedKey> _unlitKeys = new();
-    private readonly HashSet<(int Vk, bool Extended, ushort MakeCode)> _unlitSet = new();
+    private readonly HashSet<(int Vk, bool Extended, ushort MakeCode, string? KeyId)> _unlitSet = new();
 
     private readonly List<CalibrationVerifyEntry> _verifyResults = new();
     private string? _verifyInput;
@@ -599,7 +540,7 @@ public sealed class KeyCalibrationSession
             }
             var item = _unlitKeys[index];
             _unlitKeys.RemoveAt(index);
-            _unlitSet.Remove((item.Vk, item.Extended, item.MakeCode));
+            _unlitSet.Remove((item.Vk, item.Extended, item.MakeCode, item.KeyId));
             _lastActivityUtc = _utcNow();
             snapshot = BuildSnapshotLocked();
             return true;
@@ -607,7 +548,7 @@ public sealed class KeyCalibrationSession
     }
 
     /// <summary>处理已去重的物理按键按下事件。返回 true 表示状态已变更并应推送 cal_event。</summary>
-    public bool HandleRawKeyDown(int vk, bool extended, ushort makeCode, out CalibrationEventSnapshot? snapshot)
+    public bool HandleRawKeyDown(int vk, bool extended, ushort makeCode, out CalibrationEventSnapshot? snapshot, bool e1 = false)
     {
         lock (_gate)
         {
@@ -618,12 +559,12 @@ public sealed class KeyCalibrationSession
             DateTimeOffset now = _utcNow();
             _lastActivityUtc = now;
 
-            string? keyId = KeyCalibrationKeyMapper.ToKeyId(vk, extended, makeCode);
+            string? keyId = KeyCalibrationKeyMapper.ToKeyId(makeCode, extended, e1);
             string label = KeyCalibrationKeyMapper.DescribeKey(vk, extended, makeCode, keyId);
 
             if (_phase == KeyCalibrationPhase.UnlitCapture)
             {
-                var pressKey = (vk, extended, makeCode);
+                var pressKey = (vk, extended, makeCode, keyId);
                 if (!_unlitSet.Add(pressKey)) return false;
                 _unlitKeys.Add(new CalibrationCapturedKey(vk, extended, makeCode, keyId, label));
                 snapshot = BuildSnapshotLocked();

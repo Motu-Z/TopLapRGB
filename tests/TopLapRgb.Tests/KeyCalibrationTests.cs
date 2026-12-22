@@ -8,19 +8,53 @@ public class KeyCalibrationTests
     [Fact]
     public void KeyMapper_DistinguishesLeftRightModifiersAndNumEnter()
     {
-        Assert.Equal("ShiftL", KeyCalibrationKeyMapper.ToKeyId(0x10, extended: false, makeCode: 0x2A));
-        Assert.Equal("ShiftR", KeyCalibrationKeyMapper.ToKeyId(0x10, extended: false, makeCode: 0x36));
-        Assert.Equal("CtrlL", KeyCalibrationKeyMapper.ToKeyId(0x11, extended: false, makeCode: 0x1D));
-        Assert.Equal("CtrlR", KeyCalibrationKeyMapper.ToKeyId(0x11, extended: true, makeCode: 0x1D));
-        Assert.Equal("AltL", KeyCalibrationKeyMapper.ToKeyId(0x12, extended: false, makeCode: 0x38));
-        Assert.Equal("AltR", KeyCalibrationKeyMapper.ToKeyId(0x12, extended: true, makeCode: 0x38));
-        Assert.Equal("Enter", KeyCalibrationKeyMapper.ToKeyId(0x0D, extended: false, makeCode: 0x1C));
-        Assert.Equal("NumEnter", KeyCalibrationKeyMapper.ToKeyId(0x0D, extended: true, makeCode: 0x1C));
-        Assert.Equal("WinL", KeyCalibrationKeyMapper.ToKeyId(0x5B, extended: true, makeCode: 0x5B));
-        Assert.Equal("WinR", KeyCalibrationKeyMapper.ToKeyId(0x5C, extended: true, makeCode: 0x5C));
-        Assert.Equal("Menu", KeyCalibrationKeyMapper.ToKeyId(0x5D, extended: true, makeCode: 0x5D));
-        Assert.Equal("ScrLk", KeyCalibrationKeyMapper.ToKeyId(0x91, extended: false, makeCode: 0x46));
-        Assert.Null(KeyCalibrationKeyMapper.ToKeyId(0xFF, extended: false, makeCode: 0x77));
+        Assert.Equal("ShiftL", KeyCalibrationKeyMapper.ToKeyId(0x2A, extended: false));
+        Assert.Equal("ShiftR", KeyCalibrationKeyMapper.ToKeyId(0x36, extended: false));
+        Assert.Equal("CtrlL", KeyCalibrationKeyMapper.ToKeyId(0x1D, extended: false));
+        Assert.Equal("CtrlR", KeyCalibrationKeyMapper.ToKeyId(0x1D, extended: true));
+        Assert.Equal("AltL", KeyCalibrationKeyMapper.ToKeyId(0x38, extended: false));
+        Assert.Equal("AltR", KeyCalibrationKeyMapper.ToKeyId(0x38, extended: true));
+        Assert.Equal("Enter", KeyCalibrationKeyMapper.ToKeyId(0x1C, extended: false));
+        Assert.Equal("NumEnter", KeyCalibrationKeyMapper.ToKeyId(0x1C, extended: true));
+        Assert.Equal("WinL", KeyCalibrationKeyMapper.ToKeyId(0x5B, extended: true));
+        Assert.Equal("WinR", KeyCalibrationKeyMapper.ToKeyId(0x5C, extended: true));
+        Assert.Equal("Menu", KeyCalibrationKeyMapper.ToKeyId(0x5D, extended: true));
+        Assert.Equal("ScrLk", KeyCalibrationKeyMapper.ToKeyId(0x46, extended: false));
+        Assert.Equal("NumLock", KeyCalibrationKeyMapper.ToKeyId(0x45, extended: false));
+        Assert.Equal("Pause", KeyCalibrationKeyMapper.ToKeyId(0x45, extended: false, e1: true));
+        Assert.Null(KeyCalibrationKeyMapper.ToKeyId(0x1D, extended: false, e1: true));
+        Assert.Null(KeyCalibrationKeyMapper.ToKeyId(0x7F, extended: false));
+
+        // 小键盘与导航键严格按 E0 区分，不受 NumLock 开关影响
+        Assert.Equal("Num7", KeyCalibrationKeyMapper.ToKeyId(0x47, extended: false));
+        Assert.Equal("Home", KeyCalibrationKeyMapper.ToKeyId(0x47, extended: true));
+        Assert.Equal("Num8", KeyCalibrationKeyMapper.ToKeyId(0x48, extended: false));
+        Assert.Equal("Up", KeyCalibrationKeyMapper.ToKeyId(0x48, extended: true));
+        Assert.Equal("NumDot", KeyCalibrationKeyMapper.ToKeyId(0x53, extended: false));
+        Assert.Equal("Del", KeyCalibrationKeyMapper.ToKeyId(0x53, extended: true));
+        Assert.Equal("Slash", KeyCalibrationKeyMapper.ToKeyId(0x35, extended: false));
+        Assert.Equal("NumDiv", KeyCalibrationKeyMapper.ToKeyId(0x35, extended: true));
+        Assert.Equal("NumMul", KeyCalibrationKeyMapper.ToKeyId(0x37, extended: false));
+        Assert.Equal("PrtSc", KeyCalibrationKeyMapper.ToKeyId(0x37, extended: true));
+        Assert.Equal("NumMinus", KeyCalibrationKeyMapper.ToKeyId(0x4A, extended: false));
+        Assert.Equal("NumPlus", KeyCalibrationKeyMapper.ToKeyId(0x4E, extended: false));
+        Assert.Equal("Insert", KeyCalibrationKeyMapper.ToKeyId(0x52, extended: true));
+        Assert.Equal("Num0", KeyCalibrationKeyMapper.ToKeyId(0x52, extended: false));
+        Assert.Null(KeyCalibrationKeyMapper.ToKeyId(0x5B, extended: false));
+    }
+
+    [Fact]
+    public void CalibrationSession_ReportsPauseSeparatelyFromNumLock()
+    {
+        DateTimeOffset now = DateTimeOffset.Parse("2026-12-22T12:00:00Z");
+        var session = new KeyCalibrationSession(() => now, advanceCooldown: TimeSpan.FromMilliseconds(150));
+        session.StartForTest(KeyCalibrationMode.All, new Dictionary<string, int>(), new HashSet<int>(), rawFrameSize: 16, rawSlotStride: 4, rawFirstSlotOffset: 1);
+        Assert.True(session.HandleRawKeyDown(0x13, false, 0x45, out var snap, e1: true));
+        Assert.Equal("Pause", snap!.Recent[0].KeyId);
+        session.Skip();
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x90, false, 0x45, out snap));
+        Assert.Equal("NumLock", snap!.Recent[0].KeyId);
     }
 
     [Fact]

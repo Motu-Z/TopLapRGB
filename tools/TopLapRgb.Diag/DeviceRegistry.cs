@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang.Hid;
 
 namespace TopLapRgb.Diag;
@@ -11,13 +12,6 @@ internal sealed class DeviceRegistry
     public const string StatusExperimental = "experimental";
     public const string StatusUnlisted = "unlisted";
     public const string StatusUnconfigured = "unconfigured";
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-    };
 
     private DeviceRegistry(bool configured, string? error, IReadOnlyList<DeviceRegistration> devices)
     {
@@ -37,7 +31,7 @@ internal sealed class DeviceRegistry
         RegistryDocument? document;
         try
         {
-            document = JsonSerializer.Deserialize<RegistryDocument>(File.ReadAllText(path), JsonOptions);
+            document = JsonSerializer.Deserialize(File.ReadAllText(path), DiagRegistryJsonContext.Default.RegistryDocument);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -56,22 +50,22 @@ internal sealed class DeviceRegistry
         return new DeviceRegistry(true, null, entries);
     }
 
-    public DeviceRegistration? Match(HidDeviceDescriptor descriptor, string? dmiBoard)
+    public DeviceRegistration? Match(HidDeviceDescriptor descriptor, string? dmiBoard, string? biosVersion = null)
     {
+        DeviceRegistration? best = null;
+        int bestScore = -1;
         foreach (var entry in Devices)
         {
             if (!HexEquals(entry.Vid, descriptor.VendorId)) continue;
             if (!HexEquals(entry.Pid, descriptor.ProductId)) continue;
             if (!HexEquals(entry.UsagePage, descriptor.UsagePage)) continue;
             if (entry.InterfaceNumber != descriptor.InterfaceNumber) continue;
-            if (!string.IsNullOrWhiteSpace(entry.DmiBoard)
-                && !string.Equals(entry.DmiBoard.Trim(), dmiBoard?.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
-            if (entry.DmiBoards is { Count: > 0 }
-                && !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b)
-                    && string.Equals(b.Trim(), dmiBoard?.Trim(), StringComparison.OrdinalIgnoreCase))) continue;
-            return entry;
+            int score = DeviceLayoutMap.MatchPriority(entry.DmiBoard, entry.DmiBoards, entry.BiosPrefixes, dmiBoard, biosVersion);
+            if (score < 0 || score <= bestScore) continue;
+            bestScore = score;
+            best = entry;
         }
-        return null;
+        return best;
     }
 
     public IReadOnlyList<string> PathsOfProfilesNotFound(string repositoryRoot)
@@ -99,19 +93,27 @@ internal sealed class DeviceRegistry
 
     private static bool HexEquals(string text, ushort value)
     {
-        string trimmed = text.Trim();
-        if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[2..];
-        return ushort.TryParse(trimmed, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort parsed) && parsed == value;
+        ReadOnlySpan<char> span = text.AsSpan().Trim();
+        if (span.Length > 2 && span[0] == '0' && (span[1] == 'x' || span[1] == 'X')) span = span[2..];
+        return ushort.TryParse(span, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort parsed) && parsed == value;
     }
+}
 
-    private sealed class RegistryDocument
-    {
-        [JsonPropertyName("version")]
-        public int Version { get; set; }
+[JsonSourceGenerationOptions(
+    PropertyNameCaseInsensitive = true,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true)]
+[JsonSerializable(typeof(RegistryDocument))]
+[JsonSerializable(typeof(DeviceRegistration))]
+internal sealed partial class DiagRegistryJsonContext : JsonSerializerContext;
 
-        [JsonPropertyName("devices")]
-        public List<DeviceRegistration>? Devices { get; set; }
-    }
+internal sealed class RegistryDocument
+{
+    [JsonPropertyName("version")]
+    public int Version { get; set; }
+
+    [JsonPropertyName("devices")]
+    public List<DeviceRegistration>? Devices { get; set; }
 }
 
 internal sealed class DeviceRegistration
@@ -136,6 +138,9 @@ internal sealed class DeviceRegistration
 
     [JsonPropertyName("dmi_boards")]
     public List<string>? DmiBoards { get; set; }
+
+    [JsonPropertyName("bios_prefixes")]
+    public List<string>? BiosPrefixes { get; set; }
 
     [JsonPropertyName("profile")]
     public string Profile { get; set; } = "";

@@ -1,3 +1,5 @@
+using TopLapRgb.Core;
+
 namespace TopLapRgb.Drivers.Tongfang;
 
 public static class TongfangKeyMap
@@ -6,80 +8,143 @@ public static class TongfangKeyMap
     [
         ("Esc", 21), ("F1", 45), ("F2", 69), ("F3", 93), ("F4", 117), ("F5", 141), ("F6", 165),
         ("F7", 189), ("F8", 213), ("F9", 237), ("F10", 261), ("F11", 285), ("F12", 309),
-        ("FnLockCam", 333), ("PrtSc", 357), ("Del", 381), ("Home", 405), ("PgUp", 429), ("PgDn", 453), ("End", 477),
-        ("Grave", 17), ("1", 41), ("2", 65), ("3", 89), ("4", 113), ("5", 137), ("6", 161), ("7", 185),
-        ("8", 209), ("9", 233), ("0", 257), ("Minus", 281), ("Equals", 305), ("Backspace", 353), ("NumLock", 377),
-        ("NumpadDiv", 401), ("NumpadMul", 425), ("NumpadMinus", 449),
+        ("ScreenCapture", 333), ("PrtSc", 357), ("Del", 381), ("Home", 405), ("PgUp", 429), ("PgDn", 453), ("End", 477),
+        ("Tilde", 17), ("D1", 41), ("D2", 65), ("D3", 89), ("D4", 113), ("D5", 137), ("D6", 161), ("D7", 185),
+        ("D8", 209), ("D9", 233), ("D0", 257), ("Minus", 281), ("Equal", 305), ("Backspace", 353), ("NumLock", 377),
+        ("NumDiv", 401), ("NumMul", 425), ("NumMinus", 449),
         ("Tab", 13), ("Q", 61), ("W", 85), ("E", 109), ("R", 133), ("T", 157), ("Y", 181), ("U", 205),
-        ("I", 229), ("O", 253), ("P", 277), ("BracketL", 301), ("BracketR", 325), ("Enter", 345), ("Numpad7", 373),
-        ("Numpad8", 397), ("Numpad9", 421), ("NumpadPlus", 445),
+        ("I", 229), ("O", 253), ("P", 277), ("BracketL", 301), ("BracketR", 325), ("Enter", 345), ("Num7", 373),
+        ("Num8", 397), ("Num9", 421), ("NumPlus", 445),
         ("CapsLock", 9), ("A", 57), ("S", 81), ("D", 105), ("F", 129), ("G", 153), ("H", 177), ("J", 201),
-        ("K", 225), ("L", 249), ("Semicolon", 273), ("Quote", 297), ("Backslash", 349), ("Numpad4", 369),
-        ("Numpad5", 393), ("Numpad6", 417),
+        ("K", 225), ("L", 249), ("Semicolon", 273), ("Quote", 297), ("Backslash", 349), ("Num4", 369),
+        ("Num5", 393), ("Num6", 417),
         ("ShiftL", 5), ("ISO_Backslash", 53), ("Z", 77), ("X", 101), ("C", 125), ("V", 149), ("B", 173),
         ("N", 197), ("M", 221), ("Comma", 245), ("Period", 269), ("Slash", 293), ("ShiftR", 341),
-        ("Numpad1", 365), ("Numpad2", 389), ("Numpad3", 413), ("NumpadEnter", 437),
-        ("CtrlL", 1), ("Fn", 49), ("Windows", 73), ("AltL", 97), ("Space", 169), ("AltGr", 241),
-        ("CopilotKey", 289), ("ArrowUp", 337), ("Numpad0", 385), ("NumpadDecimal", 409),
-        ("ArrowLeft", 313), ("ArrowDown", 433), ("ArrowRight", 361),
+        ("Num1", 365), ("Num2", 389), ("Num3", 413), ("NumEnter", 437),
+        ("CtrlL", 1), ("Fn", 49), ("WinL", 73), ("AltL", 97), ("Space", 169), ("AltR", 241),
+        ("Copilot", 289), ("Up", 337), ("Num0", 385), ("NumDot", 409),
+        ("Left", 313), ("Down", 433), ("Right", 361),
         ("Menu", 265),
         // TODO(GM5): tongfang-gm5-ansi-85 其余 3 键（Insert、ScrLk、CtrlR）待真机逐槽确认 hid_offset 后补齐。
     ];
 
-    private static readonly Dictionary<string, int> ById = Build();
+    private static readonly string[] BaselineIds = BuildIds();
+    private static readonly Dictionary<string, int> BaselineOffsets = BuildOffsets();
+    private static readonly TongfangSlotProfile BaselineProfile =
+        new(BaselineOffsets, BaselineIds, new Dictionary<int, int>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
-    public static IReadOnlyList<string> KeyIds => Entries.Select(e => e.Id).ToArray();
+    public static IReadOnlyList<string> KeyIds => BaselineIds;
 
     public static int Count => Entries.Length;
 
-    private static Dictionary<string, int> Build()
+    public static TongfangSlotProfile ForLayout(KeyboardLayout? layout)
     {
-        var map = new Dictionary<string, int>(Entries.Length * 2, StringComparer.OrdinalIgnoreCase);
-        foreach (var (id, offset) in Entries) map[id] = offset;
-        // 布局 id 别名（tongfang-ansi-101 等布局命名）→ 参考表规范槽位
-        for (int i = 0; i <= 9; i++)
+        if (layout == null) return BaselineProfile;
+        var offsets = new Dictionary<string, int>(BaselineOffsets, StringComparer.OrdinalIgnoreCase);
+        foreach (var (rawId, offset) in layout.SlotOverrides)
         {
-            map["D" + i] = map[i.ToString()];
-            map["Num" + i] = map["Numpad" + i];
+            string id = rawId.Trim();
+            if (id.Length > 0) offsets[id] = offset;
         }
-        map["Tilde"] = map["Grave"];
-        map["Equal"] = map["Equals"];
-        map["NumDiv"] = map["NumpadDiv"];
-        map["NumMul"] = map["NumpadMul"];
-        map["NumMinus"] = map["NumpadMinus"];
-        map["NumPlus"] = map["NumpadPlus"];
-        map["NumDot"] = map["NumpadDecimal"];
-        map["NumEnter"] = map["NumpadEnter"];
-        map["WinL"] = map["Windows"];
-        map["AltR"] = map["AltGr"];
-        map["Copilot"] = map["CopilotKey"];
-        map["Up"] = map["ArrowUp"];
-        map["Down"] = map["ArrowDown"];
-        map["Left"] = map["ArrowLeft"];
-        map["Right"] = map["ArrowRight"];
-        map["ScreenCapture"] = map["FnLockCam"];
-        return map;
+        var unlit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawId in layout.Unlit)
+        {
+            string id = rawId.Trim();
+            if (id.Length == 0) continue;
+            unlit.Add(id);
+            offsets.Remove(id);
+        }
+        var ids = new List<string>(offsets.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, _) in Entries)
+        {
+            if (offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
+        }
+        foreach (string rawId in layout.SlotOverrides.Keys)
+        {
+            string id = rawId.Trim();
+            if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
+        }
+        var mirrors = new Dictionary<int, int>(layout.Mirrors);
+        return new TongfangSlotProfile(offsets, ids.ToArray(), mirrors, unlit);
     }
 
     public static bool TryGetOffset(string? keyId, out int offset)
     {
         offset = 0;
         if (string.IsNullOrWhiteSpace(keyId)) return false;
-        return ById.TryGetValue(keyId.Trim(), out offset);
+        return BaselineOffsets.TryGetValue(keyId.Trim(), out offset);
     }
 
-    public static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b)
+    public static bool TryGetOffset(KeyboardLayout layout, string? keyId, out int offset) =>
+        ForLayout(layout).TryGetOffset(keyId, out offset);
+
+    internal static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b) =>
+        SetKey(buffer, offset, r, g, b, mirrorOffset: -1);
+
+    internal static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b, int mirrorOffset)
     {
         if (offset < 0 || offset + 2 >= buffer.Length) return;
         buffer[offset] = r;
         buffer[offset + 1] = g;
         buffer[offset + 2] = b;
-        int mirror = offset switch { 5 => 29, 341 => 317, _ => -1 };
-        if (mirror >= 0)
-        {
-            buffer[mirror] = r;
-            buffer[mirror + 1] = g;
-            buffer[mirror + 2] = b;
-        }
+        if (mirrorOffset < 0 || mirrorOffset + 2 >= buffer.Length) return;
+        buffer[mirrorOffset] = r;
+        buffer[mirrorOffset + 1] = g;
+        buffer[mirrorOffset + 2] = b;
     }
+
+    private static string[] BuildIds()
+    {
+        var ids = new string[Entries.Length];
+        for (int i = 0; i < Entries.Length; i++) ids[i] = Entries[i].Id;
+        return ids;
+    }
+
+    private static Dictionary<string, int> BuildOffsets()
+    {
+        var map = new Dictionary<string, int>(Entries.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, offset) in Entries) map[id] = offset;
+        return map;
+    }
+}
+
+/// <summary>按布局 profile 叠加 slot_overrides / unlit 后的有效槽位表；mirrors 来自 profile JSON。</summary>
+public sealed class TongfangSlotProfile
+{
+    private readonly Dictionary<string, int> _offsets;
+    private readonly string[] _keyIds;
+    private readonly Dictionary<int, int> _mirrors;
+    private readonly HashSet<int> _mirrorTargets;
+    private readonly HashSet<string> _unlit;
+
+    internal TongfangSlotProfile(
+        Dictionary<string, int> offsets,
+        string[] keyIds,
+        Dictionary<int, int> mirrors,
+        HashSet<string> unlit)
+    {
+        _offsets = offsets;
+        _keyIds = keyIds;
+        _mirrors = mirrors;
+        _unlit = unlit;
+        _mirrorTargets = new HashSet<int>(mirrors.Values);
+    }
+
+    public IReadOnlyList<string> KeyIds => _keyIds;
+    public IReadOnlyDictionary<int, int> Mirrors => _mirrors;
+    public int Count => _keyIds.Length;
+
+    public bool TryGetOffset(string? keyId, out int offset)
+    {
+        offset = 0;
+        if (string.IsNullOrWhiteSpace(keyId)) return false;
+        return _offsets.TryGetValue(keyId.Trim(), out offset);
+    }
+
+    public int MirrorOffset(int offset) => _mirrors.TryGetValue(offset, out int target) ? target : -1;
+
+    public bool IsMirrorTarget(int offset) => _mirrorTargets.Contains(offset);
+
+    public bool IsUnlit(string? keyId) => !string.IsNullOrWhiteSpace(keyId) && _unlit.Contains(keyId.Trim());
 }
