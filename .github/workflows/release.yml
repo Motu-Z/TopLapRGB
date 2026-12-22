@@ -13,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -54,7 +56,24 @@ jobs:
             -p:PublishReadyToRun=true `
             -o dist/sc/TopLapRGB
 
+      - name: Detect tool changes since previous tag
+        id: changes
+        shell: pwsh
+        run: |
+          $tag = "$($env:GITHUB_REF_NAME)"
+          $prev = @(git tag --sort=-version:refname | Where-Object { $_ -ne $tag } | Select-Object -First 1)
+          if ($prev.Count -eq 0 -or [string]::IsNullOrWhiteSpace($prev[0])) {
+            $diagChanged = 'true'
+            Write-Host "no previous tag; publishing all tools"
+          } else {
+            $diff = git diff --name-only "$($prev[0])..HEAD" -- "tools/TopLapRgb.Diag"
+            $diagChanged = if ([string]::IsNullOrWhiteSpace($diff)) { 'false' } else { 'true' }
+            Write-Host "previous tag: $($prev[0]); diag changed: $diagChanged"
+          }
+          "diag_changed=$diagChanged" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding ascii -Append
+
       - name: Publish TopLapRgb.Diag (standalone tool)
+        if: steps.changes.outputs.diag_changed == 'true'
         shell: pwsh
         run: |
           dotnet publish tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj `
@@ -69,28 +88,33 @@ jobs:
 
       - name: Package zips and checksum
         shell: pwsh
+        env:
+          DIAG_CHANGED: ${{ steps.changes.outputs.diag_changed }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $fdZip   = "TopLapRGB-$tag-win-x64-fd.zip"
           $scZip   = "TopLapRGB-$tag-win-x64.zip"
-          [xml]$diagProj = Get-Content -Path "tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" -Raw
-          $diagVer = $diagProj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-          if (-not $diagVer) { throw "Missing <Version> in tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" }
-          $diagZip = "TopLapRgb.Diag-$diagVer-win-x64.zip"
-          Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
-          Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
-          Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force
-          Copy-Item -Path devices.json -Destination dist/fd/TopLapRGB/devices.json -Force
-          Copy-Item -Path devices.json -Destination dist/sc/TopLapRGB/devices.json -Force
-          Copy-Item -Path devices.json -Destination dist/diag/TopLapRgb.Diag/devices.json -Force
-          Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
-          Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
-          Compress-Archive -Path dist/diag/TopLapRgb.Diag/* -DestinationPath $diagZip -Force
-          @(
+          $hashes = @(
             "$((Get-FileHash $fdZip -Algorithm SHA256).Hash.ToLower())  $fdZip"
             "$((Get-FileHash $scZip -Algorithm SHA256).Hash.ToLower())  $scZip"
-            "$((Get-FileHash $diagZip -Algorithm SHA256).Hash.ToLower())  $diagZip"
-          ) | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
+          )
+          Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
+          Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
+          Copy-Item -Path devices.json -Destination dist/fd/TopLapRGB/devices.json -Force
+          Copy-Item -Path devices.json -Destination dist/sc/TopLapRGB/devices.json -Force
+          Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
+          Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
+          if ($env:DIAG_CHANGED -eq 'true') {
+            [xml]$diagProj = Get-Content -Path "tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" -Raw
+            $diagVer = $diagProj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+            if (-not $diagVer) { throw "Missing <Version> in tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" }
+            $diagZip = "TopLapRgb.Diag-$diagVer-win-x64.zip"
+            Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force
+            Copy-Item -Path devices.json -Destination dist/diag/TopLapRgb.Diag/devices.json -Force
+            Compress-Archive -Path dist/diag/TopLapRgb.Diag/* -DestinationPath $diagZip -Force
+            $hashes += "$((Get-FileHash $diagZip -Algorithm SHA256).Hash.ToLower())  $diagZip"
+          }
+          $hashes | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
 
       - name: Detect prerelease
         id: pre

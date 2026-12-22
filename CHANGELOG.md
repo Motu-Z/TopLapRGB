@@ -1,25 +1,43 @@
 # 更新日志
 
+## [未发布]
+
+### 新增
+
+- 控制台新增交互式键位校准：分色自检、盲测扫槽、未亮键补报，并支持按键名或槽位号精确点亮验证，退出后自动恢复灯效
+- `TopLapRgbServer` 新增 `/api/calibration/{start,step,export,stop}` 与 `cal_event` WebSocket 事件
+- `KeySlotFinder` 新增 `--all` 全槽位扫描（默认仍为 `unknown-only`）与 `--verify <键名|offset>` 按指令点亮验证
+- `TopLapRgb.Diag` 新增 `--save`：将报告保存到桌面
+- 两个诊断工具均采集 DMI 主板、系统型号与 BIOS 版本，并输出可直接提交 Issue 的 Markdown 报告
+
+### 修复
+
+- 修正 `Enter` 与 `Backslash` 的键位映射，两个物理按键不再随相邻键误亮
+
 ## [0.2.3] - 2026-12-22
 
 ### 新增
 
-- 新增可选设置 `openInAppWindow`（默认 `true`）：打开控制台网页时优先尝试以 Edge/Chrome `--app` 独立无地址栏小窗启动，未安装或启动失败自动静默回退至系统默认浏览器
-- 新增可选设置 `preferredPort`（默认 `0` 自动，允许 `0` 或 `1024–65535`）：启动时优先绑定首选回环端口，被占用或无权限时记录警告并自动回退到其他端口，实际端口与 `portFallback` 状态同步返回给前端
-- 新增 Intel NUC X15（LAPKC71F，`048D:6006`）最小支持：`devices.json` 登记实验性条目，`TongfangKeyMap` 补入 `Menu` 槽位并修正右 Shift 镜像槽位；`Insert` / `ScrLk` / `CtrlR` 仍待真机逐槽确认
-- `devices.json` 的 `048D:600B` 条目补入机械革命苍龙（Intel / AMD）与耀世系列的主板型号（`MECHREVO CANGLONG Series-X6xR55xY`、`MECHREVO CANGLONG Series-X6FR55xx`、`MECHREVO YAOSHI Series-X6ARxxx`、`MECHREVO YAOSHI Series-X6AR55xY`），运行时按 DMI 自动匹配 `tongfang-ansi-101`
-- 新增 Web 应用清单 `manifest.webmanifest`（Host 同步支持 `application/manifest+json` MIME），浏览器可将其安装为独立窗口应用
+- 新增可选设置 `openInAppWindow`（默认 `true`）：打开控制台网页时优先以 Edge/Chrome `--app` 独立无地址栏小窗启动，未安装或启动失败时静默回退至系统默认浏览器
+- 新增可选设置 `preferredPort`（默认 `0` 自动，允许 `0` 或 `1024–65535`）与 `lastUsedPort` 自动记忆：启动按 `preferredPort` > `lastUsedPort` > `18000–48000` 随机探测的顺序选端口；被占用或无权限时记录警告并自动回退，且仅更新 `lastUsedPort` 而不覆盖 `preferredPort`，实际端口与 `portFallback` 状态同步返回给前端
+- 新增 Intel NUC X15（LAPKC71F，`048D:6006`）最小支持：`devices.json` 登记实验性条目，`TongfangKeyMap` 补入 `Menu` 槽位并修正右 Shift 镜像槽位（`Insert` / `ScrLk` / `CtrlR` 仍待真机逐槽确认）
+- `devices.json` 的 `048D:600B` 条目补入机械革命苍龙与耀世系列部分主板型号（`MECHREVO CANGLONG Series-X6xR55xY`、`MECHREVO CANGLONG Series-X6FR55xx`、`MECHREVO YAOSHI Series-X6ARxxx`、`MECHREVO YAOSHI Series-X6AR55xY`），运行时按 DMI 自动匹配 `tongfang-ansi-101`
+- 新增 Web 应用清单 `manifest.webmanifest`（Host 同步支持 `application/manifest+json` MIME），支持通过浏览器安装为独立窗口应用
 
 ### 变更
 
-- 运行时启动按本机 DMI 主板标识从 `devices.json` 自动选择布局 profile（`--layout` 参数优先于自动匹配），发布包随附 `devices.json`
-- 控制台自定义帧率上限降至 60 FPS、电池省电模式最大帧率上限降至 30 FPS（前端与后端钳制同步）
-- 设置页各行统一为「左侧标题/说明 + 右侧对齐控件」，数字输入统一为内嵌单位胶囊样式；快捷控制面板滚动不再裁切顶部选项；颜色输入的 HEX 与 Alpha 行宽度对齐
+- 运行时启动按本机 DMI 主板标识从 `devices.json` 自动选择布局 profile（`--layout` 参数优先），发布包随附 `devices.json`
+- 首页 Hero 文案变更为 TLR · V<版本> + 自由的笔记本灯光控制器 / Unbound lighting for laptops
+- 控制台自定义帧率上限降至 60 FPS、电池省电模式最大帧率上限降至 30 FPS（前后端钳制同步）
+- 设置页各行统一为「左侧标题/说明 + 右侧对齐控件」，数字输入统一为内嵌单位胶囊样式，颜色输入的 HEX 与 Alpha 行宽度对齐
 - 补齐全站界面文案的中英文对照与灯效参数术语
-- 本地服务端口在未指定时记住上次使用的端口：首次启动随机分配后记录 `lastUsedPort`，后续按 `preferredPort` > `lastUsedPort` > 18000–48000 随机探测的顺序选端口；端口被占用回退时只更新 `lastUsedPort`，不覆盖用户指定的 `preferredPort`
-- 音频采集依赖由 `NAudio` 元包改为仅引用 `NAudio.Wasapi`，发布包不再携带 `NAudio.WinForms` / `Midi` / `Asio` / `WinMM` 等无关程序集；显式声明 `Microsoft.Win32.SystemEvents` 以保证电源状态监听不受影响
-- `TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, port)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token`/`?token=` 常量时间校验与同端口 `Origin` 校验
-- `KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化，为后续裁剪/AOT 做好准备；`PublishAot=true` 推迟至 0.3.0，待移除 `WmiAcpiKeyEventSource` 的 `dynamic` COM 绑定并替换不兼容 AOT 的 NAudio 后再启用，`release.yml` 继续保持 `fd`/`sc` 双包 `PublishReadyToRun=true`
+- 音频采集依赖由 `NAudio` 元包改为仅引用 `NAudio.Wasapi`，不再携带 `NAudio.WinForms` / `Midi` / `Asio` / `WinMM` 等无关程序集；显式声明 `Microsoft.Win32.SystemEvents` 以保证电源状态监听不受影响
+- `TopLapRgb.Host` 移除 `Microsoft.AspNetCore.App` 与 `Microsoft.Extensions.Hosting` 依赖，改为基于 `TcpListener(IPAddress.Loopback, port)` + `WebSocket.CreateFromStream` 的轻量 HTTP/1.1 + WebSocket 宿主，保留全部路由、JSON 契约、状态码、`X-Token` / `?token=` 常量时间校验与同端口 `Origin` 校验
+- `KeyboardLayout`、`TongfangModeMarker` / `TongfangRestoreMarkerStore`、`LightingJson`、`HotkeyConfig`、`TopLapRgbServer` 全部迁移至 `System.Text.Json` Source Generator（`KeyboardLayoutJsonContext`、`TongfangJsonContext`、`HostJsonContext`），移除反射式匿名对象与默认选项序列化
+
+### 修复
+
+- 修复快捷控制面板滚动时裁切顶部选项的问题
 
 ## [0.2.2] - 2026-12-21
 
