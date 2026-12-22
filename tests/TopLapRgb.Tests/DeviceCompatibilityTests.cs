@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace TopLapRgb.Tests;

@@ -11,6 +11,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\TopLapRgb.Core\TopLapRgb.Core.csproj" />
+    <ProjectReference Include="..\..\src\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
   </ItemGroup>
 </Project>

@@ -250,8 +250,8 @@ internal static class Program
             {
                 if (device is { } current && (current.SoftwareStreaming || current.Faulted))
                 {
-                    if (!current.HandBackToFirmware() && current is TongfangLightingDevice tongfang)
-                        tongfang.HandBackBestEffort();
+                    if (!current.HandBackToFirmware())
+                        current.HandBackBestEffort();
                 }
             }
             catch

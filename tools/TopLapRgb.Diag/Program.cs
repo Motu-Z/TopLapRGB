@@ -4,7 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Diag;
 
@@ -125,7 +125,7 @@ internal static class Program
 
     internal static DiagReport BuildReport(string repositoryRoot, string layoutName,
         IReadOnlyList<HidDeviceDescriptor> descriptors, int ecCapabilityAddress, DmiInfo dmiInfo, IEcByteReader? ecReader = null,
-        bool layoutSpecified = false)
+        bool layoutSpecified = false, Func<HidDeviceDescriptor, LampArrayReport?>? lampArrayInspector = null)
     {
         bool tongfangMatched = TongfangDiagHook.Matches(descriptors);
         var channels = tongfangMatched ? TongfangDiagHook.Inspect(descriptors) : null;
@@ -160,11 +160,15 @@ internal static class Program
             string? protocol = tongfangMatched ? TongfangDiagHook.ProtocolName(descriptor) : null;
             string vid = $"{descriptor.VendorId:X4}";
             string pid = $"{descriptor.ProductId:X4}";
+            string bcdDevice = $"0x{descriptor.VersionNumber:X4}";
             string usagePage = $"{descriptor.UsagePage:X4}";
             string usage = $"{descriptor.Usage:X4}";
             string? dmiBoard = dmiInfo.Board ?? match?.DmiBoard;
-            devices.Add(new DiagDevice(vid, pid, usagePage, usage, descriptor.InterfaceNumber, protocol, dmiBoard, match?.Profile,
-                status, descriptor.OutputReportLength, descriptor.FeatureReportLength, descriptor.Path, group, note));
+            LampArrayReport? lampArray = LampArrayInspector.Matches(descriptor)
+                ? (lampArrayInspector != null ? lampArrayInspector(descriptor) : LampArrayInspector.Inspect(descriptor))
+                : null;
+            devices.Add(new DiagDevice(vid, pid, bcdDevice, usagePage, usage, descriptor.InterfaceNumber, protocol, dmiBoard, match?.Profile,
+                status, descriptor.OutputReportLength, descriptor.FeatureReportLength, descriptor.Path, group, note, lampArray));
             if (match != null)
             {
                 matches.Add(new WhitelistMatch(descriptor.Path, vid, pid, usagePage, descriptor.InterfaceNumber, match.DmiBoard,
@@ -270,7 +274,7 @@ internal static class Program
             WriteIndented = true,
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
-        return JsonSerializer.Serialize(report, options);
+        return JsonSerializer.Serialize(report, new DiagReportJsonContext(options).DiagReport);
     }
 
     internal static string BuildReportFileName(DiagReport report)
@@ -341,6 +345,26 @@ internal static class Program
         log.WriteLine("[错误] 无法写入桌面或程序目录，请使用 --json 重定向保存。");
     }
 
+    private static void WriteLampArraySummary(LampArrayReport lamp)
+    {
+        var layout = lamp.ReportLayout;
+        string reportIds = string.Join(", ", layout.Reports.Select(r => $"{r.Kind}=0x{r.ReportId[2..]}/{r.ByteLength}B"));
+        Console.WriteLine($"      lamp_array: {reportIds}; slots={layout.MaxMultiUpdateSlots?.ToString() ?? "-"} missing=[{string.Join(", ", layout.Missing)}] unrecognized=[{string.Join(", ", layout.Unrecognized)}]");
+        if (lamp.ArrayAttributes != null)
+        {
+            var attributes = lamp.ArrayAttributes;
+            Console.WriteLine($"      lamp_attributes: lamps={attributes.LampCount} bbox={attributes.BboxWidthUm}x{attributes.BboxHeightUm}x{attributes.BboxDepthUm}um kind={attributes.LampArrayKind} min_interval={attributes.MinUpdateIntervalUs}us");
+        }
+        if (lamp.ControlState != null)
+            Console.WriteLine($"      lamp_control: autonomous_mode={lamp.ControlState.AutonomousMode}");
+        if (lamp.Lamps.Count > 0)
+        {
+            string purposes = string.Join(", ", lamp.SummaryCounts.ByPurpose.Select(p => $"{p.Key}={p.Value}"));
+            Console.WriteLine($"      lamp_summary: collected={lamp.Lamps.Count} with_input_binding={lamp.SummaryCounts.WithInputBinding} non_programmable={lamp.SummaryCounts.NonProgrammableCount} purposes=[{purposes}]");
+        }
+        if (!string.IsNullOrEmpty(lamp.Error)) Console.WriteLine("      lamp_error=" + lamp.Error);
+    }
+
     private static void WriteText(DiagReport report)
     {
         Console.WriteLine("=== TopLapRgb 诊断报告 ===");
@@ -372,9 +396,10 @@ internal static class Program
                 foreach (var device in items)
                 {
                     string protocol = device.Protocol != null ? " protocol=" + device.Protocol : "";
-                    Console.WriteLine($"    - {device.Vid}:{device.Pid} page=0x{device.UsagePage} usage=0x{device.Usage} iface={device.InterfaceNumber} out={device.OutputReportLength} feature={device.FeatureReportLength} status={device.Status} profile={device.Profile ?? "-"}{protocol}");
+                    Console.WriteLine($"    - {device.Vid}:{device.Pid} bcd={device.BcdDevice} page=0x{device.UsagePage} usage=0x{device.Usage} iface={device.InterfaceNumber} out={device.OutputReportLength} feature={device.FeatureReportLength} status={device.Status} profile={device.Profile ?? "-"}{protocol}");
                     Console.WriteLine("      path=" + device.Path);
                     if (!string.IsNullOrEmpty(device.Note)) Console.WriteLine("      note=" + device.Note);
+                    if (device.LampArray != null) WriteLampArraySummary(device.LampArray);
                 }
             }
         }

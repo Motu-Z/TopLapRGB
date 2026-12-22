@@ -1,0 +1,15 @@
+IMMDeviceEnumerator
+IMMDevice
+IAudioClient
+IAudioCaptureClient
+CoCreateInstance
+CoTaskMemFree
+IWbemLocator
+IWbemServices
+IEnumWbemClassObject
+IWbemClassObject
+CoInitializeEx
+CoUninitialize
+CoInitializeSecurity
+CoSetProxyBlanket
+VariantClear

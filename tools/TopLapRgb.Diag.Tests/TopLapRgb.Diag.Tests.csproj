@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\TopLapRgb.Diag\TopLapRgb.Diag.csproj" />
+    <ProjectReference Include="..\..\src\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
   </ItemGroup>
 </Project>

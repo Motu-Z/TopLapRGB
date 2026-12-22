@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace TopLapRgb.Core;
 
@@ -237,6 +240,10 @@ public sealed class KeyCalibrationSession
     private readonly HashSet<(int Vk, bool Extended, ushort MakeCode, string? KeyId)> _unlitSet = new();
 
     private readonly List<CalibrationVerifyEntry> _verifyResults = new();
+    private readonly Dictionary<int, int> _detectedMirrors = new();
+    private int _lastKeyMakeCode = -1;
+    private bool _lastKeyExtended;
+    private int _lastKeyOffset = -1;
     private string? _verifyInput;
     private int? _verifyOffset;
     private string? _verifyExpectedKeyId;
@@ -488,6 +495,7 @@ public sealed class KeyCalibrationSession
             int offset = _slots[_index];
             _recordedByOffset.Remove(offset);
             _skippedOffsets.Add(offset);
+            ClearLastKeyLocked();
             _lastActivityUtc = _utcNow();
             _lastAdvanceUtc = _lastActivityUtc;
             AdvanceLocked();
@@ -508,6 +516,7 @@ public sealed class KeyCalibrationSession
             {
                 _index--;
             }
+            ClearLastKeyLocked();
             _lastActivityUtc = _utcNow();
             _lastAdvanceUtc = _lastActivityUtc;
             return BuildSnapshotLocked();
@@ -524,6 +533,7 @@ public sealed class KeyCalibrationSession
             int offset = _slots[_index];
             var entry = new CalibrationRecentEntry(offset, cleaned, cleaned);
             RecordEntryLocked(entry);
+            ClearLastKeyLocked();
             AdvanceLocked();
             return BuildSnapshotLocked();
         }
@@ -577,8 +587,19 @@ public sealed class KeyCalibrationSession
                 if (now - _lastAdvanceUtc < _advanceCooldown) return false;
 
                 int offset = _slots[_index];
-                var entry = new CalibrationRecentEntry(offset, label, keyId, vk, extended, makeCode);
-                RecordEntryLocked(entry);
+                if (_lastKeyOffset >= 0 && _lastKeyMakeCode == makeCode
+                    && _lastKeyExtended == extended && _lastKeyOffset != offset)
+                {
+                    _detectedMirrors[_lastKeyOffset] = offset;
+                }
+                else
+                {
+                    var entry = new CalibrationRecentEntry(offset, label, keyId, vk, extended, makeCode);
+                    RecordEntryLocked(entry);
+                }
+                _lastKeyMakeCode = makeCode;
+                _lastKeyExtended = extended;
+                _lastKeyOffset = offset;
                 _lastAdvanceUtc = now;
                 AdvanceLocked();
                 snapshot = BuildSnapshotLocked();
@@ -719,10 +740,14 @@ public sealed class KeyCalibrationSession
         KeyCalibrationMode mode;
         Dictionary<string, int> kvMap;
         CalibrationVerifyEntry[] verifyResults;
+        KeyValuePair<int, int>[] detectedMirrors;
+        int[] unmappedSlots;
         lock (_gate)
         {
             mode = _mode;
             verifyResults = _verifyResults.ToArray();
+            detectedMirrors = _detectedMirrors.OrderBy(p => p.Key).ToArray();
+            unmappedSlots = _skippedOffsets.OrderBy(x => x).ToArray();
             kvMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in _recordedByOffset.OrderBy(p => p.Key))
@@ -824,6 +849,40 @@ public sealed class KeyCalibrationSession
         sb.AppendLine("```");
         sb.AppendLine();
 
+        var slotOverrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in diff.Added.OrderBy(i => i.Offset))
+        {
+            string key = string.IsNullOrWhiteSpace(item.KeyId) ? item.Label : item.KeyId!;
+            slotOverrides[key] = item.Offset;
+        }
+        foreach (var item in diff.Remapped.OrderBy(i => i.Offset))
+        {
+            string key = string.IsNullOrWhiteSpace(item.ActualKeyId) ? item.ActualLabel : item.ActualKeyId!;
+            slotOverrides[key] = item.Offset;
+        }
+        var mirrors = new Dictionary<string, int>();
+        foreach (var (source, target) in detectedMirrors)
+            mirrors[source.ToString(CultureInfo.InvariantCulture)] = target;
+        string[] unlitKeys = diff.UnlitKeys
+            .Select(k => string.IsNullOrWhiteSpace(k.KeyId) ? k.Label : k.KeyId!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var patch = new CalibrationPatch
+        {
+            DmiBoard = context.DmiBoard,
+            BiosVersion = context.BiosVersion,
+            VidPid = context.VidPid,
+            SlotOverrides = slotOverrides,
+            Mirrors = mirrors,
+            UnmappedSlots = unmappedSlots,
+            UnlitKeys = unlitKeys,
+        };
+        sb.AppendLine("## JSON Patch");
+        sb.AppendLine();
+        sb.AppendLine("```json");
+        sb.AppendLine(JsonSerializer.Serialize(patch, CalibrationPatchJsonContext.Default.CalibrationPatch).TrimEnd());
+        sb.AppendLine("```");
+
         return (fileName, sb.ToString().Replace("\r\n", "\n"), diff);
     }
 
@@ -838,6 +897,15 @@ public sealed class KeyCalibrationSession
         _recent.Clear();
         _unlitKeys.Clear();
         _unlitSet.Clear();
+        _detectedMirrors.Clear();
+        ClearLastKeyLocked();
+    }
+
+    private void ClearLastKeyLocked()
+    {
+        _lastKeyMakeCode = -1;
+        _lastKeyExtended = false;
+        _lastKeyOffset = -1;
     }
 
     private void ClearVerifyTargetLocked()
@@ -911,3 +979,18 @@ public sealed class KeyCalibrationSession
         return reverse;
     }
 }
+
+internal sealed class CalibrationPatch
+{
+    [JsonPropertyName("dmi_board")] public string? DmiBoard { get; set; }
+    [JsonPropertyName("bios_version")] public string? BiosVersion { get; set; }
+    [JsonPropertyName("vid_pid")] public string? VidPid { get; set; }
+    [JsonPropertyName("slot_overrides")] public Dictionary<string, int> SlotOverrides { get; set; } = new();
+    [JsonPropertyName("mirrors")] public Dictionary<string, int> Mirrors { get; set; } = new();
+    [JsonPropertyName("unmapped_slots")] public int[] UnmappedSlots { get; set; } = Array.Empty<int>();
+    [JsonPropertyName("unlit_keys")] public string[] UnlitKeys { get; set; } = Array.Empty<string>();
+}
+
+[JsonSourceGenerationOptions(WriteIndented = true, PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(CalibrationPatch))]
+internal sealed partial class CalibrationPatchJsonContext : JsonSerializerContext;

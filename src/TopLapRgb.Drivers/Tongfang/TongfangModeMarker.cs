@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 

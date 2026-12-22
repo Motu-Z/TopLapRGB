@@ -21,12 +21,13 @@ flowchart TB
   Host --> Platform
   Platform --> Core
   Drivers --> Core
+  Drivers --> Platform
   Diag --> Core
   Diag -.可选探测挂件.-> Drivers
 ```
 
 - `TopLapRgb.Core`：纯渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`IFirmwareController`、`FirmwarePreset`），零厂商/平台/HTTP 依赖。
-- `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、WASAPI 回环、屏幕采样（默认 GDI；`DxgiScreenSampleSource` 预留未默认启用）。
+- `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、WASAPI 回环、屏幕采样（默认 GDI；`DxgiScreenSampleSource` 预留未默认启用），以及厂商无关的 Win32 HID 共享层（`TopLapRgb.Platform.Windows.Hid`：`HidChannel`、`HidEnumerator`、`HidDeviceDescriptor`）。
 - `TopLapRgb.Drivers.*`（当前唯一实现：`src/TopLapRgb.Drivers/Tongfang/`，命名空间 `TopLapRgb.Drivers.Tongfang`）：实现 `IDeviceDriverEntry`（`TongfangDriverEntry`）与 `ILightingDevice`（`TongfangLightingDevice`），独占 `048D`/`600B`、协议帧长、路径过滤（`TongfangHidFilter`）、固件编解码与跨进程租约（`TongfangDeviceLease`）。
 - `TopLapRgb.Host`：只编排 `ILightingDevice` 与 `Platform` 信号源，不引用任何 `Drivers.*`。基于 `TcpListener` + `WebSocket.CreateFromStream` 提供轻量 HTTP/1.1 与 WebSocket 宿主（不依赖 ASP.NET Core），并嵌入 `wwwroot/` 静态资源（资源前缀 `TopLapRgb.Host.wwwroot.`）。
 - `TopLapRgb.App`：独立托盘启动器，负责注册 `IDeviceDriverEntry[]`、探测并装配 `TopLapRgbServerOptions`。产物名 `TopLapRGB.exe`。

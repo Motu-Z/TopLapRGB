@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace TopLapRgb.Tests;
@@ -83,6 +83,7 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
     public bool FailCaps { get; set; }
     public ushort VendorId { get; set; } = 0x048D;
     public ushort ProductId { get; set; } = 0x6001;
+    public ushort VersionNumber { get; set; } = 0x0002;
 
     public SafeFileHandle Open(string path, uint access)
     {
@@ -92,10 +93,11 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
             : new SafeFileHandle(new IntPtr(-1), ownsHandle: false);
     }
 
-    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId)
+    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId, out ushort versionNumber)
     {
         vendorId = FailIdentity ? (ushort)0 : VendorId;
         productId = FailIdentity ? (ushort)0 : ProductId;
+        versionNumber = FailIdentity ? (ushort)0 : VersionNumber;
         return !FailIdentity;
     }
 
@@ -315,6 +317,7 @@ public class HidChannelTests
         Assert.Equal(1, descriptor.InterfaceNumber);
         Assert.Equal((ushort)65, descriptor.OutputReportLength);
         Assert.Equal((ushort)9, descriptor.FeatureReportLength);
+        Assert.Equal((ushort)0x0002, descriptor.VersionNumber);
         Assert.Equal(path, descriptor.Path);
     }
 

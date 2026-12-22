@@ -1692,12 +1692,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                     vidPid = keyId;
                 }
             }
-            if (_device is IRawSlotTestable raw)
-            {
-                var fwProp = raw.GetType().GetProperty("FirmwareVersion");
-                if (fwProp?.GetValue(raw) is byte fwByte)
-                    fw = $"0x{fwByte:X2}";
-            }
+            if (_device is IRawSlotTestable raw && raw.FirmwareVersion is byte fwByte)
+                fw = $"0x{fwByte:X2}";
         }
         var ctx = new CalibrationDeviceContext(sys.DmiBoard, sys.SystemModel, sys.BiosVersion, vidPid, usagePage, fw);
         return _calibration.ExportReport(ctx, note);

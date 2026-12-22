@@ -1,6 +1,6 @@
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace TopLapRgb.Tests;
@@ -113,16 +113,48 @@ public class TongfangProtocolTests
     }
 
     [Fact]
-    public void ChannelInspector_When6005AndCe00Present_Selects6005AsPrimaryPerKey()
+    public void ChannelInspector_When6005AndCe00Present_DoesNotSelect6005AsPerKey()
     {
         var keyboard = TongfangTestData.Descriptor(pid: 0x6005, usagePage: 0xFF03, usage: 1, iface: 1, outLen: 65, featureLen: 9);
         var lightbar = TongfangTestData.Descriptor(pid: 0xCE00, usagePage: 0xFF12, usage: 1, iface: 0, outLen: 65, featureLen: 9);
         var channels = TongfangChannelInspector.Inspect([lightbar, keyboard]);
 
         Assert.True(channels.FourZone);
+        Assert.Empty(channels.PerKeyCandidates);
+    }
+
+    [Fact]
+    public void HidScoring_PrioritizesPerKeyOverAuxiliaryAndNonKeyboardInterfaces()
+    {
+        var primary = TongfangTestData.Descriptor(pid: 0x600B, usagePage: 0xFF03, usage: 1, iface: 1, outLen: 65, featureLen: 9);
+        var ce00 = TongfangTestData.Descriptor(pid: 0xCE00, usagePage: 0xFF12, usage: 1, iface: 0, outLen: 65, featureLen: 9);
+        var lightbar = TongfangTestData.Descriptor(pid: 0x7001, usagePage: 0xFF01, usage: 2, iface: 0, outLen: 65, featureLen: 9);
+        var lampArray = TongfangTestData.Descriptor(pid: 0xC193, usagePage: 0x0059, usage: 1, iface: 1, outLen: 65, featureLen: 9);
+        var spectrum = TongfangTestData.Descriptor(pid: 0xC197, usagePage: 0xFF89, usage: 7, iface: 1, outLen: 65, featureLen: 9);
+
+        Assert.True(HidKeyboardScoring.IsPerKeyCandidate(primary));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(ce00));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(lightbar));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(lampArray));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(spectrum));
+        Assert.Equal(0, HidKeyboardScoring.Score(lampArray));
+        Assert.Equal(0, HidKeyboardScoring.Score(spectrum));
+        Assert.Equal(0, HidKeyboardScoring.Score(ce00));
+
+        Assert.True(HidKeyboardScoring.InterfacePriority(primary)
+            > HidKeyboardScoring.InterfacePriority(ce00));
+        Assert.True(HidKeyboardScoring.InterfacePriority(ce00)
+            > HidKeyboardScoring.InterfacePriority(lightbar));
+        Assert.True(HidKeyboardScoring.InterfacePriority(lightbar)
+            > HidKeyboardScoring.InterfacePriority(lampArray));
+        Assert.True(HidKeyboardScoring.InterfacePriority(lampArray)
+            > HidKeyboardScoring.InterfacePriority(spectrum));
+
+        var channels = TongfangChannelInspector.Inspect([spectrum, lampArray, lightbar, ce00, primary]);
         var selected = Assert.Single(channels.PerKeyCandidates);
-        Assert.Equal(0x6005, selected.ProductId);
-        Assert.Equal(0xFF03, selected.UsagePage);
+        Assert.Equal(0x600B, selected.ProductId);
+        Assert.True(channels.FourZone);
+        Assert.True(channels.LightbarAux);
     }
 
     [Fact]

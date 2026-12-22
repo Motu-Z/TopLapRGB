@@ -233,6 +233,46 @@ public class KeyCalibrationTests
     }
 
     [Fact]
+    public void ExportReport_AppendsJsonPatchAndDetectsMirrors()
+    {
+        DateTimeOffset now = DateTimeOffset.Parse("2026-12-22T12:00:00Z");
+        var session = new KeyCalibrationSession(() => now, advanceCooldown: TimeSpan.FromMilliseconds(150));
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["A"] = 1 };
+        session.StartForTest(KeyCalibrationMode.All, refMap, new HashSet<int>(), rawFrameSize: 16, rawSlotStride: 4, rawFirstSlotOffset: 1);
+
+        Assert.True(session.HandleRawKeyDown(0x41, false, 0x1E, out _)); // offset 1 = A
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x41, false, 0x1E, out _)); // offset 5 同键 → mirror 1->5
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x42, false, 0x30, out _)); // offset 9 = B
+        now = now.AddMilliseconds(200);
+        session.Skip(); // offset 13 未映射
+        Assert.True(session.HandleRawKeyDown(0x43, false, 0x2E, out _)); // 未亮键 C
+
+        var ctx = new CalibrationDeviceContext("MECHREVO CANGLONG Series-X6xR55xY", null, "N.1.07", "048D:600B", "FF03", "0x22");
+        var (fileName, md, diff) = session.ExportReport(ctx, null);
+        Assert.Equal("TopLapRgb-KeySlots-MECHREVO_CANGLONG_Series-X6xR55xY-048D_600B.md", fileName);
+        Assert.Single(diff.Added);
+        Assert.Equal(9, diff.Added[0].Offset);
+        Assert.Empty(diff.Remapped);
+
+        int marker = md.IndexOf("```json", StringComparison.Ordinal);
+        Assert.True(marker >= 0);
+        int start = md.IndexOf('\n', marker) + 1;
+        int end = md.IndexOf("```", start, StringComparison.Ordinal);
+        Assert.True(end > start);
+        using var document = System.Text.Json.JsonDocument.Parse(md[start..end]);
+        var root = document.RootElement;
+        Assert.Equal("MECHREVO CANGLONG Series-X6xR55xY", root.GetProperty("dmi_board").GetString());
+        Assert.Equal("N.1.07", root.GetProperty("bios_version").GetString());
+        Assert.Equal("048D:600B", root.GetProperty("vid_pid").GetString());
+        Assert.Equal(9, root.GetProperty("slot_overrides").GetProperty("B").GetInt32());
+        Assert.Equal(5, root.GetProperty("mirrors").GetProperty("1").GetInt32());
+        Assert.Equal([13], root.GetProperty("unmapped_slots").EnumerateArray().Select(e => e.GetInt32()).ToArray());
+        Assert.Equal(["C"], root.GetProperty("unlit_keys").EnumerateArray().Select(e => e.GetString() ?? string.Empty).ToArray());
+    }
+
+    [Fact]
     public void ExportReport_UsesOffsetSuffixForDuplicateKeyNames()
     {
         var session = new KeyCalibrationSession();

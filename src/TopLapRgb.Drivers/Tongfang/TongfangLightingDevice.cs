@@ -17,12 +17,14 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
         Key = key;
         _pipeline = new TongfangOutputPipeline(layout, capability, keyboard);
         _profile = TongfangKeyMap.ForLayout(layout);
+        Capabilities = LightingDeviceCapabilities.For(capability);
     }
 
     public DeviceKey Key { get; }
     public string DriverId => Id;
     public bool SoftwareStreaming => _keyboard.SoftwareStreaming;
     public bool Faulted => _keyboard.Faulted;
+    public LightingDeviceCapabilities Capabilities { get; }
     public Func<string, bool>? InterfacePathFilter => TongfangHidFilter.Matches;
     public IFirmwareController? Firmware => _keyboard;
 
@@ -43,6 +45,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
     public int RawSlotStride => 4;
     public int RawFirstSlotOffset => 1;
     public byte FirmwareVersion => _keyboard.FirmwareVersion;
+    byte? IRawSlotTestable.FirmwareVersion => FirmwareVersion;
 
     public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
     {

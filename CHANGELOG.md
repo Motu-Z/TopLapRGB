@@ -8,11 +8,19 @@
 - `TopLapRgbServer` 新增 `/api/calibration/{start,step,export,stop}` 与 `cal_event` WebSocket 事件
 - `KeySlotFinder` 新增 `--all` 全槽位扫描（默认仍为 `unknown-only`）与 `--verify <键名|offset>` 按指令点亮验证
 - `TopLapRgb.Diag` 新增 `--save`：将报告保存到桌面
+- `TopLapRgb.Diag` 新增 `bcd_device` 与只读 HID LampArray 描述采集（Feature Report 布局与多灯槽位数、阵列属性、只读 `AutonomousMode`、逐灯位置/用途/电平与汇总），不发送颜色或自主模式写入
 - 两个诊断工具均采集 DMI 主板、系统型号与 BIOS 版本，并输出可直接提交 Issue 的 Markdown 报告
+- 键位校准报告附机器可读 JSON 补丁段，便于直接应用实测槽位映射
 - `devices.json` 的 `dmi_boards` 支持通配符匹配，同系列机型无需逐一登记主板型号
+
+### 变更
+
+- Windows 平台 ACPI 事件监听与音频环回采集改用 NativeAOT 兼容的源生成互操作，移除动态 WMI 与 NAudio 依赖
 
 ### 修复
 
+- 修正 WMI ACPI 事件监听：改用 CsWin32 生成的标准 COM 接口修正 `IWbemServices` vtable 错位，释放会话 COM 引用，修正 `WBEM_S_TIMEDOUT` 超时判断，并将 `CoInitializeSecurity` 移至首次 COM 调用前
+- 补齐 WASAPI 环回采集的接口空指针校验与启动失败处理，移除退出时第二段无超时线程等待
 - 修正 `Enter` 与 `Backslash` 的键位映射，两个物理按键不再随相邻键误亮
 - 调整按键涟漪默认环宽与起点高亮，避免 15 FPS 下跳键漏亮
 - 修正按键识别：左右 Shift/Ctrl/Alt 与小键盘不再串键或失效，Pause 键状态正确复位

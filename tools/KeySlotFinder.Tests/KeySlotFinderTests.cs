@@ -1,5 +1,5 @@
 using KeySlotFinder;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace KeySlotFinder.Tests;

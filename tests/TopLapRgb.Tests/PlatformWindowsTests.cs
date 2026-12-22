@@ -473,8 +473,8 @@ public class WindowsPlatformTests
         }
 
         public string DeviceId { get; }
-        public NAudio.Wave.WaveFormat Format { get; } = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
-        public event EventHandler<NAudio.Wave.WaveInEventArgs>? DataAvailable;
+        public LoopbackAudioFormat Format { get; } = new(48000, 2, 32, true);
+        public event EventHandler<LoopbackAudioDataEventArgs>? DataAvailable;
         public int StartCalls { get; private set; }
         public int StopCalls { get; private set; }
         public int DisposeCalls { get; private set; }
@@ -488,7 +488,7 @@ public class WindowsPlatformTests
             var buffer = new byte[frames * Format.Channels * 4];
             for (int i = 0; i < frames * Format.Channels; i++)
                 Buffer.BlockCopy(_sampleBytes, 0, buffer, i * 4, 4);
-            DataAvailable?.Invoke(this, new NAudio.Wave.WaveInEventArgs(buffer, buffer.Length));
+            DataAvailable?.Invoke(this, new LoopbackAudioDataEventArgs(buffer, buffer.Length));
         }
     }
 

@@ -1,4 +1,5 @@
 using TopLapRgb.Core;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
@@ -8,6 +9,9 @@ public static class TongfangIds
     public const ushort PerKeyKeyboardFirst = 0x6000;
     public const ushort PerKeyKeyboardLast = 0x600B;
     public const ushort FourZoneProductId = 0xCE00;
+    public const ushort FourZoneCompanionProductId = 0x6005;
+    public const ushort LampArrayProductId = 0xC193;
+    public const ushort SpectrumProductId = 0xC197;
     public const ushort LightbarProductId = 0x7001;
     public const ushort HingeProductId = 0x7000;
     public const ushort AuxiliaryFirst = 0x7000;
@@ -32,25 +36,48 @@ public static class TongfangIds
 
 public static class HidKeyboardScoring
 {
+    public const int PriorityPerKey = 300;
+    public const int PriorityFourZone = 200;
+    public const int PriorityAuxiliary = 100;
+    public const int PriorityLampArray = 80;
+    public const int PrioritySpectrum = 60;
+
     public static bool IsLightingAuxiliary(ushort productId) =>
         productId is TongfangIds.AuxiliaryFirst or 0x7001 or TongfangIds.AuxiliaryLast;
+
+    public static bool IsNonKeyboardInterface(ushort productId) =>
+        productId is TongfangIds.FourZoneProductId or TongfangIds.LampArrayProductId or TongfangIds.SpectrumProductId;
 
     public static bool IsPerKeyKeyboard(ushort productId) =>
         productId >= TongfangIds.PerKeyKeyboardFirst && productId <= TongfangIds.PerKeyKeyboardLast;
 
-    public static bool IsFourZoneDevice(Hid.HidDeviceDescriptor d) =>
+    public static bool IsFourZoneDevice(HidDeviceDescriptor d) =>
         d.VendorId == TongfangIds.VendorId && d.ProductId == TongfangIds.FourZoneProductId && d.UsagePage == TongfangIds.FourZoneUsagePage;
 
-    public static bool IsPerKeyCandidate(Hid.HidDeviceDescriptor d) =>
-        d.VendorId == TongfangIds.VendorId && IsPerKeyKeyboard(d.ProductId) && Score(d.ProductId, d.UsagePage, d.InterfaceNumber, d.OutputReportLength, d.FeatureReportLength) > 0;
+    public static bool IsPerKeyCandidate(HidDeviceDescriptor d) =>
+        d.VendorId == TongfangIds.VendorId && d.Usage == 1 && IsPerKeyKeyboard(d.ProductId) && Score(d) > 0;
+
+    public static int InterfacePriority(HidDeviceDescriptor d)
+    {
+        if (d.VendorId != TongfangIds.VendorId) return 0;
+        if (IsFourZoneDevice(d)) return PriorityFourZone;
+        if (IsLightingAuxiliary(d.ProductId)) return PriorityAuxiliary;
+        if (d.ProductId == TongfangIds.LampArrayProductId) return PriorityLampArray;
+        if (d.ProductId == TongfangIds.SpectrumProductId) return PrioritySpectrum;
+        if (IsPerKeyCandidate(d)) return PriorityPerKey + Score(d);
+        return 0;
+    }
+
+    public static int Score(HidDeviceDescriptor d) =>
+        Score(d.ProductId, d.UsagePage, d.InterfaceNumber, d.OutputReportLength, d.FeatureReportLength);
 
     public static int Score(ushort productId, ushort usagePage, int interfaceNumber, ushort outputReportLength, ushort featureReportLength)
     {
-        if (IsLightingAuxiliary(productId)) return 0;
+        if (!IsPerKeyKeyboard(productId)) return 0;
         if (!TongfangIds.IsSupportedFeatureReportLength(featureReportLength)) return 0;
         int score = usagePage == TongfangIds.PerKeyUsagePage ? 30 : interfaceNumber == 1 ? 20 : 0;
         if (score == 0) return 0;
-        if (IsPerKeyKeyboard(productId)) score += 10;
+        score += 10;
         if (outputReportLength == TongfangIds.OutputReportLength) score += 2;
         if (featureReportLength == TongfangIds.FeatureReportLength) score += 2;
         return score;
@@ -60,6 +87,9 @@ public static class HidKeyboardScoring
     {
         if (vendorId != TongfangIds.VendorId) return "厂商不匹配";
         if (IsLightingAuxiliary(productId)) return "灯带或辅助灯接口";
+        if (productId == TongfangIds.LampArrayProductId) return "HID LampArray 辅助设备";
+        if (productId == TongfangIds.SpectrumProductId) return "Spectrum 辅助灯效设备";
+        if (productId == TongfangIds.FourZoneProductId) return "四分区或灯带通道";
         if (!IsPerKeyKeyboard(productId)) return "非逐键键盘 PID";
         if (usagePage != TongfangIds.PerKeyUsagePage) return "需要单键 RGB 用途页 FF03";
         if (usage != 1) return "需要用途 0001";
@@ -70,27 +100,37 @@ public static class HidKeyboardScoring
 }
 
 public sealed record TongfangChannels(
-    IReadOnlyList<Hid.HidDeviceDescriptor> PerKeyCandidates,
+    IReadOnlyList<HidDeviceDescriptor> PerKeyCandidates,
     bool FourZone,
     bool LightbarAux,
     bool HingeAux,
     bool LogoAux,
-    IReadOnlyList<Hid.HidDeviceDescriptor> AuxiliaryDevices)
+    IReadOnlyList<HidDeviceDescriptor> AuxiliaryDevices)
 {
     public bool HasAuxiliary => LightbarAux || HingeAux || LogoAux;
 }
 
 public static class TongfangChannelInspector
 {
-    public static TongfangChannels Inspect(IReadOnlyList<Hid.HidDeviceDescriptor> devices)
+    public static TongfangChannels Inspect(IReadOnlyList<HidDeviceDescriptor> devices)
     {
-        var perKey = new List<Hid.HidDeviceDescriptor>();
-        var auxiliary = new List<Hid.HidDeviceDescriptor>();
-        bool fourZone = false, lightbar = false, hinge = false, logo = false;
+        bool fourZone = false;
+        foreach (var d in devices)
+        {
+            if (d.VendorId == TongfangIds.VendorId && HidKeyboardScoring.IsFourZoneDevice(d))
+            {
+                fourZone = true;
+                break;
+            }
+        }
+        var perKey = new List<HidDeviceDescriptor>();
+        var auxiliary = new List<HidDeviceDescriptor>();
+        bool lightbar = false, hinge = false, logo = false;
         foreach (var d in devices)
         {
             if (d.VendorId != TongfangIds.VendorId) continue;
-            if (HidKeyboardScoring.IsFourZoneDevice(d)) { fourZone = true; continue; }
+            if (HidKeyboardScoring.IsFourZoneDevice(d)) continue;
+            if (HidKeyboardScoring.IsNonKeyboardInterface(d.ProductId)) continue;
             if (d.ProductId == TongfangIds.LightbarProductId)
             {
                 lightbar = true;
@@ -105,12 +145,14 @@ public static class TongfangChannelInspector
                 continue;
             }
             if (HidKeyboardScoring.IsLightingAuxiliary(d.ProductId)) continue;
+            // CE00 四分区通道在场时，同厂 6005/FF03 不得作为逐键键盘抢占。
+            if (fourZone && d.ProductId == TongfangIds.FourZoneCompanionProductId) continue;
             if (HidKeyboardScoring.IsPerKeyCandidate(d)) perKey.Add(d);
         }
         perKey.Sort((a, b) =>
         {
-            int sa = HidKeyboardScoring.Score(a.ProductId, a.UsagePage, a.InterfaceNumber, a.OutputReportLength, a.FeatureReportLength);
-            int sb = HidKeyboardScoring.Score(b.ProductId, b.UsagePage, b.InterfaceNumber, b.OutputReportLength, b.FeatureReportLength);
+            int sa = HidKeyboardScoring.InterfacePriority(a);
+            int sb = HidKeyboardScoring.InterfacePriority(b);
             return sa != sb ? sb.CompareTo(sa) : string.CompareOrdinal(a.Path, b.Path);
         });
         return new TongfangChannels(perKey, fourZone, lightbar, hinge, logo, auxiliary);

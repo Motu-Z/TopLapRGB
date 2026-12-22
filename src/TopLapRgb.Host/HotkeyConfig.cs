@@ -150,7 +150,7 @@ public static class HotkeyConfigJson
         }
         try
         {
-            var state = node.Deserialize<LightingState>(LightingJson.Options);
+            var state = node.Deserialize(HostJsonContext.Default.LightingState);
             if (state == null)
             {
                 log?.Invoke("灯效状态无效，使用默认值");

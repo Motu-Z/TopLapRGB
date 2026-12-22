@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\KeySlotFinder\KeySlotFinder.csproj" />
+    <ProjectReference Include="..\..\src\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
   </ItemGroup>
 </Project>

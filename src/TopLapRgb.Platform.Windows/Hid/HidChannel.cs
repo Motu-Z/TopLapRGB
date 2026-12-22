@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
-namespace TopLapRgb.Drivers.Tongfang.Hid;
+namespace TopLapRgb.Platform.Windows.Hid;
 
 public sealed record HidDeviceDescriptor(
     ushort VendorId,
@@ -11,7 +11,8 @@ public sealed record HidDeviceDescriptor(
     int InterfaceNumber,
     ushort OutputReportLength,
     ushort FeatureReportLength,
-    string Path)
+    string Path,
+    ushort VersionNumber = 0)
 {
     public override string ToString() =>
         $"VID={VendorId:X4} PID={ProductId:X4} page=0x{UsagePage:X4} usage=0x{Usage:X4} iface={InterfaceNumber} out={OutputReportLength} feature={FeatureReportLength}";
@@ -430,7 +431,7 @@ internal sealed class NativeHid : IHidNative
 internal interface IHidInspectNative
 {
     SafeFileHandle Open(string path, uint access);
-    bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId);
+    bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId, out ushort versionNumber);
     bool TryGetCaps(SafeFileHandle handle, out Native.HidpCaps caps);
 }
 
@@ -441,17 +442,19 @@ internal sealed class NativeHidInspect : IHidInspectNative
     public SafeFileHandle Open(string path, uint access) =>
         Native.CreateFileW(path, access, HidChannel.FileShareReadWrite, IntPtr.Zero, HidChannel.OpenExisting, 0, IntPtr.Zero);
 
-    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId)
+    public bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId, out ushort versionNumber)
     {
         var attributes = new Native.HidAttributes { Size = (uint)Marshal.SizeOf<Native.HidAttributes>() };
         if (!Native.HidD_GetAttributes(handle, ref attributes))
         {
             vendorId = 0;
             productId = 0;
+            versionNumber = 0;
             return false;
         }
         vendorId = attributes.VendorId;
         productId = attributes.ProductId;
+        versionNumber = attributes.VersionNumber;
         return true;
     }
 
@@ -526,11 +529,11 @@ public static class HidEnumerator
         int iface = ParseInterface(path);
         using var handle = OpenInspectHandle(path, native);
         if (handle.IsInvalid) return false;
-        if (!native.TryGetIdentity(handle, out ushort vendorId, out ushort productId)) return false;
+        if (!native.TryGetIdentity(handle, out ushort vendorId, out ushort productId, out ushort versionNumber)) return false;
         if (vendorFilter != 0 && vendorId != vendorFilter) return false;
         if (!native.TryGetCaps(handle, out Native.HidpCaps caps)) return false;
         descriptor = new HidDeviceDescriptor(vendorId, productId, caps.UsagePage, caps.Usage,
-            iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path);
+            iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path, versionNumber);
         return true;
     }
 

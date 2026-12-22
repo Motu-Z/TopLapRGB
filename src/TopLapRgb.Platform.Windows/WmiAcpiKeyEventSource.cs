@@ -1,4 +1,9 @@
 using System.Runtime.InteropServices;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.System.Com;
+using Windows.Win32.System.Variant;
+using Windows.Win32.System.Wmi;
 
 namespace TopLapRgb.Platform.Windows;
 
@@ -15,7 +20,6 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
     private const int InitialBackoffMs = 2000;
     private const int MaxBackoffMs = 30000;
     private const int HealthySessionMs = 60000;
-    private const int WbemForwardOnlyReturnImmediately = 48;
 
     private readonly Action<string>? _log;
     private readonly object _routeGate = new();
@@ -92,38 +96,47 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
     private void Run(CancellationToken token)
     {
         int delayMs = InitialBackoffMs;
-        while (!token.IsCancellationRequested)
+        HRESULT initHr = PInvoke.CoInitializeEx(COINIT.COINIT_MULTITHREADED);
+        bool initialized = initHr.Succeeded;
+        try
         {
-            bool healthy = false;
-            long started = Environment.TickCount64;
-            var session = new WmiEventSession();
-            try
+            while (!token.IsCancellationRequested)
             {
-                if (session.TryOpen(out string error))
+                bool healthy = false;
+                long started = Environment.TickCount64;
+                using var session = new WmiEventSession();
+                try
                 {
-                    while (!token.IsCancellationRequested)
+                    if (session.TryOpen(out string error))
                     {
-                        int result = session.WaitNext(NextEventTimeoutMs, out int code);
-                        if (result < 0) break;
-                        if (result == 0) continue;
-                        delayMs = InitialBackoffMs;
-                        Dispatch(code);
+                        while (!token.IsCancellationRequested)
+                        {
+                            int result = session.WaitNext(NextEventTimeoutMs, out int code);
+                            if (result < 0) break;
+                            if (result == 0) continue;
+                            delayMs = InitialBackoffMs;
+                            Dispatch(code);
+                        }
+                        healthy = Environment.TickCount64 - started >= HealthySessionMs;
                     }
-                    healthy = Environment.TickCount64 - started >= HealthySessionMs;
+                    else if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
+                    {
+                        _log?.Invoke("ACPI 事件监听不可用，已静默退避：" + error);
+                    }
                 }
-                else if (Interlocked.Exchange(ref _failureLogged, 1) == 0)
+                finally
                 {
-                    _log?.Invoke("ACPI 事件监听不可用，已静默退避：" + error);
+                    session.Dispose();
                 }
+                if (token.IsCancellationRequested) break;
+                if (healthy) delayMs = InitialBackoffMs;
+                if (token.WaitHandle.WaitOne(delayMs)) break;
+                delayMs = Math.Min(delayMs * 2, MaxBackoffMs);
             }
-            finally
-            {
-                session.Dispose();
-            }
-            if (token.IsCancellationRequested) break;
-            if (healthy) delayMs = InitialBackoffMs;
-            if (token.WaitHandle.WaitOne(delayMs)) break;
-            delayMs = Math.Min(delayMs * 2, MaxBackoffMs);
+        }
+        finally
+        {
+            if (initialized) PInvoke.CoUninitialize();
         }
     }
 
@@ -214,65 +227,128 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
         }
     }
 
-    private sealed class WmiEventSession : IDisposable
+    private sealed unsafe class WmiEventSession : IDisposable
     {
-        private object? _locator;
-        private object? _services;
-        private object? _source;
+        private const int WbemSFalse = 1;
+        private const int WbemSTimedOut = 0x00040004;
+
+        private IWbemServices* _services;
+        private IEnumWbemClassObject* _source;
+        private int _disposed;
+
+        public string LastError { get; private set; } = "";
 
         public bool TryOpen(out string error)
         {
             error = "";
+            IWbemLocator* locator = null;
+            IWbemServices* services = null;
+            IEnumWbemClassObject* source = null;
+            IntPtr resource = IntPtr.Zero;
+            IntPtr language = IntPtr.Zero;
+            IntPtr query = IntPtr.Zero;
             try
             {
-                var type = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
-                if (type == null)
+                WmiNative.EnsureSecurity();
+                HRESULT hr = PInvoke.CoCreateInstance(WmiNative.ClsidWbemLocator, null, CLSCTX.CLSCTX_INPROC_SERVER, out locator);
+                if (hr.Failed || locator == null)
                 {
-                    error = "WbemScripting 不可用";
+                    error = $"创建 WbemLocator 失败 0x{hr.Value:X8}";
                     return false;
                 }
-                _locator = Activator.CreateInstance(type);
-                if (_locator == null)
+                resource = Marshal.StringToBSTR(@"\\.\root\WMI");
+                try
                 {
-                    error = "创建 SWbemLocator 失败";
+                    locator->ConnectServer((BSTR)resource, default, default, default, 0, default, null, &services);
+                }
+                catch (Exception ex)
+                {
+                    error = $"连接 root\\WMI 失败 0x{ex.HResult:X8}";
                     return false;
                 }
-                dynamic locator = _locator!;
-                _services = locator.ConnectServer(".", "root\\WMI");
-                dynamic services = _services!;
-                _source = services.ExecNotificationQuery("SELECT * FROM AcpiTest_EventULong", "WQL", WbemForwardOnlyReturnImmediately);
+                if (services == null)
+                {
+                    error = "连接 root\\WMI 返回空接口";
+                    return false;
+                }
+                PInvoke.CoSetProxyBlanket((IUnknown*)services, 10, 0, null,
+                    (RPC_C_AUTHN_LEVEL)3, (RPC_C_IMP_LEVEL)3, null, (EOLE_AUTHENTICATION_CAPABILITIES)0);
+                language = Marshal.StringToBSTR("WQL");
+                query = Marshal.StringToBSTR("SELECT * FROM AcpiTest_EventULong");
+                try
+                {
+                    services->ExecNotificationQuery((BSTR)language, (BSTR)query,
+                        (WBEM_GENERIC_FLAG_TYPE)WmiNative.WbemForwardOnlyReturnImmediately, null, &source);
+                }
+                catch (Exception ex)
+                {
+                    error = $"订阅 AcpiTest_EventULong 失败 0x{ex.HResult:X8}";
+                    return false;
+                }
+                if (source == null)
+                {
+                    error = "IEnumWbemClassObject 不可用";
+                    return false;
+                }
+                _services = services;
+                _source = source;
+                services = null;
+                source = null;
                 return true;
             }
             catch (Exception ex)
             {
                 error = ex.GetType().Name + " " + ex.Message;
-                Dispose();
                 return false;
+            }
+            finally
+            {
+                if (query != IntPtr.Zero) Marshal.FreeBSTR(query);
+                if (language != IntPtr.Zero) Marshal.FreeBSTR(language);
+                if (resource != IntPtr.Zero) Marshal.FreeBSTR(resource);
+                if (source != null) source->Release();
+                if (services != null) services->Release();
+                if (locator != null) locator->Release();
             }
         }
 
         public int WaitNext(int timeoutMs, out int code)
         {
             code = -1;
-            object? evt = null;
-            object? props = null;
-            object? prop = null;
+            var source = _source;
+            if (source == null) return -1;
+            IWbemClassObject* evt = null;
+            uint returned = 0;
+            HRESULT hr = source->Next(timeoutMs, 1, &evt, &returned);
             try
             {
-                dynamic source = _source!;
-                evt = source.NextEvent(timeoutMs);
-                if (evt == null) return 0;
-                dynamic evtDyn = evt;
-                props = evtDyn.Properties_;
-                dynamic propsDyn = props;
-                prop = propsDyn.Item("ULong");
-                dynamic propDyn = prop;
-                code = Convert.ToInt32(propDyn.Value);
+                if (hr.Value == WbemSTimedOut) return 0;
+                if (hr.Failed)
+                {
+                    LastError = $"IEnumWbemClassObject::Next 失败 0x{hr.Value:X8}";
+                    return -1;
+                }
+                if (returned == 0 || evt == null) return hr.Value == WbemSFalse ? -1 : 0;
+                VARIANT value = default;
+                evt->Get("ULong", 0, ref value);
+                try
+                {
+                    if (value.vt == VARENUM.VT_BSTR && (IntPtr)value.bstrVal != IntPtr.Zero)
+                    {
+                        if (!int.TryParse(value.bstrVal.ToString(), out code)) code = -1;
+                    }
+                    else
+                    {
+                        code = value.vt is VARENUM.VT_I8 or VARENUM.VT_UI8
+                            ? unchecked((int)value.llVal)
+                            : value.lVal;
+                    }
+                }
+                finally
+                {
+                    PInvoke.VariantClear(ref value);
+                }
                 return 1;
-            }
-            catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80043001))
-            {
-                return 0;
             }
             catch (Exception ex)
             {
@@ -281,29 +357,34 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
             }
             finally
             {
-                Release(prop);
-                Release(props);
-                Release(evt);
+                if (evt != null) evt->Release();
             }
         }
 
-        public string LastError { get; private set; } = "";
-
         public void Dispose()
         {
-            Release(_source);
-            Release(_services);
-            Release(_locator);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            var source = _source;
+            var services = _services;
             _source = null;
             _services = null;
-            _locator = null;
+            if (source != null) source->Release();
+            if (services != null) services->Release();
         }
+    }
+}
 
-        private static void Release(object? comObject)
-        {
-            if (comObject == null) return;
-            try { Marshal.ReleaseComObject(comObject); }
-            catch { }
-        }
+internal static unsafe class WmiNative
+{
+    internal const int WbemForwardOnlyReturnImmediately = 48;
+    internal static readonly Guid ClsidWbemLocator = new("4590F811-1D3A-11D0-891F-00AA004B2E24");
+    private static int _securityInitialized;
+
+    internal static void EnsureSecurity()
+    {
+        if (Interlocked.Exchange(ref _securityInitialized, 1) != 0) return;
+        // 进程内只需一次；已调用过会返回 RPC_E_TOO_LATE，忽略即可。
+        PInvoke.CoInitializeSecurity(default, -1, (SOLE_AUTHENTICATION_SERVICE*)null, null,
+            (RPC_C_AUTHN_LEVEL)0, (RPC_C_IMP_LEVEL)3, null, (EOLE_AUTHENTICATION_CAPABILITIES)0, null);
     }
 }

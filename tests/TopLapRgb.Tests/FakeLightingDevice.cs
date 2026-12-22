@@ -24,6 +24,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
 
     public DeviceKey Key { get; }
     public string DriverId => "fake";
+    public LightingDeviceCapabilities Capabilities { get; init; } = LightingDeviceCapabilities.PerKey;
     public Func<string, bool>? InterfacePathFilter { get; set; }
     public IFirmwareController? Firmware { get; set; }
     public bool FailWrites { get; set; }

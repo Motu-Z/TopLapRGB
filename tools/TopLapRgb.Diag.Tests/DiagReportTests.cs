@@ -1,6 +1,6 @@
 using TopLapRgb.Diag;
 using TopLapRgb.Drivers.Tongfang;
-using TopLapRgb.Drivers.Tongfang.Hid;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace TopLapRgb.Diag.Tests;
@@ -141,6 +141,116 @@ public class DiagReportTests
         var fourDesc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_ce00");
         Assert.Equal("HID LampArray（Windows 动态光效）", TongfangDiagHook.DeviceNote(lampDesc, "other"));
         Assert.Equal("同方四分区 / 灯带通道", TongfangDiagHook.DeviceNote(fourDesc, "candidate"));
+    }
+
+    [Fact]
+    public void Diag_ReportSerializesBcdDeviceAndReadOnlyLampArrayDump()
+    {
+        string root = FindRoot();
+        var lampDesc = new HidDeviceDescriptor(0x048D, 0xC193, 0x0059, 0x0001, 0, 65, 9,
+            @"\\?\hid#vid_048d&pid_c193", 0x0003);
+        var otherDesc = new HidDeviceDescriptor(0x046D, 0xC52B, 0x0001, 0x0006, 0, 8, 0,
+            @"\\?\hid#vid_046d&pid_c52b", 0x0002);
+        var dmi = new DmiInfo("BoardMaker", "BoardModel", "SystemMaker", "SystemModel", "BoardMaker BoardModel", null);
+        int inspected = 0;
+        HidDeviceDescriptor? inspectedDescriptor = null;
+        LampArrayReport fake = new(
+            new LampArrayReportLayout(
+                [
+                    new LampArrayReportEntry("array_attributes", "0x01", 23),
+                    new LampArrayReportEntry("attributes_request", "0x02", 3),
+                    new LampArrayReportEntry("attributes_response", "0x03", 29),
+                    new LampArrayReportEntry("multi_update", "0x04", 51),
+                    new LampArrayReportEntry("range_update", "0x05", 10),
+                    new LampArrayReportEntry("control", "0x06", 2),
+                ],
+                8,
+                [],
+                ["0x07"]),
+            new LampArrayAttributes(2, 310_000, 120_000, 20_000, 1, 5000),
+            new LampArrayControlState(true),
+            [
+                new LampDescriptor(0, 1000, 2000, 3000, "0x00000001", 250, 255, 255, 255, 1, true, "0x0004"),
+                new LampDescriptor(1, 1500, 2500, 3500, "0x00000006", 300, 1, 1, 1, 0, false, "0x0000"),
+            ],
+            new LampArraySummaryCounts(1, new Dictionary<string, int> { ["control"] = 1, ["accent"] = 1, ["branding"] = 1 }, 1));
+
+        var report = Program.BuildReport(root, LayoutInspector.DefaultLayoutName, [otherDesc, lampDesc], 1894, dmi,
+            new MissingEcReader(), lampArrayInspector: descriptor =>
+            {
+                inspected++;
+                inspectedDescriptor = descriptor;
+                return fake;
+            });
+        string json = Program.SerializeJson(report);
+
+        Assert.Equal(1, inspected);
+        Assert.Same(lampDesc, inspectedDescriptor);
+        var other = Assert.Single(report.Devices, d => d.Pid == "C52B");
+        Assert.Equal("0x0002", other.BcdDevice);
+        Assert.Null(other.LampArray);
+        var lamp = Assert.Single(report.Devices, d => d.Pid == "C193");
+        Assert.Equal("0x0003", lamp.BcdDevice);
+        Assert.Same(fake, lamp.LampArray);
+
+        Assert.Contains("\"bcd_device\": \"0x0003\"", json);
+        Assert.Contains("\"lamp_array\": null", json);
+        Assert.Contains("\"report_id\": \"0x04\"", json);
+        Assert.Contains("\"byte_length\": 51", json);
+        Assert.Contains("\"max_multi_update_slots\": 8", json);
+        Assert.Contains("\"unrecognized\"", json);
+        Assert.Contains("\"0x07\"", json);
+        Assert.Contains("\"lamp_count\": 2", json);
+        Assert.Contains("\"bbox_width_um\": 310000", json);
+        Assert.Contains("\"bbox_height_um\": 120000", json);
+        Assert.Contains("\"bbox_depth_um\": 20000", json);
+        Assert.Contains("\"lamp_array_kind\": 1", json);
+        Assert.Contains("\"min_update_interval_us\": 5000", json);
+        Assert.Contains("\"autonomous_mode\": true", json);
+        Assert.Contains("\"lamp_id\": 0", json);
+        Assert.Contains("\"x_um\": 1000", json);
+        Assert.Contains("\"y_um\": 2000", json);
+        Assert.Contains("\"z_um\": 3000", json);
+        Assert.Contains("\"purposes\": \"0x00000001\"", json);
+        Assert.Contains("\"update_latency_us\": 250", json);
+        Assert.Contains("\"r_levels\": 255", json);
+        Assert.Contains("\"g_levels\": 255", json);
+        Assert.Contains("\"b_levels\": 255", json);
+        Assert.Contains("\"i_levels\": 1", json);
+        Assert.Contains("\"is_programmable\": false", json);
+        Assert.Contains("\"input_binding\": \"0x0004\"", json);
+        Assert.Contains("\"with_input_binding\": 1", json);
+        Assert.Contains("\"non_programmable_count\": 1", json);
+        Assert.Contains("\"control\": 1", json);
+        Assert.Contains("\"accent\": 1", json);
+        Assert.Contains("\"branding\": 1", json);
+    }
+
+    [Fact]
+    public void LampArrayInspector_ParsesFeatureReportLengthsAndCapsLayout()
+    {
+        Assert.True(LampArrayInspector.Matches(new HidDeviceDescriptor(0x048D, 0xC193, 0x0059, 0x0001, 0, 65, 9, "x")));
+        Assert.False(LampArrayInspector.Matches(new HidDeviceDescriptor(0x048D, 0xC197, 0xFF89, 0x0001, 0, 65, 9, "x")));
+        Assert.Equal(72, System.Runtime.InteropServices.Marshal.SizeOf<LampArrayNative.HidpValueCaps>());
+
+        byte[] descriptor =
+        [
+            0x85, 0x04, // Report ID 4
+            0x75, 0x10, // Report Size 16
+            0x95, 0x01, // Report Count 1
+            0xB1, 0x02, // Feature
+            0x75, 0x08, // Report Size 8
+            0x95, 0x03, // Report Count 3
+            0xB1, 0x02, // Feature
+            0x85, 0x06, // Report ID 6
+            0x75, 0x08, // Report Size 8
+            0x95, 0x01, // Report Count 1
+            0xB1, 0x02, // Feature
+        ];
+        var lengths = LampArrayInspector.ParseFeatureReportByteLengths(descriptor);
+        Assert.Equal(6, lengths[0x04]);
+        Assert.Equal(2, lengths[0x06]);
+        Assert.Equal(2, lengths.Count);
     }
 
     private static string FindRoot()
