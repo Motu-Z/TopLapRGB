@@ -353,16 +353,24 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
                                 code = -1;
                             break;
                         case VARENUM.VT_I2:
+                            code = value.iVal;
+                            break;
                         case VARENUM.VT_UI2:
+                            code = value.uiVal;
+                            break;
                         case VARENUM.VT_I4:
-                        case VARENUM.VT_UI4:
                         case VARENUM.VT_INT:
-                        case VARENUM.VT_UINT:
                             code = value.lVal;
                             break;
+                        case VARENUM.VT_UI4:
+                        case VARENUM.VT_UINT:
+                            code = unchecked((int)value.ulVal);
+                            break;
                         case VARENUM.VT_I8:
-                        case VARENUM.VT_UI8:
                             code = unchecked((int)value.llVal);
+                            break;
+                        case VARENUM.VT_UI8:
+                            code = unchecked((int)value.ullVal);
                             break;
                         default:
                             return 0;

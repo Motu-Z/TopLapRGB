@@ -183,6 +183,20 @@ public class KeyCalibrationTests
     }
 
     [Fact]
+    public void VerifyResolver_AndSession_RejectNonPositiveStride()
+    {
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["A"] = 1 };
+        Assert.False(KeyCalibrationVerifyResolver.TryResolve("1", refMap, 512, 0, 1, out _, out _, out string strideErr));
+        Assert.Contains("步长", strideErr);
+        Assert.False(KeyCalibrationVerifyResolver.TryResolve("1", refMap, 0, 4, 1, out _, out _, out _));
+
+        var session = new KeyCalibrationSession();
+        var snapshot = session.StartForTest(KeyCalibrationMode.All, refMap, new HashSet<int>(),
+            rawFrameSize: 512, rawSlotStride: 0, rawFirstSlotOffset: 1);
+        Assert.Equal(0, snapshot.Total);
+    }
+
+    [Fact]
     public void VerifyFlow_LightsResolvedSlotAndRecordsVerdicts()
     {
         var session = new KeyCalibrationSession();

@@ -44,21 +44,29 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
         get
         {
             if (!_listenerAlive) return 0;
-            uint required = 0;
-            if (GetRawInputDeviceList((RawInputDeviceList*)null, ref required, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue)
-                return 0;
-            if (required == 0) return 0;
-            var devices = new RawInputDeviceList[(int)required];
-            uint count = required;
-            fixed (RawInputDeviceList* p = devices)
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                if (GetRawInputDeviceList(p, ref count, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue) return 0;
+                uint required = 0;
+                if (GetRawInputDeviceList((RawInputDeviceList*)null, ref required, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue)
+                    return 0;
+                if (required == 0) return 0;
+                var devices = new RawInputDeviceList[(int)required];
+                uint count = required;
+                fixed (RawInputDeviceList* p = devices)
+                {
+                    if (GetRawInputDeviceList(p, ref count, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue)
+                    {
+                        if (Marshal.GetLastWin32Error() == 122) continue; // ERROR_INSUFFICIENT_BUFFER：热插拔后重试
+                        return 0;
+                    }
+                }
+                int total = (int)Math.Min(count, required);
+                int keyboards = 0;
+                for (int i = 0; i < total; i++)
+                    if (devices[i].dwType == 1) keyboards++;
+                return keyboards;
             }
-            int total = (int)Math.Min(count, required);
-            int keyboards = 0;
-            for (int i = 0; i < total; i++)
-                if (devices[i].dwType == 1) keyboards++;
-            return keyboards;
+            return 0;
         }
     }
 

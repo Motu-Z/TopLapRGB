@@ -91,13 +91,14 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        Thread? thread = _thread;
-        if (thread == null)
+        Thread? thread;
+        lock (_startGate)
         {
-            _ready.Dispose();
-            return;
+            thread = _thread;
         }
+        if (thread == null) return;
         bool onLoopThread = Environment.CurrentManagedThreadId == _threadId;
+        if (!onLoopThread) _ready.Wait(StartTimeoutMs);
         RunOnLoop(() =>
         {
             foreach (int id in _handlers.Keys.ToArray()) UnregisterHotKey(_hwnd, id);
@@ -113,7 +114,6 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
         {
             bool exited = await Task.Run(() => thread.Join(ThreadJoinTimeoutMs)).ConfigureAwait(false);
             if (!exited) _log?.Invoke("全局热键消息线程退出超时");
-            else _ready.Dispose();
         }
     }
 

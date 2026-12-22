@@ -157,6 +157,11 @@ public static class KeyCalibrationVerifyResolver
             return false;
         }
 
+        if (stride <= 0 || frameSize <= 0)
+        {
+            error = $"步长或帧长度无效（stride={stride}，frameSize={frameSize}）";
+            return false;
+        }
         if (int.TryParse(trimmed, out int numeric))
         {
             if (numeric < firstOffset || (numeric - firstOffset) % stride != 0 || numeric + 2 >= frameSize)
@@ -919,6 +924,7 @@ public sealed class KeyCalibrationSession
     private List<int> BuildSlotsLocked(KeyCalibrationMode mode)
     {
         var slots = new List<int>();
+        if (_rawSlotStride <= 0 || _rawFrameSize <= 0) return slots;
         for (int offset = _rawFirstSlotOffset; offset + 2 < _rawFrameSize; offset += _rawSlotStride)
         {
             if (mode == KeyCalibrationMode.Unknown)

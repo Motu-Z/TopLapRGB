@@ -88,6 +88,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly CancellationTokenSource? _persistCts;
     private readonly object _gate = new(); // 仅内存态：状态、引擎、帧缓冲、调度标志
     private readonly object _hwGate = new(); // 仅硬件：键盘/管线启停与帧写入
+    private readonly object _calibrationFlashGate = new(); // 保护闪烁任务创建与读取的原子性
     private readonly object _audioGate = new(); // 串行化音频采集启停
     private readonly SemaphoreSlim _wake = new(0, 1);
     private readonly CancellationTokenSource _loopCts = new();
@@ -1908,7 +1909,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private void WaitCalibrationFlash()
     {
-        var task = Volatile.Read(ref _calibrationFlashTask);
+        Task? task;
+        lock (_calibrationFlashGate) task = _calibrationFlashTask;
         if (task == null || task.IsCompleted) return;
         try { task.Wait(500); }
         catch { }
@@ -1959,27 +1961,30 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         var lit = _calibration.BuildCurrentRawSweepFrame();
         var off = new byte[lit.Length];
         int generation = Volatile.Read(ref _calibrationGeneration);
-        var task = Task.Run(() =>
+        lock (_calibrationFlashGate)
         {
-            for (int i = 0; i < 2; i++)
+            var task = Task.Run(() =>
             {
-                if (!IsCalibrationWriteValid(generation)) return;
-                lock (_hwGate)
+                for (int i = 0; i < 2; i++)
                 {
                     if (!IsCalibrationWriteValid(generation)) return;
-                    if (_device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
-                }
-                Thread.Sleep(140);
-                if (!IsCalibrationWriteValid(generation)) return;
-                lock (_hwGate)
-                {
+                    lock (_hwGate)
+                    {
+                        if (!IsCalibrationWriteValid(generation)) return;
+                        if (_device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
+                    }
+                    Thread.Sleep(140);
                     if (!IsCalibrationWriteValid(generation)) return;
-                    if (_device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                    lock (_hwGate)
+                    {
+                        if (!IsCalibrationWriteValid(generation)) return;
+                        if (_device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                    }
+                    Thread.Sleep(140);
                 }
-                Thread.Sleep(140);
-            }
-        });
-        Volatile.Write(ref _calibrationFlashTask, task);
+            });
+            _calibrationFlashTask = task;
+        }
     }
 
     private void WriteAllBlackRawSlot()
