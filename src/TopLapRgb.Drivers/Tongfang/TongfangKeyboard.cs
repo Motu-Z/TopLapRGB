@@ -3,21 +3,25 @@ using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter, IDisposable
+public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter, IDeviceIdleControl, IDisposable
 {
     private const int ReadbackFailureLimitBeforeBackoff = 2;
     private const long ReadbackBackoffInitialMs = 2000;
     private const long ReadbackBackoffMaxMs = 30000;
     private const int ReadbackBackoffMaxDoublings = 4;
+    private const long ProbeIntervalMs = 1000;
+    private const long ReconnectMinDelayMs = 1000;
+    private const long ReconnectMaxDelayMs = 10_000;
 
     private readonly IHidChannel _channel;
+    private readonly TongfangHidActor _actor;
     private readonly int _featureReportLength;
     private readonly int _outputReportLength;
     private readonly object _gate = new();
     private readonly Action<string>? _log;
-    private readonly byte[] _frameFeature;
-    private readonly byte[] _frameCommitFeature;
-    private readonly byte[] _report;
+    private readonly byte[] _readRequest;
+    private readonly byte[] _readbackResponse;
+    private readonly byte[] _pendingFrame;
     private readonly byte _firmwareVersion;
     private readonly FirmwareLightingReadback _initialLighting;
     private readonly HardwareCapabilityReport _capabilities;
@@ -26,10 +30,20 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     private int _persistedCustomBrightness;
     private volatile FirmwareState _state;
     private volatile bool _software;
+    private volatile DeviceControlState _controlState;
+    private EffectReadback _lastReadback;
     private bool _faulted;
     private bool _disposed;
     private int _readbackFailureCount;
     private long _readbackPausedUntil;
+    private PowerObservationWindow _powerWindow;
+    private long _lastProbeAtMs;
+    private long _reconnectAt;
+    private long _reconnectDelayMs = ReconnectMinDelayMs;
+    private bool _forceFullFrame;
+    private bool _idleWasSoftware;
+    private int _idleBrightness;
+    private FirmwareLightingReadback _idleLighting;
 
     private TongfangKeyboard(IHidChannel channel, TongfangChannels channels, byte firmwareVersion, FirmwareLightingReadback lighting,
         Action<string>? log = null)
@@ -41,9 +55,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         _firmwareVersion = firmwareVersion;
         _initialLighting = lighting;
         _lighting = lighting;
-        _frameFeature = FirmwareCodec.FrameFeature(_featureReportLength);
-        _frameCommitFeature = FirmwareCodec.EffectFrame(FirmwareCodec.CustomFrameCode, 100, 0, 0, false, _featureReportLength);
-        _report = new byte[_outputReportLength];
+        _readRequest = FirmwareCodec.ReadLightingRequest(_featureReportLength);
+        _readbackResponse = new byte[_featureReportLength];
+        _pendingFrame = new byte[TongfangIds.FrameSize];
+        _actor = new TongfangHidActor(channel, _featureReportLength, _outputReportLength);
         Channels = channels;
         var presets = FirmwareCodec.AllowedEffects(firmwareVersion, hasPerKeyHid: true)
             .Select(e => new FirmwarePreset(FirmwareCodec.PresetId(e.Code), e.Name, e.Code == FirmwareCodec.CustomFrameCode)).ToArray();
@@ -62,6 +77,17 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     public bool Faulted => _faulted;
     /// <summary>底层通道已进入永久墓碑状态，当前实例不可再用，只能重建。</summary>
     public bool IsChannelAbandoned => _channel is IHidChannelHealth { IsAbandoned: true };
+    internal DeviceControlState ControlState => _controlState;
+    public bool IsIdleSleeping => _controlState == DeviceControlState.IdleSleeping;
+    public bool OutcomeUnknown => _controlState == DeviceControlState.OutcomeUnknown;
+
+    internal EffectReadback LastReadback
+    {
+        get
+        {
+            lock (_gate) return _lastReadback;
+        }
+    }
 
     private bool EnsureWritableLocked()
     {
@@ -156,6 +182,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
                 return false;
             }
             _software = true;
+            _controlState = DeviceControlState.SoftwareActive;
+            _forceFullFrame = true;
             return true;
         }
     }
@@ -167,7 +195,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         {
             if (!EnsureWritableLocked()) return false;
             if (!_software) return BeginSoftwareStreaming();
-            return WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(_featureReportLength, _outputReportLength));
+            if (!WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(_featureReportLength, _outputReportLength))) return false;
+            _controlState = DeviceControlState.SoftwareActive;
+            _forceFullFrame = true;
+            return true;
         }
     }
 
@@ -177,26 +208,14 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         lock (_gate)
         {
             if (_disposed || !EnsureWritableLocked() || !_software) return false;
-            if (!_channel.SetFeature(_frameFeature))
+            frame512.CopyTo(_pendingFrame);
+            if (!_actor.WriteFrame(_pendingFrame, _forceFullFrame, out _))
             {
-                FaultLocked();
+                NoteWriteFailureLocked();
                 return false;
             }
-            int chunkCount = TongfangFrameTransmit.GetChunkCount(_outputReportLength);
-            for (int i = 0; i < chunkCount; i++)
-            {
-                TongfangFrameTransmit.SplitChunk(frame512, i, _report, _outputReportLength);
-                if (!_channel.Write(_report))
-                {
-                    FaultLocked();
-                    return false;
-                }
-            }
-            if (!_channel.SetFeature(_frameCommitFeature))
-            {
-                FaultLocked();
-                return false;
-            }
+            _forceFullFrame = false;
+            if (_controlState != DeviceControlState.RecoveryPending) _controlState = DeviceControlState.SoftwareActive;
             return true;
         }
     }
@@ -205,6 +224,331 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     {
         _faulted = true;
         _software = false;
+        EnterDisconnectedLocked();
+    }
+
+    private void EnterDisconnectedLocked()
+    {
+        _controlState = DeviceControlState.Disconnected;
+        if (IsChannelAbandoned)
+        {
+            _reconnectAt = long.MaxValue;
+            return;
+        }
+        long now = Environment.TickCount64;
+        _reconnectAt = now + _reconnectDelayMs;
+        _reconnectDelayMs = Math.Min(_reconnectDelayMs * 2, ReconnectMaxDelayMs);
+        if (!_disposed) _actor.CloseHandle();
+    }
+
+    private void EscalateUnknownLocked()
+    {
+        _faulted = true;
+        _software = false;
+        if (_controlState != DeviceControlState.Disconnected) _controlState = DeviceControlState.OutcomeUnknown;
+    }
+
+    /// <summary>写入/回滚失败后的 0x88 权威回读：结果与预期相符则同步真实状态，否则锁定 OutcomeUnknown 禁止盲重试。</summary>
+    private void NoteWriteFailureLocked()
+    {
+        _faulted = true;
+        _software = false;
+        if (IsChannelAbandoned)
+        {
+            _controlState = DeviceControlState.Disconnected;
+            _reconnectAt = long.MaxValue;
+            return;
+        }
+        if (!TryReadEffectLocked(out var readback))
+        {
+            _controlState = DeviceControlState.OutcomeUnknown;
+            return;
+        }
+        _lastReadback = readback;
+        if (readback.IsSoftwareMarker) _controlState = DeviceControlState.SoftwareActive;
+        else if (readback.IsExternalEffect) _controlState = DeviceControlState.FirmwareActive;
+        else _controlState = DeviceControlState.OutcomeUnknown;
+    }
+
+    private bool TryReadEffectLocked(out EffectReadback readback)
+    {
+        readback = default;
+        if (!_actor.SetFeature(_readRequest)) return false;
+        // 等待设备处理 0x88 请求的 1ms 间隔待真机验证。
+        Thread.Sleep(1);
+        Array.Clear(_readbackResponse);
+        if (!_actor.GetFeature(_readbackResponse)) return false;
+        return FirmwareCodec.TryParseEffectReadback(_readbackResponse, out readback);
+    }
+
+    // 0x88 亮度字节沿用 BrightnessByte(0..50) 编码，按 ×2 解码为 0..100；待真机确认软件态读数。
+    private static int DecodeBrightness(byte raw) => FirmwareCodec.BrightnessFromByte(raw);
+
+    /// <summary>软件态读回 0x33 + 0x00/0xF0 时采纳硬件亮度；外部灯效读回则让权；AC 观察窗内 0 亮度视为抖动。</summary>
+    private DeviceProbeResult ObserveReadbackLocked(EffectReadback readback, long now, out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        _lastReadback = readback;
+        if (!_software && _controlState != DeviceControlState.SoftwareActive) return DeviceProbeResult.Unchanged;
+        if (readback.IsSoftwareMarker)
+        {
+            // 0xF0 在 MRO57 上的全部触发条件待真机验证，目前仅按双标记之一采纳。
+            if (readback.Brightness > 100) return DeviceProbeResult.Unchanged;
+            if (readback.Brightness == 0 && now < _powerWindow.SettlingUntil) return DeviceProbeResult.JitterIgnored;
+            brightnessPercent = DecodeBrightness(readback.Brightness);
+            return DeviceProbeResult.BrightnessAdopted;
+        }
+        if (readback.IsExternalEffect)
+        {
+            _software = false;
+            _controlState = DeviceControlState.FirmwareActive;
+            return DeviceProbeResult.YieldedToFirmware;
+        }
+        return DeviceProbeResult.Unchanged;
+    }
+
+    internal DeviceProbeResult PollReadback(out int brightnessPercent)
+    {
+        lock (_gate) return PollReadbackLocked(Environment.TickCount64, out brightnessPercent);
+    }
+
+    private DeviceProbeResult PollReadbackLocked(long now, out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        if (_disposed) return DeviceProbeResult.Unchanged;
+        if (_controlState == DeviceControlState.Disconnected) return DeviceProbeResult.Disconnected;
+        if (_controlState == DeviceControlState.OutcomeUnknown) return DeviceProbeResult.OutcomeUnknown;
+        if (_controlState == DeviceControlState.IdleSleeping) return DeviceProbeResult.OffConfirmed;
+        if (_faulted)
+        {
+            FaultLocked();
+            return DeviceProbeResult.Disconnected;
+        }
+        if (IsChannelAbandoned)
+        {
+            FaultLocked();
+            return DeviceProbeResult.Disconnected;
+        }
+        if (!TryReadEffectLocked(out var readback))
+        {
+            FaultLocked();
+            return DeviceProbeResult.Disconnected;
+        }
+        return ObserveReadbackLocked(readback, now, out brightnessPercent);
+    }
+
+    internal DeviceProbeResult Reconcile(out int brightnessPercent)
+    {
+        lock (_gate) return ReconcileLocked(Environment.TickCount64, out brightnessPercent);
+    }
+
+    private DeviceProbeResult ReconcileLocked(long now, out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        if (_disposed) return DeviceProbeResult.Unchanged;
+        if (_controlState == DeviceControlState.Disconnected)
+        {
+            if (IsChannelAbandoned || now < _reconnectAt) return DeviceProbeResult.Disconnected;
+            if (!_actor.Open())
+            {
+                EnterDisconnectedLocked();
+                return DeviceProbeResult.Disconnected;
+            }
+            _reconnectDelayMs = ReconnectMinDelayMs;
+            _reconnectAt = 0;
+            _faulted = false;
+            _forceFullFrame = true;
+        }
+        else if (IsChannelAbandoned)
+        {
+            FaultLocked();
+            return DeviceProbeResult.Disconnected;
+        }
+        if (!TryReadEffectLocked(out var readback))
+        {
+            if (_controlState == DeviceControlState.OutcomeUnknown) return DeviceProbeResult.OutcomeUnknown;
+            FaultLocked();
+            return DeviceProbeResult.Disconnected;
+        }
+        _lastReadback = readback;
+        if (readback.IsSoftwareMarker)
+        {
+            _faulted = false;
+            _software = true;
+            _forceFullFrame = true;
+            _controlState = DeviceControlState.SoftwareActive;
+            return ObserveReadbackLocked(readback, now, out brightnessPercent);
+        }
+        _software = false;
+        _faulted = false;
+        _forceFullFrame = true;
+        if (readback.IsExternalEffect)
+        {
+            _controlState = DeviceControlState.FirmwareActive;
+            return DeviceProbeResult.YieldedToFirmware;
+        }
+        if (readback.IsOff)
+        {
+            _controlState = DeviceControlState.Idle;
+            return DeviceProbeResult.Unchanged;
+        }
+        _controlState = DeviceControlState.OutcomeUnknown;
+        return DeviceProbeResult.OutcomeUnknown;
+    }
+
+    /// <summary>宿主轮询入口：驱动内部按 1s 回读、电源边沿后 1.5s/3s 对账自行决定是否访问 HID。</summary>
+    public DeviceMaintenanceResult Maintain(out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        lock (_gate)
+        {
+            if (_disposed) return DeviceMaintenanceResult.Ok;
+            long now = Environment.TickCount64;
+            if (_powerWindow.TryTakeDue(now))
+                return ToMaintenance(ReconcileLocked(now, out int reconciled), reconciled, out brightnessPercent);
+            if (_lastProbeAtMs != 0 && now - _lastProbeAtMs < ProbeIntervalMs) return DeviceMaintenanceResult.Ok;
+            _lastProbeAtMs = now;
+            if (_controlState != DeviceControlState.SoftwareActive) return DeviceMaintenanceResult.Ok;
+            return ToMaintenance(PollReadbackLocked(now, out int polled), polled, out brightnessPercent);
+        }
+    }
+
+    private static DeviceMaintenanceResult ToMaintenance(DeviceProbeResult result, int sourcePercent, out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        switch (result)
+        {
+            case DeviceProbeResult.BrightnessAdopted:
+                brightnessPercent = sourcePercent;
+                return DeviceMaintenanceResult.BrightnessChanged;
+            case DeviceProbeResult.YieldedToFirmware:
+                return DeviceMaintenanceResult.ExternalControlDetected;
+            case DeviceProbeResult.Disconnected:
+                return DeviceMaintenanceResult.Disconnected;
+            case DeviceProbeResult.OutcomeUnknown:
+                return DeviceMaintenanceResult.OutcomeUnknown;
+            default:
+                return DeviceMaintenanceResult.Ok;
+        }
+    }
+
+    public void NotifyPowerSourceChanged()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            long now = Environment.TickCount64;
+            _powerWindow.Open(now);
+            _forceFullFrame = true;
+            if (_controlState == DeviceControlState.SoftwareActive) _controlState = DeviceControlState.RecoveryPending;
+        }
+    }
+
+    public bool TryEnterIdleSleep()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _faulted) return false;
+            if (_controlState is not (DeviceControlState.SoftwareActive or DeviceControlState.FirmwareActive)) return false;
+            if (IsChannelAbandoned)
+            {
+                FaultLocked();
+                return false;
+            }
+            bool wasSoftware = _software && _controlState == DeviceControlState.SoftwareActive;
+            var beforeLighting = _lighting;
+            int brightness = Brightness();
+            if (!_actor.SetFeature(FirmwareCodec.TurnOffFeature(_featureReportLength)))
+            {
+                NoteWriteFailureLocked();
+                return false;
+            }
+            bool confirmed = TryReadEffectLocked(out var readback)
+                && (wasSoftware ? readback.IsSoftwareOffMarker : readback.IsOff);
+            if (!confirmed)
+            {
+                RollBackIdleLocked(wasSoftware, beforeLighting, brightness);
+                return false;
+            }
+            _idleWasSoftware = wasSoftware;
+            _idleLighting = beforeLighting;
+            _idleBrightness = brightness;
+            _lastReadback = readback;
+            _software = false;
+            _controlState = DeviceControlState.IdleSleeping;
+            return true;
+        }
+    }
+
+    private void RollBackIdleLocked(bool wasSoftware, FirmwareLightingReadback beforeLighting, int brightness)
+    {
+        if (wasSoftware)
+        {
+            if (WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(_featureReportLength, _outputReportLength))
+                && TryReadEffectLocked(out var rb) && rb.IsSoftwareMarker)
+            {
+                _software = true;
+                _controlState = DeviceControlState.SoftwareActive;
+                _forceFullFrame = true;
+                return;
+            }
+        }
+        else
+        {
+            var writes = IsRetainedNativePreset(beforeLighting)
+                ? FirmwareCodec.BuildPreservedWrites(beforeLighting, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength)
+                : FirmwareCodec.BuildEffectWrites(FallbackNativeEffect(), brightness, 5, 0, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength);
+            if (WriteAll(writes) && TryReadEffectLocked(out var rb) && rb.IsExternalEffect)
+            {
+                _software = false;
+                _controlState = DeviceControlState.FirmwareActive;
+                _forceFullFrame = true;
+                return;
+            }
+        }
+        EscalateUnknownLocked();
+    }
+
+    public bool ExitIdleSleep()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            if (_controlState != DeviceControlState.IdleSleeping) return false;
+            if (IsChannelAbandoned)
+            {
+                FaultLocked();
+                return false;
+            }
+            if (_idleWasSoftware)
+            {
+                if (!WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(_featureReportLength, _outputReportLength))
+                    || !TryReadEffectLocked(out var rb) || !rb.IsSoftwareMarker)
+                {
+                    EscalateUnknownLocked();
+                    return false;
+                }
+                _software = true;
+                _controlState = DeviceControlState.SoftwareActive;
+                _forceFullFrame = true;
+                _lastReadback = rb;
+                return true;
+            }
+            var lighting = _idleLighting;
+            var writes = IsRetainedNativePreset(lighting)
+                ? FirmwareCodec.BuildPreservedWrites(lighting, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength)
+                : FirmwareCodec.BuildEffectWrites(FallbackNativeEffect(), _idleBrightness, 5, 0, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength);
+            if (!WriteAll(writes) || !TryReadEffectLocked(out var readback) || !readback.IsExternalEffect)
+            {
+                EscalateUnknownLocked();
+                return false;
+            }
+            _software = false;
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
+            _lastReadback = readback;
+            return true;
+        }
     }
 
     public void StopSoftwareStreaming()
@@ -231,19 +575,19 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         }
         long now = Environment.TickCount64;
         if (_readbackFailureCount > ReadbackFailureLimitBeforeBackoff && now < _readbackPausedUntil) return false;
-        if (!_channel.SetFeature(FirmwareCodec.ReadLightingRequest(_featureReportLength)))
+        if (!_actor.SetFeature(_readRequest))
         {
             FaultLocked();
             return false;
         }
         Thread.Sleep(1);
-        var response = new byte[_featureReportLength];
-        if (!_channel.GetFeature(response))
+        Array.Clear(_readbackResponse);
+        if (!_actor.GetFeature(_readbackResponse))
         {
             FaultLocked();
             return false;
         }
-        var parsed = FirmwareCodec.ParseLighting(response);
+        var parsed = FirmwareCodec.ParseLighting(_readbackResponse);
         if (!parsed.Valid)
         {
             _readbackFailureCount++;
@@ -280,6 +624,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             }
             MarkNativePresetReadbackLocked(code);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
             return true;
         }
     }
@@ -303,6 +649,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             byte brightnessByte = FirmwareCodec.BrightnessByte(brightness);
             _lighting = new FirmwareLightingReadback(true, 2, FirmwareCodec.CustomFrameCode, 0, brightness, 0, 0, brightnessByte);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(FirmwareCodec.CustomFrameCode) };
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
             return true;
         }
     }
@@ -334,7 +682,12 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
                 return false;
             }
             bool ok = HandBackToFirmwareLocked();
-            if (ok) TongfangModeMarker.Clear();
+            if (ok)
+            {
+                TongfangModeMarker.Clear();
+                _controlState = DeviceControlState.FirmwareActive;
+                _forceFullFrame = true;
+            }
             return ok;
         }
     }
@@ -398,6 +751,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
                 writes = FirmwareCodec.BuildEffectWrites(FallbackNativeEffect(), Brightness(), 5, 0, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength);
             if (!WriteAll(writes, ignoreFault: true)) return false;
             TongfangModeMarker.Clear();
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
             return true;
         }
     }
@@ -428,6 +783,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             }
             MarkNativePresetReadbackLocked(code);
             _state = _state with { ActivePreset = FirmwareCodec.PresetId(code) };
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
             return true;
         }
     }
@@ -456,17 +813,10 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             FaultLocked();
             return false;
         }
-        foreach (var item in writes)
-        {
-            bool ok = item.Output ? _channel.Write(item.Data) : _channel.SetFeature(item.Data);
-            if (!ok)
-            {
-                FaultLocked();
-                return false;
-            }
-            applied++;
-        }
-        return true;
+        if (_actor.WriteAll(writes, out applied)) return true;
+        if (ignoreFault) FaultLocked();
+        else NoteWriteFailureLocked();
+        return false;
     }
 
     public void Dispose()
@@ -479,6 +829,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             _persistedCustomBrightness = 0;
             _disposed = true;
         }
+        _actor.Dispose();
         _channel.Dispose();
     }
 }

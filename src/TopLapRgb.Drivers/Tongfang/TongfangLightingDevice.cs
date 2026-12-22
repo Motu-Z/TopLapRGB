@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
+public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, IDeviceIdleControl, IDeviceMaintenance
 {
     public const string Id = "tongfang";
 
@@ -32,7 +32,20 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
     public bool ReenterSoftwareStreaming() => _keyboard.ReenterSoftwareStreaming();
     public void StopSoftwareStreaming() => _keyboard.StopSoftwareStreaming();
     public bool HandBackToFirmware() => _keyboard.HandBackToFirmware();
-    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => _pipeline.Submit(frame);
+    public bool IsIdleSleeping => _keyboard.IsIdleSleeping;
+
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame)
+    {
+        if (_pipeline.Submit(frame)) return true;
+        if (_keyboard.OutcomeUnknown)
+            throw new CommandOutcomeUnknownException("键盘写入结果不确定，等待设备回读对账");
+        return false;
+    }
+
+    public DeviceMaintenanceResult Maintain(out int brightnessPercent) => _keyboard.Maintain(out brightnessPercent);
+    public void NotifyPowerSourceChanged() => _keyboard.NotifyPowerSourceChanged();
+    public bool TryEnterIdleSleep() => _keyboard.TryEnterIdleSleep();
+    public bool ExitIdleSleep() => _keyboard.ExitIdleSleep();
 
     public bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist)
     {

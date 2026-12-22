@@ -1367,6 +1367,131 @@ public class TongfangDeviceTests
         Assert.True(TongfangHidFilter.Matches(@"\\?\hid#vid_zzzz&pid_600b#2"));
         Assert.True(TongfangHidFilter.Matches(@"\\?\usb#other-device"));
     }
+
+    [Fact]
+    public void PollReadback_AdoptsHardwareBrightness_ForBothSoftwareMarkers()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 0x33, 0x00, 40, 0, 0, 0]);
+        Assert.Equal(DeviceProbeResult.BrightnessAdopted, keyboard.PollReadback(out int percent));
+        Assert.Equal(80, percent);
+        Assert.Equal(DeviceControlState.SoftwareActive, keyboard.ControlState);
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 0x33, 0xF0, 12, 0, 0, 0]);
+        Assert.Equal(DeviceProbeResult.BrightnessAdopted, keyboard.PollReadback(out percent));
+        Assert.Equal(24, percent);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.Equal((byte)0x33, keyboard.LastReadback.EffectId);
+        Assert.Equal((byte)0xF0, keyboard.LastReadback.Speed);
+    }
+
+    [Fact]
+    public void PowerSourceChange_IgnoresZeroBrightnessJitterWithinSettleWindow()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+
+        keyboard.NotifyPowerSourceChanged();
+        Assert.Equal(DeviceControlState.RecoveryPending, keyboard.ControlState);
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 0x33, 0x00, 0, 0, 0, 0]);
+        Assert.Equal(DeviceProbeResult.JitterIgnored, keyboard.Reconcile(out int percent));
+        Assert.Equal(-1, percent);
+        Assert.Equal(DeviceControlState.SoftwareActive, keyboard.ControlState);
+        Assert.True(keyboard.SoftwareStreaming);
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 0x33, 0x00, 30, 0, 0, 0]);
+        Assert.Equal(DeviceProbeResult.BrightnessAdopted, keyboard.Reconcile(out percent));
+        Assert.Equal(60, percent);
+    }
+
+    [Fact]
+    public void PowerObservationWindow_IsIdleUntilOpened_ThenFiresAtFirstAndSecondDue()
+    {
+        var window = default(PowerObservationWindow);
+        Assert.False(window.TryTakeDue(long.MaxValue));
+        Assert.False(window.IsSettling(1));
+
+        window.Open(1000);
+        Assert.True(window.IsSettling(1000 + PowerObservationWindow.SettleMs - 1));
+        Assert.False(window.IsSettling(1000 + PowerObservationWindow.SettleMs));
+        Assert.False(window.TryTakeDue(1000 + PowerObservationWindow.FirstReconcileMs - 1));
+        Assert.True(window.TryTakeDue(1000 + PowerObservationWindow.FirstReconcileMs));
+        Assert.False(window.TryTakeDue(1000 + PowerObservationWindow.FirstReconcileMs + 1));
+        Assert.True(window.TryTakeDue(1000 + PowerObservationWindow.SecondReconcileMs));
+        Assert.False(window.TryTakeDue(1000 + PowerObservationWindow.SecondReconcileMs + 1000));
+    }
+
+    [Fact]
+    public void PollReadback_ExternalEffect_YieldsControlWithoutRetaking()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 9, 5, 25, 8, 2, 0]);
+        Assert.Equal(DeviceProbeResult.YieldedToFirmware, keyboard.PollReadback(out _));
+        Assert.Equal(DeviceControlState.FirmwareActive, keyboard.ControlState);
+        Assert.False(keyboard.SoftwareStreaming);
+
+        int featureCalls = channel.FeatureCalls;
+        int writeCalls = channel.WriteCalls;
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+        Assert.Equal(featureCalls, channel.FeatureCalls);
+        Assert.Equal(writeCalls, channel.WriteCalls);
+
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 9, 5, 25, 8, 2, 0]);
+        Assert.Equal(DeviceProbeResult.YieldedToFirmware, keyboard.Reconcile(out _));
+        Assert.Equal(DeviceControlState.FirmwareActive, keyboard.ControlState);
+    }
+
+    [Fact]
+    public void FailedWrite_WithoutReadback_MarksOutcomeUnknownAndBlocksBlindRetry()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+
+        channel.FailWrites = true;
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(1)));
+        Assert.True(keyboard.Faulted);
+        Assert.Equal(DeviceControlState.OutcomeUnknown, keyboard.ControlState);
+        Assert.True(keyboard.OutcomeUnknown);
+
+        int featureCalls = channel.FeatureCalls;
+        int writeCalls = channel.WriteCalls;
+        for (int i = 0; i < 5; i++) Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(2 + i)));
+        Assert.Equal(featureCalls, channel.FeatureCalls);
+        Assert.Equal(writeCalls, channel.WriteCalls);
+
+        Assert.Equal(DeviceProbeResult.OutcomeUnknown, keyboard.Reconcile(out _));
+        Assert.Equal(DeviceControlState.OutcomeUnknown, keyboard.ControlState);
+
+        channel.FailWrites = false;
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 0x33, 0x00, 30, 0, 0, 0]);
+        Assert.Equal(DeviceProbeResult.BrightnessAdopted, keyboard.Reconcile(out int percent));
+        Assert.Equal(60, percent);
+        Assert.Equal(DeviceControlState.SoftwareActive, keyboard.ControlState);
+        Assert.False(keyboard.Faulted);
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(9)));
+    }
 }
 
 internal sealed class FakeEc(byte value) : IEcByteReader

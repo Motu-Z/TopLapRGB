@@ -71,6 +71,8 @@ public static class FirmwareCodec
 
     private static readonly byte[] InitFeatureTemplate = [0, LightingConfigCommand, 0, 3, 0, 0, 0, 0, 0];
     private static readonly byte[] FrameFeatureTemplate = [0, LightingConfigCommand, 0, 0, 8, 0, 0, 0, 0];
+    // 关灯控制帧 control=0x01；0x88 回读语义（软件 0xF0 / 固件全 0）待真机验证。
+    private static readonly byte[] TurnOffTemplate = [0, LightingConfigCommand, 0, 0x01, 0, 0, 0, 0, 0];
 
     public static byte[] FeatureRequest(byte command, int reportLength)
     {
@@ -96,6 +98,8 @@ public static class FirmwareCodec
 
     public static byte[] FrameFeature(int featureReportLength) => FitFeatureReport(FrameFeatureTemplate, featureReportLength);
 
+    public static byte[] TurnOffFeature(int featureReportLength) => FitFeatureReport(TurnOffTemplate, featureReportLength);
+
     public static byte[] ReadIteCapabilityRequest() => [0, 0xA2, 0, 0, 0, 0, 0, 0, 0];
 
     public static bool TryParseHandshake(ReadOnlySpan<byte> response, out byte firmwareVersion)
@@ -120,6 +124,17 @@ public static class FirmwareCodec
         if (!IsWaveDirection(payload[1], payload[5])) return FirmwareLightingReadback.Invalid;
         return new FirmwareLightingReadback(true, 2, payload[1],
             SpeedFromByte(payload[2]), BrightnessFromByte(payload[3]), payload[5], payload[2], payload[3]);
+    }
+
+    /// <summary>解析 0x88 原始 6 字节载荷（含 0x33 + 0x00/0xF0 软件标记），不做模式白名单过滤。</summary>
+    internal static bool TryParseEffectReadback(ReadOnlySpan<byte> response, out EffectReadback readback)
+    {
+        readback = default;
+        int commandIndex = FindCommandIndex(response, ReadLightingCommand);
+        if (commandIndex < 0 || response.Length < commandIndex + 8) return false;
+        var payload = response[(commandIndex + 1)..];
+        readback = new EffectReadback(payload[1], payload[2], payload[3], payload[4], payload[5], payload[6]);
+        return true;
     }
 
     private static int FindCommandIndex(ReadOnlySpan<byte> response, byte command)

@@ -528,6 +528,120 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_InputDeviceCountZero_WakesFromIdleSleepAndKeepsRunning()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(30, 1);
+        var device = new FakeRecoveryLightingDevice();
+        var input = new FakeInputDeviceStatus();
+        var logs = new List<string>();
+        var frames = new List<RgbColor[]>();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Device = device,
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+            InputStatus = input,
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+        runtime.FrameRendered += frame =>
+        {
+            lock (frames) frames.Add(frame.ToArray());
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.SubmitCalls > 0, 2000));
+        Assert.True(await WaitUntil(() => device.IsIdleSleeping, 3500));
+        Assert.False(device.SoftwareStreaming);
+
+        int submitsBeforeWake = device.SubmitCalls;
+        input.Devices = 0;
+        Assert.True(await WaitUntil(() => !device.IsIdleSleeping && device.SoftwareStreaming, 2000));
+        Assert.Equal(1, device.ExitIdleCalls);
+        Assert.True(await WaitUntil(() => device.SubmitCalls > submitsBeforeWake, 2000));
+
+        await Task.Delay(1500);
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(device.SoftwareStreaming);
+        Assert.Contains(Snapshot(logs), l => l.Contains("输入监听不可用"));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_Calibration_DoesNotEnterIdleSleepAndRestoresStreaming()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(30, 1);
+        var device = new FakeRecoveryLightingDevice();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Device = device,
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.SubmitCalls > 0, 2000));
+        Assert.True(runtime.StartCalibration(KeyCalibrationMode.Check, out var snapshot, out string? error), error);
+        Assert.NotNull(snapshot);
+
+        await Task.Delay(1800);
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(device.SoftwareStreaming);
+        Assert.Equal(0, device.EnterIdleCalls);
+
+        int beforeStop = device.SubmitCalls;
+        runtime.StopCalibration();
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(device.SoftwareStreaming);
+        Assert.True(await WaitUntil(() => device.SubmitCalls > beforeStop, 2000));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_StartCalibration_WakesDeviceFromIdleSleep_AndRestoresOnExit()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(30, 1);
+        var device = new FakeRecoveryLightingDevice();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Device = device,
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.IsIdleSleeping, 3500));
+        Assert.False(device.SoftwareStreaming);
+
+        Assert.True(runtime.StartCalibration(KeyCalibrationMode.Check, out var snapshot, out string? error), error);
+        Assert.NotNull(snapshot);
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(device.SoftwareStreaming);
+        Assert.Equal(1, device.ExitIdleCalls);
+
+        int beforeStop = device.SubmitCalls;
+        runtime.StopCalibration();
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(device.SoftwareStreaming);
+        Assert.True(await WaitUntil(() => device.SubmitCalls > beforeStop, 2000));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
     public async Task Runtime_AcpiKeyCode_AdjustsBrightnessAndReentersSoftwareStream()
     {
         using var marker = new TempMarkerScope();

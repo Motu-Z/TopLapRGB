@@ -133,6 +133,124 @@ internal sealed class FakeLightingDevice : ILightingDevice
     }
 }
 
+internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleControl, IDeviceMaintenance, IRawSlotTestable
+{
+    private readonly object _gate = new();
+    private bool _streaming;
+    private bool _idleSleeping;
+    private int _submitCalls;
+    private int _exitIdleCalls;
+    private int _enterIdleCalls;
+    private int _rawWrites;
+
+    public DeviceKey Key { get; } = new("hid:FAKE:0002:0:0");
+    public string DriverId => "fake-recovery";
+    public bool Faulted => false;
+    public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
+    public bool IsIdleSleeping { get { lock (_gate) return _idleSleeping; } }
+    public int SubmitCalls => Volatile.Read(ref _submitCalls);
+    public int ExitIdleCalls => Volatile.Read(ref _exitIdleCalls);
+    public int EnterIdleCalls => Volatile.Read(ref _enterIdleCalls);
+    public int RawWrites => Volatile.Read(ref _rawWrites);
+    public int RawFrameSize => 512;
+    public int RawSlotStride => 4;
+    public int RawFirstSlotOffset => 1;
+
+    public bool BeginSoftwareStreaming()
+    {
+        lock (_gate)
+        {
+            _streaming = true;
+            _idleSleeping = false;
+            return true;
+        }
+    }
+
+    public bool ReenterSoftwareStreaming() => BeginSoftwareStreaming();
+
+    public void StopSoftwareStreaming()
+    {
+        lock (_gate)
+        {
+            _streaming = false;
+        }
+    }
+
+    public bool HandBackToFirmware()
+    {
+        StopSoftwareStreaming();
+        return true;
+    }
+
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame)
+    {
+        Interlocked.Increment(ref _submitCalls);
+        return true;
+    }
+
+    public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
+    {
+        Interlocked.Increment(ref _rawWrites);
+        lock (_gate) return _streaming;
+    }
+
+    public IReadOnlyDictionary<string, int> GetReferenceKeyMap() =>
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Esc"] = 21 };
+
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>();
+
+    public DeviceMaintenanceResult Maintain(out int brightnessPercent)
+    {
+        brightnessPercent = -1;
+        return DeviceMaintenanceResult.Ok;
+    }
+
+    public void NotifyPowerSourceChanged()
+    {
+    }
+
+    public bool TryEnterIdleSleep()
+    {
+        Interlocked.Increment(ref _enterIdleCalls);
+        lock (_gate)
+        {
+            if (_idleSleeping) return false;
+            _streaming = false;
+            _idleSleeping = true;
+            return true;
+        }
+    }
+
+    public bool ExitIdleSleep()
+    {
+        Interlocked.Increment(ref _exitIdleCalls);
+        lock (_gate)
+        {
+            if (!_idleSleeping) return false;
+            _idleSleeping = false;
+            _streaming = true;
+            return true;
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _streaming = false;
+            _idleSleeping = false;
+        }
+    }
+}
+
+internal sealed class FakeInputDeviceStatus : IInputDeviceStatus
+{
+    public volatile int Devices = 1;
+    public volatile bool Alive = true;
+    public int InputDeviceCount => Devices;
+    public bool IsListenerAlive => Alive;
+}
+
 internal sealed class FakeFirmwareController : IFirmwareController
 {
     private readonly object _gate = new();

@@ -27,6 +27,7 @@ public sealed class TopLapRgbRuntimeOptions
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
+    public IInputDeviceStatus? InputStatus { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
     public IGlobalHotkeySource? GlobalHotkeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
@@ -61,6 +62,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly SystemPowerStatusMonitor? _power;
     private readonly GlobalIdleMonitor? _idle;
     private readonly RawInputKeyboard? _rawInput;
+    private readonly IInputDeviceStatus? _inputStatus;
     private readonly IAcpiKeyEventSource? _injectedKeySource;
     private readonly IGlobalHotkeySource? _injectedGlobalHotkeySource;
     private volatile HotkeyConfig? _hotkeyConfig;
@@ -91,6 +93,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly CancellationTokenSource _loopCts = new();
     private readonly FrameBudgetSampler _frameBudget = new();
     private readonly PowerStateDebouncer _powerDebounce = new(8.0);
+    private bool _inputBlocked; // 帧循环轮询
     private readonly KeyCalibrationSession _calibration = new();
 
     private LightingState _state;
@@ -128,6 +131,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         _firmware = options.Firmware ?? options.Device?.Firmware ?? NullFirmwareController.Instance;
         _device = options.Device;
         _rawInput = options.RawInput;
+        _inputStatus = options.InputStatus ?? options.RawInput;
         _injectedKeySource = options.AcpiKeyEvents;
         _injectedGlobalHotkeySource = options.GlobalHotkeyEvents;
         var hotkeyConfig = options.Hotkeys?.Normalize();
@@ -182,6 +186,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public event Action<string>? StateDirty;
     public event Action<CalibrationEventSnapshot>? CalibrationChanged;
     public event Action<bool>? SoftwareOutputChanged;
+    public event Action<int>? HardwareBrightnessChanged;
+    public event Action? ExternalControlDetected;
     public event Action<string>? Log;
 
     public bool HardwareAttached
@@ -609,8 +615,16 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         {
             nextPoll = now + PollIntervalSeconds;
             bool activity = _idle != null && _idle.Poll();
+            bool inputBlocked = _inputStatus != null && (!_inputStatus.IsListenerAlive || _inputStatus.InputDeviceCount == 0);
+            if (inputBlocked != _inputBlocked)
+            {
+                _inputBlocked = inputBlocked;
+                Report(inputBlocked ? "输入监听不可用或设备数为 0，已暂停空闲熄灯" : "输入监听已恢复");
+            }
+            if (inputBlocked) activity = true;
             if (_power != null) _power.Poll();
             LightingState? polledState = null;
+            bool powerEdge = false;
             lock (_gate)
             {
                 if (_stopping) return false;
@@ -624,6 +638,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         if (_idleSnapshot != null) _idleSnapshot.PowerEnv = env;
                         _engine.ApplyState(_state);
                         polledState = CloneState(_state);
+                        powerEdge = true;
                     }
                 }
             }
@@ -635,19 +650,27 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 StateDirty?.Invoke("power");
             }
             now = _clock.Elapsed.TotalSeconds;
+            if (powerEdge) NotifyDevicePowerSourceChanged();
+            RunDeviceMaintenance();
+            now = _clock.Elapsed.TotalSeconds;
         }
 
         bool demand = _frameDemand == null || _frameDemand();
         bool hasSink = demand && FrameRendered != null;
         bool hardwareReady;
+        IDeviceIdleControl? idleControl;
         lock (_hwGate)
         {
             hardwareReady = _device != null && !_hardwareSuspended && !_hardwareFaulted;
+            idleControl = _device as IDeviceIdleControl;
         }
 
+        bool calibrationActive = _calibration.IsActive;
         bool submit = false;
         bool emit = false;
         bool recorded = false;
+        bool enterIdleSleep = false;
+        bool wokeFromIdle = false;
         double frameStartMs = 0;
         double frameMs = 0;
         double minSubmitInterval = 0.1;
@@ -672,7 +695,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                 return true;
             }
-            if (_engine.IsIdleAt(now))
+            if (!_inputBlocked && !calibrationActive && _engine.IsIdleAt(now))
             {
                 if (_idleActive)
                 {
@@ -695,12 +718,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                         _linearFrame.AsSpan().CopyTo(_hwFrame);
                         _hwPending = true;
                         _lastHardwareEpoch = Volatile.Read(ref _hardwareEpoch);
+                        enterIdleSleep = idleControl != null;
                     }
                     else
                     {
                         _hwPending = false;
                     }
-                    submit = hasHardwareOutput;
+                    submit = hasHardwareOutput && !enterIdleSleep;
                     emit = hasSink;
                     delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                 }
@@ -710,6 +734,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
                 if (_idleActive)
                 {
                     _idleActive = false;
+                    wokeFromIdle = true;
                     var snapshot = _idleSnapshot;
                     _idleSnapshot = null;
                     if (snapshot != null)
@@ -768,6 +793,20 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             }
         }
 
+        if (enterIdleSleep && idleControl != null && !_calibration.IsActive)
+        {
+            if (TryEnterDeviceIdleSleep(idleControl))
+            {
+                _hwPending = false;
+                submit = false;
+            }
+            else
+            {
+                submit = _hwPending;
+            }
+        }
+        if (wokeFromIdle) WakeDeviceFromIdle();
+
         if (_calibration.CheckTimeout(out var expiredCal) && expiredCal != null)
         {
             RestoreAfterCalibration();
@@ -808,6 +847,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     private bool SubmitHardware(double minInterval)
     {
+        WakeDeviceFromIdle();
         List<string>? reports = null;
         bool resolved;
         lock (_hwGate)
@@ -898,6 +938,133 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         _hasSubmittedFrame = false;
         _lastSubmitTime = 0;
+    }
+
+    private void NotifyDevicePowerSourceChanged()
+    {
+        IDeviceMaintenance? maintenance;
+        lock (_hwGate)
+        {
+            if (_stopping || _hardwareSuspended || _hardwareFaulted) return;
+            maintenance = _device as IDeviceMaintenance;
+        }
+        if (maintenance == null) return;
+        try { maintenance.NotifyPowerSourceChanged(); }
+        catch (Exception ex) { Report("设备电源状态通知异常：" + ex.GetType().Name + " " + ex.Message); }
+    }
+
+    private void RunDeviceMaintenance()
+    {
+        IDeviceMaintenance? maintenance;
+        lock (_hwGate)
+        {
+            if (_stopping || _calibration.IsActive || _hardwareSuspended || _hardwareFaulted) return;
+            maintenance = _device as IDeviceMaintenance;
+        }
+        if (maintenance == null) return;
+        DeviceMaintenanceResult result;
+        int percent;
+        try
+        {
+            result = maintenance.Maintain(out percent);
+        }
+        catch (Exception ex)
+        {
+            Report("设备维护异常：" + ex.GetType().Name + " " + ex.Message);
+            return;
+        }
+        ApplyMaintenanceResult(maintenance, result, percent);
+    }
+
+    private void ApplyMaintenanceResult(IDeviceMaintenance maintenance, DeviceMaintenanceResult result, int percent)
+    {
+        if (result == DeviceMaintenanceResult.Ok) return;
+        List<string>? reports = null;
+        bool external = false;
+        lock (_hwGate)
+        {
+            if (!ReferenceEquals(_device, maintenance)) return;
+            switch (result)
+            {
+                case DeviceMaintenanceResult.ExternalControlDetected:
+                    AddReport(ref reports, "检测到外部灯效接管");
+                    external = true;
+                    break;
+                case DeviceMaintenanceResult.Disconnected:
+                    AddReport(ref reports, "设备通道已断开，停止硬件输出");
+                    StopHardwareWithoutHandBackLocked();
+                    break;
+                case DeviceMaintenanceResult.OutcomeUnknown:
+                    AddReport(ref reports, "设备控制结果未知，已停止写入");
+                    StopHardwareWithoutHandBackLocked();
+                    break;
+            }
+        }
+        FlushReports(reports);
+        if (external) ExternalControlDetected?.Invoke();
+        else if (result == DeviceMaintenanceResult.BrightnessChanged && percent >= 0)
+            HardwareBrightnessChanged?.Invoke(percent);
+    }
+
+    private bool TryEnterDeviceIdleSleep(IDeviceIdleControl control)
+    {
+        bool slept;
+        try { slept = control.TryEnterIdleSleep(); }
+        catch (Exception ex)
+        {
+            Report("空闲熄灯异常：" + ex.GetType().Name + " " + ex.Message);
+            slept = false;
+        }
+        List<string>? reports = null;
+        lock (_hwGate)
+        {
+            if (!ReferenceEquals(_device, control) || _hardwareSuspended || _hardwareFaulted) return false;
+            if (slept)
+            {
+                SetSoftwareOutputLocked(false);
+                InvalidateSubmittedFrameLocked();
+            }
+            else if (_device.Faulted)
+            {
+                AddReport(ref reports, "空闲熄灯失败，已停止硬件输出");
+                StopHardwareWithoutHandBackLocked();
+            }
+        }
+        FlushReports(reports);
+        return slept;
+    }
+
+    private void WakeDeviceFromIdle()
+    {
+        IDeviceIdleControl? control = null;
+        lock (_hwGate)
+        {
+            if (_stopping || _hardwareSuspended || _hardwareFaulted) return;
+            if (_device is IDeviceIdleControl idle && idle.IsIdleSleeping) control = idle;
+        }
+        if (control == null) return;
+        bool woke;
+        try { woke = control.ExitIdleSleep(); }
+        catch (Exception ex)
+        {
+            Report("空闲唤醒恢复异常：" + ex.GetType().Name + " " + ex.Message);
+            woke = false;
+        }
+        List<string>? reports = null;
+        lock (_hwGate)
+        {
+            if (!ReferenceEquals(_device, control)) return;
+            if (woke)
+            {
+                InvalidateSubmittedFrameLocked();
+            }
+            else
+            {
+                AddReport(ref reports, "空闲唤醒恢复失败，已停止硬件输出");
+                StopHardwareWithoutHandBackLocked();
+            }
+        }
+        FlushReports(reports);
     }
 
     /// <summary>写入失败后立即停写并隔离硬件，不再向可能已卡死的通道补写交还帧。</summary>
@@ -1547,6 +1714,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
     public bool StartCalibration(KeyCalibrationMode mode, out CalibrationEventSnapshot? snapshot, out string? error)
     {
+        WakeDeviceFromIdle();
         IRawSlotTestable? raw;
         lock (_hwGate)
         {
@@ -1561,6 +1729,12 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             {
                 snapshot = null;
                 error = "系统休眠中，无法启动校准";
+                return false;
+            }
+            if (_hardwareFaulted)
+            {
+                snapshot = null;
+                error = "硬件输出已隔离，无法启动校准";
                 return false;
             }
             if (!_device!.SoftwareStreaming && !_device.BeginSoftwareStreaming())
@@ -1784,12 +1958,29 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
         lock (_gate)
         {
+            if (_idleActive)
+            {
+                _idleActive = false;
+                var snapshot = _idleSnapshot;
+                _idleSnapshot = null;
+                if (snapshot != null)
+                {
+                    snapshot.PowerEnv = _state.PowerEnv;
+                    _state = snapshot;
+                    _runModeSnapshot = _state.RunMode;
+                    _useGlobalInputSnapshot = _state.UseGlobalInput;
+                    _engine.ApplyState(_state);
+                }
+            }
+            _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            _nextFrame = 0;
             mode = _state.RunMode;
             _forceFrame = true;
             _hasLastFrame = false;
         }
         // 校准可能从固件/待机模式启动并直接打开软件流；退出时必须按原运行模式交还或恢复。
         ApplyHardwareMode(mode);
+        if (mode == RunMode.ActiveSoftware) WakeDeviceFromIdle();
         RequestWake();
     }
 

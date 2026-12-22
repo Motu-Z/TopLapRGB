@@ -3,7 +3,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Platform.Windows;
 
-public sealed class RawInputKeyboard : IDisposable
+public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
 {
     private const int WmInput = 0x00FF;
     private const int WmDestroy = 0x0002;
@@ -26,6 +26,7 @@ public sealed class RawInputKeyboard : IDisposable
     private IntPtr _window;
     private bool _e1PausePending;
     private bool _started;
+    private volatile bool _listenerAlive;
     private WndProc? _proc;
 
     public RawInputKeyboard(KeyboardLayout layout) => _resolver = new LayoutResolver(layout);
@@ -34,6 +35,24 @@ public sealed class RawInputKeyboard : IDisposable
     public event Action<int, bool, ushort, bool, bool>? RawKeyEvent;
 
     public string? LastError { get; private set; }
+    public bool IsListenerAlive => _listenerAlive;
+    /// <summary>系统键盘类 RawInput 设备数；监听线程失效或查询失败时为 0，宿主据此禁止空闲熄灯。</summary>
+    public unsafe int InputDeviceCount
+    {
+        get
+        {
+            if (!_listenerAlive) return 0;
+            const int capacity = 32;
+            var devices = stackalloc RawInputDeviceList[capacity];
+            uint count = capacity;
+            if (GetRawInputDeviceList(devices, ref count, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue) return 0;
+            int total = (int)Math.Min(count, capacity);
+            int keyboards = 0;
+            for (int i = 0; i < total; i++)
+                if (devices[i].dwType == 1) keyboards++;
+            return keyboards;
+        }
+    }
 
     public bool Start()
     {
@@ -105,6 +124,7 @@ public sealed class RawInputKeyboard : IDisposable
                 return;
             }
             _started = true;
+            _listenerAlive = true;
             _ready.Set();
             while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
@@ -120,6 +140,7 @@ public sealed class RawInputKeyboard : IDisposable
         }
         finally
         {
+            _listenerAlive = false;
             if (_window != IntPtr.Zero)
             {
                 DestroyWindow(_window);
@@ -236,6 +257,13 @@ public sealed class RawInputKeyboard : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct RawInputDeviceList
+    {
+        public IntPtr hDevice;
+        public uint dwType;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct RawInputHeader
     {
         public uint dwType;
@@ -316,6 +344,9 @@ public sealed class RawInputKeyboard : IDisposable
 
     [DllImport("user32.dll")]
     private static extern unsafe uint GetRawInputData(IntPtr rawInput, uint command, byte* data, ref uint size, uint headerSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern unsafe uint GetRawInputDeviceList(RawInputDeviceList* pRawInputDeviceList, ref uint puiNumDevices, uint cbSize);
 
     [DllImport("user32.dll")]
     private static extern int GetMessageW(out Msg msg, IntPtr hwnd, uint min, uint max);
