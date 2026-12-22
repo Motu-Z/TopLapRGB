@@ -24,6 +24,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private const uint WmThemeChanged = 0x031A;
     private const uint WmTrayIcon = 0x8000 + 1;
     private const uint WmExitTray = 0x8000 + 2;
+    private const uint WmActivate = 0x8000 + 3;
 
     private const uint NimAdd = 0x00000000;
     private const uint NimModify = 0x00000001;
@@ -39,7 +40,6 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private readonly TopLapRgbServer _server;
     private readonly string _consoleUrl;
-    private readonly bool _hardwareAttached;
     private readonly string? _deviceMessage;
     private readonly string _leaseWarning;
     private readonly Func<Task> _shutdownAsync;
@@ -62,14 +62,12 @@ internal sealed class TrayApplicationContext : IDisposable
     public TrayApplicationContext(
         TopLapRgbServer server,
         string consoleUrl,
-        bool hardwareAttached,
         string? deviceMessage,
         string leaseWarning,
         Func<Task> shutdownAsync)
     {
         _server = server;
         _consoleUrl = consoleUrl;
-        _hardwareAttached = hardwareAttached;
         _deviceMessage = deviceMessage;
         _leaseWarning = leaseWarning ?? "";
         _shutdownAsync = shutdownAsync;
@@ -191,6 +189,11 @@ internal sealed class TrayApplicationContext : IDisposable
         else if (msg is WmSettingChange or WmDisplayChange or WmThemeChanged or WmDpiChanged)
         {
             OnEnvironmentChanged();
+        }
+        else if (msg == WmActivate)
+        {
+            RunUi(OpenConsole);
+            return IntPtr.Zero;
         }
         else if (msg == WmExitTray)
         {
@@ -342,7 +345,7 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         var runtime = _server.Runtime;
         if (runtime.HardwareFaulted) return "硬件故障";
-        if (runtime.HardwareAttached || _hardwareAttached) return "硬件已挂载";
+        if (runtime.HardwareAttached) return "硬件已挂载";
         string detail = !string.IsNullOrWhiteSpace(_leaseWarning) ? _leaseWarning : _deviceMessage ?? "";
         return string.IsNullOrWhiteSpace(detail) ? "虚拟画布模式" : "虚拟画布模式：" + detail;
     }
@@ -363,8 +366,17 @@ internal sealed class TrayApplicationContext : IDisposable
         return best;
     }
 
-    private void OpenConsole() =>
+    public void RequestActivate()
+    {
+        IntPtr hwnd = _hwnd;
+        if (hwnd != IntPtr.Zero) PostMessageW(hwnd, WmActivate, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    private void OpenConsole()
+    {
+        if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) return;
         ConsoleBrowserLauncher.Open(_consoleUrl, _server.Runtime.GetStateSnapshot().OpenInAppWindow);
+    }
 
     private void SetBrightness(int percent)
     {

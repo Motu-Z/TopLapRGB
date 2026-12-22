@@ -1777,6 +1777,7 @@ public class HostRuntimeTests
         Assert.Equal(HttpStatusCode.OK, await PostAsync("test-token", $"http://localhost:{port}"));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://127.0.0.1:{port + 1}"));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://localhost:{port + 1}"));
+        Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"https://127.0.0.1:{port}"));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("test-token", $"http://evil.example:{port}"));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("wrong-token", null));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(null, null));
@@ -2459,6 +2460,42 @@ public class HostRuntimeTests
         runtime.ApplyState(removed);
         Assert.False(audio.IsRecording);
         Assert.Equal(2, audio.StopCalls);
+    }
+
+    [Fact]
+    public async Task Server_StopAsync_BroadcastsShutdownAndRejectsMalformedQuery()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            Layout = TestLayouts.Generic(),
+            State = DefaultState.Create(),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        string wsUrl = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=test-token";
+        using var socket = new ClientWebSocket();
+        await socket.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
+        int port = new Uri(server.Url).Port;
+
+        using (var tcp = new System.Net.Sockets.TcpClient())
+        {
+            await tcp.ConnectAsync(IPAddress.Loopback, port);
+            using var stream = tcp.GetStream();
+            byte[] request = Encoding.ASCII.GetBytes(
+                $"GET /ws?token=%ZZ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+            await stream.WriteAsync(request);
+            var buf = new byte[512];
+            int read = await stream.ReadAsync(buf);
+            Assert.Contains("403", Encoding.ASCII.GetString(buf, 0, read).Split("\r\n")[0]);
+        }
+
+        var receive = ReceiveUntilAsync(socket, b =>
+            Encoding.UTF8.GetString(b.AsSpan(1)).Contains("\"type\":\"shutdown\""), 2000);
+        await server.StopAsync();
+        byte[] message = await receive;
+        Assert.Equal(0x02, message[0]);
+        Assert.Contains("\"type\":\"shutdown\"", Encoding.UTF8.GetString(message.AsSpan(1)));
     }
 
     [Fact]

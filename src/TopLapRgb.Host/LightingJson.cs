@@ -31,6 +31,7 @@ internal sealed record FirmwareSavePayload(bool Persist);
 internal sealed record ControlErrorPayload(string Error, string Message);
 internal sealed record StateDirtyEventPayload(string Type, string Reason);
 internal sealed record HwEventPayload(string Type, string Level, string Message);
+internal sealed record ShutdownEventPayload(string Type);
 internal sealed record CalibrationStartRequest(string Mode);
 internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null);
 internal sealed record CalibrationExportRequest(string? Note = null);
@@ -91,6 +92,7 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(ControlErrorPayload))]
 [JsonSerializable(typeof(StateDirtyEventPayload))]
 [JsonSerializable(typeof(HwEventPayload))]
+[JsonSerializable(typeof(ShutdownEventPayload))]
 [JsonSerializable(typeof(CalibrationStartRequest))]
 [JsonSerializable(typeof(CalibrationStepRequest))]
 [JsonSerializable(typeof(CalibrationExportRequest))]

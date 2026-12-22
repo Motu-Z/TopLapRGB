@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -49,6 +50,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private const int BodyReadTimeoutMs = 10000;
     private const int SendTimeoutMs = 5000;
     private const int CloseTimeoutMs = 2000;
+    private const int ShutdownGraceMs = 500;
+    private const int ConnectionDrainTimeoutMs = 2000;
     private const int AutoPortMin = 18000;
     private const int AutoPortMax = 48000;
     private const int AutoPortProbeAttempts = 8;
@@ -66,6 +69,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
     private readonly Action<string>? _log;
     private readonly bool _serveUi;
     private readonly List<WsClient> _clients = new();
+    private readonly ConcurrentDictionary<Task, byte> _connections = new();
     private readonly object _gate = new();
     private readonly RgbColor[] _latestFrame;
     private bool _hasLatestFrame;
@@ -234,6 +238,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         }
         UnsubscribeRuntimeEvents();
         deviceChanges?.Dispose();
+        EnqueueEventToClients(EncodeEvent(JsonSerializer.Serialize(new ShutdownEventPayload("shutdown"), HostJsonContext.Default.ShutdownEventPayload)));
+        await WaitConnectionDrainAsync(ShutdownGraceMs).ConfigureAwait(false);
         if (cts != null)
         {
             try { cts.Cancel(); }
@@ -259,6 +265,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         }
         foreach (var client in clients) client.Close();
         cts?.Dispose();
+        await WaitConnectionDrainAsync(ConnectionDrainTimeoutMs).ConfigureAwait(false);
     }
 
     private void UnsubscribeRuntimeEvents()
@@ -303,7 +310,23 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 break;
             }
             client.NoDelay = true;
-            _ = Task.Run(() => HandleConnectionAsync(client, cancellationToken), CancellationToken.None);
+            Task connection = Task.Run(() => HandleConnectionAsync(client, cancellationToken), CancellationToken.None);
+            _connections.TryAdd(connection, 0);
+            _ = connection.ContinueWith(t => _connections.TryRemove(t, out _), CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+    }
+
+    private async Task WaitConnectionDrainAsync(int timeoutMs)
+    {
+        Task[] pending = _connections.Keys.ToArray();
+        if (pending.Length == 0) return;
+        try
+        {
+            await Task.WhenAny(Task.WhenAll(pending), Task.Delay(timeoutMs)).ConfigureAwait(false);
+        }
+        catch
+        {
         }
     }
 
@@ -911,12 +934,19 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         BroadcastEvent(JsonSerializer.Serialize(new HwEventPayload("hw-event", level, message), HostJsonContext.Default.HwEventPayload));
     }
 
-    private void BroadcastEvent(string json)
+    private void BroadcastEvent(string json) => EnqueueEventToClients(EncodeEvent(json));
+
+    private static byte[] EncodeEvent(string json)
     {
         byte[] text = Encoding.UTF8.GetBytes(json);
         var payload = new byte[text.Length + 1];
         payload[0] = 0x02;
         Buffer.BlockCopy(text, 0, payload, 1, text.Length);
+        return payload;
+    }
+
+    private void EnqueueEventToClients(byte[] payload)
+    {
         WsClient[] targets;
         lock (_gate)
         {
@@ -1180,11 +1210,25 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             int eq = pair.IndexOf('=');
-            string k = eq >= 0 ? pair[..eq] : pair;
-            if (!string.Equals(Uri.UnescapeDataString(k), key, StringComparison.OrdinalIgnoreCase)) continue;
-            return eq >= 0 ? Uri.UnescapeDataString(pair[(eq + 1)..].Replace('+', ' ')) : "";
+            string rawKey = eq >= 0 ? pair[..eq] : pair;
+            if (!TryUnescape(rawKey, out string k) || !string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) continue;
+            return eq >= 0 && TryUnescape(pair[(eq + 1)..].Replace('+', ' '), out string value) ? value : "";
         }
         return "";
+    }
+
+    private static bool TryUnescape(string text, out string value)
+    {
+        try
+        {
+            value = Uri.UnescapeDataString(text);
+            return true;
+        }
+        catch (UriFormatException)
+        {
+            value = "";
+            return false;
+        }
     }
 
     private void RemoveClient(WsClient client)
@@ -1209,6 +1253,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         string origin = req.GetHeader("Origin");
         if (string.IsNullOrEmpty(origin)) return true;
         return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
             && (uri.Host == "127.0.0.1" || uri.Host == "localhost")
             && uri.Port == _port;
     }

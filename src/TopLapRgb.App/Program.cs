@@ -12,6 +12,8 @@ namespace TopLapRgb.App;
 internal static class Program
 {
     private const string SingleInstanceMutexName = @"Local\TopLapRGB.SingleInstance";
+    private const string ActivateEventName = @"Local\TopLapRGB.Activate";
+    private const int AsfwAny = -1;
     private const int AttachParentProcess = -1;
     private const uint StdOutputHandle = unchecked((uint)-11);
     private const uint StdErrorHandle = unchecked((uint)-12);
@@ -45,12 +47,19 @@ internal static class Program
             return RunWatchAcpi();
         }
 
+        using var activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
-        if (!createdNew) return 0;
+        if (!createdNew)
+        {
+            AllowSetForegroundWindow(AsfwAny);
+            try { activateEvent.Set(); }
+            catch { }
+            return 0;
+        }
 
         try
         {
-            return Run(args);
+            return Run(args, activateEvent);
         }
         catch (Exception ex)
         {
@@ -130,7 +139,7 @@ internal static class Program
         return 0;
     }
 
-    private static int Run(string[] args)
+    private static int Run(string[] args, EventWaitHandle activateEvent)
     {
         bool consoleMode = args.Contains("--console");
 
@@ -174,7 +183,6 @@ internal static class Program
             Console.WriteLine($"硬件已挂载：{deviceMessage}");
         else if (!string.IsNullOrEmpty(deviceMessage))
             Console.WriteLine($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
-        bool hardwareAttached = device != null;
 
         var saveGate = new SemaphoreSlim(1, 1);
         async Task PersistStateAsync(LightingState snapshot, CancellationToken token)
@@ -333,14 +341,38 @@ internal static class Program
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             Console.WriteLine($"TopLapRGB: {server.Url}");
             if (!args.Contains("--no-browser")) OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
+            TrayApplicationContext? trayContext = null;
+            var activateThread = new Thread(() =>
+            {
+                try
+                {
+                    while (activateEvent.WaitOne())
+                    {
+                        TrayApplicationContext? ctx = Volatile.Read(ref trayContext);
+                        if (ctx != null)
+                        {
+                            ctx.RequestActivate();
+                            continue;
+                        }
+                        if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) continue;
+                        OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }) { IsBackground = true, Name = "TopLapRgb.Activate" };
+            activateThread.Start();
             if (consoleMode)
             {
                 exit.Task.GetAwaiter().GetResult();
             }
             else
             {
-                using var tray = new TrayApplicationContext(server, server.Url, hardwareAttached, deviceMessage, leaseWarning, ShutdownAsync);
-                RunMessageLoop();
+                using var tray = new TrayApplicationContext(server, server.Url, deviceMessage, leaseWarning, ShutdownAsync);
+                Volatile.Write(ref trayContext, tray);
+                try { RunMessageLoop(); }
+                finally { Volatile.Write(ref trayContext, null); }
             }
         }
         finally
@@ -515,6 +547,10 @@ internal static class Program
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllowSetForegroundWindow(int processId);
 
     [DllImport("user32.dll", EntryPoint = "GetMessageW", SetLastError = true)]
     private static extern int GetMessageW(out Msg lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);

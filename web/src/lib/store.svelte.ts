@@ -680,6 +680,12 @@ class AppStore {
       void this.pullState();
     } else if (msg.type === 'hw-event' && typeof msg.message === 'string' && msg.message) {
       this.toast(msg.message);
+    } else if (msg.type === 'shutdown') {
+      this.closeSocket?.();
+      this.closeSocket = null;
+      this.online = false;
+      window.close();
+      setTimeout(() => { this.toast(this.t('appExited')); }, 300);
     } else if (msg.type === 'cal_event' && typeof msg.phase === 'string') {
       this.applyCalibrationEvent(msg as CalibrationEvent);
     }
