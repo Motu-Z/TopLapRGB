@@ -1,7 +1,10 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Microsoft.Win32;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Drivers.Tongfang.Hid;
 
@@ -10,13 +13,21 @@ namespace KeySlotFinder;
 internal static class Program
 {
     /// <summary>
-    /// 与 TongfangKeyMap.SetKey 中硬编码的镜像槽位保持一致（Enter→345，ShiftL→29）。
+    /// 与 TongfangKeyMap.SetKey 中硬编码的镜像槽位保持一致（ShiftL→29，ShiftR→317）。
     /// 本工具不修改 src/，因此在此显式排除以避免重复测试已知镜像位。
     /// </summary>
-    private static readonly int[] KnownMirrorOffsets = [29, 345];
+    internal static readonly int[] KnownMirrorOffsets = [29, 317];
 
-    private const int SlotStride = 4;
-    private const int FirstSlotOffset = 1;
+    internal const int SlotStride = 4;
+    internal const int FirstSlotOffset = 1;
+    internal const string ExitBlackoutOk = "ok";
+    internal const string ExitBlackoutFailed = "exit_blackout_failed";
+    internal const string ExitBlackoutSkipped = "skipped";
+
+    internal const string SafetyNotice = "本工具只临时写帧、退出自动交还固件，不修改固件持久化配置或源码。";
+
+    private const int MaxFileNameSegmentLength = 48;
+    private const string BiosRegistryPath = @"HARDWARE\DESCRIPTION\System\BIOS";
     private const byte TestRed = 255;
     private const byte TestGreen = 0;
     private const byte TestBlue = 0;
@@ -28,14 +39,56 @@ internal static class Program
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static int Main()
+    internal sealed record DeviceContext(
+        string? DmiBoard,
+        string? SystemModel,
+        string? BiosVersion);
+
+    internal sealed record RepoEnvironmentInfo(
+        string ToolVersion,
+        bool DevicesJsonExists,
+        int? DevicesJsonCount,
+        IReadOnlyList<string> LayoutSummaries);
+
+    internal sealed record VerifyTarget(string RawToken, int? Offset, string? SourceKeyId, string? Error);
+
+    internal sealed record VerifyResult(string Target, int? Offset, string Verdict, string? Note = null);
+
+    internal sealed record ConsistencyIssue(string Kind, string Detail);
+
+    internal sealed record CliOptions(bool ScanAll, bool Help, List<string> VerifyTokens, string? Error);
+
+    private static int Main(string[] args)
     {
         TrySetUtf8Console();
 
+        CliOptions cli = ParseArgs(args);
+        if (cli.Error is not null)
+        {
+            Console.Error.WriteLine($"参数错误：{cli.Error}");
+            PrintUsage();
+            return 2;
+        }
+        if (cli.Help)
+        {
+            PrintUsage();
+            return 0;
+        }
+
+        string scanMode = cli.VerifyTokens.Count > 0
+            ? "verify"
+            : cli.ScanAll ? "all" : "unknown-only";
+
         Console.WriteLine("==========================================");
-        Console.WriteLine(" TopLapRGB 未知键位槽位探测工具 KeySlotFinder");
+        Console.WriteLine($" TopLapRGB 键位槽位探测工具 KeySlotFinder v{GetToolVersion()}");
         Console.WriteLine("==========================================");
-        Console.WriteLine("本工具会逐个点亮尚未映射的 HID 槽位（纯红），供记录缺失键位的 hid_offset。");
+        Console.WriteLine($"[安全边界] {SafetyNotice}");
+        Console.WriteLine(scanMode switch
+        {
+            "verify" => $"当前模式：verify（按指令验证：{string.Join(", ", cli.VerifyTokens)}）",
+            "all" => "当前模式：all（扫描全部 128 个 HID 槽位，纯红点亮）",
+            _ => "当前模式：unknown-only（仅扫描尚未映射的 HID 槽位，纯红点亮）",
+        });
         Console.WriteLine();
         Console.Write("请先退出 TopLapRGB 及官方控灯软件，按回车开始…");
         Console.ReadLine();
@@ -43,60 +96,119 @@ internal static class Program
 
         try
         {
-            return Run();
+            return Run(cli, scanMode);
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[错误] 运行期间发生未处理异常：{ex.GetType().Name}: {ex.Message}");
+            string code = ClassifyFailureCode("runtime", ex.Message);
+            Console.WriteLine($"[错误][{code}] 运行期间发生未处理异常：{ex.GetType().Name}: {ex.Message}");
             WaitForExit();
             return 1;
         }
     }
 
-    private static int Run()
+    private static void PrintUsage()
     {
+        Console.WriteLine("用法: KeySlotFinder [--all] [--verify <键名|offset>[,<键名|offset>...]]");
+        Console.WriteLine("  默认                  仅扫描未知空槽位（unknown-only）");
+        Console.WriteLine("  --all                 扫描全部 128 个槽位（offset = 1, 5, 9, ..., 509）");
+        Console.WriteLine("  --verify <清单>       反向点亮验证指定键名或 offset（支持逗号分隔批量清单）");
+    }
+
+    internal static CliOptions ParseArgs(string[] args)
+    {
+        bool scanAll = false;
+        bool help = false;
+        var verifyTokens = new List<string>();
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (string.Equals(arg, "--all", StringComparison.OrdinalIgnoreCase))
+            {
+                scanAll = true;
+            }
+            else if (arg is "--help" or "-h")
+            {
+                help = true;
+            }
+            else if (string.Equals(arg, "--verify", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset");
+                AddVerifyTokens(verifyTokens, args[++i]);
+            }
+            else if (arg.StartsWith("--verify=", StringComparison.OrdinalIgnoreCase))
+            {
+                string val = arg["--verify=".Length..];
+                if (string.IsNullOrWhiteSpace(val))
+                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset");
+                AddVerifyTokens(verifyTokens, val);
+            }
+            else
+            {
+                return new CliOptions(false, false, verifyTokens, $"未知参数：{arg}");
+            }
+        }
+
+        return new CliOptions(scanAll, help, verifyTokens, null);
+    }
+
+    private static void AddVerifyTokens(List<string> dest, string raw)
+    {
+        foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (part.Length > 0) dest.Add(part);
+        }
+    }
+
+    private static int Run(CliOptions cli, string scanMode)
+    {
+        DeviceContext context = ReadDeviceContext();
+        RepoEnvironmentInfo env = ReadRepoEnvironment();
+        var failureCodes = new List<string>();
+
+        Console.WriteLine($"[环境] DMI 主板：{context.DmiBoard ?? "unknown"}");
+        Console.WriteLine($"[环境] 系统型号：{context.SystemModel ?? "unknown"}");
+        Console.WriteLine($"[环境] BIOS 版本：{context.BiosVersion ?? "unknown"}");
+        Console.WriteLine($"[环境] 工具版本：{env.ToolVersion} | devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount} 条）" : "未找到")}");
+        Console.WriteLine();
+
         IReadOnlyList<HidDeviceDescriptor> allTongfang = HidEnumerator.Enumerate(TongfangIds.VendorId);
         if (allTongfang.Count == 0)
         {
-            Console.WriteLine("[错误] 未检测到任何同方 ITE (VID=048D) HID 设备。");
+            string code = ClassifyFailureCode("enumerate", "未检测到任何同方 ITE (VID=048D) HID 设备");
+            Console.WriteLine($"[错误][{code}] 未检测到任何同方 ITE (VID=048D) HID 设备。");
             Console.WriteLine("请确认：1) 以管理员身份运行；2) 笔记本支持同方 ITE 逐键 RGB。");
             WaitForExit();
             return 1;
         }
 
-        // 严格只保留 usage_page == 0xFF03 的逐键键盘候选口，跳过 048D:CE00 (0xFF12) 等非 FF03 设备
         TongfangChannels inspected = TongfangChannelInspector.Inspect(allTongfang);
         var perKeyFf03 = new List<HidDeviceDescriptor>();
         foreach (HidDeviceDescriptor dev in inspected.PerKeyCandidates)
         {
             if (dev.UsagePage == TongfangIds.PerKeyUsagePage)
-            {
                 perKeyFf03.Add(dev);
-            }
             else
-            {
                 Console.WriteLine($"[跳过] 非 FF03 候选口：{dev}");
-            }
         }
-
         foreach (HidDeviceDescriptor dev in allTongfang)
         {
             if (dev.UsagePage != TongfangIds.PerKeyUsagePage)
-            {
                 Console.WriteLine($"[跳过] 非逐键 FF03 设备：{dev}");
-            }
         }
 
         if (perKeyFf03.Count == 0)
         {
+            string code = ClassifyFailureCode("enumerate", "未找到 usage_page=FF03");
             Console.WriteLine();
-            Console.WriteLine("[错误] 未找到 usage_page=FF03 的同方逐键键盘 HID 接口。");
+            Console.WriteLine($"[错误][{code}] 未找到 usage_page=FF03 的同方逐键键盘 HID 接口。");
             Console.WriteLine("（已按要求跳过 PID=CE00 / usage_page=FF12 等辅助灯带或四分区设备）");
             WaitForExit();
             return 1;
         }
 
-        // 不传入 AuxiliaryDevices，避免探测时触碰灯带/铰链等无关设备
         var targetChannels = new TongfangChannels(
             perKeyFf03,
             FourZone: false,
@@ -105,17 +217,16 @@ internal static class Program
             LogoAux: false,
             AuxiliaryDevices: Array.Empty<HidDeviceDescriptor>());
 
+        HidDeviceDescriptor selectedDevice = perKeyFf03[0];
         Console.WriteLine();
-        Console.WriteLine($"[连接] 选用逐键 HID 口：{perKeyFf03[0]}");
+        Console.WriteLine($"[连接] 选用逐键 HID 口：{selectedDevice}");
 
         using TongfangProbeResult probe = TongfangProbe.Probe(targetChannels);
         if (!probe.Found || probe.Keyboard is null)
         {
-            Console.WriteLine($"[错误] 打开或握手同方逐键键盘失败：{probe.Detail}");
-            if (!string.IsNullOrWhiteSpace(probe.Failure))
-            {
-                Console.WriteLine($"       原因：{probe.Failure}");
-            }
+            string detail = string.IsNullOrWhiteSpace(probe.Failure) ? probe.Detail : $"{probe.Detail} ({probe.Failure})";
+            string code = ClassifyFailureCode("probe", detail);
+            Console.WriteLine($"[错误][{code}] 打开或握手同方逐键键盘失败：{detail}");
             WaitForExit();
             return 1;
         }
@@ -130,109 +241,53 @@ internal static class Program
 
         if (!keyboard.BeginSoftwareStreaming())
         {
-            Console.WriteLine("[错误] 无法进入软件自定义帧模式（可能被官方控灯软件或其它进程占用，或 0x88 回读失败）。");
+            string code = ClassifyFailureCode("streaming", "无法进入软件自定义帧模式或 0x88 回读失败");
+            Console.WriteLine($"[错误][{code}] 无法进入软件自定义帧模式（可能被官方控灯软件或其它进程占用，或 0x88 回读失败）。");
             Console.WriteLine("请确认已完全退出 TopLapRGB、控制台/控制中心等控灯程序后重试。");
             WaitForExit();
             return 1;
         }
 
-        HashSet<int> knownOffsets = CollectKnownOffsets();
-        List<int> unknownSlots = EnumerateUnknownSlots(knownOffsets);
-
-        Console.WriteLine();
-        Console.WriteLine($"帧长度：{TongfangIds.FrameSize} 字节（步长 {SlotStride}，共 {TongfangIds.FrameSize / SlotStride} 个槽位）");
-        Console.WriteLine($"已知占用槽位：{knownOffsets.Count} 个（TongfangKeyMap 映射 + 镜像位 [{string.Join(", ", KnownMirrorOffsets)}]）");
-        Console.WriteLine($"待测未知空槽位：{unknownSlots.Count} 个");
-        Console.WriteLine();
-        Console.WriteLine("操作说明：观察键盘上是否有按键亮起纯红；有就输入键名回车，没亮直接回车。");
-        Console.WriteLine("常用待补键名参考：Insert / ScrLk / Menu / CtrlR");
-        Console.WriteLine();
-
-        var results = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var frame512 = new byte[TongfangIds.FrameSize];
+        var results = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var rawHistory = new List<(string Key, int Offset)>();
+        var verifyResults = new List<VerifyResult>();
         bool streamHealthy = true;
         bool restored = false;
+        string exitBlackoutStatus = ExitBlackoutSkipped;
+        int totalSlots = 0;
 
         try
         {
-            int index = 0;
-            while (index < unknownSlots.Count)
+            if (scanMode == "verify")
             {
-                int offset = unknownSlots[index];
-                Array.Clear(frame512);
-                TongfangKeyMap.SetKey(frame512, offset, TestRed, TestGreen, TestBlue);
-
-                if (!keyboard.WriteSoftwareFrame(frame512))
-                {
-                    Console.WriteLine($"[错误] 写入测试帧失败（offset={offset}），设备通道可能已断开或进入故障状态。");
-                    streamHealthy = false;
-                    break;
-                }
-
-                Console.Write($"[{index + 1}/{unknownSlots.Count}] 当前槽位 offset = {offset} — 有键亮起请输入键名（如 Insert / ScrLk / Menu / CtrlR），没亮直接回车，b 回退，q 提前结束：");
-                string? rawInput = Console.ReadLine();
-                if (rawInput is null)
-                {
-                    break;
-                }
-
-                string input = rawInput.Trim();
-                if (string.Equals(input, "q", StringComparison.OrdinalIgnoreCase))
-                {
-                    Console.WriteLine("已提前结束扫描。");
-                    break;
-                }
-
-                if (string.Equals(input, "b", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (index > 0)
-                    {
-                        index--;
-                    }
-                    else
-                    {
-                        Console.WriteLine("已经是第一个槽位，无法继续回退。");
-                    }
-                    continue;
-                }
-
-                if (input.Length > 0)
-                {
-                    // 若当前槽位之前已记录过其它键名（例如回退后修改），先移除旧键名
-                    string? previousKeyAtOffset = null;
-                    foreach (var pair in results)
-                    {
-                        if (pair.Value == offset && !string.Equals(pair.Key, input, StringComparison.OrdinalIgnoreCase))
-                        {
-                            previousKeyAtOffset = pair.Key;
-                            break;
-                        }
-                    }
-                    if (previousKeyAtOffset is not null)
-                    {
-                        results.Remove(previousKeyAtOffset);
-                        Console.WriteLine($"[提示] 槽位 offset={offset} 原记录 \"{previousKeyAtOffset}\" 已替换为 \"{input}\"。");
-                    }
-
-                    if (results.TryGetValue(input, out int previousOffset) && previousOffset != offset)
-                    {
-                        Console.WriteLine($"[提示] 键名 \"{input}\" 已由 offset={previousOffset} 覆盖为 offset={offset}。");
-                    }
-
-                    results[input] = offset;
-                    Console.WriteLine($"[记录] {input} -> {offset}");
-                }
-
-                index++;
+                List<VerifyTarget> targets = ParseVerifyTargets(cli.VerifyTokens, BuildReferenceKeyMap());
+                totalSlots = targets.Count;
+                RunVerifyLoop(keyboard, frame512, targets, verifyResults, failureCodes, ref streamHealthy);
+            }
+            else
+            {
+                Dictionary<int, string> offsetLabels = BuildKnownOffsetLabels();
+                HashSet<int> knownOffsets = CollectKnownOffsets();
+                List<int> slotsToScan = cli.ScanAll ? EnumerateAllSlots() : EnumerateUnknownSlots(knownOffsets);
+                totalSlots = slotsToScan.Count;
+                RunSweepLoop(keyboard, frame512, cli.ScanAll, scanMode, knownOffsets, offsetLabels, slotsToScan, results, rawHistory, failureCodes, ref streamHealthy);
             }
         }
         finally
         {
-            // 先尽量发送全黑帧，避免退场后卡在单键亮红状态
             if (streamHealthy && keyboard.SoftwareStreaming)
             {
-                Array.Clear(frame512);
-                keyboard.WriteSoftwareFrame(frame512);
+                exitBlackoutStatus = TryBlackoutBeforeHandBack(() =>
+                {
+                    Array.Clear(frame512);
+                    return keyboard.WriteSoftwareFrame(frame512);
+                });
+                if (exitBlackoutStatus == ExitBlackoutFailed)
+                {
+                    failureCodes.Add(ExitBlackoutFailed);
+                    Console.WriteLine($"[警告][{ExitBlackoutFailed}] 退出前全黑帧写入失败（已重试一次），若键盘卡在亮红请重启控灯或插拔电源。");
+                }
             }
 
             restored = keyboard.HandBackToFirmware();
@@ -240,22 +295,571 @@ internal static class Program
             {
                 restored = keyboard.HandBackBestEffort();
             }
+            if (!restored)
+            {
+                failureCodes.Add("handback_fail");
+            }
         }
 
         Console.WriteLine();
         Console.WriteLine(restored
             ? "[恢复] 已将键盘灯效交还给固件。"
-            : "[警告] 交还固件失败，请重启键盘灯控或重新打开官方控灯软件恢复。");
+            : "[警告][handback_fail] 交还固件失败，请重启键盘灯控或重新打开官方控灯软件恢复。");
 
-        string reportText = BuildReport(perKeyFf03[0], fw, unknownSlots.Count, results);
+        Console.WriteLine();
+        Console.Write("可选备注（机型俗称 / 哪些键仍不亮，直接回车跳过）：");
+        string? note = Console.ReadLine()?.Trim();
+
+        IReadOnlyList<ConsistencyIssue> consistency = BuildConsistencySummary(rawHistory, BuildReferenceKeyMap());
+        string reportText = BuildReport(
+            selectedDevice,
+            context,
+            env,
+            scanMode,
+            fw,
+            totalSlots,
+            results,
+            verifyResults,
+            consistency,
+            restored,
+            exitBlackoutStatus,
+            failureCodes,
+            note);
+
         Console.WriteLine();
         Console.WriteLine(reportText);
 
-        SaveReport(reportText);
+        string fileName = BuildReportFileName(context, selectedDevice);
+        SaveReport(fileName, reportText);
         TryCopyToClipboard(reportText);
 
         WaitForExit();
-        return 0;
+        return failureCodes.Contains("write_frame_fail") || !restored ? 1 : 0;
+    }
+
+    private static void RunVerifyLoop(
+        TongfangKeyboard keyboard,
+        byte[] frame512,
+        List<VerifyTarget> targets,
+        List<VerifyResult> verifyResults,
+        List<string> failureCodes,
+        ref bool streamHealthy)
+    {
+        Console.WriteLine("操作说明：观察键盘点亮的按键是否符合预期；输入 y 符合，n 不符，f 闪烁，s 跳过，q 提前结束。");
+        Console.WriteLine();
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            VerifyTarget target = targets[i];
+            if (target.Offset is null)
+            {
+                Console.WriteLine($"[{i + 1}/{targets.Count}] {target.RawToken} — 无法解析：{target.Error}");
+                verifyResults.Add(new VerifyResult(target.RawToken, null, "unresolved", target.Error));
+                continue;
+            }
+
+            int offset = target.Offset.Value;
+            Array.Clear(frame512);
+            frame512[offset] = TestRed;
+            frame512[offset + 1] = TestGreen;
+            frame512[offset + 2] = TestBlue;
+
+            if (!keyboard.WriteSoftwareFrame(frame512))
+            {
+                failureCodes.Add("write_frame_fail");
+                Console.WriteLine($"[错误][write_frame_fail] 写入验证帧失败（target={target.RawToken}, offset={offset}）。");
+                streamHealthy = false;
+                break;
+            }
+
+            while (true)
+            {
+                Console.Write($"[{i + 1}/{targets.Count}] 验证 {target.RawToken}（offset={offset}）— y 符合 / n 不符 / f 闪烁 / s 跳过 / q 结束：");
+                string? rawInput = Console.ReadLine();
+                if (rawInput is null) return;
+                string input = rawInput.Trim().ToLowerInvariant();
+
+                if (input == "q")
+                {
+                    Console.WriteLine("已提前结束验证。");
+                    return;
+                }
+                if (input == "f")
+                {
+                    if (!FlashSlotRaw(keyboard, frame512, offset))
+                    {
+                        failureCodes.Add("write_frame_fail");
+                        Console.WriteLine($"[错误][write_frame_fail] 闪烁验证帧失败（offset={offset}）。");
+                        streamHealthy = false;
+                        return;
+                    }
+                    continue;
+                }
+                if (input is "y" or "yes")
+                {
+                    verifyResults.Add(new VerifyResult(target.RawToken, offset, "match"));
+                    Console.WriteLine($"[验证] {target.RawToken} (offset={offset}) -> match");
+                    break;
+                }
+                if (input is "n" or "no")
+                {
+                    Console.Write("可选备注（实际亮了哪个键？直接回车跳过）：");
+                    string? actual = Console.ReadLine()?.Trim();
+                    verifyResults.Add(new VerifyResult(target.RawToken, offset, "mismatch", string.IsNullOrEmpty(actual) ? null : actual));
+                    Console.WriteLine($"[验证] {target.RawToken} (offset={offset}) -> mismatch");
+                    break;
+                }
+                if (input is "s" or "")
+                {
+                    verifyResults.Add(new VerifyResult(target.RawToken, offset, "skipped"));
+                    break;
+                }
+                Console.WriteLine("请输入 y / n / f / s / q。");
+            }
+        }
+    }
+
+    private static void RunSweepLoop(
+        TongfangKeyboard keyboard,
+        byte[] frame512,
+        bool scanAll,
+        string scanMode,
+        HashSet<int> knownOffsets,
+        Dictionary<int, string> offsetLabels,
+        List<int> slotsToScan,
+        Dictionary<string, int> results,
+        List<(string Key, int Offset)> rawHistory,
+        List<string> failureCodes,
+        ref bool streamHealthy)
+    {
+        Console.WriteLine();
+        Console.WriteLine($"帧长度：{TongfangIds.FrameSize} 字节（步长 {SlotStride}，共 {TongfangIds.FrameSize / SlotStride} 个槽位）");
+        Console.WriteLine($"扫描模式：{scanMode}");
+        if (!scanAll)
+        {
+            Console.WriteLine($"已知占用槽位：{knownOffsets.Count} 个（TongfangKeyMap 映射 + 镜像位 [{string.Join(", ", KnownMirrorOffsets)}]）");
+        }
+        Console.WriteLine($"待测槽位：{slotsToScan.Count} 个");
+        Console.WriteLine();
+        Console.WriteLine("操作说明：观察键盘上是否有按键亮起纯红；有就输入键名回车，没亮直接回车。");
+        Console.WriteLine("快捷命令：f 闪烁确认，c 清除当前槽位记录，b 回退，q 提前结束。");
+        Console.WriteLine("常用待补键名参考：Insert / ScrLk / Menu / CtrlR");
+        Console.WriteLine();
+
+        int index = 0;
+        while (index < slotsToScan.Count)
+        {
+            int offset = slotsToScan[index];
+            Array.Clear(frame512);
+            frame512[offset] = TestRed;
+            frame512[offset + 1] = TestGreen;
+            frame512[offset + 2] = TestBlue;
+
+            if (!keyboard.WriteSoftwareFrame(frame512))
+            {
+                failureCodes.Add("write_frame_fail");
+                Console.WriteLine($"[错误][write_frame_fail] 写入测试帧失败（offset={offset}），设备通道可能已断开或进入故障状态。");
+                streamHealthy = false;
+                break;
+            }
+
+            string knownHint = scanAll
+                ? (offsetLabels.TryGetValue(offset, out string? knownLabel) ? $" [当前已知: {knownLabel}]" : " [未映射]")
+                : string.Empty;
+            Console.Write($"[{index + 1}/{slotsToScan.Count}] 当前槽位 offset = {offset}{knownHint} — 输入键名回车，没亮直接回车，f 闪烁，c 清除，b 回退，q 结束：");
+            string? rawInput = Console.ReadLine();
+            if (rawInput is null) break;
+
+            string input = rawInput.Trim();
+            if (string.Equals(input, "q", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("已提前结束扫描。");
+                break;
+            }
+            if (string.Equals(input, "f", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!FlashSlotRaw(keyboard, frame512, offset))
+                {
+                    failureCodes.Add("write_frame_fail");
+                    Console.WriteLine($"[错误][write_frame_fail] 闪烁测试帧失败（offset={offset}），设备通道可能已断开。");
+                    streamHealthy = false;
+                    break;
+                }
+                continue;
+            }
+            if (string.Equals(input, "c", StringComparison.OrdinalIgnoreCase))
+            {
+                string? removedKey = RemoveKeyAtOffset(results, offset);
+                Console.WriteLine(removedKey is not null
+                    ? $"[已清除] offset={offset} 原记录 “{removedKey}” 已移除。"
+                    : $"[提示] 槽位 offset={offset} 当前无记录。");
+                continue;
+            }
+            if (string.Equals(input, "b", StringComparison.OrdinalIgnoreCase))
+            {
+                if (index > 0) index--;
+                else Console.WriteLine("已经是第一个槽位，无法继续回退。");
+                continue;
+            }
+
+            if (input.Length > 0)
+            {
+                rawHistory.Add((input, offset));
+                string? previousKeyAtOffset = null;
+                foreach (var pair in results)
+                {
+                    if (pair.Value == offset && !string.Equals(pair.Key, input, StringComparison.OrdinalIgnoreCase))
+                    {
+                        previousKeyAtOffset = pair.Key;
+                        break;
+                    }
+                }
+                if (previousKeyAtOffset is not null)
+                {
+                    results.Remove(previousKeyAtOffset);
+                    Console.WriteLine($"[提示] 槽位 offset={offset} 原记录 “{previousKeyAtOffset}” 已替换为 “{input}”。");
+                }
+                if (results.TryGetValue(input, out int previousOffset) && previousOffset != offset)
+                {
+                    Console.WriteLine($"[提示] 键名 “{input}” 已由 offset={previousOffset} 覆盖为 offset={offset}。");
+                }
+                results[input] = offset;
+                Console.WriteLine($"[记录] {input} -> {offset}");
+            }
+
+            index++;
+        }
+    }
+
+    /// <summary>退出前发送全黑帧并检查返回值；失败时重试一次，仍失败返回 exit_blackout_failed。</summary>
+    internal static string TryBlackoutBeforeHandBack(Func<bool> writeBlackFrame)
+    {
+        if (writeBlackFrame()) return ExitBlackoutOk;
+        return writeBlackFrame() ? ExitBlackoutOk : ExitBlackoutFailed;
+    }
+
+    internal static string ClassifyFailureCode(string stage, string? detail)
+    {
+        string text = detail ?? string.Empty;
+        if (stage == "write_frame") return "write_frame_fail";
+        if (stage == "handback") return "handback_fail";
+        if (ContainsAny(text, "0x88", "回读", "readback")) return "readback_fail";
+        if (ContainsAny(text, "管理员", "admin", "access denied", "拒绝访问", "权限")) return "no_admin";
+        if (ContainsAny(text, "占用", "busy", "in use")) return "device_busy";
+        if (stage == "streaming") return "device_busy";
+        return "handshake_fail";
+    }
+
+    private static bool ContainsAny(string text, params string[] terms)
+    {
+        foreach (string term in terms)
+        {
+            if (text.Contains(term, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    internal static List<VerifyTarget> ParseVerifyTargets(
+        IEnumerable<string> tokens,
+        IReadOnlyDictionary<string, int> referenceKeyMap,
+        int frameSize = TongfangIds.FrameSize)
+    {
+        var list = new List<VerifyTarget>();
+        foreach (string raw in tokens)
+        {
+            string token = raw.Trim();
+            if (token.Length == 0) continue;
+            if (int.TryParse(token, out int numericOffset))
+            {
+                if (numericOffset < 0 || numericOffset + 2 >= frameSize)
+                    list.Add(new VerifyTarget(token, null, null, $"offset 超出帧范围 (0..{frameSize - 3})"));
+                else
+                    list.Add(new VerifyTarget(token, numericOffset, null, null));
+            }
+            else if (referenceKeyMap.TryGetValue(token, out int mappedOffset))
+            {
+                list.Add(new VerifyTarget(token, mappedOffset, token, null));
+            }
+            else
+            {
+                list.Add(new VerifyTarget(token, null, null, "TongfangKeyMap 中未找到该键名"));
+            }
+        }
+        return list;
+    }
+
+    internal static IReadOnlyList<ConsistencyIssue> BuildConsistencySummary(
+        IEnumerable<(string Key, int Offset)> rawEntries,
+        IReadOnlyDictionary<string, int> referenceKeyMap)
+    {
+        var issues = new List<ConsistencyIssue>();
+        var entries = rawEntries
+            .Where(e => !string.IsNullOrWhiteSpace(e.Key))
+            .Select(e => (Key: e.Key.Trim(), e.Offset))
+            .ToList();
+
+        // 1. 一键名对应多 offset
+        foreach (var g in entries.GroupBy(e => e.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var distinctOffsets = g.Select(x => x.Offset).Distinct().OrderBy(x => x).ToList();
+            if (distinctOffsets.Count > 1)
+                issues.Add(new ConsistencyIssue("multi_offset_key", $"键名 {g.Key} 对应多个 offset：[{string.Join(", ", distinctOffsets)}]"));
+        }
+
+        // 2. 一 offset 对应多键名
+        foreach (var g in entries.GroupBy(e => e.Offset))
+        {
+            var distinctKeys = g.Select(x => x.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (distinctKeys.Count > 1)
+                issues.Add(new ConsistencyIssue("multi_key_offset", $"offset={g.Key} 对应多个键名：[{string.Join(", ", distinctKeys)}]"));
+        }
+
+        // 3. 与参考表冲突
+        var refOffsetToKey = new Dictionary<int, string>();
+        foreach (var (k, off) in referenceKeyMap)
+            refOffsetToKey.TryAdd(off, k);
+
+        var seenConflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, offset) in entries)
+        {
+            if (referenceKeyMap.TryGetValue(key, out int refOffset) && refOffset != offset)
+            {
+                string msg = $"键名 {key}：实测 offset={offset}，参考 offset={refOffset}";
+                if (seenConflicts.Add("k:" + msg))
+                    issues.Add(new ConsistencyIssue("ref_conflict", msg));
+            }
+            if (refOffsetToKey.TryGetValue(offset, out string? refKey)
+                && !string.Equals(refKey, key, StringComparison.OrdinalIgnoreCase))
+            {
+                string msg = $"offset={offset}：实测 {key}，参考 {refKey}";
+                if (seenConflicts.Add("o:" + msg))
+                    issues.Add(new ConsistencyIssue("ref_conflict", msg));
+            }
+        }
+
+        return issues;
+    }
+
+    private static RepoEnvironmentInfo ReadRepoEnvironment()
+    {
+        string version = GetToolVersion();
+        string? root = FindRepoRoot();
+        if (root is null)
+            return new RepoEnvironmentInfo(version, false, null, Array.Empty<string>());
+
+        bool devicesExists = false;
+        int? devicesCount = null;
+        string devicesPath = Path.Combine(root, "devices.json");
+        if (File.Exists(devicesPath))
+        {
+            devicesExists = true;
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(devicesPath, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("devices", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
+                    devicesCount = arr.GetArrayLength();
+            }
+            catch
+            {
+                devicesCount = null;
+            }
+        }
+
+        var layouts = new List<string>();
+        string layoutsDir = Path.Combine(root, "layouts");
+        if (Directory.Exists(layoutsDir))
+        {
+            foreach (string file in Directory.GetFiles(layoutsDir, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    byte[] hash = SHA256.HashData(File.ReadAllBytes(file));
+                    string shortHash = Convert.ToHexString(hash)[..8].ToLowerInvariant();
+                    layouts.Add($"{Path.GetFileName(file)} ({shortHash})");
+                }
+                catch
+                {
+                    layouts.Add(Path.GetFileName(file));
+                }
+            }
+        }
+
+        return new RepoEnvironmentInfo(version, devicesExists, devicesCount, layouts);
+    }
+
+    private static string? FindRepoRoot()
+    {
+        foreach (string start in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+        {
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "TopLapRGB.sln"))
+                    || File.Exists(Path.Combine(dir.FullName, "devices.json")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+        }
+        return null;
+    }
+
+    private static string GetToolVersion()
+    {
+        var asm = typeof(Program).Assembly;
+        return asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? asm.GetName().Version?.ToString()
+            ?? "0.1.0";
+    }
+
+    private static DeviceContext ReadDeviceContext()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(BiosRegistryPath, writable: false);
+            if (key is null) return new DeviceContext(null, null, null);
+            string? boardManufacturer = ReadRegistryString(key, "BaseBoardManufacturer");
+            string? boardProduct = ReadRegistryString(key, "BaseBoardProduct");
+            string? systemModel = ReadRegistryString(key, "SystemProductName");
+            string? biosVersion = ReadRegistryString(key, "BIOSVersion");
+            return new DeviceContext(Combine(boardManufacturer, boardProduct), systemModel, biosVersion);
+        }
+        catch
+        {
+            return new DeviceContext(null, null, null);
+        }
+    }
+
+    private static string? ReadRegistryString(RegistryKey key, string valueName)
+    {
+        object? raw = key.GetValue(valueName);
+        if (raw is string text)
+        {
+            string trimmed = text.Trim();
+            return trimmed.Length == 0 ? null : trimmed;
+        }
+        if (raw is string[] lines)
+        {
+            string joined = string.Join(" ", lines.Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)));
+            return joined.Length == 0 ? null : joined;
+        }
+        return null;
+    }
+
+    private static string? Combine(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first)) return string.IsNullOrWhiteSpace(second) ? null : second;
+        if (string.IsNullOrWhiteSpace(second)) return first;
+        return first + " " + second;
+    }
+
+    internal static string BuildReportFileName(DeviceContext context, HidDeviceDescriptor device) =>
+        BuildReportFileName(context.DmiBoard, context.SystemModel, $"{device.VendorId:X4}_{device.ProductId:X4}");
+
+    internal static string BuildReportFileName(string? dmiBoard, string? systemModel, string vidPid)
+    {
+        string rawBoard = !string.IsNullOrWhiteSpace(dmiBoard)
+            ? dmiBoard
+            : !string.IsNullOrWhiteSpace(systemModel)
+                ? systemModel
+                : "Unknown";
+        string boardSegment = SanitizeFileNameSegment(rawBoard);
+        return $"TopLapRgb-KeySlots-{boardSegment}-{vidPid}.md";
+    }
+
+    internal static string SanitizeFileNameSegment(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return "Unknown";
+        var sb = new StringBuilder(input.Length);
+        bool lastUnderscore = false;
+        foreach (char ch in input.Trim())
+        {
+            bool invalid = char.IsWhiteSpace(ch) || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|';
+            if (invalid)
+            {
+                if (!lastUnderscore)
+                {
+                    sb.Append('_');
+                    lastUnderscore = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                lastUnderscore = ch == '_';
+            }
+        }
+        string cleaned = sb.ToString().Trim('_');
+        if (cleaned.Length > MaxFileNameSegmentLength)
+            cleaned = cleaned[..MaxFileNameSegmentLength].TrimEnd('_');
+        return cleaned.Length == 0 ? "Unknown" : cleaned;
+    }
+
+    private static Dictionary<string, int> BuildReferenceKeyMap()
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string keyId in TongfangKeyMap.KeyIds)
+        {
+            if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
+                map.TryAdd(keyId, offset);
+        }
+        return map;
+    }
+
+    private static Dictionary<int, string> BuildKnownOffsetLabels()
+    {
+        var map = new Dictionary<int, List<string>>();
+        foreach (string keyId in TongfangKeyMap.KeyIds)
+        {
+            if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
+            {
+                if (!map.TryGetValue(offset, out List<string>? keys))
+                {
+                    keys = new List<string>();
+                    map[offset] = keys;
+                }
+                if (!keys.Contains(keyId, StringComparer.OrdinalIgnoreCase))
+                    keys.Add(keyId);
+            }
+        }
+
+        var labels = map.ToDictionary(kv => kv.Key, kv => string.Join("/", kv.Value));
+        foreach (int mirror in KnownMirrorOffsets)
+        {
+            if (!labels.ContainsKey(mirror))
+            {
+                labels[mirror] = mirror switch
+                {
+                    29 => "已知镜像(ShiftL)",
+                    317 => "已知镜像(ShiftR)",
+                    _ => "已知镜像",
+                };
+            }
+        }
+        return labels;
+    }
+
+    private static bool FlashSlotRaw(TongfangKeyboard keyboard, byte[] frame512, int offset)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            Array.Clear(frame512);
+            if (!keyboard.WriteSoftwareFrame(frame512)) return false;
+            Thread.Sleep(160);
+            frame512[offset] = TestRed;
+            frame512[offset + 1] = TestGreen;
+            frame512[offset + 2] = TestBlue;
+            if (!keyboard.WriteSoftwareFrame(frame512)) return false;
+            Thread.Sleep(160);
+        }
+        return true;
+    }
+
+    private static string? RemoveKeyAtOffset(Dictionary<string, int> results, int offset)
+    {
+        var toRemove = results.Where(kv => kv.Value == offset).Select(kv => kv.Key).ToList();
+        if (toRemove.Count == 0) return null;
+        foreach (string key in toRemove) results.Remove(key);
+        return string.Join(", ", toRemove);
     }
 
     private static HashSet<int> CollectKnownOffsets()
@@ -264,35 +868,45 @@ internal static class Program
         foreach (string keyId in TongfangKeyMap.KeyIds)
         {
             if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
-            {
                 known.Add(offset);
-            }
         }
-        foreach (int mirror in KnownMirrorOffsets)
-        {
-            known.Add(mirror);
-        }
+        foreach (int mirror in KnownMirrorOffsets) known.Add(mirror);
         return known;
     }
 
-    private static List<int> EnumerateUnknownSlots(HashSet<int> knownOffsets)
+    internal static List<int> EnumerateAllSlots(int frameSize = TongfangIds.FrameSize, int firstOffset = FirstSlotOffset, int stride = SlotStride)
     {
         var slots = new List<int>();
-        for (int offset = FirstSlotOffset; offset + 2 < TongfangIds.FrameSize; offset += SlotStride)
+        for (int offset = firstOffset; offset + 2 < frameSize; offset += stride)
+            slots.Add(offset);
+        return slots;
+    }
+
+    internal static List<int> EnumerateUnknownSlots(HashSet<int> knownOffsets, int frameSize = TongfangIds.FrameSize, int firstOffset = FirstSlotOffset, int stride = SlotStride)
+    {
+        var slots = new List<int>();
+        for (int offset = firstOffset; offset + 2 < frameSize; offset += stride)
         {
             if (!knownOffsets.Contains(offset))
-            {
                 slots.Add(offset);
-            }
         }
         return slots;
     }
 
-    private static string BuildReport(
+    internal static string BuildReport(
         HidDeviceDescriptor device,
+        DeviceContext context,
+        RepoEnvironmentInfo env,
+        string scanMode,
         byte firmwareVersion,
-        int totalUnknownSlots,
-        Dictionary<string, int> results)
+        int totalSlots,
+        Dictionary<string, int> results,
+        IReadOnlyList<VerifyResult> verifyResults,
+        IReadOnlyList<ConsistencyIssue> consistencyIssues,
+        bool handBackSucceeded,
+        string exitBlackoutStatus,
+        IReadOnlyList<string> failureCodes,
+        string? note)
     {
         var ordered = results
             .OrderBy(kv => kv.Value)
@@ -300,34 +914,74 @@ internal static class Program
             .ToDictionary(kv => kv.Key, kv => kv.Value);
 
         var sb = new StringBuilder();
-        sb.AppendLine("TopLapRGB KeySlotFinder 扫描结果");
-        sb.AppendLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"设备：{device}");
-        sb.AppendLine($"固件版本：0x{firmwareVersion:X2}");
-        sb.AppendLine($"待测未知槽位总数：{totalUnknownSlots}");
-        sb.AppendLine($"本次记录键数：{ordered.Count}");
+        sb.AppendLine("# TopLapRGB KeySlotFinder 扫描结果");
         sb.AppendLine();
-        sb.AppendLine("[键值对]");
-        if (ordered.Count == 0)
+        sb.AppendLine($"> 安全说明：{SafetyNotice}");
+        sb.AppendLine();
+        sb.AppendLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"- 工具版本：`{env.ToolVersion}`");
+        sb.AppendLine($"- 模式：`{scanMode}`");
+        sb.AppendLine($"- DMI 主板：`{context.DmiBoard ?? "unknown"}`");
+        sb.AppendLine($"- 系统型号：`{context.SystemModel ?? "unknown"}`");
+        sb.AppendLine($"- BIOS 版本：`{context.BiosVersion ?? "unknown"}`");
+        sb.AppendLine($"- HID 参数：`VID:PID={device.VendorId:X4}:{device.ProductId:X4}`, `usage_page=0x{device.UsagePage:X4}`, `interface_number={device.InterfaceNumber}`");
+        sb.AppendLine($"- FW 版本：`0x{firmwareVersion:X2}`");
+        sb.AppendLine($"- devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount?.ToString() ?? "?"} 条）" : "未找到")}");
+        sb.AppendLine($"- 布局文件：{(env.LayoutSummaries.Count == 0 ? "（未检测到）" : string.Join("、", env.LayoutSummaries))}");
+        sb.AppendLine($"- 退场全黑帧状态：`{exitBlackoutStatus}`");
+        sb.AppendLine($"- 交还固件状态：`{(handBackSucceeded ? "ok" : "handback_fail")}`");
+        sb.AppendLine($"- 失败码：`{(failureCodes.Count == 0 ? "none" : string.Join(", ", failureCodes.Distinct(StringComparer.OrdinalIgnoreCase)))}`");
+        sb.AppendLine($"- 待测槽位数：{totalSlots}");
+        sb.AppendLine($"- 已记录键数：{ordered.Count}");
+        sb.AppendLine($"- 可选备注：{(string.IsNullOrWhiteSpace(note) ? "（无）" : note)}");
+        sb.AppendLine();
+
+        if (verifyResults.Count > 0)
         {
-            sb.AppendLine("(未记录任何键位)");
+            sb.AppendLine("## 验证结果");
+            sb.AppendLine();
+            sb.AppendLine("| 目标 | offset | 判定 | 备注 |");
+            sb.AppendLine("| --- | --- | --- | --- |");
+            foreach (var v in verifyResults)
+                sb.AppendLine($"| `{v.Target}` | {(v.Offset?.ToString() ?? "-")} | `{v.Verdict}` | {v.Note ?? ""} |");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("## 一致性汇总");
+        sb.AppendLine();
+        if (consistencyIssues.Count == 0)
+        {
+            sb.AppendLine("未发现键名/槽位重复或与参考表冲突。");
         }
         else
         {
-            foreach (var (key, offset) in ordered)
-            {
-                sb.AppendLine($"{key} = {offset}");
-            }
+            foreach (var issue in consistencyIssues)
+                sb.AppendLine($"- `[{issue.Kind}]` {issue.Detail}");
         }
         sb.AppendLine();
-        sb.AppendLine("[JSON]");
+
+        sb.AppendLine("## 键值对");
+        sb.AppendLine();
+        sb.AppendLine("```text");
+        if (ordered.Count == 0)
+            sb.AppendLine("(未记录任何键位)");
+        else
+        {
+            foreach (var (key, offset) in ordered)
+                sb.AppendLine($"{key} = {offset}");
+        }
+        sb.AppendLine("```");
+        sb.AppendLine();
+        sb.AppendLine("## JSON");
+        sb.AppendLine();
+        sb.AppendLine("```json");
         sb.AppendLine(JsonSerializer.Serialize(ordered, JsonOptions).Replace("\r\n", "\n"));
+        sb.AppendLine("```");
         return sb.ToString().Replace("\r\n", "\n");
     }
 
-    private static void SaveReport(string content)
+    private static void SaveReport(string fileName, string content)
     {
-        string fileName = $"TopLapRgb-KeySlots-{DateTime.Now:yyyyMMdd-HHmmss}.txt";
         string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         string[] candidateDirs = string.IsNullOrWhiteSpace(desktop)
             ? [AppContext.BaseDirectory]
@@ -339,7 +993,7 @@ internal static class Program
             {
                 string fullPath = Path.Combine(dir, fileName);
                 File.WriteAllText(fullPath, content, Utf8NoBom);
-                Console.WriteLine($"[已保存] 结果文件：{fullPath}");
+                Console.WriteLine($"[已保存] 结果文件（同机重跑将覆盖）：{fullPath}");
                 return;
             }
             catch (Exception ex)
@@ -354,13 +1008,9 @@ internal static class Program
     private static void TryCopyToClipboard(string text)
     {
         if (Win32Clipboard.TrySetText(text, out string status))
-        {
             Console.WriteLine($"[剪贴板] {status}");
-        }
         else
-        {
             Console.WriteLine($"[剪贴板] 复制未成功（不影响结果文件）：{status}");
-        }
     }
 
     private static void TrySetUtf8Console()
@@ -370,10 +1020,7 @@ internal static class Program
             Console.OutputEncoding = Encoding.UTF8;
             Console.InputEncoding = Encoding.UTF8;
         }
-        catch
-        {
-            // 部分宿主环境可能不支持修改控制台编码，忽略即可
-        }
+        catch { }
     }
 
     private static void WaitForExit()
@@ -385,10 +1032,7 @@ internal static class Program
             Console.ReadKey(intercept: true);
             Console.WriteLine();
         }
-        catch (InvalidOperationException)
-        {
-            // 输入被重定向时跳过按键等待
-        }
+        catch (InvalidOperationException) { }
     }
 
     private static class Win32Clipboard
@@ -457,14 +1101,8 @@ internal static class Program
                     return false;
                 }
 
-                try
-                {
-                    Marshal.Copy(bytes, 0, locked, bytes.Length);
-                }
-                finally
-                {
-                    GlobalUnlock(hGlobal);
-                }
+                try { Marshal.Copy(bytes, 0, locked, bytes.Length); }
+                finally { GlobalUnlock(hGlobal); }
 
                 if (SetClipboardData(CfUnicodeText, hGlobal) == IntPtr.Zero)
                 {
@@ -472,7 +1110,6 @@ internal static class Program
                     return false;
                 }
 
-                // 成功后内存所有权移交系统剪贴板，不可再调用 GlobalFree
                 transferred = true;
                 message = "结果已复制到剪贴板（Unicode）";
                 return true;
@@ -484,14 +1121,8 @@ internal static class Program
             }
             finally
             {
-                if (!transferred && hGlobal != IntPtr.Zero)
-                {
-                    GlobalFree(hGlobal);
-                }
-                if (opened)
-                {
-                    CloseClipboard();
-                }
+                if (!transferred && hGlobal != IntPtr.Zero) GlobalFree(hGlobal);
+                if (opened) CloseClipboard();
             }
         }
     }

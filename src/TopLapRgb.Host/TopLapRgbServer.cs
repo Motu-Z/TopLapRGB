@@ -110,6 +110,7 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         });
         _runtime.FrameRendered += OnFrameRendered;
         _runtime.StateDirty += OnStateDirty;
+        _runtime.CalibrationChanged += OnCalibrationChanged;
         _runtime.Log += OnRuntimeLog;
         if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
     }
@@ -255,7 +256,12 @@ public sealed class TopLapRgbServer : IAsyncDisposable
         cts?.Dispose();
     }
 
-    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+    public async ValueTask DisposeAsync()
+    {
+        _runtime.CalibrationChanged -= OnCalibrationChanged;
+        _runtime.StopCalibration();
+        await StopAsync().ConfigureAwait(false);
+    }
 
     /// <summary>解析 /api/hotkeys 请求体；根对象未带 globalBindings 时沿用当前全局绑定，显式携带（含空数组）按请求原样应用。</summary>
     internal static HotkeyConfig? ParseHotkeyConfigRequest(byte[] body, HotkeyConfig current)
@@ -402,7 +408,8 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                         _options.Screen != null,
                         _options.Telemetry != null,
                         firmware.CanRead,
-                        firmware.CanWritePersist),
+                        firmware.CanWritePersist,
+                        _runtime.SupportsCalibration),
                     Server: new ServerPayload(_options.PreferredPort, _port, _portFallback),
                     State: state);
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
@@ -463,6 +470,18 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 return;
             case "/api/hotkeys":
                 await HandlePostHotkeysAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/start":
+                await HandlePostCalibrationStartAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/step":
+                await HandlePostCalibrationStepAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/export":
+                await HandlePostCalibrationExportAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/stop":
+                await HandlePostCalibrationStopAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             default:
                 await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
@@ -763,6 +782,104 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     private void OnStateDirty(string reason) =>
         BroadcastEvent(JsonSerializer.Serialize(new StateDirtyEventPayload("state-dirty", reason), HostJsonContext.Default.StateDirtyEventPayload));
+
+    private void OnCalibrationChanged(CalibrationEventSnapshot snapshot) =>
+        BroadcastEvent(JsonSerializer.Serialize(ToCalibrationEventPayload(snapshot), HostJsonContext.Default.CalibrationEventPayload));
+
+    private async Task HandlePostCalibrationStartAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
+        CalibrationStartRequest? request;
+        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStartRequest); }
+        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        var mode = (request?.Mode?.Trim().ToLowerInvariant()) switch
+        {
+            "unknown" => KeyCalibrationMode.Unknown,
+            "all" => KeyCalibrationMode.All,
+            "check" or null or "" => KeyCalibrationMode.Check,
+            _ => (KeyCalibrationMode?)null,
+        };
+        if (mode == null)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_mode", "mode 仅支持 check / unknown / all", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_runtime.StartCalibration(mode.Value, out var snapshot, out string? error) || snapshot == null)
+        {
+            await WriteControlErrorAsync(stream, 409, "calibration_unavailable", error ?? "无法启动校准", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var ev = ToCalibrationEventPayload(snapshot);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task HandlePostCalibrationStepAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
+        CalibrationStepRequest? request;
+        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStepRequest); }
+        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        if (request == null || string.IsNullOrWhiteSpace(request.Action))
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_action", "缺少 action 字段", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_runtime.StepCalibration(request.Action, request.Mode, request.Label, request.Index, out var snapshot, out string? error))
+        {
+            await WriteControlErrorAsync(stream, 400, "calibration_step_failed", error ?? "校准操作失败", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var ev = ToCalibrationEventPayload(snapshot);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task HandlePostCalibrationExportAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        CalibrationExportRequest? request = null;
+        if (body != null && body.Length > 0)
+        {
+            try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationExportRequest); }
+            catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        }
+        var (fileName, markdown, diff) = _runtime.ExportCalibration(request?.Note);
+        var resp = new CalibrationExportResponse(fileName, markdown, diff);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationExportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task HandlePostCalibrationStopAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var snapshot = _runtime.StopCalibration();
+        var ev = ToCalibrationEventPayload(snapshot);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static CalibrationEventPayload ToCalibrationEventPayload(CalibrationEventSnapshot snapshot) =>
+        new(
+            Type: "cal_event",
+            Phase: snapshot.Phase.ToString(),
+            Mode: snapshot.Mode.ToString().ToLowerInvariant(),
+            Index: snapshot.Index,
+            Total: snapshot.Total,
+            CurrentOffset: snapshot.CurrentOffset,
+            CapturePaused: snapshot.CapturePaused,
+            CapturedCount: snapshot.CapturedCount,
+            Recent: snapshot.Recent,
+            UnlitKeys: snapshot.UnlitKeys,
+            VerifyInput: snapshot.VerifyInput,
+            VerifyOffset: snapshot.VerifyOffset,
+            VerifyExpectedKeyId: snapshot.VerifyExpectedKeyId,
+            VerifyError: snapshot.VerifyError,
+            VerifyResults: snapshot.VerifyResults);
 
     private void OnRuntimeLog(string line)
     {

@@ -86,6 +86,68 @@ export interface Capabilities {
   telemetryAvailable: boolean;
   firmwareRead: boolean;
   firmwarePersist: boolean;
+  supportsCalibration?: boolean;
+}
+
+export type CalibrationMode = 'check' | 'unknown' | 'all';
+export type CalibrationPhase = 'Idle' | 'ColorCheck' | 'Verify' | 'Sweep' | 'UnlitCapture';
+
+export interface CalibrationVerifyEntry {
+  input: string;
+  offset: number;
+  verdict: 'ok' | 'wrong' | 'skip';
+  expectedKeyId?: string | null;
+  actualLabel?: string | null;
+}
+
+export interface CalibrationRecentEntry {
+  offset: number;
+  label: string;
+  keyId?: string | null;
+}
+
+export interface CalibrationCapturedKey {
+  vk: number;
+  extended: boolean;
+  makeCode: number;
+  keyId?: string | null;
+  label: string;
+}
+
+export interface CalibrationEvent {
+  type?: string;
+  phase: CalibrationPhase;
+  mode: CalibrationMode;
+  index: number;
+  total: number;
+  currentOffset: number | null;
+  capturePaused: boolean;
+  capturedCount: number;
+  recent: CalibrationRecentEntry[];
+  unlitKeys: CalibrationCapturedKey[];
+  verifyInput?: string | null;
+  verifyOffset?: number | null;
+  verifyExpectedKeyId?: string | null;
+  verifyError?: string | null;
+  verifyResults?: CalibrationVerifyEntry[];
+}
+
+export interface CalibrationStepPayload {
+  action: 'skip' | 'back' | 'flash' | 'label' | 'pause_capture' | 'resume_capture' | 'to_sweep' | 'to_verify' | 'verify_light' | 'verify_ok' | 'verify_wrong' | 'verify_skip' | 'clear_verify' | 'to_unlit' | 'remove_unlit';
+  mode?: 'unknown' | 'all';
+  label?: string;
+  index?: number;
+}
+
+export interface CalibrationExportResponse {
+  fileName: string;
+  markdown: string;
+  diff: {
+    added: { offset: number; label: string; keyId?: string | null }[];
+    remapped: { offset: number; expectedKeyId: string; actualLabel: string; actualKeyId?: string | null }[];
+    unlitRef: { offset: number; expectedKeyId: string }[];
+    unlitKeys: CalibrationCapturedKey[];
+  };
 }
 
 export type HotkeyAction = 'brightnessDown' | 'brightnessUp';

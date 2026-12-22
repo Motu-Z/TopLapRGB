@@ -1,4 +1,12 @@
-import type { Bootstrap, HotkeyConfig, LightingState } from './types';
+import type {
+  Bootstrap,
+  CalibrationEvent,
+  CalibrationExportResponse,
+  CalibrationMode,
+  CalibrationStepPayload,
+  HotkeyConfig,
+  LightingState,
+} from './types';
 import { parseWsMessage } from './frame';
 
 let token = '';
@@ -95,6 +103,46 @@ export async function postHotkeys(config: HotkeyConfig): Promise<HotkeyConfig> {
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<HotkeyConfig>;
+}
+
+export async function startCalibration(mode: CalibrationMode): Promise<CalibrationEvent> {
+  const res = await fetch('/api/calibration/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationEvent>;
+}
+
+export async function stepCalibration(payload: CalibrationStepPayload): Promise<CalibrationEvent> {
+  const res = await fetch('/api/calibration/step', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationEvent>;
+}
+
+export async function exportCalibration(note?: string): Promise<CalibrationExportResponse> {
+  const res = await fetch('/api/calibration/export', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ note }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationExportResponse>;
+}
+
+export async function stopCalibration(): Promise<CalibrationEvent> {
+  const res = await fetch('/api/calibration/stop', {
+    method: 'POST',
+    headers: { 'X-Token': token },
+    keepalive: true,
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationEvent>;
 }
 
 export interface SocketHandlers {

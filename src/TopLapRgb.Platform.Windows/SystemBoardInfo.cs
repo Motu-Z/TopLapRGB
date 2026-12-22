@@ -7,21 +7,44 @@ public static class SystemBoardInfo
 {
     private const string BiosKey = @"HARDWARE\DESCRIPTION\System\BIOS";
 
-    public static string? ReadBoard()
+    public sealed record SystemContext(string? DmiBoard, string? SystemModel, string? BiosVersion);
+
+    public static string? ReadBoard() => ReadSystemContext().DmiBoard;
+
+    public static SystemContext ReadSystemContext()
     {
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(BiosKey);
-            if (key == null) return null;
-            string? maker = (key.GetValue("BaseBoardManufacturer") as string)?.Trim();
-            string? product = (key.GetValue("BaseBoardProduct") as string)?.Trim();
-            if (string.IsNullOrEmpty(maker)) return string.IsNullOrEmpty(product) ? null : product;
-            if (string.IsNullOrEmpty(product)) return maker;
-            return maker + " " + product;
+            if (key == null) return new SystemContext(null, null, null);
+            string? maker = ReadString(key, "BaseBoardManufacturer");
+            string? product = ReadString(key, "BaseBoardProduct");
+            string? systemModel = ReadString(key, "SystemProductName");
+            string? biosVersion = ReadString(key, "BIOSVersion");
+            string? board = string.IsNullOrEmpty(maker)
+                ? (string.IsNullOrEmpty(product) ? null : product)
+                : (string.IsNullOrEmpty(product) ? maker : maker + " " + product);
+            return new SystemContext(board, systemModel, biosVersion);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return null;
+            return new SystemContext(null, null, null);
         }
+    }
+
+    private static string? ReadString(RegistryKey key, string name)
+    {
+        object? raw = key.GetValue(name);
+        if (raw is string text)
+        {
+            string trimmed = text.Trim();
+            return trimmed.Length == 0 ? null : trimmed;
+        }
+        if (raw is string[] lines)
+        {
+            string joined = string.Join(" ", lines.Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)));
+            return joined.Length == 0 ? null : joined;
+        }
+        return null;
     }
 }

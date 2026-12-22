@@ -5,7 +5,7 @@ import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, po
 import { setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
-  BatteryMode, BlendMode, BoardMode, Bootstrap, Capabilities, DetectedInfo, DeviceInfo, DcPolicy, EffectDef, FirmwareState,
+  BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, DetectedInfo, DeviceInfo, DcPolicy, EffectDef, FirmwareState,
   GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
   ParamDef, PowerEnv, PowerSource, RunMode, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
@@ -202,6 +202,22 @@ class AppStore {
   device = $state<DeviceInfo>({ attached: false, driverId: '', key: '', layoutId: '', layoutName: '' });
   appVersion = $state('');
   serverInfo = $state<{ preferredPort: number; actualPort: number; portFallback: boolean }>({ preferredPort: 0, actualPort: 0, portFallback: false });
+  calibration = $state<CalibrationEvent>({
+    phase: 'Idle',
+    mode: 'check',
+    index: 0,
+    total: 0,
+    currentOffset: null,
+    capturePaused: false,
+    capturedCount: 0,
+    recent: [],
+    unlitKeys: [],
+    verifyInput: null,
+    verifyOffset: null,
+    verifyExpectedKeyId: null,
+    verifyError: null,
+    verifyResults: [],
+  });
   capabilities = $state<Capabilities>({
     audioAvailable: false,
     screenAvailable: false,
@@ -613,8 +629,47 @@ class AppStore {
     });
   }
 
+  applyCalibrationEvent(ev: CalibrationEvent): void {
+    if (!ev || typeof ev !== 'object') return;
+    this.calibration = {
+      phase: ev.phase ?? 'Idle',
+      mode: ev.mode ?? 'check',
+      index: typeof ev.index === 'number' ? ev.index : 0,
+      total: typeof ev.total === 'number' ? ev.total : 0,
+      currentOffset: typeof ev.currentOffset === 'number' ? ev.currentOffset : null,
+      capturePaused: Boolean(ev.capturePaused),
+      capturedCount: typeof ev.capturedCount === 'number' ? ev.capturedCount : 0,
+      recent: Array.isArray(ev.recent) ? ev.recent : [],
+      unlitKeys: Array.isArray(ev.unlitKeys) ? ev.unlitKeys : [],
+      verifyInput: typeof ev.verifyInput === 'string' ? ev.verifyInput : null,
+      verifyOffset: typeof ev.verifyOffset === 'number' ? ev.verifyOffset : null,
+      verifyExpectedKeyId: typeof ev.verifyExpectedKeyId === 'string' ? ev.verifyExpectedKeyId : null,
+      verifyError: typeof ev.verifyError === 'string' ? ev.verifyError : null,
+      verifyResults: Array.isArray(ev.verifyResults) ? ev.verifyResults : [],
+    };
+  }
+
+  resetCalibrationLocal(): void {
+    this.calibration = {
+      phase: 'Idle',
+      mode: 'check',
+      index: 0,
+      total: 0,
+      currentOffset: null,
+      capturePaused: false,
+      capturedCount: 0,
+      recent: [],
+      unlitKeys: [],
+      verifyInput: null,
+      verifyOffset: null,
+      verifyExpectedKeyId: null,
+      verifyError: null,
+      verifyResults: [],
+    };
+  }
+
   private handleSocketEvent(payload: Uint8Array): void {
-    let msg: { type?: string; reason?: string; level?: string; message?: string };
+    let msg: { type?: string; reason?: string; level?: string; message?: string } & Partial<CalibrationEvent>;
     try {
       msg = JSON.parse(new TextDecoder().decode(payload));
     } catch {
@@ -625,6 +680,8 @@ class AppStore {
       void this.pullState();
     } else if (msg.type === 'hw-event' && typeof msg.message === 'string' && msg.message) {
       this.toast(msg.message);
+    } else if (msg.type === 'cal_event' && typeof msg.phase === 'string') {
+      this.applyCalibrationEvent(msg as CalibrationEvent);
     }
   }
 

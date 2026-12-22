@@ -1,5 +1,6 @@
 <script lang="ts">
   import CustomSelect from './CustomSelect.svelte';
+  import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
   import type { HotkeyBinding, HotkeyConfig, ThemePref, UIRunMode } from '../lib/types';
@@ -19,6 +20,7 @@
   let globalHotkeyMsg = $state('');
   let recordingIdx = $state<number | null>(null);
   let diagOpen = $state(false);
+  let calOpen = $state(false);
 
   const ACTION_META: Record<GlobalHotkeyAction, string> = {
     toggleLighting: 'setActToggleLighting',
@@ -519,6 +521,9 @@
                 {diagOpen ? store.t('setDiagHide') : store.t('setDiagPreview')}
               </button>
               <button type="button" class="set-btn" onclick={copyDiag}>{store.t('setDiagCopy')}</button>
+              {#if store.capabilities.supportsCalibration}
+                <button type="button" class="set-btn" onclick={() => calOpen = true}>{store.t('calOpenBtn')}</button>
+              {/if}
               <a
                 class="set-btn"
                 href="https://github.com/Motu-Z/TopLapRGB/issues/new?template=app_report.yml"
@@ -535,6 +540,9 @@
             <pre class="diag-preview">{diagJson}</pre>
           {/if}
         </div>
+        {#if calOpen}
+          <KeyCalibrationModal open={calOpen} onclose={() => calOpen = false} />
+        {/if}
 
         <div class="card set-section">
           <div class="set-row-head">

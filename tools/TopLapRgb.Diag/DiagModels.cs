@@ -77,7 +77,8 @@ internal sealed record DmiReport(
     [property: JsonPropertyName("system_manufacturer")] string? SystemManufacturer,
     [property: JsonPropertyName("system_model")] string? SystemModel,
     [property: JsonPropertyName("dmi_board")] string? DmiBoard,
-    [property: JsonPropertyName("error")] string? Error);
+    [property: JsonPropertyName("error")] string? Error,
+    [property: JsonPropertyName("bios_version")] string? BiosVersion = null);
 
 internal sealed record LayoutReport(
     [property: JsonPropertyName("requested_name")] string RequestedName,

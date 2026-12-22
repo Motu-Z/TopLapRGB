@@ -29,6 +29,7 @@ public sealed class RawInputKeyboard : IDisposable
     public RawInputKeyboard(KeyboardLayout layout) => _resolver = new LayoutResolver(layout);
 
     public event Action<int, bool>? KeyChanged;
+    public event Action<int, bool, ushort, bool>? RawKeyEvent;
 
     public string? LastError { get; private set; }
 
@@ -159,13 +160,18 @@ public sealed class RawInputKeyboard : IDisposable
         {
             bool removed;
             lock (_pressedLock) removed = _pressed.Remove(key);
-            if (removed && _resolver.TryResolve(vk, extended, out int led))
-                KeyChanged?.Invoke(led, false);
+            if (removed)
+            {
+                RawKeyEvent?.Invoke(vk, extended, makeCode, true);
+                if (_resolver.TryResolve(vk, extended, out int led))
+                    KeyChanged?.Invoke(led, false);
+            }
             return;
         }
         bool added;
         lock (_pressedLock) added = _pressed.Add(key);
         if (!added) return;
+        RawKeyEvent?.Invoke(vk, extended, makeCode, false);
         if (_resolver.TryResolve(vk, extended, out int index))
             KeyChanged?.Invoke(index, true);
     }

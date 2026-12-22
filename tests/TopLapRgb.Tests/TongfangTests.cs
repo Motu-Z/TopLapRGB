@@ -602,12 +602,11 @@ public class TongfangDeviceTests
         Expect("A", 57);
         Expect("Space", 169);
         Expect("Menu", 265);
-        Expect("Enter", 349);
+        Expect("Enter", 345);
+        Expect("Backslash", 349);
         Expect("ShiftL", 5);
         Expect("ShiftR", 341);
         Expect("Right", 361);
-        var enter = pixels[IndexOf("Enter")].ToPwm();
-        Assert.Equal(new[] { enter.R, enter.G, enter.B }, frame[345..348]);
         var shift = pixels[IndexOf("ShiftL")].ToPwm();
         Assert.Equal(new[] { shift.R, shift.G, shift.B }, frame[29..32]);
         var shiftR = pixels[IndexOf("ShiftR")].ToPwm();

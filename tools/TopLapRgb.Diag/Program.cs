@@ -11,20 +11,24 @@ namespace TopLapRgb.Diag;
 internal static class Program
 {
     private const int EcCapabilityAddress = 1894;
+    private const int MaxFileNameSegmentLength = 48;
     private const string CandidateGroup = "candidate";
     private const string AuxiliaryGroup = "auxiliary";
     private const string OtherGroup = "other";
 
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private const string Usage = """
-        用法: TopLapRgb.Diag [--json] [--layout <名称>]
+        用法: TopLapRgb.Diag [--json] [--save] [--layout <名称>]
           --json           输出结构化 JSON（字段与 devices.json 对齐）
-          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认 generic-ansi-104）
+          --save           将 JSON 报告保存至桌面（TopLapRgb-Diag-<Board>[-<VID>_<PID>].json，同机覆盖）
+          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认优先命中 devices.json 的 profile）
         """;
 
     private static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
-        if (!TryParseArgs(args, out bool json, out string layoutName, out bool help, out string? error))
+        if (!TryParseArgs(args, out bool json, out bool save, out string layoutName, out bool layoutSpecified, out bool help, out string? error))
         {
             Console.Error.WriteLine(error);
             Console.Error.WriteLine(Usage);
@@ -36,16 +40,19 @@ internal static class Program
             return 0;
         }
         string root = FindRepositoryRoot();
-        var report = Collect(root, layoutName);
+        var report = Collect(root, layoutName, layoutSpecified);
         if (json) WriteJson(report);
         else WriteText(report);
+        if (save) SaveJsonReport(report, writeToStderr: json);
         return 0;
     }
 
-    private static bool TryParseArgs(string[] args, out bool json, out string layoutName, out bool help, out string? error)
+    private static bool TryParseArgs(string[] args, out bool json, out bool save, out string layoutName, out bool layoutSpecified, out bool help, out string? error)
     {
         json = false;
+        save = false;
         layoutName = LayoutInspector.DefaultLayoutName;
+        layoutSpecified = false;
         help = false;
         error = null;
         for (int i = 0; i < args.Length; i++)
@@ -54,6 +61,10 @@ internal static class Program
             if (arg == "--json")
             {
                 json = true;
+            }
+            else if (arg == "--save")
+            {
+                save = true;
             }
             else if (arg is "--help" or "-h")
             {
@@ -67,6 +78,7 @@ internal static class Program
                     return false;
                 }
                 layoutName = args[++i].Trim();
+                layoutSpecified = true;
             }
             else if (arg.StartsWith("--layout=", StringComparison.Ordinal))
             {
@@ -77,6 +89,7 @@ internal static class Program
                     return false;
                 }
                 layoutName = value;
+                layoutSpecified = true;
             }
             else
             {
@@ -104,14 +117,15 @@ internal static class Program
         return Directory.GetCurrentDirectory();
     }
 
-    private static DiagReport Collect(string repositoryRoot, string layoutName)
+    private static DiagReport Collect(string repositoryRoot, string layoutName, bool layoutSpecified)
     {
         var descriptors = HidEnumerator.Enumerate();
-        return BuildReport(repositoryRoot, layoutName, descriptors, EcCapabilityAddress, DmiInfoReader.Read());
+        return BuildReport(repositoryRoot, layoutName, descriptors, EcCapabilityAddress, DmiInfoReader.Read(), layoutSpecified: layoutSpecified);
     }
 
     internal static DiagReport BuildReport(string repositoryRoot, string layoutName,
-        IReadOnlyList<HidDeviceDescriptor> descriptors, int ecCapabilityAddress, DmiInfo dmiInfo, IEcByteReader? ecReader = null)
+        IReadOnlyList<HidDeviceDescriptor> descriptors, int ecCapabilityAddress, DmiInfo dmiInfo, IEcByteReader? ecReader = null,
+        bool layoutSpecified = false)
     {
         bool tongfangMatched = TongfangDiagHook.Matches(descriptors);
         var channels = tongfangMatched ? TongfangDiagHook.Inspect(descriptors) : null;
@@ -119,7 +133,7 @@ internal static class Program
         ecReader ??= new AcpiDriverEcReader();
         bool ecReadable = ecReader.TryReadByte(ecCapabilityAddress, out byte ecByte);
         var ec = new EcReport("0x766", ecReadable, ecReadable ? $"0x{ecByte:X2}" : null, ecReadable ? (ecByte & 0x04) != 0 : null);
-        var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error);
+        var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error, dmiInfo.BiosVersion);
 
         var perKeyPaths = channels?.PerKeyCandidates.Select(d => d.Path).ToHashSet(StringComparer.Ordinal)
             ?? new HashSet<string>(StringComparer.Ordinal);
@@ -135,8 +149,8 @@ internal static class Program
             else if (group == AuxiliaryGroup) auxiliaryCount++;
             else otherCount++;
 
-            string? note = tongfangMatched && group == OtherGroup
-                ? TongfangDiagHook.ExclusionNote(descriptor)
+            string? note = tongfangMatched
+                ? TongfangDiagHook.DeviceNote(descriptor, group)
                 : null;
 
             var match = registry.Match(descriptor, dmiInfo.Board);
@@ -161,7 +175,8 @@ internal static class Program
         var probe = tongfangMatched
             ? TongfangDiagHook.RunProbe(channels!, ecReader)
             : new ProbeReport(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
-        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, layoutName,
+        string effectiveLayoutName = ResolveLayoutName(repositoryRoot, layoutName, layoutSpecified, devices, matches);
+        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, effectiveLayoutName,
             tongfangMatched ? TongfangDiagHook.KeyOffset : null);
         var layout = layoutInspection.Report;
 
@@ -178,7 +193,9 @@ internal static class Program
             var missingProfiles = registry.PathsOfProfilesNotFound(repositoryRoot);
             if (missingProfiles.Count > 0)
                 notes.Add("devices.json 引用的布局文件不存在：" + string.Join("、", missingProfiles));
-            bool hasNullDmi = registry.Devices.Any(entry => string.IsNullOrWhiteSpace(entry.DmiBoard));
+            bool hasNullDmi = registry.Devices.Any(entry =>
+                string.IsNullOrWhiteSpace(entry.DmiBoard)
+                && (entry.DmiBoards == null || !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b))));
             if (hasNullDmi && !string.IsNullOrWhiteSpace(dmiInfo.Board))
                 notes.Add("devices.json 中 dmi_board 为空，可补填本机 DMI 主板：" + dmiInfo.Board);
         }
@@ -207,6 +224,30 @@ internal static class Program
             physical);
     }
 
+    private static string ResolveLayoutName(string repositoryRoot, string requestedLayout, bool layoutSpecified,
+        IReadOnlyList<DiagDevice> devices, IReadOnlyList<WhitelistMatch> matches)
+    {
+        if (layoutSpecified || matches.Count == 0) return requestedLayout;
+
+        string? preferredProfile = devices
+            .Where(d => d.Group == CandidateGroup && !string.IsNullOrWhiteSpace(d.Profile))
+            .Select(d => d.Profile)
+            .FirstOrDefault(p => ProfileLayoutExists(repositoryRoot, p!))
+            ?? matches
+                .Select(m => m.Profile)
+                .FirstOrDefault(p => ProfileLayoutExists(repositoryRoot, p));
+
+        return preferredProfile ?? requestedLayout;
+    }
+
+    private static bool ProfileLayoutExists(string repositoryRoot, string profile)
+    {
+        if (string.IsNullOrWhiteSpace(profile)) return false;
+        string name = Path.GetFileName(profile.Trim());
+        string fileName = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json";
+        return File.Exists(Path.Combine(repositoryRoot, "layouts", fileName));
+    }
+
     private static string Classify(HidDeviceDescriptor descriptor, bool tongfangMatched,
         HashSet<string> perKeyPaths, HashSet<string> auxiliaryPaths)
     {
@@ -229,6 +270,74 @@ internal static class Program
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
         return JsonSerializer.Serialize(report, options);
+    }
+
+    internal static string BuildReportFileName(DiagReport report)
+    {
+        string rawBoard = !string.IsNullOrWhiteSpace(report.Dmi.DmiBoard)
+            ? report.Dmi.DmiBoard
+            : !string.IsNullOrWhiteSpace(report.Dmi.SystemModel)
+                ? report.Dmi.SystemModel
+                : "Unknown";
+        string boardSegment = SanitizeFileNameSegment(rawBoard);
+        var candidate = report.Devices.FirstOrDefault(d => d.Group == CandidateGroup);
+        return candidate != null
+            ? $"TopLapRgb-Diag-{boardSegment}-{candidate.Vid}_{candidate.Pid}.json"
+            : $"TopLapRgb-Diag-{boardSegment}.json";
+    }
+
+    private static string SanitizeFileNameSegment(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return "Unknown";
+        var sb = new StringBuilder(input.Length);
+        bool lastUnderscore = false;
+        foreach (char ch in input.Trim())
+        {
+            bool invalid = char.IsWhiteSpace(ch) || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|';
+            if (invalid)
+            {
+                if (!lastUnderscore)
+                {
+                    sb.Append('_');
+                    lastUnderscore = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                lastUnderscore = ch == '_';
+            }
+        }
+        string cleaned = sb.ToString().Trim('_');
+        if (cleaned.Length > MaxFileNameSegmentLength)
+            cleaned = cleaned[..MaxFileNameSegmentLength].TrimEnd('_');
+        return cleaned.Length == 0 ? "Unknown" : cleaned;
+    }
+
+    private static void SaveJsonReport(DiagReport report, bool writeToStderr)
+    {
+        string fileName = BuildReportFileName(report);
+        string content = SerializeJson(report).Replace("\r\n", "\n") + "\n";
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        string[] candidateDirs = string.IsNullOrWhiteSpace(desktop)
+            ? [AppContext.BaseDirectory]
+            : [desktop, AppContext.BaseDirectory];
+        TextWriter log = writeToStderr ? Console.Error : Console.Out;
+        foreach (string dir in candidateDirs)
+        {
+            try
+            {
+                string fullPath = Path.Combine(dir, fileName);
+                File.WriteAllText(fullPath, content, Utf8NoBom);
+                log.WriteLine($"[已保存] 诊断报告（同机重跑将覆盖）：{fullPath}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                log.WriteLine($"[警告] 写入目录 {dir} 失败：{ex.Message}");
+            }
+        }
+        log.WriteLine("[错误] 无法写入桌面或程序目录，请使用 --json 重定向保存。");
     }
 
     private static void WriteText(DiagReport report)
@@ -335,6 +444,7 @@ internal static class Program
         {
             Console.WriteLine("  DMI 系统: 不可用");
         }
+        if (!string.IsNullOrWhiteSpace(dmi.BiosVersion)) Console.WriteLine("  BIOS 版本: " + dmi.BiosVersion);
         if (!string.IsNullOrEmpty(dmi.Error)) Console.WriteLine("  DMI 错误: " + dmi.Error);
         Console.WriteLine();
 

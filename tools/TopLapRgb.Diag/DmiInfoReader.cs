@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32;
 
 namespace TopLapRgb.Diag;
 
@@ -10,10 +11,12 @@ internal sealed record DmiInfo(
     string? SystemManufacturer,
     string? SystemModel,
     string? Board,
-    string? Error);
+    string? Error,
+    string? BiosVersion = null);
 
 internal static class DmiInfoReader
 {
+    private const string BiosRegistryPath = @"HARDWARE\DESCRIPTION\System\BIOS";
     private const string QueryScript = """
         [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
         $ErrorActionPreference = 'Stop'
@@ -68,7 +71,7 @@ internal static class DmiInfoReader
             string? boardProduct = ReadString(root, "board_product");
             string? systemManufacturer = ReadString(root, "system_manufacturer");
             string? systemModel = ReadString(root, "system_model");
-            return new DmiInfo(boardManufacturer, boardProduct, systemManufacturer, systemModel, Combine(boardManufacturer, boardProduct), null);
+            return new DmiInfo(boardManufacturer, boardProduct, systemManufacturer, systemModel, Combine(boardManufacturer, boardProduct), null, ReadBiosVersion());
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -76,7 +79,31 @@ internal static class DmiInfoReader
         }
     }
 
-    private static DmiInfo Empty(string error) => new(null, null, null, null, null, error);
+    private static DmiInfo Empty(string error) => new(null, null, null, null, null, error, ReadBiosVersion());
+
+    private static string? ReadBiosVersion()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.LocalMachine.OpenSubKey(BiosRegistryPath, writable: false);
+            object? raw = key?.GetValue("BIOSVersion");
+            if (raw is string text)
+            {
+                string trimmed = text.Trim();
+                return trimmed.Length == 0 ? null : trimmed;
+            }
+            if (raw is string[] lines)
+            {
+                string joined = string.Join(" ", lines.Select(s => s?.Trim()).Where(s => !string.IsNullOrEmpty(s)));
+                return joined.Length == 0 ? null : joined;
+            }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string? ReadString(JsonElement root, string name)
     {

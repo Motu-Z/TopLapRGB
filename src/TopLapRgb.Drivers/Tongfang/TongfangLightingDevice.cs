@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-public sealed class TongfangLightingDevice : ILightingDevice
+public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable
 {
     public const string Id = "tongfang";
 
@@ -36,6 +36,32 @@ public sealed class TongfangLightingDevice : ILightingDevice
         _pipeline.Encoder.EncodePerKey(frame, buffer);
         return _keyboard.SaveStaticFrame(buffer, persist);
     }
+
+    public int RawFrameSize => TongfangIds.FrameSize;
+    public int RawSlotStride => 4;
+    public int RawFirstSlotOffset => 1;
+    public byte FirmwareVersion => _keyboard.FirmwareVersion;
+
+    public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
+    {
+        if (rawFrame.Length != TongfangIds.FrameSize) return false;
+        if (!_keyboard.SoftwareStreaming && !_keyboard.BeginSoftwareStreaming())
+            return false;
+        return _keyboard.WriteSoftwareFrame(rawFrame);
+    }
+
+    public IReadOnlyDictionary<string, int> GetReferenceKeyMap()
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string keyId in TongfangKeyMap.KeyIds)
+        {
+            if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
+                map.TryAdd(keyId, offset);
+        }
+        return map;
+    }
+
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int> { 29, 317 };
 
     public bool HandBackBestEffort() => _keyboard.HandBackBestEffort();
 

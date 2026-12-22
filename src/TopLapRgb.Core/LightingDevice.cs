@@ -17,6 +17,17 @@ public interface ILightingDevice : IDisposable
     bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist) => false;
 }
 
+/// <summary>可选原始槽位写入接口（用于键位校准 / 未知槽位盲测）。严禁经过硬编码镜像逻辑。</summary>
+public interface IRawSlotTestable
+{
+    int RawFrameSize { get; }
+    int RawSlotStride { get; }
+    int RawFirstSlotOffset { get; }
+    bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame);
+    IReadOnlyDictionary<string, int> GetReferenceKeyMap();
+    IReadOnlySet<int> GetReferenceMirrorOffsets();
+}
+
 public sealed record HardwareRecoveryResult(ILightingDevice Device);
 
 public interface IDeviceDriverEntry
