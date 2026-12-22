@@ -11,6 +11,10 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 {
     private const int SamplesPerAxis = 4;
     private const int FailureLogThreshold = 5;
+    private const int MinCaptureIntervalMs = 66;
+    private const int DemandWindowMs = 500;
+    private const int IdlePollMs = 50;
+    private const int AccessLostBackoffMs = 250;
 
     private readonly object _sync = new();
     private readonly RgbColor[][] _grids;
@@ -18,10 +22,11 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
     private int _front;
     private long _frameCount;
     private long _lastFrameTicks;
+    private long _lastSampleTicks;
     private volatile bool _hasFirstFrame;
     private Thread? _thread;
     private volatile bool _stop;
-    private bool _disposed;
+    private int _disposed;
     private ID3D11Device? _device;
     private ID3D11DeviceContext? _context;
     private IDXGIOutputDuplication? _duplication;
@@ -128,6 +133,26 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         while (!_stop)
         {
             if (_duplication == null || _device == null || _context == null) break;
+            long now = Environment.TickCount64;
+            if (_hasFirstFrame)
+            {
+                long lastDemand = Volatile.Read(ref _lastSampleTicks);
+                if (lastDemand == 0 || now - lastDemand > DemandWindowMs)
+                {
+                    Thread.Sleep(IdlePollMs);
+                    continue;
+                }
+            }
+            long lastCapture = Volatile.Read(ref _lastFrameTicks);
+            if (lastCapture != 0)
+            {
+                long sinceCapture = now - lastCapture;
+                if (sinceCapture >= 0 && sinceCapture < MinCaptureIntervalMs)
+                {
+                    Thread.Sleep((int)(MinCaptureIntervalMs - sinceCapture));
+                    continue;
+                }
+            }
             Result result = _duplication.AcquireNextFrame(500, out OutduplFrameInfo _, out IDXGIResource? resource);
             if (result.Failure || resource == null)
             {
@@ -136,6 +161,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 {
                     resource?.Dispose();
                     if (!RecoverDuplication()) break;
+                    Thread.Sleep(AccessLostBackoffMs);
                     continue;
                 }
                 consecutiveFailures++;
@@ -277,6 +303,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 
     public void Sample(Span<RgbColor> grid)
     {
+        Volatile.Write(ref _lastSampleTicks, Environment.TickCount64);
         lock (_sync)
         {
             var front = _grids[_front];
@@ -288,8 +315,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _stop = true;
         var thread = _thread;
         _thread = null;
