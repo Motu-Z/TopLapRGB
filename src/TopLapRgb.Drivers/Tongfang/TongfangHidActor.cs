@@ -119,8 +119,18 @@ internal sealed class TongfangHidActor : IDisposable
                     _done.Set();
                     return;
                 }
-                Execute(in command);
-                _done.Set();
+                try
+                {
+                    Execute(in command);
+                }
+                catch
+                {
+                    _lastOk = false;
+                }
+                finally
+                {
+                    _done.Set();
+                }
             }
         }
     }

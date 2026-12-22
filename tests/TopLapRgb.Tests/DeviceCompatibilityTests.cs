@@ -178,6 +178,20 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void RestoreStore_RejectsLegacyMarkerForDifferentDevice()
+    {
+        using var scope = new TempMarkerScope();
+        Directory.CreateDirectory(scope.StoreDirectory);
+        File.WriteAllText(Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName), LegacyJson);
+        var store = new TongfangRestoreMarkerStore();
+
+        Assert.False(store.TryRead("hid:048D:600B:FF03:2", out var snapshot));
+        Assert.Null(snapshot);
+        Assert.True(store.TryRead("hid:048D:600B:FF03:1", out var matching));
+        Assert.NotNull(matching);
+    }
+
+    [Fact]
     public void RestoreStore_NewFormatRoundTrip_AndClearKeepsLegacyMarker()
     {
         using var scope = new TempMarkerScope();

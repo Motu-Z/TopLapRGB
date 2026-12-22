@@ -130,8 +130,9 @@ internal static class Program
         bool tongfangMatched = TongfangDiagHook.Matches(descriptors);
         var channels = tongfangMatched ? TongfangDiagHook.Inspect(descriptors) : null;
         var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices.json"));
-        ecReader ??= new AcpiDriverEcReader();
-        bool ecReadable = ecReader.TryReadByte(ecCapabilityAddress, out byte ecByte);
+        if (tongfangMatched) ecReader ??= new AcpiDriverEcReader();
+        byte ecByte = 0;
+        bool ecReadable = tongfangMatched && ecReader!.TryReadByte(ecCapabilityAddress, out ecByte);
         var ec = new EcReport("0x766", ecReadable, ecReadable ? $"0x{ecByte:X2}" : null, ecReadable ? (ecByte & 0x04) != 0 : null);
         var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error, dmiInfo.BiosVersion);
 
@@ -177,7 +178,7 @@ internal static class Program
         }
 
         var probe = tongfangMatched
-            ? TongfangDiagHook.RunProbe(channels!, ecReader)
+            ? TongfangDiagHook.RunProbe(channels!, ecReader!)
             : new ProbeReport(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
         string effectiveLayoutName = ResolveLayoutName(repositoryRoot, layoutName, layoutSpecified, devices, matches);
         var layoutInspection = LayoutInspector.Inspect(repositoryRoot, effectiveLayoutName,

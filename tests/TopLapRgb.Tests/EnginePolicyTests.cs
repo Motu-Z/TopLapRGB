@@ -17,6 +17,21 @@ public class EnginePolicyTests
     }
 
     [Fact]
+    public void ParamReader_NonFiniteFloatFallsBackToZero()
+    {
+        var schema = new[] { new ParamDef("speed", "速度", ParamKind.Slider, "group", "0.5", 0, 1, 0.01) };
+        var reader = new ParamReader(schema, new Dictionary<string, string> { ["speed"] = "NaN" });
+        Assert.Equal(0f, reader.GetFloat("speed"));
+    }
+
+    [Fact]
+    public void DefaultState_PaletteLoopUsesValidOption()
+    {
+        var param = DefaultState.Create().Layers[0].Params!["paletteLoop"];
+        Assert.Equal("bounce", param);
+    }
+
+    [Fact]
     public void AudioConsumersActive_TracksVisibleAudioLayers()
     {
         var engine = new LightingEngine(TestLayouts.Generic(), new StubAudio());

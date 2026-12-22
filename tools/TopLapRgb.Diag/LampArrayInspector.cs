@@ -12,7 +12,8 @@ internal static class LampArrayInspector
     private const int HidpStatusSuccess = 0x00110000;
     private const uint IoctlHidGetReportDescriptor = 0x000B0000;
     private const int MaxReportDescriptorLength = 4096;
-    private const int MaxLampCount = 4096;
+    private const int MaxLampCount = 512;
+    private const int MaxMultiUpdateSlots = 512;
 
     private static readonly (ushort LinkUsage, string Kind)[] ReportKinds =
     [
@@ -83,7 +84,7 @@ internal static class LampArrayInspector
                 }
                 if (!seen.Add(kind)) continue;
                 reportIds[kind] = reportId;
-                int length = byteLengths.TryGetValue(reportId, out int parsed) ? parsed : FallbackByteLength(group);
+                int length = byteLengths.TryGetValue(reportId, out int parsed) ? parsed : FallbackByteLength(reportId, group);
                 reports.Add(new LampArrayReportEntry(kind, $"0x{reportId:X2}", length));
             }
 
@@ -93,6 +94,7 @@ internal static class LampArrayInspector
             {
                 int slots = CountUsageInstances(caps, multiId, 0x21);
                 if (slots == 0) slots = CountUsageInstances(caps, multiId, 0x51);
+                if (slots > MaxMultiUpdateSlots) slots = MaxMultiUpdateSlots;
                 if (slots > 0) maxSlots = slots;
             }
             var layout = new LampArrayReportLayout(reports, maxSlots, missing, unrecognized);
@@ -228,6 +230,7 @@ internal static class LampArrayInspector
     internal static Dictionary<byte, int> ParseFeatureReportByteLengths(byte[] descriptor)
     {
         var bitsByReport = new Dictionary<byte, int>();
+        var stack = new Stack<(uint ReportSize, uint ReportCount, byte ReportId)>();
         byte reportId = 0;
         uint reportSize = 0;
         uint reportCount = 0;
@@ -235,6 +238,14 @@ internal static class LampArrayInspector
         while (index < descriptor.Length)
         {
             byte prefix = descriptor[index++];
+            if (prefix == 0xFE) // Long item: bDataSize + bLongItemTag + data
+            {
+                if (index + 2 > descriptor.Length) break;
+                int longSize = descriptor[index];
+                if (index + 2 + longSize > descriptor.Length) break;
+                index += 2 + longSize;
+                continue;
+            }
             int sizeCode = prefix & 0x03;
             int size = sizeCode == 3 ? 4 : sizeCode;
             int type = (prefix >> 2) & 0x03;
@@ -248,6 +259,8 @@ internal static class LampArrayInspector
                 if (tag == 7) reportSize = value;
                 else if (tag == 8) reportId = (byte)(value & 0xFF);
                 else if (tag == 9) reportCount = value;
+                else if (tag == 10) stack.Push((reportSize, reportCount, reportId));
+                else if (tag == 11 && stack.Count > 0) (reportSize, reportCount, reportId) = stack.Pop();
             }
             else if (type == 0 && tag == 11)
             {
@@ -261,11 +274,11 @@ internal static class LampArrayInspector
         return result;
     }
 
-    private static int FallbackByteLength(IEnumerable<LampArrayNative.HidpValueCaps> caps)
+    private static int FallbackByteLength(byte reportId, IEnumerable<LampArrayNative.HidpValueCaps> caps)
     {
         int bits = 0;
         foreach (var cap in caps) bits += cap.BitSize * cap.ReportCount;
-        return 1 + (bits + 7) / 8;
+        return (reportId == 0 ? 0 : 1) + (bits + 7) / 8;
     }
 
     private static int ByteLengthOf(Dictionary<byte, int> lengths, byte reportId, int bufferLength) =>

@@ -71,48 +71,55 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 error = "D3D11CreateDevice 失败：0x" + result.Code.ToString("X8");
                 return false;
             }
-            using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
-            for (uint ai = 0; ; ai++)
+            if (!TryCreateDuplication(out _duplication))
             {
-                if (factory.EnumAdapters1(ai, out IDXGIAdapter1 adapter).Failure) break;
-                try
-                {
-                    for (uint oi = 0; ; oi++)
-                    {
-                        if (adapter.EnumOutputs(oi, out IDXGIOutput output).Failure) break;
-                        try
-                        {
-                            using var output1 = output.QueryInterface<IDXGIOutput1>();
-                            _duplication = output1.DuplicateOutput(_device);
-                            if (_duplication != null)
-                            {
-                                _thread = new Thread(CaptureLoop) { IsBackground = true, Name = "TopLapRgb.DxgiCapture" };
-                                _thread.Start();
-                                return true;
-                            }
-                        }
-                        catch (SharpGenException)
-                        {
-                        }
-                        finally
-                        {
-                            output.Dispose();
-                        }
-                    }
-                }
-                finally
-                {
-                    adapter.Dispose();
-                }
+                error = "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
+                return false;
             }
-            error = "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
-            return false;
+            _thread = new Thread(CaptureLoop) { IsBackground = true, Name = "TopLapRgb.DxgiCapture" };
+            _thread.Start();
+            return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
             return false;
         }
+    }
+
+    private bool TryCreateDuplication(out IDXGIOutputDuplication? duplication)
+    {
+        duplication = null;
+        using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+        for (uint ai = 0; ; ai++)
+        {
+            if (factory.EnumAdapters1(ai, out IDXGIAdapter1 adapter).Failure) break;
+            try
+            {
+                for (uint oi = 0; ; oi++)
+                {
+                    if (adapter.EnumOutputs(oi, out IDXGIOutput output).Failure) break;
+                    try
+                    {
+                        using var output1 = output.QueryInterface<IDXGIOutput1>();
+                        duplication = output1.DuplicateOutput(_device!);
+                        if (duplication != null) return true;
+                    }
+                    catch (SharpGenException)
+                    {
+                    }
+                    finally
+                    {
+                        output.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                adapter.Dispose();
+            }
+        }
+        return false;
     }
 
     private unsafe void CaptureLoop()
@@ -125,6 +132,12 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
             if (result.Failure || resource == null)
             {
                 if (result.Code == unchecked((int)0x887A0027)) continue; // DXGI_ERROR_WAIT_TIMEOUT
+                if (result.Code == unchecked((int)0x887A0026)) // DXGI_ERROR_ACCESS_LOST
+                {
+                    resource?.Dispose();
+                    if (!RecoverDuplication()) break;
+                    continue;
+                }
                 consecutiveFailures++;
                 if (consecutiveFailures > FailureLogThreshold && (consecutiveFailures == FailureLogThreshold + 1 || consecutiveFailures % 50 == 0))
                     ReportCaptureError($"DXGI AcquireNextFrame 连续失败 {consecutiveFailures} 次：0x{result.Code:X8}");
@@ -278,11 +291,49 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         if (_disposed) return;
         _disposed = true;
         _stop = true;
-        _thread?.Join(2000);
+        var thread = _thread;
         _thread = null;
+        if (thread != null)
+        {
+            if (thread == Thread.CurrentThread || !thread.Join(2000))
+            {
+                ReportCaptureError("DXGI 采集线程未退出，跳过释放设备资源");
+                return;
+            }
+        }
         _staging?.Dispose();
+        _staging = null;
         _duplication?.Dispose();
+        _duplication = null;
         _context?.Dispose();
+        _context = null;
         _device?.Dispose();
+        _device = null;
+    }
+
+    private bool RecoverDuplication()
+    {
+        try
+        {
+            _duplication?.Dispose();
+            _duplication = null;
+            _staging?.Dispose();
+            _staging = null;
+            _stagingWidth = 0;
+            _stagingHeight = 0;
+            if (!TryCreateDuplication(out var duplication) || duplication == null)
+            {
+                ReportCaptureError("DXGI 输出丢失且重建失败，已停止屏幕取色");
+                return false;
+            }
+            _duplication = duplication;
+            ReportInfo("DXGI 输出丢失，已重建桌面复制");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ReportCaptureError("DXGI 输出重建异常：" + ex.GetType().Name + " " + ex.Message);
+            return false;
+        }
     }
 }

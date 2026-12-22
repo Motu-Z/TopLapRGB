@@ -215,14 +215,40 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
     public async Task StopAsync()
     {
+        HidDeviceChangeMonitor? deviceChanges;
+        CancellationTokenSource? cts;
+        TcpListener? listener;
+        Task? acceptTask;
         lock (_gate)
         {
             if (_stopping) return;
             _stopping = true;
+            deviceChanges = _deviceChanges;
+            _deviceChanges = null;
+            cts = _serverCts;
+            _serverCts = null;
+            listener = _listener;
+            _listener = null;
+            acceptTask = _acceptTask;
+            _acceptTask = null;
         }
-        var deviceChanges = _deviceChanges;
-        _deviceChanges = null;
+        UnsubscribeRuntimeEvents();
         deviceChanges?.Dispose();
+        if (cts != null)
+        {
+            try { cts.Cancel(); }
+            catch { }
+        }
+        if (listener != null)
+        {
+            try { listener.Stop(); }
+            catch { }
+        }
+        if (acceptTask != null)
+        {
+            try { await acceptTask.ConfigureAwait(false); }
+            catch { }
+        }
         await _runtime.StopAsync().ConfigureAwait(false);
         WsClient[] clients;
         lock (_gate)
@@ -232,33 +258,20 @@ public sealed class TopLapRgbServer : IAsyncDisposable
             Interlocked.Exchange(ref _clientCount, 0);
         }
         foreach (var client in clients) client.Close();
-        var cts = _serverCts;
-        _serverCts = null;
-        if (cts != null)
-        {
-            try { cts.Cancel(); }
-            catch { }
-        }
-        var listener = _listener;
-        _listener = null;
-        if (listener != null)
-        {
-            try { listener.Stop(); }
-            catch { }
-        }
-        var acceptTask = _acceptTask;
-        _acceptTask = null;
-        if (acceptTask != null)
-        {
-            try { await acceptTask.ConfigureAwait(false); }
-            catch { }
-        }
         cts?.Dispose();
+    }
+
+    private void UnsubscribeRuntimeEvents()
+    {
+        _runtime.FrameRendered -= OnFrameRendered;
+        _runtime.StateDirty -= OnStateDirty;
+        _runtime.CalibrationChanged -= OnCalibrationChanged;
+        _runtime.Log -= OnRuntimeLog;
+        if (_options.StateChanged != null) _runtime.StateChanged -= _options.StateChanged;
     }
 
     public async ValueTask DisposeAsync()
     {
-        _runtime.CalibrationChanged -= OnCalibrationChanged;
         _runtime.StopCalibration();
         await StopAsync().ConfigureAwait(false);
     }
@@ -1317,7 +1330,6 @@ public sealed class TopLapRgbServer : IAsyncDisposable
 
         public async Task RunAsync(Action<WsClient> onClosed, CancellationToken token)
         {
-            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             try
             {
                 while (Volatile.Read(ref _closed) == 0)
@@ -1341,15 +1353,9 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                         }
                     }
                     foreach (var payload in events)
-                    {
-                        sendCts.CancelAfter(SendTimeoutMs);
-                        await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, sendCts.Token).ConfigureAwait(false);
-                    }
+                        await SendAsync(payload, token).ConfigureAwait(false);
                     if (frame != null)
-                    {
-                        sendCts.CancelAfter(SendTimeoutMs);
-                        await _socket.SendAsync(new ArraySegment<byte>(frame), WebSocketMessageType.Binary, true, sendCts.Token).ConfigureAwait(false);
-                    }
+                        await SendAsync(frame, token).ConfigureAwait(false);
                     if (_socket.State != WebSocketState.Open) break;
                 }
             }
@@ -1361,6 +1367,13 @@ public sealed class TopLapRgbServer : IAsyncDisposable
                 onClosed(this);
                 await CloseSocketAsync(_socket, WebSocketCloseStatus.NormalClosure).ConfigureAwait(false);
             }
+        }
+
+        private async Task SendAsync(byte[] payload, CancellationToken token)
+        {
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            sendCts.CancelAfter(SendTimeoutMs);
+            await _socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Binary, true, sendCts.Token).ConfigureAwait(false);
         }
     }
 

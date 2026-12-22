@@ -53,7 +53,7 @@ public static class DefaultState
                     ["color"] = "#9bc0c9",
                     ["color2"] = "#6f8fd8",
                     ["palette"] = "#e06c75,#76c493,#6ea8d6",
-                    ["paletteLoop"] = "折返平滑",
+                    ["paletteLoop"] = "bounce",
                     ["direction"] = "0",
                     ["wavelength"] = "1.2",
                     ["speed"] = "0.45",

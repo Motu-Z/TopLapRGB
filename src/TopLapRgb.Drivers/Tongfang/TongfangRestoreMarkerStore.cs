@@ -25,6 +25,8 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
             MarkerSnapshot? legacy = TongfangModeMarker.ReadSnapshot();
             if (legacy != null)
             {
+                string legacyKey = TongfangDeviceKeyFormat.Format(legacy.VendorId, legacy.ProductId, legacy.UsagePage, legacy.InterfaceNumber);
+                if (!string.Equals(legacyKey, deviceKey, StringComparison.Ordinal)) return false;
                 snapshot = FromLegacy(legacy);
                 return snapshot != null;
             }

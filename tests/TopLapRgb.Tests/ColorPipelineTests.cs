@@ -65,4 +65,12 @@ public class ColorPipelineTests
         Rgba.Blend(ref untouched, RgbColor.Transparent, BlendMode.Normal, 1f, false);
         Assert.Equal(new LinearRgba(0.1f, 0.2f, 0.3f, 1f), untouched);
     }
+
+    [Fact]
+    public void RgbaBlend_NonFiniteOpacity_LeavesDestinationUntouched()
+    {
+        var dst = new LinearRgba(0.1f, 0.2f, 0.3f, 1f);
+        Rgba.Blend(ref dst, new RgbColor(255, 0, 0, 255), BlendMode.Normal, float.NaN, false);
+        Assert.Equal(new LinearRgba(0.1f, 0.2f, 0.3f, 1f), dst);
+    }
 }

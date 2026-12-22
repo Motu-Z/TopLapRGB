@@ -20,12 +20,14 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
     private static int _classSequence;
     private readonly LayoutResolver _resolver;
     private readonly object _pressedLock = new();
+    private readonly object _lifecycleLock = new();
     private readonly HashSet<int> _pressed = new();
     private readonly ManualResetEventSlim _ready = new(false);
     private Thread? _thread;
     private IntPtr _window;
-    private bool _e1PausePending;
-    private bool _started;
+    private volatile bool _e1PausePending;
+    private volatile bool _started;
+    private volatile bool _disposed;
     private volatile bool _listenerAlive;
     private WndProc? _proc;
 
@@ -42,11 +44,17 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
         get
         {
             if (!_listenerAlive) return 0;
-            const int capacity = 32;
-            var devices = stackalloc RawInputDeviceList[capacity];
-            uint count = capacity;
-            if (GetRawInputDeviceList(devices, ref count, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue) return 0;
-            int total = (int)Math.Min(count, capacity);
+            uint required = 0;
+            if (GetRawInputDeviceList((RawInputDeviceList*)null, ref required, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue)
+                return 0;
+            if (required == 0) return 0;
+            var devices = new RawInputDeviceList[(int)required];
+            uint count = required;
+            fixed (RawInputDeviceList* p = devices)
+            {
+                if (GetRawInputDeviceList(p, ref count, (uint)sizeof(RawInputDeviceList)) == uint.MaxValue) return 0;
+            }
+            int total = (int)Math.Min(count, required);
             int keyboards = 0;
             for (int i = 0; i < total; i++)
                 if (devices[i].dwType == 1) keyboards++;
@@ -56,25 +64,52 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
 
     public bool Start()
     {
-        if (_started) return true;
-        _thread = new Thread(MessageLoop) { IsBackground = true, Name = "TopLapRgb.RawInput" };
-        _thread.Start();
+        lock (_lifecycleLock)
+        {
+            if (_started) return true;
+            if (_thread is { IsAlive: true }) return false;
+            _disposed = false;
+            _thread = null;
+            _started = false;
+            LastError = null;
+            _ready.Reset();
+            var thread = new Thread(MessageLoop) { IsBackground = true, Name = "TopLapRgb.RawInput" };
+            _thread = thread;
+            thread.Start();
+        }
         _ready.Wait(3000);
         return _started;
     }
 
     public void ClearPressed()
     {
-        lock (_pressedLock) _pressed.Clear();
+        lock (_pressedLock)
+        {
+            _pressed.Clear();
+            _e1PausePending = false;
+        }
     }
 
     public void Dispose()
     {
-        if (_thread == null) return;
-        if (_window != IntPtr.Zero) PostMessageW(_window, WmClose, IntPtr.Zero, IntPtr.Zero);
-        _thread.Join(1000);
-        _thread = null;
-        _started = false;
+        Thread? thread;
+        IntPtr window;
+        lock (_lifecycleLock)
+        {
+            _disposed = true;
+            thread = _thread;
+            window = _window;
+        }
+        if (thread != null)
+        {
+            if (window != IntPtr.Zero) PostMessageW(window, WmClose, IntPtr.Zero, IntPtr.Zero);
+            bool exited = thread == Thread.CurrentThread || thread.Join(1000);
+            lock (_lifecycleLock)
+            {
+                if (exited && ReferenceEquals(_thread, thread)) _thread = null;
+                _started = false;
+            }
+        }
         ClearPressed();
     }
 
@@ -85,6 +120,7 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
         bool registered = false;
         try
         {
+            if (_disposed) return;
             _proc = WindowProc;
             var wc = new WndClassEx
             {
@@ -96,15 +132,24 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
             if (RegisterClassExW(ref wc) == 0)
             {
                 LastError = "RegisterClassExW 失败 Win32 " + Marshal.GetLastWin32Error();
-                _ready.Set();
                 return;
             }
             registered = true;
-            _window = CreateWindowExW(0, className, "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, instance, IntPtr.Zero);
-            if (_window == IntPtr.Zero)
+            var created = CreateWindowExW(0, className, "", 0, 0, 0, 0, 0, HwndMessage, IntPtr.Zero, instance, IntPtr.Zero);
+            if (created == IntPtr.Zero)
             {
                 LastError = "CreateWindowEx 失败 Win32 " + Marshal.GetLastWin32Error();
-                _ready.Set();
+                return;
+            }
+            bool rejected = false;
+            lock (_lifecycleLock)
+            {
+                if (_disposed) rejected = true;
+                else _window = created;
+            }
+            if (rejected)
+            {
+                DestroyWindow(created);
                 return;
             }
             var devices = new[]
@@ -114,15 +159,15 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
                     usUsagePage = UsagePageGenericDesktop,
                     usUsage = UsageKeyboard,
                     dwFlags = RidevInputSink,
-                    hwndTarget = _window,
+                    hwndTarget = created,
                 },
             };
             if (!RegisterRawInputDevices(devices, (uint)devices.Length, (uint)Marshal.SizeOf<RawInputDevice>()))
             {
                 LastError = "RegisterRawInputDevices 失败 Win32 " + Marshal.GetLastWin32Error();
-                _ready.Set();
                 return;
             }
+            if (_disposed) return;
             _started = true;
             _listenerAlive = true;
             _ready.Set();
@@ -136,17 +181,20 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
         catch (Exception ex)
         {
             LastError = ex.Message;
-            _ready.Set();
         }
         finally
         {
+            _started = false;
             _listenerAlive = false;
-            if (_window != IntPtr.Zero)
+            IntPtr window;
+            lock (_lifecycleLock)
             {
-                DestroyWindow(_window);
+                window = _window;
                 _window = IntPtr.Zero;
             }
+            if (window != IntPtr.Zero) DestroyWindow(window);
             if (registered) UnregisterClassW(className, instance);
+            _ready.Set();
         }
     }
 
@@ -161,10 +209,11 @@ public sealed class RawInputKeyboard : IDisposable, IInputDeviceStatus
     {
         int size = 0;
         GetRawInputData(lParam, RidInput, IntPtr.Zero, ref size, (uint)Marshal.SizeOf<RawInputHeader>());
-        if (size <= 0 || size > 256) return;
+        if (size <= 0 || size > 256 || size < sizeof(RawInput)) return;
         byte* buffer = stackalloc byte[256];
         uint read = (uint)size;
         if (GetRawInputData(lParam, RidInput, buffer, ref read, (uint)Marshal.SizeOf<RawInputHeader>()) != read) return;
+        if (read < (uint)sizeof(RawInput)) return;
         var raw = *(RawInput*)buffer;
         if (raw.header.dwType != 1) return;
         var kb = raw.keyboard;

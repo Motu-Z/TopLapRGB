@@ -126,8 +126,10 @@ public sealed class AudioVizEffect : LightEffect
         var sp = _spectrum.AsSpan(0, bands);
         sp.Clear();
         src.ReadSpectrum(sp);
+        for (int i = 0; i < sp.Length; i++)
+            if (!float.IsFinite(sp[i])) sp[i] = 0f;
 
-        float dt = Math.Clamp(ctx.Dt, 0f, 0.25f);
+        float dt = float.IsFinite(ctx.Dt) ? Math.Clamp(ctx.Dt, 0f, 0.25f) : 0f;
         float frameUnits = dt > 0f ? Math.Clamp(dt * 60f, 0.05f, 8f) : 1f;
         float gainNorm = Math.Clamp(_gain, 0.1f, 3f);
         float curvePow = 0.75f + gainNorm * 0.25f;

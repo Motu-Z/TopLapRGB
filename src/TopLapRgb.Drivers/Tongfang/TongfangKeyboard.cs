@@ -265,7 +265,12 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             return;
         }
         _lastReadback = readback;
-        if (readback.IsSoftwareMarker) _controlState = DeviceControlState.SoftwareActive;
+        if (readback.IsSoftwareMarker)
+        {
+            _faulted = false;
+            _software = true;
+            _controlState = DeviceControlState.SoftwareActive;
+        }
         else if (readback.IsExternalEffect) _controlState = DeviceControlState.FirmwareActive;
         else _controlState = DeviceControlState.OutcomeUnknown;
     }
@@ -408,6 +413,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
                 return ToMaintenance(ReconcileLocked(now, out int reconciled), reconciled, out brightnessPercent);
             if (_lastProbeAtMs != 0 && now - _lastProbeAtMs < ProbeIntervalMs) return DeviceMaintenanceResult.Ok;
             _lastProbeAtMs = now;
+            if (_controlState == DeviceControlState.Disconnected)
+                return ToMaintenance(ReconcileLocked(now, out int reconciled), reconciled, out brightnessPercent);
             if (_controlState != DeviceControlState.SoftwareActive) return DeviceMaintenanceResult.Ok;
             return ToMaintenance(PollReadbackLocked(now, out int polled), polled, out brightnessPercent);
         }
@@ -659,9 +666,9 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     {
         var def = FirmwareCodec.Find(code);
         if (def == null) return;
-        int brightness = _initialLighting.Valid && _initialLighting.Brightness > 0 ? Math.Clamp(_initialLighting.Brightness, 1, 100) : 100;
-        int speed = _initialLighting.Valid ? Math.Clamp(_initialLighting.Speed, 1, 10) : 5;
-        int direction = FirmwareCodec.NormalizeDirection(def.Direction, _initialLighting.Valid ? _initialLighting.DirectionByte : 0);
+        int brightness = _lighting.Valid && _lighting.Brightness > 0 ? Math.Clamp(_lighting.Brightness, 1, 100) : 100;
+        int speed = _lighting.Valid ? Math.Clamp(_lighting.Speed, 1, 10) : 5;
+        int direction = FirmwareCodec.NormalizeDirection(def.Direction, _lighting.Valid ? _lighting.DirectionByte : 0);
         byte speedByte = FirmwareCodec.SpeedByte(speed);
         byte brightnessByte = FirmwareCodec.BrightnessByte(brightness);
         _lighting = new FirmwareLightingReadback(true, 2, code,

@@ -12,7 +12,7 @@
   const modeLabel = $derived(
     isIdle ? store.t('connIdle') : store.global.outputMode === 'firmware' ? store.t('connFw') : store.t('connOn')
   );
-  const virtualPreview = $derived(!store.hardwareAttached || !store.firmware?.supported);
+  const virtualPreview = $derived(!store.hardwareAttached);
   const writeFailed = $derived(store.sync === 'error');
   const syncing = $derived(store.sync === 'pending' || store.sync === 'saving');
   const linkLost = $derived(store.ready && !store.online);

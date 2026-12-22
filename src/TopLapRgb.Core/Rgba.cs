@@ -13,7 +13,7 @@ public static class Rgba
     /// <summary>线性光预乘合成；Normal 为 Porter-Duff source-over，dst 为不透明底时结果保持不透明。</summary>
     public static void Blend(ref LinearRgba dst, RgbColor src, BlendMode mode, float opacity, bool lumaKey)
     {
-        if (src.A == 0 || opacity <= 0f) return;
+        if (src.A == 0 || !(opacity > 0f)) return;
         float alpha = src.A * (1f / 255f) * Math.Clamp(opacity, 0f, 1f);
         if (lumaKey)
         {

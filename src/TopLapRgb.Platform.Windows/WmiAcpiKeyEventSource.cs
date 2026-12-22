@@ -28,6 +28,7 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
     private readonly List<Action<int>> _rawHandlerList = new();
     private volatile Action<int>[] _rawHandlers = [];
     private readonly CancellationTokenSource _cts = new();
+    private readonly object _startGate = new();
     private Task? _task;
     private int _failureLogged;
     private int _disposed;
@@ -38,8 +39,11 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
 
     public void Start()
     {
-        if (_task != null) return;
-        _task = Task.Run(() => Run(_cts.Token));
+        lock (_startGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _task != null) return;
+            _task = Task.Run(() => Run(_cts.Token));
+        }
     }
 
     public IDisposable Subscribe(int code, Action<int> handler)
@@ -76,8 +80,12 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
-        var task = _task;
-        _task = null;
+        Task? task;
+        lock (_startGate)
+        {
+            task = _task;
+            _task = null;
+        }
         if (task != null)
         {
             try { await task.ConfigureAwait(false); }
@@ -271,8 +279,13 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
                     error = "连接 root\\WMI 返回空接口";
                     return false;
                 }
-                PInvoke.CoSetProxyBlanket((IUnknown*)services, 10, 0, null,
+                HRESULT blanketHr = PInvoke.CoSetProxyBlanket((IUnknown*)services, 10, 0, null,
                     (RPC_C_AUTHN_LEVEL)3, (RPC_C_IMP_LEVEL)3, null, (EOLE_AUTHENTICATION_CAPABILITIES)0);
+                if (blanketHr.Failed)
+                {
+                    error = $"设置 WMI 代理权限失败 0x{blanketHr.Value:X8}";
+                    return false;
+                }
                 language = Marshal.StringToBSTR("WQL");
                 query = Marshal.StringToBSTR("SELECT * FROM AcpiTest_EventULong");
                 try
@@ -333,15 +346,26 @@ public sealed class WmiAcpiKeyEventSource : IAcpiKeyEventSource, IAsyncDisposabl
                 evt->Get("ULong", 0, ref value);
                 try
                 {
-                    if (value.vt == VARENUM.VT_BSTR && (IntPtr)value.bstrVal != IntPtr.Zero)
+                    switch (value.vt)
                     {
-                        if (!int.TryParse(value.bstrVal.ToString(), out code)) code = -1;
-                    }
-                    else
-                    {
-                        code = value.vt is VARENUM.VT_I8 or VARENUM.VT_UI8
-                            ? unchecked((int)value.llVal)
-                            : value.lVal;
+                        case VARENUM.VT_BSTR:
+                            if ((IntPtr)value.bstrVal != IntPtr.Zero && !int.TryParse(value.bstrVal.ToString(), out code))
+                                code = -1;
+                            break;
+                        case VARENUM.VT_I2:
+                        case VARENUM.VT_UI2:
+                        case VARENUM.VT_I4:
+                        case VARENUM.VT_UI4:
+                        case VARENUM.VT_INT:
+                        case VARENUM.VT_UINT:
+                            code = value.lVal;
+                            break;
+                        case VARENUM.VT_I8:
+                        case VARENUM.VT_UI8:
+                            code = unchecked((int)value.llVal);
+                            break;
+                        default:
+                            return 0;
                     }
                 }
                 finally

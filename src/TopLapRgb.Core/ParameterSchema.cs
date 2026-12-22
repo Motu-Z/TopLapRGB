@@ -47,8 +47,11 @@ public sealed class ParamReader
         return _defs.TryGetValue(key, out var d) ? d.Default : "";
     }
 
-    public float GetFloat(string key) =>
-        float.TryParse(GetString(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) ? f : 0f;
+    public float GetFloat(string key)
+    {
+        if (!float.TryParse(GetString(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var f) || !float.IsFinite(f)) return 0f;
+        return f;
+    }
 
     public bool GetBool(string key) => GetString(key) is "true" or "True" or "1";
 

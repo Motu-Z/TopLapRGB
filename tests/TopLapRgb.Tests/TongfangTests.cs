@@ -945,6 +945,29 @@ public class TongfangDeviceTests
     }
 
     [Fact]
+    public void Keyboard_WriteFailureReadbackSoftwareMarker_RestoresSoftwareState()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 });
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 0x33, 0x00, 25, 0, 0, 0 });
+        channel.FailWrites = true;
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(1)));
+
+        Assert.False(keyboard.Faulted);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.Equal(DeviceControlState.SoftwareActive, keyboard.ControlState);
+
+        channel.FailWrites = false;
+        Assert.True(keyboard.WriteSoftwareFrame(TongfangTestData.Frame(2)));
+    }
+
+    [Fact]
     public void WriteSoftwareFrame_CommitsWithEnableFeatureAfterEightChunks()
     {
         using var marker = new TempMarkerScope();

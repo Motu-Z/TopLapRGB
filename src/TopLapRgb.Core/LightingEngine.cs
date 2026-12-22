@@ -188,8 +188,9 @@ public sealed class LightingEngine
         if (wantLinear && linearDestination.Length < _count) throw new ArgumentException("Linear destination buffer is smaller than the LED count.", nameof(linearDestination));
         var output = wantSrgb ? destination[.._count] : default;
         var linearOut = wantLinear ? linearDestination[.._count] : default;
+        if (!double.IsFinite(time)) time = _lastTime;
         double dt = time - _lastTime;
-        if (dt < 0) dt = 0;
+        if (!(dt > 0) || double.IsInfinity(dt)) dt = 0;
         _lastTime = time;
 
         bool idle = IsIdleAt(time);

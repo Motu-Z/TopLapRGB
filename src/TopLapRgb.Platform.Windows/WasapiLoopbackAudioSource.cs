@@ -318,15 +318,7 @@ internal sealed unsafe class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevic
 
     public void StopRecording()
     {
-        Thread? thread;
-        lock (_gate)
-        {
-            if (!_running) return;
-            _running = false;
-            thread = _thread;
-            _thread = null;
-        }
-        if (thread != null && thread != Thread.CurrentThread) thread.Join(2000);
+        _ = StopRecordingCore();
         lock (_gate)
         {
             if (_audioClient != null)
@@ -335,6 +327,19 @@ internal sealed unsafe class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevic
                 catch { }
             }
         }
+    }
+
+    private bool StopRecordingCore()
+    {
+        Thread? thread;
+        lock (_gate)
+        {
+            _running = false;
+            thread = _thread;
+            _thread = null;
+        }
+        if (thread == null || thread == Thread.CurrentThread) return true;
+        return thread.Join(2000);
     }
 
     private void CaptureLoop()
@@ -388,9 +393,15 @@ internal sealed unsafe class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevic
 
     public void Dispose()
     {
-        StopRecording();
+        bool exited = StopRecordingCore();
         lock (_gate)
         {
+            if (_audioClient != null)
+            {
+                try { _audioClient->Stop(); }
+                catch { }
+            }
+            if (!exited) return; // 采集线程未退出时不释放其仍在使用的 COM 指针
             if (_captureClient != null)
             {
                 _captureClient->Release();
@@ -620,34 +631,37 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         if (_disposed || !_recording || e.BytesRecorded <= 0) return;
         int frameBytes = _bytesPerSample * _channels;
         if (frameBytes <= 0) return;
-        int offset = 0;
-        int bytes = e.BytesRecorded;
-        while (offset + frameBytes <= bytes)
+        lock (_sync)
         {
-            float sum = 0f;
-            for (int ch = 0; ch < _channels; ch++)
+            int offset = 0;
+            int bytes = e.BytesRecorded;
+            while (offset + frameBytes <= bytes)
             {
-                int pos = offset + ch * _bytesPerSample;
-                float sample = _isFloat
-                    ? BitConverter.ToSingle(e.Buffer, pos)
-                    : BitConverter.ToInt16(e.Buffer, pos) / 32768f;
-                sum += sample;
+                float sum = 0f;
+                for (int ch = 0; ch < _channels; ch++)
+                {
+                    int pos = offset + ch * _bytesPerSample;
+                    float sample = _isFloat
+                        ? BitConverter.ToSingle(e.Buffer, pos)
+                        : BitConverter.ToInt16(e.Buffer, pos) / 32768f;
+                    sum += sample;
+                }
+                _ring[_ringWrite] = sum / _channels;
+                _ringWrite = (_ringWrite + 1) % _ring.Length;
+                if (_ringCount < _ring.Length) _ringCount++;
+                offset += frameBytes;
             }
-            _ring[_ringWrite] = sum / _channels;
-            _ringWrite = (_ringWrite + 1) % _ring.Length;
-            if (_ringCount < _ring.Length) _ringCount++;
-            offset += frameBytes;
+            if (_ringCount < 256) return;
+            int count = Math.Min(_ringCount, _ring.Length);
+            int start = (_ringWrite - count + _ring.Length) % _ring.Length;
+            int pad = _ring.Length - count;
+            _linear.AsSpan(0, pad).Clear();
+            for (int i = 0; i < count; i++)
+                _linear[pad + i] = _ring[(start + i) % _ring.Length];
+            var next = _bandBuffers[_front ^ 1];
+            SpectrumAnalyzer.ComputeBands(_linear, _sampleRate, next);
+            _front ^= 1;
         }
-        if (_ringCount < 256) return;
-        int count = Math.Min(_ringCount, _ring.Length);
-        int start = (_ringWrite - count + _ring.Length) % _ring.Length;
-        int pad = _ring.Length - count;
-        _linear.AsSpan(0, pad).Clear();
-        for (int i = 0; i < count; i++)
-            _linear[pad + i] = _ring[(start + i) % _ring.Length];
-        var next = _bandBuffers[_front ^ 1];
-        SpectrumAnalyzer.ComputeBands(_linear, _sampleRate, next);
-        lock (_sync) _front ^= 1;
     }
 
     public void Dispose()

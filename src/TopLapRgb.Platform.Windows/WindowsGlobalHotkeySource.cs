@@ -92,7 +92,11 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Thread? thread = _thread;
-        if (thread == null) return;
+        if (thread == null)
+        {
+            _ready.Dispose();
+            return;
+        }
         bool onLoopThread = Environment.CurrentManagedThreadId == _threadId;
         RunOnLoop(() =>
         {
@@ -109,6 +113,7 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
         {
             bool exited = await Task.Run(() => thread.Join(ThreadJoinTimeoutMs)).ConfigureAwait(false);
             if (!exited) _log?.Invoke("全局热键消息线程退出超时");
+            else _ready.Dispose();
         }
     }
 
@@ -175,7 +180,6 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
             }
             if (_hInstance != IntPtr.Zero) UnregisterClassW(_className, _hInstance);
             if (!readySignaled) _ready.Set();
-            _ready.Dispose();
         }
     }
 
@@ -209,10 +213,15 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
         }
         var item = new PendingWork(work);
         _pending.Enqueue(item);
-        if (!PostMessageW(_hwnd, WmRunPending, IntPtr.Zero, IntPtr.Zero)) return false;
+        if (!PostMessageW(_hwnd, WmRunPending, IntPtr.Zero, IntPtr.Zero))
+        {
+            item.TryAbandon();
+            return false;
+        }
         if (!item.Done.Wait(LoopCallTimeoutMs))
         {
             _log?.Invoke("全局热键消息线程响应超时");
+            item.TryAbandon();
             return false;
         }
         if (item.Error != null)
@@ -227,6 +236,7 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
     {
         while (_pending.TryDequeue(out var item))
         {
+            if (!item.TryClaim()) continue;
             try { item.Work(); }
             catch (Exception ex) { item.Error = ex; }
             finally { item.Done.Set(); }
@@ -235,10 +245,18 @@ public sealed class Win32GlobalHotkeySource : IGlobalHotkeySource, IAsyncDisposa
 
     private sealed class PendingWork
     {
+        private int _state; // 0 待执行，1 已认领，2 已放弃
         public PendingWork(Action work) => Work = work;
         public Action Work { get; }
         public ManualResetEventSlim Done { get; } = new(false);
         public Exception? Error { get; set; }
+        public bool TryClaim() => Interlocked.CompareExchange(ref _state, 1, 0) == 0;
+        public bool TryAbandon()
+        {
+            if (Interlocked.CompareExchange(ref _state, 2, 0) != 0) return false;
+            Done.Dispose();
+            return true;
+        }
     }
 
     private sealed class Subscription : IDisposable

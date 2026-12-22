@@ -81,15 +81,21 @@ public sealed class GlobalIdleMonitor
     {
         get
         {
-            if (!GetLastInputInfo(out var info)) return TimeSpan.Zero;
+            if (!TryGetLastInputInfo(out var info)) return TimeSpan.Zero;
             return TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - info.dwTime));
         }
     }
 
     public bool Poll()
     {
-        if (!GetLastInputInfo(out var info)) return false;
+        if (!TryGetLastInputInfo(out var info)) return false;
         return Observe(ref _lastInputTick, ref _primed, info.dwTime);
+    }
+
+    private static bool TryGetLastInputInfo(out LastInputInfo info)
+    {
+        info = new LastInputInfo { cbSize = (uint)Marshal.SizeOf<LastInputInfo>() };
+        return GetLastInputInfo(ref info);
     }
 
     public static bool Observe(ref uint lastTick, ref bool primed, uint currentTick)
@@ -113,5 +119,5 @@ public sealed class GlobalIdleMonitor
     }
 
     [DllImport("user32.dll")]
-    private static extern bool GetLastInputInfo(out LastInputInfo info);
+    private static extern bool GetLastInputInfo(ref LastInputInfo info);
 }

@@ -260,10 +260,11 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         try
         {
-            _darkTaskbar = !IsTaskbarLight();
+            IntPtr hwnd = _hwnd;
+            bool darkTaskbar = !IsTaskbarLight();
             var state = _server.Runtime.GetStateSnapshot();
             int activeTier = NearestBrightnessTier(state.Brightness);
-            int command = NativeTrayMenu.Show(_hwnd, _darkTaskbar, activeTier, state.RunMode);
+            int command = NativeTrayMenu.Show(hwnd, darkTaskbar, activeTier, state.RunMode);
             switch (command)
             {
                 case NativeTrayMenu.CommandOpenConsole:
@@ -384,6 +385,7 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private async Task OnExitClick()
     {
+        IntPtr hwnd = _hwnd;
         try
         {
             await _shutdownAsync().ConfigureAwait(false);
@@ -392,8 +394,7 @@ internal sealed class TrayApplicationContext : IDisposable
         {
             Log("退出清理失败：" + ex.GetType().Name + " " + ex.Message);
         }
-        if (_hwnd != IntPtr.Zero) PostMessageW(_hwnd, WmExitTray, IntPtr.Zero, IntPtr.Zero);
-        else ExitTray();
+        if (hwnd != IntPtr.Zero) PostMessageW(hwnd, WmExitTray, IntPtr.Zero, IntPtr.Zero);
     }
 
     private void ExitTray()

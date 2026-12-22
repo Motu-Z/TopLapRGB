@@ -95,6 +95,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     private readonly PowerStateDebouncer _powerDebounce = new(8.0);
     private bool _inputBlocked; // 帧循环轮询
     private readonly KeyCalibrationSession _calibration = new();
+    private int _calibrationGeneration; // 校准会话代数，终止或重启时递增以作废在途写入
+    private Task? _calibrationFlashTask; // 校准槽位闪烁后台任务
 
     private LightingState _state;
     private ILightingDevice? _device; // _hwGate
@@ -475,11 +477,13 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         List<string>? reports = null;
         _rawInput?.ClearPressed();
+        var stoppedCalibration = StopCalibrationSession();
         lock (_hwGate)
         {
             _hardwareSuspended = true;
             StopHardwareLocked(handBack: true, ref reports);
         }
+        if (stoppedCalibration != null) CalibrationChanged?.Invoke(stoppedCalibration);
         FlushReports(reports);
         RequestWake();
     }
@@ -500,6 +504,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     public void DetachHardware()
     {
         List<string>? reports = null;
+        var stoppedCalibration = StopCalibrationSession();
         lock (_hwGate)
         {
             if (!_hardwareSuspended) StopHardwareLocked(handBack: true, ref reports);
@@ -513,6 +518,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
             InvalidateSubmittedFrameLocked();
             Interlocked.Increment(ref _hardwareEpoch);
         }
+        if (stoppedCalibration != null) CalibrationChanged?.Invoke(stoppedCalibration);
         FlushReports(reports);
         RequestWake();
     }
@@ -809,6 +815,8 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
 
         if (_calibration.CheckTimeout(out var expiredCal) && expiredCal != null)
         {
+            InvalidateCalibrationWrites();
+            WaitCalibrationFlash();
             RestoreAfterCalibration();
             CalibrationChanged?.Invoke(expiredCal);
             Log?.Invoke("键位校准已超过 5 分钟无操作，已自动退出并恢复灯效");
@@ -1746,6 +1754,7 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         }
 
         snapshot = _calibration.Start(mode, raw);
+        InvalidateCalibrationWrites();
         ApplyCalibrationOutput(snapshot);
         CalibrationChanged?.Invoke(snapshot);
         error = null;
@@ -1877,13 +1886,36 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
     {
         bool wasActive = _calibration.IsActive;
         var snapshot = _calibration.Stop();
+        InvalidateCalibrationWrites();
         if (wasActive)
         {
+            WaitCalibrationFlash();
             RestoreAfterCalibration();
             CalibrationChanged?.Invoke(snapshot);
         }
         return snapshot;
     }
+
+    private void InvalidateCalibrationWrites() => Interlocked.Increment(ref _calibrationGeneration);
+
+    private CalibrationEventSnapshot? StopCalibrationSession()
+    {
+        InvalidateCalibrationWrites();
+        WaitCalibrationFlash();
+        if (!_calibration.IsActive) return null;
+        return _calibration.Stop();
+    }
+
+    private void WaitCalibrationFlash()
+    {
+        var task = Volatile.Read(ref _calibrationFlashTask);
+        if (task == null || task.IsCompleted) return;
+        try { task.Wait(500); }
+        catch { }
+    }
+
+    private bool IsCalibrationWriteValid(int generation) =>
+        Volatile.Read(ref _calibrationGeneration) == generation && _calibration.Phase == KeyCalibrationPhase.Sweep;
 
     private void ApplyCalibrationOutput(CalibrationEventSnapshot snapshot)
     {
@@ -1926,18 +1958,28 @@ public sealed class TopLapRgbRuntime : IAsyncDisposable
         if (snap.Phase != KeyCalibrationPhase.Sweep) return;
         var lit = _calibration.BuildCurrentRawSweepFrame();
         var off = new byte[lit.Length];
-        _ = Task.Run(() =>
+        int generation = Volatile.Read(ref _calibrationGeneration);
+        var task = Task.Run(() =>
         {
             for (int i = 0; i < 2; i++)
             {
-                if (!_calibration.IsActive) return;
-                lock (_hwGate) { if (_device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off); }
+                if (!IsCalibrationWriteValid(generation)) return;
+                lock (_hwGate)
+                {
+                    if (!IsCalibrationWriteValid(generation)) return;
+                    if (_device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
+                }
                 Thread.Sleep(140);
-                if (!_calibration.IsActive) return;
-                lock (_hwGate) { if (_device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit); }
+                if (!IsCalibrationWriteValid(generation)) return;
+                lock (_hwGate)
+                {
+                    if (!IsCalibrationWriteValid(generation)) return;
+                    if (_device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                }
                 Thread.Sleep(140);
             }
         });
+        Volatile.Write(ref _calibrationFlashTask, task);
     }
 
     private void WriteAllBlackRawSlot()
