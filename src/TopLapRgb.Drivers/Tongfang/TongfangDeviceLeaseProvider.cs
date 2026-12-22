@@ -82,6 +82,6 @@ internal static class TongfangDeviceKeyFormat
         if (!ushort.TryParse(parts[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out productId)) return false;
         if (!ushort.TryParse(parts[3], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out usagePage)) return false;
         if (!int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out interfaceNumber) || interfaceNumber < 0) return false;
-        return true;
+        return string.Equals(Format(vendorId, productId, usagePage, interfaceNumber), value, StringComparison.Ordinal);
     }
 }

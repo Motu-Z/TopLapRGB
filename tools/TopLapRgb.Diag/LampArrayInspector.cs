@@ -4,7 +4,7 @@ using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Diag;
 
-/// <summary>只读采集 HID LampArray（usage page 0x59 / usage 0x0001）描述信息；不写颜色、不切 AutonomousMode。</summary>
+/// <summary>采集 HID LampArray（usage page 0x59 / usage 0x0001）描述信息；除发送 LampAttributesRequest Feature 报告读取逐灯属性外，不写颜色、不切 AutonomousMode。</summary>
 internal static class LampArrayInspector
 {
     internal const ushort LightingUsagePage = 0x0059;
@@ -89,12 +89,17 @@ internal static class LampArrayInspector
             }
 
             var missing = ReportKinds.Where(k => !seen.Contains(k.Kind)).Select(k => k.Kind).ToArray();
+            string? error = null;
             int? maxSlots = null;
             if (reportIds.TryGetValue("multi_update", out byte multiId))
             {
                 int slots = CountUsageInstances(caps, multiId, 0x21);
                 if (slots == 0) slots = CountUsageInstances(caps, multiId, 0x51);
-                if (slots > MaxMultiUpdateSlots) slots = MaxMultiUpdateSlots;
+                if (slots > MaxMultiUpdateSlots)
+                {
+                    error = $"multi_update_slots={slots} 超出采集上限 {MaxMultiUpdateSlots}";
+                    slots = MaxMultiUpdateSlots;
+                }
                 if (slots > 0) maxSlots = slots;
             }
             var layout = new LampArrayReportLayout(reports, maxSlots, missing, unrecognized);
@@ -122,7 +127,6 @@ internal static class LampArrayInspector
             }
 
             var lamps = new List<LampDescriptor>();
-            string? error = null;
             if (attributes != null
                 && reportIds.TryGetValue("attributes_request", out byte requestId)
                 && reportIds.TryGetValue("attributes_response", out byte responseId))
@@ -132,7 +136,10 @@ internal static class LampArrayInspector
                 int lampCount = Math.Min(Math.Max(attributes.LampCount, 0), MaxLampCount);
                 ushort? requestLink = FindLinkCollection(caps, requestId, 0x21);
                 if (lampCount != attributes.LampCount)
-                    error = $"lamp_count={attributes.LampCount} 超出采集上限 {MaxLampCount}";
+                {
+                    string msg = $"lamp_count={attributes.LampCount} 超出采集上限 {MaxLampCount}";
+                    error = error == null ? msg : error + "; " + msg;
+                }
                 for (int lampId = 0; lampId < lampCount; lampId++)
                 {
                     if (requestLink == null)

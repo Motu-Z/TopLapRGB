@@ -192,6 +192,48 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void RestoreStore_LegacyMarkerForOtherDevice_DoesNotShadowNewFormat()
+    {
+        using var scope = new TempMarkerScope();
+        Directory.CreateDirectory(scope.StoreDirectory);
+        File.WriteAllText(Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName), LegacyJson);
+        var store = new TongfangRestoreMarkerStore();
+        const string otherKey = "hid:048D:600B:FF03:2";
+        var written = new DeviceRestoreSnapshot(otherKey, "tongfang-ite", "{\"effectCode\":3}", 2);
+        Assert.True(store.Write(written));
+
+        Assert.True(store.TryRead(otherKey, out var read));
+        Assert.Equal(written, read);
+    }
+
+    [Fact]
+    public void DeviceLayoutMap_FiltersByInterfaceNumberWhenProvided()
+    {
+        const string json = """
+        {
+          "devices": [
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 1, "profile": "iface1.json" },
+            { "vid": "048D", "pid": "600B", "usage_page": "FF03", "interface_number": 2, "profile": "iface2.json" }
+          ]
+        }
+        """;
+        Assert.Equal("iface1.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03, null, null, _ => true, 1));
+        Assert.Equal("iface2.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03, null, null, _ => true, 2));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x600B, 0xFF03, null, null, _ => true, 3));
+    }
+
+    [Fact]
+    public void DeviceKeyFormat_RejectsNonCanonicalRepresentations()
+    {
+        Assert.True(TongfangDeviceKeyFormat.TryParse("hid:048D:600B:FF03:1",
+            out ushort vid, out ushort pid, out ushort page, out int iface));
+        Assert.Equal((0x048D, 0x600B, 0xFF03, 1), (vid, pid, page, iface));
+        Assert.False(TongfangDeviceKeyFormat.TryParse("hid:048d:600B:FF03:1", out _, out _, out _, out _));
+        Assert.False(TongfangDeviceKeyFormat.TryParse(" hid:048D:600B:FF03:1", out _, out _, out _, out _));
+        Assert.False(TongfangDeviceKeyFormat.TryParse("hid:048D:600B:FF03:+1", out _, out _, out _, out _));
+    }
+
+    [Fact]
     public void RestoreStore_NewFormatRoundTrip_AndClearKeepsLegacyMarker()
     {
         using var scope = new TempMarkerScope();

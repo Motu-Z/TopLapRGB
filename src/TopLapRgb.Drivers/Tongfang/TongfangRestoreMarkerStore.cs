@@ -26,9 +26,11 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
             if (legacy != null)
             {
                 string legacyKey = TongfangDeviceKeyFormat.Format(legacy.VendorId, legacy.ProductId, legacy.UsagePage, legacy.InterfaceNumber);
-                if (!string.Equals(legacyKey, deviceKey, StringComparison.Ordinal)) return false;
-                snapshot = FromLegacy(legacy);
-                return snapshot != null;
+                if (string.Equals(legacyKey, deviceKey, StringComparison.Ordinal))
+                {
+                    snapshot = FromLegacy(legacy);
+                    return snapshot != null;
+                }
             }
             string path = FilePath(deviceKey);
             if (!File.Exists(path)) return false;

@@ -20,7 +20,8 @@ public static class DeviceLayoutMap
         ushort? usagePage,
         string? dmiBoard,
         string? biosVersion = null,
-        Func<string, bool>? layoutExists = null)
+        Func<string, bool>? layoutExists = null,
+        int? interfaceNumber = null)
     {
         if (string.IsNullOrWhiteSpace(devicesJson)) return null;
         try
@@ -38,6 +39,14 @@ public static class DeviceLayoutMap
                 if (vid is ushort v && !HexEquals(ReadString(entry, "vid"), v)) continue;
                 if (pid is ushort p && !HexEquals(ReadString(entry, "pid"), p)) continue;
                 if (usagePage is ushort page && !HexEquals(ReadString(entry, "usage_page"), page)) continue;
+                if (interfaceNumber is int iface)
+                {
+                    int entryInterface = 0;
+                    if (entry.TryGetProperty("interface_number", out var ifaceProp)
+                        && (ifaceProp.ValueKind != JsonValueKind.Number || !ifaceProp.TryGetInt32(out entryInterface)))
+                        continue;
+                    if (entryInterface != iface) continue;
+                }
                 int score = MatchPriority(entry, dmiBoard, biosVersion);
                 if (score < 0 || score <= bestScore) continue;
                 string? profile = ReadString(entry, "profile");
