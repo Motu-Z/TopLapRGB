@@ -94,16 +94,16 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $fdZip   = "TopLapRGB-$tag-win-x64-fd.zip"
           $scZip   = "TopLapRGB-$tag-win-x64.zip"
-          $hashes = @(
-            "$((Get-FileHash $fdZip -Algorithm SHA256).Hash.ToLower())  $fdZip"
-            "$((Get-FileHash $scZip -Algorithm SHA256).Hash.ToLower())  $scZip"
-          )
           Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
           Copy-Item -Path devices.json -Destination dist/fd/TopLapRGB/devices.json -Force
           Copy-Item -Path devices.json -Destination dist/sc/TopLapRGB/devices.json -Force
           Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
           Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
+          $hashes = @(
+            "$((Get-FileHash $fdZip -Algorithm SHA256).Hash.ToLower())  $fdZip"
+            "$((Get-FileHash $scZip -Algorithm SHA256).Hash.ToLower())  $scZip"
+          )
           if ($env:DIAG_CHANGED -eq 'true') {
             [xml]$diagProj = Get-Content -Path "tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" -Raw
             $diagVer = $diagProj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
