@@ -21,6 +21,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private const uint WmLButtonUp = 0x0202;
     private const uint WmRButtonUp = 0x0205;
     private const uint WmDpiChanged = 0x02E0;
+    private const uint WmTimer = 0x0113;
     private const uint WmThemeChanged = 0x031A;
     private const uint WmTrayIcon = 0x8000 + 1;
     private const uint WmExitTray = 0x8000 + 2;
@@ -35,6 +36,8 @@ internal sealed class TrayApplicationContext : IDisposable
     private const uint NifTip = 0x00000004;
 
     private const int SmCxSmIcon = 49;
+    private const uint ConsoleBoundsTimerId = 1;
+    private const uint ConsoleBoundsPollMs = 1500;
     private static readonly IntPtr IdiApplication = new(32512);
     private static int _classSequence;
 
@@ -58,6 +61,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private bool _darkTaskbar;
     private int _iconSize;
     private bool _disposed;
+    private WindowBounds? _lastSavedBounds;
 
     public TrayApplicationContext(
         TopLapRgbServer server,
@@ -104,6 +108,7 @@ internal sealed class TrayApplicationContext : IDisposable
         _fallbackIcon = LoadFallbackIcon(_iconSize, out _ownsFallbackIcon);
         _currentIcon = SelectTrayIcon(_darkTaskbar, _iconSize);
         AddTrayIcon();
+        SetTimer(_hwnd, ConsoleBoundsTimerId, ConsoleBoundsPollMs, IntPtr.Zero);
         Log("托盘图标：" + (_darkTaskbar ? "深色" : "浅色") + "任务栏 " + _iconSize + "px");
         RefreshStatus();
     }
@@ -193,6 +198,11 @@ internal sealed class TrayApplicationContext : IDisposable
         else if (msg == WmActivate)
         {
             RunUi(OpenConsole);
+            return IntPtr.Zero;
+        }
+        else if (msg == WmTimer && wParam == (IntPtr)ConsoleBoundsTimerId)
+        {
+            CaptureConsoleBounds();
             return IntPtr.Zero;
         }
         else if (msg == WmExitTray)
@@ -307,6 +317,7 @@ internal sealed class TrayApplicationContext : IDisposable
         _disposed = true;
 
         try { RemoveTrayIcon(); } catch { }
+        if (_hwnd != IntPtr.Zero) KillTimer(_hwnd, ConsoleBoundsTimerId);
         if (_currentIcon != IntPtr.Zero && _currentIcon != _fallbackIcon)
         {
             TrayIconSet.DestroyIconSafe(_currentIcon);
@@ -378,6 +389,22 @@ internal sealed class TrayApplicationContext : IDisposable
         ConsoleBrowserLauncher.Open(_consoleUrl, _server.Runtime.GetStateSnapshot().OpenInAppWindow);
     }
 
+    // 窗口存活期间低频采样位置，仅在变化时写盘；窗口关闭后自然停采，保留最后一次有效值。
+    private void CaptureConsoleBounds()
+    {
+        try
+        {
+            IntPtr hwnd = ConsoleBrowserLauncher.TryFindExistingWindow("TopLapRGB");
+            if (WindowBoundsStore.TryCapture(hwnd) is not { } bounds || bounds == _lastSavedBounds) return;
+            WindowBoundsStore.Write(bounds);
+            _lastSavedBounds = bounds;
+        }
+        catch (Exception ex)
+        {
+            Log("保存窗口位置失败：" + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
     private void SetBrightness(int percent)
     {
         var state = _server.Runtime.GetStateSnapshot();
@@ -398,6 +425,8 @@ internal sealed class TrayApplicationContext : IDisposable
     private async Task OnExitClick()
     {
         IntPtr hwnd = _hwnd;
+        // 退出兜底再采一次（正常由定时采样持续记录，关页广播发出去后窗口就没了）。
+        CaptureConsoleBounds();
         try
         {
             await _shutdownAsync().ConfigureAwait(false);
@@ -510,6 +539,13 @@ internal sealed class TrayApplicationContext : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetTimer(IntPtr hWnd, uint idEvent, uint elapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool KillTimer(IntPtr hWnd, uint idEvent);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? moduleName);

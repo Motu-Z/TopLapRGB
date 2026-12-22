@@ -27,7 +27,17 @@ internal static class ConsoleBrowserLauncher
         OpenDefaultBrowser(url, log);
     }
 
-    public static bool TryActivateExisting(string titleFragment, Action<string>? log = null)
+    public static bool TryActivateExisting(string exactTitle, Action<string>? log = null)
+    {
+        IntPtr found = TryFindExistingWindow(exactTitle, log);
+        if (found == IntPtr.Zero) return false;
+        ShowWindow(found, SwRestore);
+        SetForegroundWindow(found);
+        return true;
+    }
+
+    // 只查找、不激活：退出前据此保存窗口位置。
+    public static IntPtr TryFindExistingWindow(string exactTitle, Action<string>? log = null)
     {
         IntPtr found = IntPtr.Zero;
         try
@@ -39,7 +49,7 @@ internal static class ConsoleBrowserLauncher
                 if (length <= 0) return true;
                 var title = new StringBuilder(length + 1);
                 GetWindowTextW(hwnd, title, title.Capacity);
-                if (title.ToString().IndexOf(titleFragment, StringComparison.OrdinalIgnoreCase) < 0) return true;
+                if (!IsConsoleTitle(title.ToString(), exactTitle)) return true;
                 if (!IsBrowserWindow(hwnd)) return true;
                 found = hwnd;
                 return false;
@@ -48,12 +58,31 @@ internal static class ConsoleBrowserLauncher
         catch (Exception ex)
         {
             log?.Invoke("查找已有浏览器窗口失败：" + ex.Message);
-            return false;
+            return IntPtr.Zero;
         }
-        if (found == IntPtr.Zero) return false;
-        ShowWindow(found, SwRestore);
-        SetForegroundWindow(found);
-        return true;
+        return found;
+    }
+
+    // 只认控制台窗口标题（--app 窗口为精确标题；普通标签页带 " - 浏览器" 后缀），
+    // 剥掉零宽字符后再比对，避免 GitHub 仓库页等含关键字的无关窗口被误激活。
+    private static bool IsConsoleTitle(string title, string exactTitle)
+    {
+        string clean = StripZeroWidth(title);
+        return clean.Equals(exactTitle, StringComparison.OrdinalIgnoreCase)
+            || clean.StartsWith(exactTitle + " - ", StringComparison.OrdinalIgnoreCase)
+            || clean.StartsWith(exactTitle + " \u2014 ", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string StripZeroWidth(string value)
+    {
+        if (value.IndexOf('\u200B') < 0 && value.IndexOf('\u200C') < 0
+            && value.IndexOf('\u200D') < 0 && value.IndexOf('\uFEFF') < 0) return value;
+        var sb = new StringBuilder(value.Length);
+        foreach (char c in value)
+        {
+            if (c is not ('\u200B' or '\u200C' or '\u200D' or '\uFEFF')) sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     private static bool IsBrowserWindow(IntPtr hwnd)
@@ -112,6 +141,11 @@ internal static class ConsoleBrowserLauncher
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
+                if (WindowBoundsStore.LoadSanitized() is { } bounds)
+                {
+                    psi.ArgumentList.Add($"--window-position={bounds.X},{bounds.Y}");
+                    psi.ArgumentList.Add($"--window-size={bounds.Width},{bounds.Height}");
+                }
                 Process.Start(psi);
                 return true;
             }

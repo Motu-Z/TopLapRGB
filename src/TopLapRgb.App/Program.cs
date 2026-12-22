@@ -13,6 +13,7 @@ internal static class Program
 {
     private const string SingleInstanceMutexName = @"Local\TopLapRGB.SingleInstance";
     private const string ActivateEventName = @"Local\TopLapRGB.Activate";
+    private const string ConsoleTitle = "TopLapRGB";
     private const int AsfwAny = -1;
     private const int AttachParentProcess = -1;
     private const uint StdOutputHandle = unchecked((uint)-11);
@@ -47,14 +48,17 @@ internal static class Program
             return RunWatchAcpi();
         }
 
-        using var activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
-        using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool createdNew);
-        if (!createdNew)
+        using var activateEvent = TryCreateActivateEvent();
+        using var mutex = TryCreateSingleInstanceMutex(out bool createdNew);
+        if (!createdNew || mutex == null)
         {
+            // 已有实例，或命名锁因权限打不开：先发激活信号，再尝试唤回已有窗口。
             AllowSetForegroundWindow(AsfwAny);
-            try { activateEvent.Set(); }
-            catch { }
-            return 0;
+            try { activateEvent.Set(); } catch { }
+            bool activated = ConsoleBrowserLauncher.TryActivateExisting(ConsoleTitle);
+            if (activated) return 0;
+            if (!createdNew) return 0;  // 确认已有实例，激活信号已发出，交由它处理，不重复启动
+            // 命名锁打不开且找不到窗口：按独立实例继续，驱动层租约兜住硬件
         }
 
         try
@@ -68,7 +72,31 @@ internal static class Program
         }
         finally
         {
-            try { mutex.ReleaseMutex(); } catch { }
+            if (mutex != null)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+        }
+    }
+
+    private static EventWaitHandle TryCreateActivateEvent()
+    {
+        try { return new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName); }
+        catch
+        {
+            // 命名事件因权限不可用时退化为本地事件：跨进程唤回改用窗口枚举兜底。
+            return new EventWaitHandle(false, EventResetMode.AutoReset);
+        }
+    }
+
+    private static Mutex? TryCreateSingleInstanceMutex(out bool createdNew)
+    {
+        createdNew = true;
+        try { return new Mutex(initiallyOwned: true, SingleInstanceMutexName, out createdNew); }
+        catch
+        {
+            // 权限差异导致命名锁打不开时按独立实例继续；驱动层租约会阻止抢占硬件。
+            return null;
         }
     }
 
