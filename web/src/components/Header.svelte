@@ -1,5 +1,6 @@
 <script lang="ts">
   import TrLogo from './TrLogo.svelte';
+  import CustomSelect from './CustomSelect.svelte';
   import { store } from '../lib/store.svelte';
   import type { BatteryMode, ThemePref, UIRunMode, ViewId } from '../lib/types';
 
@@ -16,6 +17,10 @@
   const writeFailed = $derived(store.sync === 'error');
   const syncing = $derived(store.sync === 'pending' || store.sync === 'saving');
   const linkLost = $derived(store.ready && !store.online);
+  const deviceOptions = $derived(store.devices.map((d) => ({
+    value: d.deviceKey,
+    label: d.attached ? d.deviceKey : `${d.deviceKey} · ${store.t('deviceVirtual')}`,
+  })));
 
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
@@ -115,6 +120,18 @@
           </svg>
         </summary>
         <div class="header-menu-panel" role="group" aria-label={store.t('quickControls')}>
+          {#if store.devices.length > 1}
+            <div class="console-gsec">
+              <h4>{store.t('gDevice')}</h4>
+              <CustomSelect
+                compact
+                value={store.activeDeviceKey}
+                ariaLabel={store.t('gDevice')}
+                options={deviceOptions}
+                onchange={(v) => store.selectDevice(v)}
+              />
+            </div>
+          {/if}
           <div class="console-gsec">
             <h4>{store.t('gOutputMode')}</h4>
             <div class="segmented" data-cols="3">

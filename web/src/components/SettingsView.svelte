@@ -38,9 +38,14 @@
     { id: 'about', labelKey: 'setTabAbout', icon: 'M12 11v5M12 8h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z' },
   ];
 
+  const deviceOptions = $derived(store.devices.map((d) => ({
+    value: d.deviceKey,
+    label: d.attached ? d.deviceKey : `${d.deviceKey} · ${store.t('deviceVirtual')}`,
+  })));
   const capLabel = $derived(
     store.detected.cap === 'perkey' ? store.t('capPerKey')
       : store.detected.cap === '4zone' ? store.t('cap4Zone')
+      : store.detected.cap === 'none' ? store.t('capNone')
       : store.t('cap1Zone')
   );
   const powerLabel = $derived(
@@ -428,6 +433,20 @@
         <div class="card set-section">
           <h2>{store.t('setDeviceTitle')}</h2>
           <div class="settings-kv">
+            {#if store.devices.length > 0}
+              <div class="settings-kv-row">
+                <span class="k">{store.t('gDevice')}</span>
+                <div class="settings-kv-control" style="width:220px">
+                  <CustomSelect
+                    compact
+                    value={store.activeDeviceKey}
+                    ariaLabel={store.t('gDevice')}
+                    options={deviceOptions}
+                    onchange={(v) => store.selectDevice(v)}
+                  />
+                </div>
+              </div>
+            {/if}
             <div class="settings-kv-row"><span class="k">{store.t('gCap')}</span><span class="v">{capLabel}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('gPower')}</span><span class="v">{powerLabel}</span></div>
             <div class="settings-kv-row"><span class="k">{store.t('setRunMode')}</span><span class="v">{modeText}</span></div>

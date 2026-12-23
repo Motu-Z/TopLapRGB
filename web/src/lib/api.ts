@@ -7,8 +7,9 @@ import type {
   CalibrationLayoutSummary,
   CalibrationMode,
   CalibrationStepPayload,
+  DeviceLightingState,
+  GlobalLightingState,
   HotkeyConfig,
-  LightingState,
 } from './types';
 import { parseWsMessage } from './frame';
 
@@ -47,8 +48,17 @@ export async function fetchVersion(): Promise<string> {
   return typeof data.version === 'string' ? data.version : '';
 }
 
-export async function postState(state: LightingState): Promise<void> {
-  const res = await fetch('/api/state', {
+export async function postGlobalState(global: GlobalLightingState): Promise<void> {
+  const res = await fetch('/api/state/global', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify(global),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
+export async function postDeviceState(deviceKey: string, state: DeviceLightingState): Promise<void> {
+  const res = await fetch('/api/devices/' + encodeURIComponent(deviceKey) + '/state', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
     body: JSON.stringify(state),
@@ -74,20 +84,20 @@ export async function releaseAll(): Promise<void> {
   if (!res.ok) throw new Error('HTTP ' + res.status);
 }
 
-export async function postFirmwarePreset(presetId: string, persist: boolean): Promise<void> {
+export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string): Promise<void> {
   const res = await fetch('/api/firmware/preset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ presetId, persist }),
+    body: JSON.stringify({ presetId, persist, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
-export async function postFirmwareSave(persist: boolean): Promise<void> {
+export async function postFirmwareSave(persist: boolean, deviceKey?: string): Promise<void> {
   const res = await fetch('/api/firmware/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ persist }),
+    body: JSON.stringify({ persist, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }
@@ -108,31 +118,31 @@ export async function postHotkeys(config: HotkeyConfig): Promise<HotkeyConfig> {
   return res.json() as Promise<HotkeyConfig>;
 }
 
-export async function startCalibration(mode: CalibrationMode): Promise<CalibrationEvent> {
+export async function startCalibration(mode: CalibrationMode, deviceKey?: string): Promise<CalibrationEvent> {
   const res = await fetch('/api/calibration/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationEvent>;
 }
 
-export async function stepCalibration(payload: CalibrationStepPayload): Promise<CalibrationEvent> {
+export async function stepCalibration(payload: CalibrationStepPayload, deviceKey?: string): Promise<CalibrationEvent> {
   const res = await fetch('/api/calibration/step', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ ...payload, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationEvent>;
 }
 
-export async function exportCalibration(note?: string): Promise<CalibrationExportResponse> {
+export async function exportCalibration(note?: string, deviceKey?: string): Promise<CalibrationExportResponse> {
   const res = await fetch('/api/calibration/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ note }),
+    body: JSON.stringify({ note, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationExportResponse>;
@@ -154,10 +164,11 @@ export async function selectCalibrationLayout(payload: CalibrationLayoutRequest)
   return res.json() as Promise<CalibrationLayoutResponse>;
 }
 
-export async function stopCalibration(): Promise<CalibrationEvent> {
+export async function stopCalibration(deviceKey?: string): Promise<CalibrationEvent> {
   const res = await fetch('/api/calibration/stop', {
     method: 'POST',
-    headers: { 'X-Token': token },
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ deviceKey }),
     keepalive: true,
   });
   if (!res.ok) throw new Error(await errorMessage(res));
@@ -165,7 +176,7 @@ export async function stopCalibration(): Promise<CalibrationEvent> {
 }
 
 export interface SocketHandlers {
-  frame: (frame: Uint8Array) => void;
+  frame: (devIdx: number, epoch: number, frame: Uint8Array) => void;
   event: (payload: Uint8Array) => void;
   online: (online: boolean) => void;
   fps: (fps: number) => void;
@@ -206,7 +217,7 @@ export function createSocket(handlers: SocketHandlers): () => void {
       if (!msg) return;
       if (msg.kind === 'frame') {
         received++;
-        handlers.frame(msg.data);
+        handlers.frame(msg.devIdx, msg.epoch, msg.data);
       } else {
         handlers.event(msg.data);
       }

@@ -213,8 +213,9 @@
       if (now - lastAt < 30) return;
       lastAt = now;
       const dark = store.isDark();
-      const frame = getFrame();
-      const key = `${getSeq()}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
+      const devIdx = store.devIdx;
+      const frame = getFrame(devIdx);
+      const key = `${devIdx}|${getSeq(devIdx)}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
       if (key === lastKey) return;
       lastKey = key;
       if (mode === 'avatar') {

@@ -1,20 +1,21 @@
 import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postFirmwarePreset, postFirmwareSave, postHotkeys, postState, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
-import { setFrame } from './frame';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
-  BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, DetectedInfo, DeviceInfo, DcPolicy, EffectDef, FirmwareState,
-  GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState,
-  ParamDef, PowerEnv, PowerSource, RunMode, ThemePref, UIRunMode, ViewId, WireLayerState,
+  BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
+  DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
+  HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, ParamDef, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
+  ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
 const BLEND_FROM_WIRE: Record<string, BlendMode> = { Normal: 'normal', Add: 'add', Screen: 'screen', Multiply: 'multiply' };
 const BAT_TO_WIRE: Record<BatteryMode, DcPolicy> = { normal: 'Normal', powersave: 'PowerSave', off: 'Off' };
 const BAT_FROM_WIRE: Record<string, BatteryMode> = { Normal: 'normal', PowerSave: 'powersave', Off: 'off' };
-const CAP_FROM_WIRE: Record<string, HardwareCap> = { PerKey: 'perkey', FourZone: '4zone', OneZone: '1zone' };
+const CAP_FROM_WIRE: Record<string, HardwareCap> = { PerKey: 'perkey', FourZone: '4zone', OneZone: '1zone', None: 'none' };
 const RUN_FROM_WIRE: Record<string, UIRunMode> = { ActiveSoftware: 'software', FirmwareNative: 'firmware', Idle: 'idle' };
 const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', firmware: 'FirmwareNative', idle: 'Idle' };
 
@@ -23,9 +24,32 @@ const MAX_TARGET_FPS = 60;
 const MAX_DC_FPS = 30;
 const IDLE_PRESETS = [0, 10, 180];
 
-type ScalarFields = Pick<LightingState,
-  'hwCap' | 'runMode' | 'powerEnv' | 'brightness' | 'targetFps' | 'globalSpeedScale'
-  | 'useGlobalInput' | 'idleTimeoutSeconds' | 'dcPolicy' | 'dcMaxFps' | 'dcBrightnessCap' | 'dcSpeedScale' | 'openInAppWindow' | 'preferredPort'>;
+interface DeviceUi {
+  devIdx: number;
+  deviceKey: string;
+  driverId: string;
+  attached: boolean;
+  faulted: boolean;
+  leaseWarning: string;
+  capabilities: DeviceCapabilities;
+  firmware: FirmwareState;
+  layout: Layout;
+  keys: KeyGeom[];
+  canvasH: number;
+  layoutId: string;
+  syncMode: string;
+  coordRect: CoordRect;
+  brightness: number;
+  layers: LayerState[];
+  selectedId: number;
+}
+
+const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
+  primary: 'None', zoneCount: 0, role: 'Other', supportsCalibration: false,
+  supportsFirmwareRead: false, supportsFirmwarePersist: false, supportsIdleControl: false,
+};
+const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
+const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
 const PRESET_KEY = 'tlr.presets';
 const PRESET_BAK_KEY = 'tlr.presets.bak';
 const SKIP_KEY = 'tlr.skipHome';
@@ -193,13 +217,13 @@ class AppStore {
   brush = $state('#9bc0c9');
   erase = $state(false);
 
-  layout = $state<Layout | null>(null);
   effects = $state<EffectDef[]>([]);
-  firmware = $state<FirmwareState | null>(null);
-  hardwareAttached = $state(false);
-  hardwareFaulted = $state(false);
-  leaseWarning = $state('');
-  device = $state<DeviceInfo>({ attached: false, driverId: '', key: '', layoutId: '', layoutName: '' });
+  topologyEpoch = $state(0);
+  devices = $state<DeviceUi[]>([]);
+  activeKey = $state('');
+  systemCaps = $state<SystemCapabilities>({ audioAvailable: false, screenAvailable: false, telemetryAvailable: false, screenBackend: 'None' });
+  screen = $state<ScreenSettings>({ displayId: null, roi: null });
+  lastUsedPort = $state(0);
   appVersion = $state('');
   serverInfo = $state<{ preferredPort: number; actualPort: number; portFallback: boolean }>({ preferredPort: 0, actualPort: 0, portFallback: false });
   calibration = $state<CalibrationEvent>({
@@ -226,32 +250,17 @@ class AppStore {
     unlitLayoutKeys: null,
     localOverrides: null,
   });
-  capabilities = $state<Capabilities>({
-    audioAvailable: false,
-    screenAvailable: false,
-    telemetryAvailable: false,
-    firmwareRead: false,
-    firmwarePersist: false,
-    screenBackend: 'None',
-  });
   hotkeys = $state<HotkeyConfig>({
     enabled: true,
     brightnessStepPercent: 25,
     bindings: [],
   });
-  keys = $state<KeyGeom[]>([]);
-  canvasH = $state(506);
-
-  layers = $state<LayerState[]>([]);
-  selectedId = $state(0);
   customPresets = $state<CustomPreset[]>([]);
   toastVal = $state({ show: false, message: '' });
   paintVersion = $state(0);
 
-  hwCap = $state<HwCap>('PerKey');
   runMode = $state<RunMode>('ActiveSoftware');
   powerEnv = $state<PowerEnv>('AC');
-  brightness = $state(1);
   targetFps = $state(15);
   globalSpeedScale = $state(1);
   useGlobalInput = $state(true);
@@ -279,23 +288,50 @@ class AppStore {
   private chain: Promise<void> = Promise.resolve();
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private effectParamCache: Record<string, Record<string, string>> = {};
-  // 服务端已确认的标量值；本地值与之一致才允许被 /api/state 回显覆盖。
-  private confirmedScalars: ScalarFields = {
-    hwCap: 'PerKey',
-    runMode: 'ActiveSoftware',
-    powerEnv: 'AC',
-    brightness: 1,
-    targetFps: 15,
-    globalSpeedScale: 1,
-    useGlobalInput: true,
-    openInAppWindow: true,
-    preferredPort: 0,
-    idleTimeoutSeconds: 0,
-    dcPolicy: 'Normal',
-    dcMaxFps: 15,
-    dcBrightnessCap: 0.5,
-    dcSpeedScale: 0.7,
-  };
+  private confirmedGlobalJson = '';
+  private confirmedDeviceJson = new Map<string, string>();
+  private pendingGlobalJson = '';
+  private pendingDeviceKey = '';
+  private pendingDeviceJson = '';
+
+  get active(): DeviceUi | undefined {
+    return this.devices.find((d) => d.deviceKey === this.activeKey) ?? this.devices[0];
+  }
+  get activeDeviceKey(): string { return this.active?.deviceKey ?? ''; }
+  get devIdx(): number { return this.active?.devIdx ?? 0; }
+  get layout(): Layout | null { return this.active?.layout ?? null; }
+  get keys(): KeyGeom[] { return this.active?.keys ?? []; }
+  get canvasH(): number { return this.active?.canvasH ?? 506; }
+  get layers(): LayerState[] { return this.active?.layers ?? []; }
+  set layers(v: LayerState[]) { const a = this.active; if (a) a.layers = v; }
+  get selectedId(): number { return this.active?.selectedId ?? 0; }
+  set selectedId(v: number) { const a = this.active; if (a) a.selectedId = v; }
+  get brightness(): number { return this.active?.brightness ?? 1; }
+  set brightness(v: number) { const a = this.active; if (a) a.brightness = clamp(Number(v) || 0, 0, 1); }
+  get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
+  get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'PerKey'; }
+  get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }
+  get hardwareFaulted(): boolean { return this.devices.some((d) => d.faulted); }
+  get leaseWarning(): string { return this.active?.leaseWarning || this.devices.find((d) => d.leaseWarning)?.leaseWarning || ''; }
+  get device(): DeviceInfo {
+    const a = this.active;
+    return a
+      ? { attached: a.attached, driverId: a.driverId, key: a.deviceKey, layoutId: a.layout.id, layoutName: a.layout.name }
+      : { attached: false, driverId: '', key: '', layoutId: '', layoutName: '' };
+  }
+  get capabilities(): Capabilities {
+    const sc = this.systemCaps;
+    const ac = this.active?.capabilities;
+    return {
+      audioAvailable: sc.audioAvailable,
+      screenAvailable: sc.screenAvailable,
+      telemetryAvailable: sc.telemetryAvailable,
+      firmwareRead: ac?.supportsFirmwareRead ?? false,
+      firmwarePersist: ac?.supportsFirmwarePersist ?? false,
+      supportsCalibration: ac?.supportsCalibration ?? false,
+      screenBackend: sc.screenBackend || 'None',
+    };
+  }
 
   constructor() {
     this.buildAdapters();
@@ -485,12 +521,12 @@ class AppStore {
   }
 
   serialize(): LightingState {
-    const layers = [...this.layers].reverse().map((l) => this.toWireLayer(l));
+    const a = this.active;
     return {
       hwCap: this.hwCap,
       runMode: this.runMode,
       powerEnv: this.powerEnv,
-      brightness: clamp(this.brightness, 0, 1),
+      brightness: a?.brightness ?? 1,
       targetFps: clamp(Math.round(this.targetFps), 1, MAX_TARGET_FPS),
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
@@ -501,20 +537,45 @@ class AppStore {
       dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
       dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
-      layers,
+      layers: a ? [...a.layers].reverse().map((l) => this.toWireLayer(l)) : [],
+    };
+  }
+
+  private serializeGlobal(): GlobalLightingState {
+    return {
+      runMode: this.runMode,
+      targetFps: clamp(Math.round(this.targetFps) || 15, 1, MAX_TARGET_FPS),
+      globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
+      useGlobalInput: this.useGlobalInput,
+      idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
+      dcPolicy: this.dcPolicy,
+      dcMaxFps: clamp(Math.round(this.dcMaxFps) || 15, 1, MAX_DC_FPS),
+      dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
+      dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
+      openInAppWindow: this.openInAppWindow,
+      preferredPort: this.preferredPort,
+      lastUsedPort: this.lastUsedPort,
+      screen: { displayId: this.screen.displayId ?? null, roi: this.screen.roi ?? null },
+    };
+  }
+
+  private serializeDevice(a: DeviceUi): DeviceLightingState {
+    return {
+      layoutId: a.layout.id,
+      syncMode: a.syncMode === 'linked' ? 'linked' : 'independent',
+      coordRect: { x: clamp(a.coordRect.x, 0, 1), y: clamp(a.coordRect.y, 0, 1), w: clamp(a.coordRect.w, 0, 1), h: clamp(a.coordRect.h, 0, 1) },
+      brightness: clamp(a.brightness, 0, 1),
+      layers: [...a.layers].reverse().map((l) => this.toWireLayer(l)),
     };
   }
 
   private applyWire(st: Partial<LightingState>, keepSelection = false): void {
-    const prevSel = this.selectedLayer?.bid;
     const num = (v: unknown, def: number): number => {
       const n = typeof v === 'number' ? v : Number(v);
       return Number.isFinite(n) ? n : def;
     };
-    this.hwCap = st.hwCap === 'FourZone' || st.hwCap === 'OneZone' || st.hwCap === 'PerKey' ? st.hwCap : 'PerKey';
-    this.runMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
-    this.powerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
-    this.brightness = clamp(num(st.brightness, 1), 0, 1);
+    if (st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware') this.runMode = st.runMode;
+    if (st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC') this.powerEnv = st.powerEnv;
     this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
     this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     this.useGlobalInput = st.useGlobalInput !== false;
@@ -528,22 +589,191 @@ class AppStore {
     this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
     this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
-
-    const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
-    const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
-    if (!ui.length) {
-      const fx = this.effects.find((e) => this.isEffectSupported(e)) || this.effects[0];
-      ui.push(makeLayer(fx?.id || 'static', { params: defaultParams(fx) }));
-    }
-    this.layers = ui;
-    if (keepSelection && prevSel) {
-      const found = ui.find((l) => l.bid === prevSel);
-      this.selectedId = found ? found.id : ui[ui.length - 1].id;
-    } else {
-      this.selectedId = ui[ui.length - 1].id;
+    const a = this.active;
+    if (a) {
+      const prevBid = keepSelection ? a.layers.find((l) => l.id === a.selectedId)?.bid : undefined;
+      if (typeof st.brightness === 'number' && Number.isFinite(st.brightness)) a.brightness = clamp(st.brightness, 0, 1);
+      const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
+      const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
+      if (!ui.length) ui.push(this.chooseDefaultLayer(a));
+      a.layers = ui;
+      const found = prevBid ? ui.find((l) => l.bid === prevBid) : undefined;
+      a.selectedId = found ? found.id : ui[ui.length - 1].id;
     }
     this.paintVersion++;
     this.normalizeBoardMode();
+  }
+
+  private applyGlobalWire(g: Partial<GlobalLightingState>): void {
+    if (g.runMode === 'FirmwareNative' || g.runMode === 'Idle' || g.runMode === 'ActiveSoftware') this.runMode = g.runMode;
+    if (typeof g.targetFps === 'number') this.targetFps = clamp(Math.round(g.targetFps) || 15, 1, MAX_TARGET_FPS);
+    if (typeof g.globalSpeedScale === 'number') this.globalSpeedScale = clamp(g.globalSpeedScale, 0.25, 2);
+    if (typeof g.useGlobalInput === 'boolean') this.useGlobalInput = g.useGlobalInput;
+    if (typeof g.openInAppWindow === 'boolean') this.openInAppWindow = g.openInAppWindow;
+    if (typeof g.preferredPort === 'number') {
+      const pp = Math.round(g.preferredPort);
+      this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
+    }
+    if (typeof g.idleTimeoutSeconds === 'number') this.idleTimeoutSeconds = clamp(Math.round(g.idleTimeoutSeconds), 0, 86400);
+    if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
+    if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 15, 1, MAX_DC_FPS);
+    if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
+    if (typeof g.dcSpeedScale === 'number') this.dcSpeedScale = clamp(g.dcSpeedScale, 0.1, 2);
+    if (typeof g.lastUsedPort === 'number') this.lastUsedPort = g.lastUsedPort;
+    const sc = g.screen;
+    this.screen = sc && typeof sc === 'object'
+      ? { displayId: sc.displayId ?? null, roi: sc.roi ?? null }
+      : { displayId: null, roi: null };
+    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
+    this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
+  }
+
+  private chooseDefaultLayer(device: DeviceUi): LayerState {
+    const rank = CAP_RANK[device.capabilities.primary] ?? 3;
+    const usable = this.effects.filter((e) => this.effectAvailable(e));
+    const fx = usable.find((e) => (CAP_RANK[e.minCap] ?? 3) <= rank) || usable[0] || this.effects[0];
+    return makeLayer(fx?.id || 'static', { params: defaultParams(fx) });
+  }
+
+  private applyDeviceWire(device: DeviceUi, st: Partial<DeviceLightingState> | undefined | null, keepSelection: boolean): void {
+    const prevBid = keepSelection ? device.layers.find((l) => l.id === device.selectedId)?.bid : undefined;
+    const num = (v: unknown, def: number): number => {
+      const n = typeof v === 'number' ? v : Number(v);
+      return Number.isFinite(n) ? n : def;
+    };
+    const r = st?.coordRect;
+    device.coordRect = {
+      x: clamp(num(r?.x, 0), 0, 1),
+      y: clamp(num(r?.y, 0), 0, 1),
+      w: clamp(num(r?.w, 1), 0, 1),
+      h: clamp(num(r?.h, 1), 0, 1),
+    };
+    device.brightness = clamp(num(st?.brightness, 1), 0, 1);
+    device.syncMode = st?.syncMode === 'linked' ? 'linked' : 'independent';
+    device.layoutId = st?.layoutId || device.layout.id;
+    const wireLayers = Array.isArray(st?.layers) ? st!.layers.filter((w) => w && typeof w === 'object') : [];
+    const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
+    if (!ui.length) ui.push(this.chooseDefaultLayer(device));
+    device.layers = ui;
+    if (keepSelection && prevBid) {
+      const found = ui.find((l) => l.bid === prevBid);
+      device.selectedId = found ? found.id : ui[ui.length - 1].id;
+    } else {
+      device.selectedId = ui[ui.length - 1].id;
+    }
+    if (device === this.active) this.paintVersion++;
+  }
+
+  private buildDevice(e: DeviceStateResponse, keepSelection = false): DeviceUi {
+    const built = buildKeys(e.layout);
+    const device: DeviceUi = {
+      devIdx: e.devIdx,
+      deviceKey: e.deviceKey,
+      driverId: e.driverId ?? '',
+      attached: !!e.attached,
+      faulted: !!e.faulted,
+      leaseWarning: e.leaseWarning ?? '',
+      capabilities: e.capabilities ? { ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS },
+      firmware: e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] },
+      layout: e.layout,
+      keys: built.keys,
+      canvasH: built.height,
+      layoutId: e.state?.layoutId || e.layout.id,
+      syncMode: 'independent',
+      coordRect: { ...DEFAULT_COORD },
+      brightness: 1,
+      layers: [],
+      selectedId: 0,
+    };
+    this.applyDeviceWire(device, e.state, keepSelection);
+    return device;
+  }
+
+  private updateDeviceMeta(ui: DeviceUi, e: DeviceStateResponse): void {
+    ui.devIdx = e.devIdx;
+    ui.driverId = e.driverId ?? '';
+    ui.attached = !!e.attached;
+    ui.faulted = !!e.faulted;
+    ui.leaseWarning = e.leaseWarning ?? '';
+    ui.capabilities = e.capabilities ? { ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS };
+    ui.firmware = e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] };
+    ui.layout = e.layout;
+    const built = buildKeys(e.layout);
+    ui.keys = built.keys;
+    ui.canvasH = built.height;
+  }
+
+  private applyBootstrapResponse(b: Bootstrap, initial: boolean): void {
+    const prevEpoch = this.topologyEpoch;
+    const epoch = typeof b.topologyEpoch === 'number' ? b.topologyEpoch : 0;
+    this.topologyEpoch = epoch;
+    setExpectedEpoch(epoch, initial || epoch !== prevEpoch);
+    this.effects = normalizeEffects(b.effects || []);
+    const p: PowerEnv = b.powerEnv === 'DC' || b.powerEnv === 'None' ? b.powerEnv : 'AC';
+    this.powerEnv = p;
+    if (b.server) {
+      this.serverInfo = {
+        preferredPort: b.server.preferredPort ?? 0,
+        actualPort: b.server.actualPort ?? 0,
+        portFallback: !!b.server.portFallback,
+      };
+    }
+    const sc = b.capabilities;
+    if (sc) {
+      this.systemCaps = {
+        audioAvailable: !!sc.audioAvailable,
+        screenAvailable: !!sc.screenAvailable,
+        telemetryAvailable: !!sc.telemetryAvailable,
+        screenBackend: sc.screenBackend || 'None',
+      };
+    }
+
+    if (b.global) {
+      const clean = initial || JSON.stringify(this.serializeGlobal()) === this.confirmedGlobalJson;
+      if (clean) {
+        this.applyGlobalWire(b.global);
+        this.confirmedGlobalJson = JSON.stringify(this.serializeGlobal());
+      }
+    }
+
+    const incoming = Array.isArray(b.devices) ? b.devices : [];
+    const current = new Map(this.devices.map((d) => [d.deviceKey, d]));
+    const seen = new Set<string>();
+    const next: DeviceUi[] = [];
+    for (const e of incoming) {
+      if (!e || typeof e.deviceKey !== 'string' || !e.layout || seen.has(e.deviceKey)) continue;
+      seen.add(e.deviceKey);
+      const existing = current.get(e.deviceKey);
+      if (!existing) {
+        const ui = this.buildDevice(e, false);
+        this.confirmedDeviceJson.set(e.deviceKey, JSON.stringify(this.serializeDevice(ui)));
+        next.push(ui);
+        continue;
+      }
+      const curJson = JSON.stringify(this.serializeDevice(existing));
+      const confirmed = this.confirmedDeviceJson.get(e.deviceKey);
+      const clean = initial || confirmed === undefined || curJson === confirmed;
+      this.updateDeviceMeta(existing, e);
+      if (clean) {
+        this.applyDeviceWire(existing, e.state, true);
+        this.confirmedDeviceJson.set(e.deviceKey, JSON.stringify(this.serializeDevice(existing)));
+      }
+      next.push(existing);
+    }
+    for (const key of [...this.confirmedDeviceJson.keys()]) if (!seen.has(key)) this.confirmedDeviceJson.delete(key);
+    this.devices = next;
+    if (!this.activeKey || !seen.has(this.activeKey)) this.activeKey = next[0]?.deviceKey ?? '';
+    this.paintVersion++;
+  }
+
+  selectDevice(key: string): void {
+    if (!key || key === this.activeKey || !this.devices.some((d) => d.deviceKey === key)) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    if (this.pendingDeviceKey || this.pendingGlobalJson) this.flushSave();
+    this.activeKey = key;
+    this.normalizeBoardMode();
+    this.paintVersion++;
   }
 
   /* ---------- boot & persistence ---------- */
@@ -573,16 +803,9 @@ class AppStore {
 
     try {
       const b = await fetchBootstrap();
-      this.layout = b.layout;
-      this.effects = normalizeEffects(b.effects || []);
-      this.applyServerMeta(b);
-      const built = buildKeys(b.layout);
-      this.keys = built.keys;
-      this.canvasH = built.height;
-      this.suppressSave = true;
-      this.applyWire(b.state);
-      this.confirmedScalars = this.readScalars();
+      this.applyBootstrapResponse(b, true);
       this.ready = true;
+      this.suppressSave = true;
       this.startTracking();
       this.connectSocket();
       void this.refreshHotkeys();
@@ -602,28 +825,11 @@ class AppStore {
     }
   }
 
-  private applyServerMeta(b: Bootstrap): void {
-    this.firmware = b.firmware;
-    this.hardwareAttached = b.hardwareAttached ?? !!b.firmware?.supported;
-    this.hardwareFaulted = b.hardwareFaulted ?? false;
-    this.leaseWarning = typeof b.leaseWarning === 'string' ? b.leaseWarning : '';
-    if (b.device) this.device = { ...b.device };
-    if (b.server) this.serverInfo = { ...b.server };
-    this.capabilities = b.capabilities ?? {
-      audioAvailable: true,
-      screenAvailable: true,
-      telemetryAvailable: true,
-      firmwareRead: !!b.firmware?.canRead,
-      firmwarePersist: !!b.firmware?.canWritePersist,
-      screenBackend: 'None',
-    };
-  }
-
   private connectSocket(): void {
     this.closeSocket?.();
     let connectedOnce = false;
     this.closeSocket = createSocket({
-      frame: (f) => setFrame(f),
+      frame: (devIdx, epoch, f) => { setFrame(devIdx, epoch, f); },
       event: (payload) => this.handleSocketEvent(payload),
       online: (on) => {
         this.online = on;
@@ -661,6 +867,7 @@ class AppStore {
       conflicts: Array.isArray(ev.conflicts) ? ev.conflicts : null,
       unlitLayoutKeys: Array.isArray(ev.unlitLayoutKeys) ? ev.unlitLayoutKeys : null,
       localOverrides: ev.localOverrides && typeof ev.localOverrides === 'object' ? ev.localOverrides : null,
+      deviceKey: typeof ev.deviceKey === 'string' ? ev.deviceKey : null,
     };
   }
 
@@ -688,11 +895,15 @@ class AppStore {
       conflicts: null,
       unlitLayoutKeys: null,
       localOverrides: null,
+      deviceKey: null,
     };
   }
 
   private handleSocketEvent(payload: Uint8Array): void {
-    let msg: { type?: string; reason?: string; level?: string; message?: string } & Partial<CalibrationEvent>;
+    let msg: {
+      type?: string; reason?: string; level?: string; message?: string; topologyEpoch?: number;
+      deviceKey?: string; attached?: boolean; faulted?: boolean;
+    } & Partial<CalibrationEvent>;
     try {
       msg = JSON.parse(new TextDecoder().decode(payload));
     } catch {
@@ -701,6 +912,21 @@ class AppStore {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'state-dirty') {
       void this.pullState();
+    } else if (msg.type === 'devices-changed') {
+      if (typeof msg.topologyEpoch === 'number' && msg.topologyEpoch !== this.topologyEpoch) {
+        this.topologyEpoch = msg.topologyEpoch;
+        setExpectedEpoch(msg.topologyEpoch, true);
+      }
+      void this.pullState();
+    } else if (msg.type === 'device-state') {
+      if (typeof msg.deviceKey === 'string') {
+        const d = this.devices.find((x) => x.deviceKey === msg.deviceKey);
+        if (d) {
+          d.attached = !!msg.attached;
+          d.faulted = !!msg.faulted;
+        }
+      }
+      if (msg.reason === 'recovered' || msg.reason === 'attached' || msg.reason === 'detached') void this.pullState();
     } else if (msg.type === 'hw-event' && typeof msg.message === 'string' && msg.message) {
       this.toast(msg.message);
     } else if (msg.type === 'shutdown') {
@@ -710,7 +936,8 @@ class AppStore {
       window.close();
       setTimeout(() => { this.toast(this.t('appExited')); }, 300);
     } else if (msg.type === 'cal_event' && typeof msg.phase === 'string') {
-      this.applyCalibrationEvent(msg as CalibrationEvent);
+      const key = typeof msg.deviceKey === 'string' ? msg.deviceKey : null;
+      if (!key || !this.activeDeviceKey || key === this.activeDeviceKey) this.applyCalibrationEvent(msg as CalibrationEvent);
     }
   }
 
@@ -720,137 +947,10 @@ class AppStore {
     try {
       const b = await fetchBootstrap();
       if (seq !== this.pullSeq) return;
-      this.applyServerMeta(b);
-      this.applyServerScalars(b.state);
+      this.applyBootstrapResponse(b, false);
     } catch {
       /* 网络抖动或旧服务端无该字段时忽略 */
     }
-  }
-
-  private readScalars(): ScalarFields {
-    return {
-      hwCap: this.hwCap,
-      runMode: this.runMode,
-      powerEnv: this.powerEnv,
-      brightness: this.brightness,
-      targetFps: this.targetFps,
-      globalSpeedScale: this.globalSpeedScale,
-      useGlobalInput: this.useGlobalInput,
-      idleTimeoutSeconds: this.idleTimeoutSeconds,
-      dcPolicy: this.dcPolicy,
-      dcMaxFps: this.dcMaxFps,
-      dcBrightnessCap: this.dcBrightnessCap,
-      dcSpeedScale: this.dcSpeedScale,
-      openInAppWindow: this.openInAppWindow,
-      preferredPort: this.preferredPort,
-    };
-  }
-
-  private applyServerScalars(st: Partial<LightingState>): void {
-    const num = (v: unknown, def: number): number => {
-      const n = typeof v === 'number' ? v : Number(v);
-      return Number.isFinite(n) ? n : def;
-    };
-    const hwCap: HwCap = st.hwCap === 'FourZone' || st.hwCap === 'OneZone' || st.hwCap === 'PerKey' ? st.hwCap : 'PerKey';
-    const runMode: RunMode = st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware' ? st.runMode : 'ActiveSoftware';
-    const powerEnv: PowerEnv = st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC' ? st.powerEnv : 'AC';
-    const brightness = clamp(num(st.brightness, 1), 0, 1);
-    const targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
-    const globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
-    const useGlobalInput = st.useGlobalInput !== false;
-    const openInAppWindow = st.openInAppWindow !== false;
-    const ppRaw = Math.round(num(st.preferredPort, 0));
-    const preferredPort = (ppRaw === 0 || (ppRaw >= 1024 && ppRaw <= 65535)) ? ppRaw : 0;
-    const idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
-    const dcPolicy: DcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
-    const dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
-    const dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
-    const dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
-
-    const c = this.confirmedScalars;
-    const takeRunMode = this.runMode === c.runMode;
-    const takeBrightness = this.brightness === c.brightness;
-    const takeTargetFps = this.targetFps === c.targetFps;
-    const takeGlobalSpeedScale = this.globalSpeedScale === c.globalSpeedScale;
-    const takeUseGlobalInput = this.useGlobalInput === c.useGlobalInput;
-    const takeOpenInAppWindow = this.openInAppWindow === c.openInAppWindow;
-    const takePreferredPort = this.preferredPort === c.preferredPort;
-    const takeIdleTimeout = this.idleTimeoutSeconds === c.idleTimeoutSeconds;
-    const takeDcPolicy = this.dcPolicy === c.dcPolicy;
-    const takeDcMaxFps = this.dcMaxFps === c.dcMaxFps;
-    const takeDcBrightnessCap = this.dcBrightnessCap === c.dcBrightnessCap;
-    const takeDcSpeedScale = this.dcSpeedScale === c.dcSpeedScale;
-
-    const next = {
-      runMode: takeRunMode ? runMode : this.runMode,
-      brightness: takeBrightness ? brightness : this.brightness,
-      targetFps: takeTargetFps ? targetFps : this.targetFps,
-      globalSpeedScale: takeGlobalSpeedScale ? globalSpeedScale : this.globalSpeedScale,
-      useGlobalInput: takeUseGlobalInput ? useGlobalInput : this.useGlobalInput,
-      openInAppWindow: takeOpenInAppWindow ? openInAppWindow : this.openInAppWindow,
-      preferredPort: takePreferredPort ? preferredPort : this.preferredPort,
-      idleTimeoutSeconds: takeIdleTimeout ? idleTimeoutSeconds : this.idleTimeoutSeconds,
-      dcPolicy: takeDcPolicy ? dcPolicy : this.dcPolicy,
-      dcMaxFps: takeDcMaxFps ? dcMaxFps : this.dcMaxFps,
-      dcBrightnessCap: takeDcBrightnessCap ? dcBrightnessCap : this.dcBrightnessCap,
-      dcSpeedScale: takeDcSpeedScale ? dcSpeedScale : this.dcSpeedScale,
-    };
-    const changed = this.hwCap !== hwCap || this.powerEnv !== powerEnv
-      || this.runMode !== next.runMode || this.brightness !== next.brightness || this.targetFps !== next.targetFps
-      || this.globalSpeedScale !== next.globalSpeedScale || this.useGlobalInput !== next.useGlobalInput
-      || this.openInAppWindow !== next.openInAppWindow
-      || this.preferredPort !== next.preferredPort
-      || this.idleTimeoutSeconds !== next.idleTimeoutSeconds || this.dcPolicy !== next.dcPolicy
-      || this.dcMaxFps !== next.dcMaxFps || this.dcBrightnessCap !== next.dcBrightnessCap
-      || this.dcSpeedScale !== next.dcSpeedScale;
-    if (!changed) return;
-    this.suppressSave = true;
-    this.hwCap = hwCap;
-    this.powerEnv = powerEnv;
-    this.runMode = next.runMode;
-    this.brightness = next.brightness;
-    this.targetFps = next.targetFps;
-    this.globalSpeedScale = next.globalSpeedScale;
-    this.useGlobalInput = next.useGlobalInput;
-    this.openInAppWindow = next.openInAppWindow;
-    this.preferredPort = next.preferredPort;
-    this.idleTimeoutSeconds = next.idleTimeoutSeconds;
-    this.dcPolicy = next.dcPolicy;
-    this.dcMaxFps = next.dcMaxFps;
-    this.dcBrightnessCap = next.dcBrightnessCap;
-    this.dcSpeedScale = next.dcSpeedScale;
-    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
-    this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
-    c.hwCap = hwCap;
-    c.powerEnv = powerEnv;
-    if (takeRunMode) c.runMode = runMode;
-    if (takeBrightness) c.brightness = brightness;
-    if (takeTargetFps) c.targetFps = targetFps;
-    if (takeGlobalSpeedScale) c.globalSpeedScale = globalSpeedScale;
-    if (takeUseGlobalInput) c.useGlobalInput = useGlobalInput;
-    if (takeOpenInAppWindow) c.openInAppWindow = openInAppWindow;
-    if (takePreferredPort) c.preferredPort = preferredPort;
-    if (takeIdleTimeout) c.idleTimeoutSeconds = idleTimeoutSeconds;
-    if (takeDcPolicy) c.dcPolicy = dcPolicy;
-    if (takeDcMaxFps) c.dcMaxFps = dcMaxFps;
-    if (takeDcBrightnessCap) c.dcBrightnessCap = dcBrightnessCap;
-    if (takeDcSpeedScale) c.dcSpeedScale = dcSpeedScale;
-  }
-
-  private confirmSaved(snapshot: LightingState): void {
-    const c = this.confirmedScalars;
-    c.runMode = snapshot.runMode;
-    c.brightness = snapshot.brightness;
-    c.targetFps = snapshot.targetFps;
-    c.globalSpeedScale = snapshot.globalSpeedScale;
-    c.useGlobalInput = snapshot.useGlobalInput;
-    c.openInAppWindow = snapshot.openInAppWindow;
-    c.preferredPort = snapshot.preferredPort;
-    c.idleTimeoutSeconds = snapshot.idleTimeoutSeconds;
-    c.dcPolicy = snapshot.dcPolicy;
-    c.dcMaxFps = snapshot.dcMaxFps;
-    c.dcBrightnessCap = snapshot.dcBrightnessCap;
-    c.dcSpeedScale = snapshot.dcSpeedScale;
   }
 
   private async refreshHotkeys(): Promise<void> {
@@ -892,7 +992,7 @@ class AppStore {
 
   async switchFirmwarePreset(presetId: string, persist = false): Promise<string | null> {
     try {
-      await postFirmwarePreset(presetId, persist);
+      await postFirmwarePreset(presetId, persist, this.activeDeviceKey || undefined);
       await this.pullState();
       return null;
     } catch (e) {
@@ -904,7 +1004,7 @@ class AppStore {
 
   async saveFirmwareFrame(persist = false): Promise<string | null> {
     try {
-      await postFirmwareSave(persist);
+      await postFirmwareSave(persist, this.activeDeviceKey || undefined);
       await this.pullState();
       return null;
     } catch (e) {
@@ -931,11 +1031,14 @@ class AppStore {
 
   private trackAll(): void {
     void [
-      this.hwCap, this.runMode, this.powerEnv, this.brightness, this.targetFps,
-      this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow, this.preferredPort, this.idleTimeoutSeconds,
-      this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+      this.runMode, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
+      this.preferredPort, this.idleTimeoutSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+      this.screen.displayId, this.screen.roi,
     ];
-    for (const l of this.layers) {
+    const a = this.active;
+    if (!a) return;
+    void [a.brightness, a.syncMode, a.coordRect.x, a.coordRect.y, a.coordRect.w, a.coordRect.h];
+    for (const l of a.layers) {
       void [l.id, l.bid, l.fxId, l.enabled, l.blend, l.opacity, l.lumaKey];
       for (const k in l.params) void l.params[k];
       if (l.mask) {
@@ -948,6 +1051,10 @@ class AppStore {
 
   private scheduleSave(): void {
     if (!this.ready) return;
+    const a = this.active;
+    this.pendingGlobalJson = JSON.stringify(this.serializeGlobal());
+    this.pendingDeviceKey = a?.deviceKey ?? '';
+    this.pendingDeviceJson = a ? JSON.stringify(this.serializeDevice(a)) : '';
     this.sync = 'pending';
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flushSave(), 60);
@@ -955,13 +1062,32 @@ class AppStore {
 
   private flushSave(): void {
     if (!this.ready) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
     const seq = ++this.saveSeq;
+    const globalJson = this.pendingGlobalJson || JSON.stringify(this.serializeGlobal());
+    const deviceKey = this.pendingDeviceKey;
+    const deviceJson = this.pendingDeviceJson;
+    const sendGlobal = globalJson !== this.confirmedGlobalJson;
+    const sendDevice = !!deviceKey && !!deviceJson && deviceJson !== (this.confirmedDeviceJson.get(deviceKey) ?? '');
+    if (!sendGlobal && !sendDevice) {
+      if (seq === this.saveSeq) {
+        this.sync = 'ok';
+        this.syncError = '';
+      }
+      return;
+    }
     this.sync = 'saving';
-    const snapshot = this.serialize();
     this.chain = this.chain.then(async () => {
       try {
-        await postState(snapshot);
-        this.confirmSaved(snapshot);
+        if (sendGlobal) {
+          await postGlobalState(JSON.parse(globalJson) as GlobalLightingState);
+          this.confirmedGlobalJson = globalJson;
+        }
+        if (sendDevice) {
+          await postDeviceState(deviceKey, JSON.parse(deviceJson) as DeviceLightingState);
+          this.confirmedDeviceJson.set(deviceKey, deviceJson);
+        }
         if (seq === this.saveSeq) {
           this.sync = 'ok';
           this.syncError = '';
@@ -971,8 +1097,8 @@ class AppStore {
         if (seq === this.saveSeq) {
           this.sync = 'error';
           this.syncError = msg;
-          this.toast(this.t('saveFail') + msg);
         }
+        this.toast(this.t('saveFail') + msg);
       }
     });
   }
@@ -1371,7 +1497,8 @@ class AppStore {
       app: 'TopLapRGB',
       appVersion: this.appVersion || null,
       timestamp: new Date().toISOString(),
-      hwCap: this.hwCap,
+      topologyEpoch: this.topologyEpoch,
+      activeDeviceKey: this.activeDeviceKey || null,
       powerEnv: this.powerEnv,
       runMode: this.runMode,
       hardwareAttached: this.hardwareAttached,
@@ -1379,26 +1506,34 @@ class AppStore {
       leaseWarning: this.leaseWarning || null,
       targetFps: this.targetFps,
       effectiveFps: this.effectiveFps,
-      brightness: Math.round(this.brightness * 100),
       globalSpeedScale: this.globalSpeedScale,
       useGlobalInput: this.useGlobalInput,
-      layout: this.layout?.id ?? null,
-      keyCount: this.keys.length,
-      device: {
-        driverId: this.device.driverId,
-        key: this.device.key,
-        layoutId: this.device.layoutId,
-        layoutName: this.device.layoutName,
-      },
       server: {
         preferredPort: this.serverInfo.preferredPort,
         actualPort: this.serverInfo.actualPort,
         portFallback: this.serverInfo.portFallback,
       },
-      layers: this.layers.map((l) => ({ fxId: l.fxId, enabled: l.enabled })),
-      firmwareSupported: !!this.firmware?.supported,
-      firmwarePreset: this.firmware?.activePreset ?? null,
       capabilities: this.capabilities,
+      devices: this.devices.map((d) => ({
+        devIdx: d.devIdx,
+        key: d.deviceKey,
+        driverId: d.driverId,
+        attached: d.attached,
+        faulted: d.faulted,
+        leaseWarning: d.leaseWarning || null,
+        primary: d.capabilities.primary,
+        zoneCount: d.capabilities.zoneCount,
+        role: d.capabilities.role,
+        supportsCalibration: d.capabilities.supportsCalibration,
+        supportsFirmwareRead: d.capabilities.supportsFirmwareRead,
+        supportsFirmwarePersist: d.capabilities.supportsFirmwarePersist,
+        layoutId: d.layout.id,
+        keyCount: d.keys.length,
+        brightness: Math.round(d.brightness * 100),
+        layers: d.layers.map((l) => ({ fxId: l.fxId, enabled: l.enabled })),
+        firmwareSupported: !!d.firmware?.supported,
+        firmwarePreset: d.firmware?.activePreset ?? null,
+      })),
       online: this.online,
     }, null, 2);
   }

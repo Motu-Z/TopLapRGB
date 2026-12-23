@@ -3,7 +3,7 @@ export type Lang = 'zh' | 'en';
 export type ThemePref = 'auto' | 'light' | 'dark';
 export type BoardMode = 'trigger' | 'paint' | 'mask';
 
-export type HardwareCap = 'perkey' | '4zone' | '1zone';
+export type HardwareCap = 'perkey' | '4zone' | '1zone' | 'none';
 export type PowerSource = 'ac' | 'dc';
 export type UIRunMode = 'software' | 'firmware' | 'idle';
 export type BatteryMode = 'normal' | 'powersave' | 'off';
@@ -11,7 +11,8 @@ export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply';
 
 /* Wire types (exact JSON shape of /api/state). */
 
-export type HwCap = 'PerKey' | 'FourZone' | 'OneZone';
+export type HwCap = 'PerKey' | 'FourZone' | 'OneZone' | 'None';
+export type DeviceRole = 'PrimaryKeyboard' | 'SecondaryKeyboard' | 'LightBar' | 'Logo' | 'LampArray' | 'Other';
 export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
 export type PowerEnv = 'AC' | 'DC' | 'None';
 export type DcPolicy = 'Normal' | 'PowerSave' | 'Off';
@@ -80,6 +81,25 @@ export interface FirmwareState {
   presets: FirmwarePreset[];
 }
 
+export interface SystemCapabilities {
+  audioAvailable: boolean;
+  screenAvailable: boolean;
+  telemetryAvailable: boolean;
+  screenBackend?: string;
+}
+
+export interface DeviceCapabilities {
+  primary: HwCap;
+  zoneCount: number;
+  role: DeviceRole;
+  supportsCalibration: boolean;
+  supportsFirmwareRead: boolean;
+  supportsFirmwarePersist: boolean;
+  supportsIdleControl: boolean;
+  groupId?: string | null;
+  coordRect?: CoordRect | null;
+}
+
 export interface Capabilities {
   audioAvailable: boolean;
   screenAvailable: boolean;
@@ -88,6 +108,78 @@ export interface Capabilities {
   firmwarePersist: boolean;
   supportsCalibration?: boolean;
   screenBackend?: string;
+}
+
+export interface CoordRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ScreenSettings {
+  displayId?: string | null;
+  roi?: unknown;
+}
+
+export interface GlobalLightingState {
+  runMode: RunMode;
+  targetFps: number;
+  globalSpeedScale: number;
+  useGlobalInput: boolean;
+  idleTimeoutSeconds: number;
+  dcPolicy: DcPolicy;
+  dcMaxFps: number;
+  dcBrightnessCap: number;
+  dcSpeedScale: number;
+  openInAppWindow: boolean;
+  preferredPort: number;
+  lastUsedPort: number;
+  screen?: ScreenSettings | null;
+}
+
+export interface DeviceLightingState {
+  layoutId: string;
+  syncMode: string;
+  coordRect: CoordRect;
+  brightness: number;
+  layers: WireLayerState[];
+}
+
+export interface DeviceStateResponse {
+  devIdx: number;
+  deviceKey: string;
+  driverId: string;
+  attached: boolean;
+  faulted: boolean;
+  leaseWarning: string;
+  capabilities: DeviceCapabilities;
+  firmware: FirmwareState;
+  layout: Layout;
+  state: DeviceLightingState;
+}
+
+export interface StateResponse {
+  topologyEpoch: number;
+  powerEnv: PowerEnv;
+  server: ServerInfo;
+  capabilities: SystemCapabilities;
+  global: GlobalLightingState;
+  effects: EffectDef[];
+  devices: DeviceStateResponse[];
+}
+
+export interface DevicesChangedEvent {
+  type: 'devices-changed';
+  topologyEpoch: number;
+}
+
+export interface DeviceStateEvent {
+  type: 'device-state';
+  deviceKey: string;
+  attached: boolean;
+  faulted: boolean;
+  reason: string;
 }
 
 export type CalibrationMode = 'check' | 'unknown' | 'all' | 'layout';
@@ -115,6 +207,7 @@ export interface CalibrationLayoutSummary {
 export interface CalibrationLayoutRequest {
   layoutId?: string;
   layoutJson?: string;
+  deviceKey?: string;
 }
 
 export interface CalibrationLayoutResponse {
@@ -168,6 +261,7 @@ export interface CalibrationEvent {
   conflicts?: CalibrationConflict[] | null;
   unlitLayoutKeys?: CalibrationUnlitKey[] | null;
   localOverrides?: Record<string, number> | null;
+  deviceKey?: string | null;
 }
 
 export interface CalibrationStepPayload {
@@ -269,18 +363,7 @@ export interface ServerInfo {
   portFallback: boolean;
 }
 
-export interface Bootstrap {
-  layout: Layout;
-  effects: EffectDef[];
-  firmware: FirmwareState;
-  state: LightingState;
-  hardwareAttached?: boolean;
-  hardwareFaulted?: boolean;
-  leaseWarning?: string;
-  capabilities?: Capabilities;
-  device?: DeviceInfo;
-  server?: ServerInfo;
-}
+export type Bootstrap = StateResponse;
 
 /* UI layer model (numeric id, normalized blend names, Set mask). */
 

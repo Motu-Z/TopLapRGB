@@ -35,6 +35,7 @@
   let layout = $state<Layout | null>(null);
   let layoutList = $state<CalibrationLayoutSummary[]>([]);
   let layoutImportInput = $state<HTMLInputElement>();
+  let calDeviceKey = $state('');
 
   const cal = $derived(store.calibration);
   const verifyResults = $derived(cal.verifyResults ?? []);
@@ -108,7 +109,7 @@
 
   function onBeforeUnload(): void {
     if (isActive) {
-      void stopCalibration();
+      void stopCalibration(calDeviceKey || undefined);
     }
   }
 
@@ -116,7 +117,7 @@
     if (inputFocused) return;
     inputFocused = true;
     try {
-      const ev = await stepCalibration({ action: 'pause_capture' });
+      const ev = await stepCalibration({ action: 'pause_capture' }, calDeviceKey || undefined);
       store.applyCalibrationEvent(ev);
     } catch {
       /* ignore transient errors */
@@ -127,7 +128,7 @@
     if (!inputFocused) return;
     inputFocused = false;
     try {
-      const ev = await stepCalibration({ action: 'resume_capture' });
+      const ev = await stepCalibration({ action: 'resume_capture' }, calDeviceKey || undefined);
       store.applyCalibrationEvent(ev);
     } catch {
       /* ignore transient errors */
@@ -151,9 +152,10 @@
     resetInteraction();
     note = '';
     layout = store.layout;
+    calDeviceKey = store.activeDeviceKey;
     try {
       const [ev, list] = await Promise.all([
-        startCalibration('check'),
+        startCalibration('check', calDeviceKey || undefined),
         fetchCalibrationLayouts().catch(() => [] as CalibrationLayoutSummary[]),
       ]);
       store.applyCalibrationEvent(ev);
@@ -171,7 +173,7 @@
     errorMsg = '';
     statusMsg = '';
     try {
-      const ev = await stepCalibration(payload);
+      const ev = await stepCalibration(payload, calDeviceKey || undefined);
       store.applyCalibrationEvent(ev);
       return true;
     } catch (err) {
@@ -188,7 +190,7 @@
     busy = true;
     errorMsg = '';
     try {
-      const res = await selectCalibrationLayout({ layoutId });
+      const res = await selectCalibrationLayout({ layoutId, deviceKey: calDeviceKey || undefined });
       layout = res.layout;
       store.applyCalibrationEvent(res.event);
       resetInteraction();
@@ -209,7 +211,7 @@
     busy = true;
     errorMsg = '';
     try {
-      const res = await selectCalibrationLayout({ layoutJson: text });
+      const res = await selectCalibrationLayout({ layoutJson: text, deviceKey: calDeviceKey || undefined });
       layout = res.layout;
       store.applyCalibrationEvent(res.event);
       if (!layoutList.some((l) => l.id === res.layout.id)) {
@@ -321,7 +323,7 @@
     errorMsg = '';
     statusMsg = '';
     try {
-      const ev = await stepCalibration({ action: 'apply_overrides' });
+      const ev = await stepCalibration({ action: 'apply_overrides' }, calDeviceKey || undefined);
       store.applyCalibrationEvent(ev);
       statusMsg = store.t('calApplyDone');
     } catch (err) {
@@ -337,7 +339,7 @@
     errorMsg = '';
     statusMsg = '';
     try {
-      const ev = await stepCalibration({ action: 'restore_defaults' });
+      const ev = await stepCalibration({ action: 'restore_defaults' }, calDeviceKey || undefined);
       store.applyCalibrationEvent(ev);
       statusMsg = store.t('calRestoreDone');
     } catch (err) {
@@ -349,7 +351,7 @@
 
   async function ensureExport(): Promise<CalibrationExportResponse | null> {
     try {
-      const res = await exportCalibration(note.trim() || undefined);
+      const res = await exportCalibration(note.trim() || undefined, calDeviceKey || undefined);
       lastExport = res;
       return res;
     } catch (err) {
@@ -419,7 +421,7 @@
     }
     if (isActive) {
       try {
-        const ev = await stopCalibration();
+        const ev = await stopCalibration(calDeviceKey || undefined);
         store.applyCalibrationEvent(ev);
       } catch {
         store.resetCalibrationLocal();
@@ -452,7 +454,7 @@
     window.removeEventListener('keydown', onCaptureKeyDown, { capture: true });
     window.removeEventListener('beforeunload', onBeforeUnload);
     if (isActive) {
-      void stopCalibration();
+      void stopCalibration(calDeviceKey || undefined);
       store.resetCalibrationLocal();
     }
   });
