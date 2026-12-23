@@ -198,7 +198,7 @@ internal static class Program
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TopLapRgb",
             "toplaprgb-state.json");
-        var loaded = HotkeyConfigJson.ReadStateDocument(statePath, msg => Console.WriteLine("[状态] " + msg));
+        var loaded = HotkeyConfigJson.ReadStateDocument(statePath, msg => Console.WriteLine("[状态] " + msg), device?.Key.Value);
         var state = loaded.State;
         var hotkeys = loaded.Hotkeys;
         state.PowerEnv = powerMonitor.Current;
@@ -217,12 +217,7 @@ internal static class Program
             await saveGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                string? dir = Path.GetDirectoryName(statePath);
-                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string json = HotkeyConfigJson.SerializeStateDocument(layout.Id, snapshot, hotkeys);
-                string temp = statePath + ".tmp";
-                await File.WriteAllTextAsync(temp, json, token).ConfigureAwait(false);
-                File.Move(temp, statePath, overwrite: true);
+                HotkeyConfigJson.WriteStateFile(statePath, layout.Id, snapshot, hotkeys, device?.Key.Value);
             }
             finally
             {
@@ -251,10 +246,10 @@ internal static class Program
             Hotkeys = hotkeys,
             HotkeysChanged = hk =>
             {
-                hotkeys = hk;
                 saveGate.Wait();
                 try
                 {
+                    hotkeys = hk;
                     HotkeyConfigJson.WriteHotkeysToStateFile(statePath, hk, msg => Console.WriteLine("[热键] " + msg));
                 }
                 finally

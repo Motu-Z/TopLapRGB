@@ -1703,6 +1703,114 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public void StateDocumentV2_MigratesV1LayoutAndClaimsPreferredDeviceKey()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v2-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "toplaprgb-state.json");
+            File.WriteAllText(path, """
+                {
+                  "layoutId": "tongfang-gm5-ansi-85",
+                  "state": {
+                    "runMode": "Idle",
+                    "brightness": 0.65,
+                    "targetFps": 30,
+                    "globalSpeedScale": 1.2,
+                    "unknownFutureField": 123,
+                    "layers": [
+                      { "id": "l1", "effect": "static", "visible": true, "blend": "Normal", "opacity": 1 }
+                    ]
+                  },
+                  "hotkeys": { "enabled": false, "brightnessStepPercent": 50, "bindings": [ { "code": 300, "action": "brightnessUp" } ] }
+                }
+                """);
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path, preferredDeviceKey: "hid:048D:6006:FF03:1");
+            Assert.Equal(RunMode.Idle, loaded.State.RunMode);
+            Assert.Equal(0.65, loaded.State.Brightness, 6);
+            Assert.Equal(30, loaded.State.TargetFps);
+            Assert.Equal(1.2, loaded.State.GlobalSpeedScale, 6);
+            Assert.Single(loaded.State.Layers);
+            Assert.Equal("static", loaded.State.Layers[0].Effect);
+            Assert.False(loaded.Hotkeys.Enabled);
+            Assert.Equal(50, loaded.Hotkeys.BrightnessStepPercent);
+            Assert.Equal(HotkeyAction.BrightnessUp, loaded.Hotkeys.Bindings![0].Action);
+
+            string migrated = HotkeyConfigJson.SerializeStateDocument("tongfang-gm5-ansi-85", loaded.State, loaded.Hotkeys, "hid:048D:6006:FF03:1");
+            using var doc = JsonDocument.Parse(migrated);
+            var root = doc.RootElement;
+            Assert.Equal(2, root.GetProperty("version").GetInt32());
+            Assert.Equal("Idle", root.GetProperty("global").GetProperty("runMode").GetString());
+            Assert.Equal(0.65, root.GetProperty("global").GetProperty("brightness").GetDouble());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("global").GetProperty("screen").GetProperty("displayId").ValueKind);
+            var device = root.GetProperty("devices").GetProperty("hid:048D:6006:FF03:1");
+            Assert.Equal("tongfang-gm5-ansi-85", device.GetProperty("layoutId").GetString());
+            Assert.Equal("static", device.GetProperty("layers")[0].GetProperty("effect").GetString());
+            Assert.Equal("independent", device.GetProperty("syncMode").GetString());
+            Assert.Equal(1, device.GetProperty("coordRect").GetProperty("w").GetDouble());
+            Assert.Equal(50, root.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+
+            string keyed = Path.Combine(dir, "keyed.json");
+            File.WriteAllText(keyed, migrated);
+            var byKey = HotkeyConfigJson.ReadStateDocument(keyed, preferredDeviceKey: "hid:048D:6006:FF03:1");
+            Assert.Equal(RunMode.Idle, byKey.State.RunMode);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocumentV2_BadNodesFallBackAndHotkeyUpdatePreservesDevices()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v2-bad-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string bad = Path.Combine(dir, "bad.json");
+            File.WriteAllText(bad, "{\"version\":2,\"global\":{\"brightness\":\"oops\"},\"devices\":{\"default\":{\"layers\":\"oops\"}}}");
+            var logs = new List<string>();
+            var fallback = HotkeyConfigJson.ReadStateDocument(bad, logs.Add);
+            Assert.Equal(1, fallback.State.Brightness);
+            Assert.Equal("wave", fallback.State.Layers[0].Effect);
+            Assert.Empty(fallback.Hotkeys.Bindings!);
+            Assert.NotEmpty(logs);
+
+            string path = Path.Combine(dir, "keep.json");
+            var state = DefaultState.Create();
+            state.Brightness = 0.3;
+            var initial = new HotkeyConfig { Enabled = true, BrightnessStepPercent = 10, Bindings = [] };
+            HotkeyConfigJson.WriteStateFile(path, "generic", state, initial, "hid:048D:6006:FF03:1");
+            string before = File.ReadAllText(path);
+            using (var doc = JsonDocument.Parse(before))
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty("hid:048D:6006:FF03:1", out _));
+
+            var updated = new HotkeyConfig
+            {
+                Enabled = false,
+                BrightnessStepPercent = 40,
+                Bindings = [new HotkeyBinding { Code = 300, Action = HotkeyAction.BrightnessUp }],
+            };
+            HotkeyConfigJson.WriteHotkeysToStateFile(path, updated);
+            Assert.False(File.Exists(path + ".tmp"));
+            var reloaded = HotkeyConfigJson.ReadStateDocument(path, preferredDeviceKey: "hid:048D:6006:FF03:1");
+            Assert.Equal(0.3, reloaded.State.Brightness, 6);
+            Assert.False(reloaded.Hotkeys.Enabled);
+            Assert.Equal(40, reloaded.Hotkeys.BrightnessStepPercent);
+            Assert.Equal(300, reloaded.Hotkeys.Bindings![0].Code);
+            using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty("hid:048D:6006:FF03:1", out _));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void StateDocumentSerialization_PreservesHotkeysAcrossStateUpdates()
     {
         var hotkeys = new HotkeyConfig
@@ -1725,12 +1833,20 @@ public class HostRuntimeTests
 
         using var doc1 = JsonDocument.Parse(first);
         using var doc2 = JsonDocument.Parse(second);
-        Assert.Equal(0.5, doc1.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
-        Assert.Equal(0.9, doc2.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
-        Assert.Equal("ActiveSoftware", doc2.RootElement.GetProperty("state").GetProperty("runMode").GetString());
-        Assert.Equal(doc1.RootElement.GetProperty("hotkeys").GetRawText(), doc2.RootElement.GetProperty("hotkeys").GetRawText());
+        Assert.Equal(2, doc1.RootElement.GetProperty("version").GetInt32());
+        var global1 = doc1.RootElement.GetProperty("global");
+        var global2 = doc2.RootElement.GetProperty("global");
+        Assert.Equal(0.5, global1.GetProperty("brightness").GetDouble());
+        Assert.Equal(0.9, global2.GetProperty("brightness").GetDouble());
+        Assert.Equal("ActiveSoftware", global2.GetProperty("runMode").GetString());
+        Assert.Equal(global1.GetProperty("hotkeys").GetRawText(), global2.GetProperty("hotkeys").GetRawText());
+        var device2 = doc2.RootElement.GetProperty("devices").GetProperty("default");
+        Assert.Equal("tongfang-ansi-101", device2.GetProperty("layoutId").GetString());
+        Assert.Equal("independent", device2.GetProperty("syncMode").GetString());
+        Assert.Equal(0.9, device2.GetProperty("brightness").GetDouble());
+        Assert.Single(device2.GetProperty("layers").EnumerateArray());
 
-        var node = doc2.RootElement.GetProperty("hotkeys");
+        var node = global2.GetProperty("hotkeys");
         Assert.Equal(10, node.GetProperty("brightnessStepPercent").GetInt32());
         Assert.Equal(200, node.GetProperty("bindings")[0].GetProperty("code").GetInt32());
         Assert.Equal("brightnessDown", node.GetProperty("bindings")[0].GetProperty("action").GetString());
@@ -3438,20 +3554,29 @@ public class HostRuntimeTests
             string nested = Path.Combine(dir, "sub", "state.json");
             HotkeyConfigJson.WriteHotkeysToStateFile(nested, config, logs.Add);
             Assert.True(File.Exists(nested));
+            Assert.False(File.Exists(nested + ".tmp"));
             var read = HotkeyConfigJson.ReadFromStateFile(nested, logs.Add);
             Assert.Equal(10, read.BrightnessStepPercent);
             Assert.Equal(2, read.Bindings!.Count);
             Assert.Equal(200, read.Bindings[0].Code);
             Assert.Equal(HotkeyAction.BrightnessUp, read.Bindings[1].Action);
+            using (var doc = JsonDocument.Parse(File.ReadAllText(nested)))
+            {
+                Assert.Equal(2, doc.RootElement.GetProperty("version").GetInt32());
+                Assert.Equal(10, doc.RootElement.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+                Assert.Equal("default", doc.RootElement.GetProperty("devices").EnumerateObject().Single().Name);
+            }
 
             string existing = Path.Combine(dir, "existing.json");
-            File.WriteAllText(existing, "{\"layoutId\":\"generic\",\"state\":{\"brightness\":0.4}}");
+            File.WriteAllText(existing, "{\"layoutId\":\"generic\",\"state\":{\"brightness\":0.4,\"layers\":[]}}");
             HotkeyConfigJson.WriteHotkeysToStateFile(existing, config, logs.Add);
             using (var doc = JsonDocument.Parse(File.ReadAllText(existing)))
             {
-                Assert.Equal("generic", doc.RootElement.GetProperty("layoutId").GetString());
-                Assert.Equal(0.4, doc.RootElement.GetProperty("state").GetProperty("brightness").GetDouble());
-                Assert.Equal(10, doc.RootElement.GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+                var root = doc.RootElement;
+                Assert.Equal(2, root.GetProperty("version").GetInt32());
+                Assert.Equal(0.4, root.GetProperty("global").GetProperty("brightness").GetDouble());
+                Assert.Equal(10, root.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+                Assert.Equal("generic", root.GetProperty("devices").GetProperty("default").GetProperty("layoutId").GetString());
             }
             var reread = HotkeyConfigJson.ReadFromStateFile(existing);
             Assert.Equal(200, reread.Bindings![0].Code);
