@@ -386,12 +386,14 @@ internal sealed class TrayApplicationContext : IDisposable
     private void OpenConsole()
     {
         if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) return;
-        ConsoleBrowserLauncher.Open(_consoleUrl, _server.Runtime.GetStateSnapshot().OpenInAppWindow);
+        var state = _server.Runtime.GetStateSnapshot();
+        ConsoleBrowserLauncher.Open(_consoleUrl, state.OpenInAppWindow, state.RememberWindowBounds);
     }
 
     // 仅控制台窗口在前台时低频采样，位置变化才写盘；退出时再兜底采一次。
     private void CaptureConsoleBoundsIfForeground()
     {
+        if (!_server.Runtime.GetStateSnapshot().RememberWindowBounds) return;
         IntPtr hwnd = ConsoleBrowserLauncher.TryGetForegroundConsoleWindow("TopLapRGB");
         if (hwnd != IntPtr.Zero) SaveConsoleBounds(hwnd);
     }
@@ -434,7 +436,7 @@ internal sealed class TrayApplicationContext : IDisposable
     {
         IntPtr hwnd = _hwnd;
         // 退出兜底再采一次（正常由定时采样持续记录，关页广播发出去后窗口就没了）。
-        CaptureConsoleBounds();
+        if (_server.Runtime.GetStateSnapshot().RememberWindowBounds) CaptureConsoleBounds();
         try
         {
             await _shutdownAsync().ConfigureAwait(false);

@@ -334,7 +334,9 @@ public class WindowsPlatformTests
     public void WasapiAudioSource_PauseStopsCaptureAndClearsSpectrum()
     {
         var capture = new FakeLoopbackCapture("device-a");
+        var replacement = new FakeLoopbackCapture("device-a");
         var factory = new FakeLoopbackCaptureFactory("device-a");
+        factory.Pending.Enqueue(replacement);
         using var source = new WasapiLoopbackAudioSource(factory, capture, 0);
         source.StartRecording();
         Assert.True(source.IsRecording);
@@ -348,6 +350,7 @@ public class WindowsPlatformTests
         source.StopRecording();
         Assert.False(source.IsRecording);
         Assert.Equal(1, capture.StopCalls);
+        Assert.Equal(1, capture.DisposeCalls);
 
         source.ReadSpectrum(bands);
         Assert.All(bands, b => Assert.Equal(0f, b));
@@ -357,7 +360,33 @@ public class WindowsPlatformTests
 
         source.StartRecording();
         Assert.True(source.IsRecording);
-        Assert.Equal(2, capture.StartCalls);
+        Assert.Equal(1, replacement.StartCalls);
+        Assert.Equal(1, capture.StartCalls);
+    }
+
+    [Fact]
+    public void OnDemandScreenSampleSource_StartsAndReleases()
+    {
+        if (OnDemandScreenSampleSource.TryCreate(out var source, out string? error, 9, 4))
+        {
+            using (var sampler = source!)
+            {
+                var grid = new RgbColor[36];
+                grid.AsSpan().Fill(new RgbColor(1, 2, 3, 255));
+                sampler.Sample(grid);
+                Assert.All(grid, c => Assert.Equal(default, c));
+
+                sampler.StartSampling();
+                Assert.True(sampler.IsSampling);
+                sampler.Sample(grid);
+                sampler.StopSampling();
+                Assert.False(sampler.IsSampling);
+            }
+        }
+        else
+        {
+            Assert.False(string.IsNullOrEmpty(error));
+        }
     }
 
     [Fact]

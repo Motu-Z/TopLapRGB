@@ -5,6 +5,9 @@ namespace TopLapRgb.App;
 
 internal readonly record struct WindowBounds(int X, int Y, int Width, int Height);
 
+// Chromium --window-position/--window-size 按 DIP（96 DPI）解释，落盘值仍是物理像素。
+internal readonly record struct DipBounds(int X, int Y, int Width, int Height);
+
 internal static class WindowBoundsStore
 {
     public const int MinWidth = 420;
@@ -12,6 +15,10 @@ internal static class WindowBoundsStore
 
     private const uint MonitorDefaultToNull = 0;
     private const uint MonitorDefaultToNearest = 2;
+    private const uint MonitorDefaultToPrimary = 1;
+    private const int EffectiveDpi = 0;
+    private const int DefaultDipWidth = 900;
+    private const int DefaultDipHeight = 700;
 
     private static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -98,6 +105,62 @@ internal static class WindowBoundsStore
         }
     }
 
+    public static DipBounds ToDip(WindowBounds bounds)
+    {
+        var rect = new Rect { Left = bounds.X, Top = bounds.Y, Right = bounds.X + bounds.Width, Bottom = bounds.Y + bounds.Height };
+        IntPtr monitor = MonitorFromRect(ref rect, MonitorDefaultToNearest);
+        uint dpi = ReadDpi(monitor);
+        double scale = 96.0 / dpi;
+        return new DipBounds(
+            (int)Math.Round(bounds.X * scale, MidpointRounding.AwayFromZero),
+            (int)Math.Round(bounds.Y * scale, MidpointRounding.AwayFromZero),
+            (int)Math.Round(bounds.Width * scale, MidpointRounding.AwayFromZero),
+            (int)Math.Round(bounds.Height * scale, MidpointRounding.AwayFromZero));
+    }
+
+    public static DipBounds DefaultCenteredDip()
+    {
+        IntPtr monitor = MonitorFromPoint(new Point { X = 0, Y = 0 }, MonitorDefaultToPrimary);
+        var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfoW(monitor, ref info))
+            return new DipBounds(40, 40, DefaultDipWidth, DefaultDipHeight);
+
+        double scale = 96.0 / ReadDpi(monitor);
+        double workLeft = info.rcWork.Left * scale;
+        double workTop = info.rcWork.Top * scale;
+        double workWidth = (info.rcWork.Right - info.rcWork.Left) * scale;
+        double workHeight = (info.rcWork.Bottom - info.rcWork.Top) * scale;
+        int width = Math.Max(1, (int)Math.Min(DefaultDipWidth, workWidth));
+        int height = Math.Max(1, (int)Math.Min(DefaultDipHeight, workHeight));
+        int x = (int)Math.Round(workLeft + (workWidth - width) / 2.0);
+        int y = (int)Math.Round(workTop + (workHeight - height) / 2.0);
+        return new DipBounds(x, y, width, height);
+    }
+
+    private static uint ReadDpi(IntPtr monitor)
+    {
+        if (monitor != IntPtr.Zero)
+        {
+            try
+            {
+                if (GetDpiForMonitor(monitor, EffectiveDpi, out uint dpiX, out _) == 0 && dpiX > 0)
+                    return dpiX;
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+            {
+            }
+        }
+        try
+        {
+            uint systemDpi = GetDpiForSystem();
+            if (systemDpi > 0) return systemDpi;
+        }
+        catch (EntryPointNotFoundException)
+        {
+        }
+        return 96;
+    }
+
     public static void Write(WindowBounds bounds)
     {
         try
@@ -161,6 +224,15 @@ internal static class WindowBoundsStore
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromRect(ref Rect rect, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromPoint(Point point, uint flags);
+
+    [DllImport("shcore.dll")]
+    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]

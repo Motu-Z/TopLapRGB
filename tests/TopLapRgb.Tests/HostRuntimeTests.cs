@@ -2432,6 +2432,7 @@ public class HostRuntimeTests
             FrameDemand = () => false,
             Log = _ => { },
         });
+        runtime.SignalSourceReleaseGrace = TimeSpan.FromMilliseconds(80);
         Assert.False(audio.IsRecording);
         Assert.Equal(0, audio.StartCalls);
         Assert.Equal(0, audio.StopCalls);
@@ -2443,23 +2444,102 @@ public class HostRuntimeTests
         Assert.Equal(1, audio.StartCalls);
         Assert.Equal(0, audio.StopCalls);
 
+        // 切换后短暂停用再恢复：在释放宽限内复用采集，不重建。
         var hidden = runtime.GetStateSnapshot();
         hidden.Layers.First(l => l.Id == "music").Visible = false;
         runtime.ApplyState(hidden);
-        Assert.False(audio.IsRecording);
-        Assert.Equal(1, audio.StopCalls);
-
+        Assert.True(audio.IsRecording);
         var shown = runtime.GetStateSnapshot();
         shown.Layers.First(l => l.Id == "music").Visible = true;
         runtime.ApplyState(shown);
+        await Task.Delay(150);
+        Assert.True(audio.IsRecording);
+        Assert.Equal(1, audio.StartCalls);
+        Assert.Equal(0, audio.StopCalls);
+
+        var hiddenAgain = runtime.GetStateSnapshot();
+        hiddenAgain.Layers.First(l => l.Id == "music").Visible = false;
+        runtime.ApplyState(hiddenAgain);
+        Assert.True(audio.IsRecording);
+        Assert.True(await WaitUntil(() => audio.StopCalls == 1, 2000));
+        Assert.False(audio.IsRecording);
+
+        var shownAgain = runtime.GetStateSnapshot();
+        shownAgain.Layers.First(l => l.Id == "music").Visible = true;
+        runtime.ApplyState(shownAgain);
         Assert.True(audio.IsRecording);
         Assert.Equal(2, audio.StartCalls);
 
         var removed = runtime.GetStateSnapshot();
         removed.Layers.RemoveAll(l => l.Effect == AudioVizEffect.EffectId);
         runtime.ApplyState(removed);
-        Assert.False(audio.IsRecording);
-        Assert.Equal(2, audio.StopCalls);
+        Assert.True(await WaitUntil(() => audio.StopCalls == 2, 2000));
+    }
+
+    [Fact]
+    public async Task Runtime_ScreenSampling_FollowsScreenLayerVisibility()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        var screen = new SwitchableScreen();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Screen = screen,
+            FrameDemand = () => false,
+            Log = _ => { },
+        });
+        runtime.SignalSourceReleaseGrace = TimeSpan.FromMilliseconds(80);
+        Assert.False(screen.IsSampling);
+
+        var visible = runtime.GetStateSnapshot();
+        visible.Layers.Add(new LayerState { Id = "desk", Effect = ScreenAmbientEffect.EffectId, Visible = true });
+        runtime.ApplyState(visible);
+        Assert.True(screen.IsSampling);
+        Assert.Equal(1, screen.StartCalls);
+
+        var hidden = runtime.GetStateSnapshot();
+        hidden.Layers.First(l => l.Id == "desk").Visible = false;
+        runtime.ApplyState(hidden);
+        Assert.True(screen.IsSampling);
+        Assert.True(await WaitUntil(() => screen.StopCalls == 1, 2000));
+        Assert.False(screen.IsSampling);
+
+        var firmware = runtime.GetStateSnapshot();
+        firmware.Layers.First(l => l.Id == "desk").Visible = true;
+        firmware.RunMode = RunMode.FirmwareNative;
+        runtime.ApplyState(firmware);
+        await Task.Delay(120);
+        Assert.False(screen.IsSampling);
+
+        var software = runtime.GetStateSnapshot();
+        software.RunMode = RunMode.ActiveSoftware;
+        runtime.ApplyState(software);
+        Assert.True(screen.IsSampling);
+        Assert.Equal(2, screen.StartCalls);
+    }
+
+    [Fact]
+    public async Task Runtime_SuspendReleasesSignalSourcesAndResumeRestarts()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(15, 0);
+        state.Layers.Add(new LayerState { Id = "music", Effect = AudioVizEffect.EffectId, Visible = true });
+        var audio = new SwitchableAudio();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            Layout = layout,
+            State = state,
+            Audio = audio,
+            FrameDemand = () => false,
+            Log = _ => { },
+        });
+        Assert.Equal(1, audio.StartCalls);
+        runtime.SuspendOutput();
+        Assert.True(audio.StopCalls == 1);
+        Assert.True(runtime.ResumeOutput());
+        Assert.Equal(2, audio.StartCalls);
     }
 
     [Fact]
@@ -3386,5 +3466,28 @@ public class HostRuntimeTests
         }
 
         public void ReadSpectrum(Span<float> bands) => bands.Clear();
+    }
+
+    private sealed class SwitchableScreen : IScreenSampleSource, IScreenCaptureControl
+    {
+        public int Columns => 9;
+        public int Rows => 4;
+        public bool IsSampling { get; private set; }
+        public int StartCalls { get; private set; }
+        public int StopCalls { get; private set; }
+
+        public void StartSampling()
+        {
+            StartCalls++;
+            IsSampling = true;
+        }
+
+        public void StopSampling()
+        {
+            StopCalls++;
+            IsSampling = false;
+        }
+
+        public void Sample(Span<RgbColor> grid) => grid.Clear();
     }
 }

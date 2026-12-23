@@ -29,6 +29,8 @@ public sealed class ScreenAmbientEffect : LightEffect
     private float _minBrightness;
     private bool _ignoreBlack;
 
+    public override bool RequiresScreen => true;
+
     public override string Id => EffectId;
     public override string Name => "屏幕同步";
     public override string MinCap => "4zone";

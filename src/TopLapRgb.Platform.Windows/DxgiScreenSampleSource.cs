@@ -49,6 +49,41 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         _grids = [new RgbColor[columns * rows], new RgbColor[columns * rows]];
     }
 
+    // 仅检查是否存在可枚举的 DXGI 输出，不创建 D3D 设备或桌面复制。
+    public static bool Probe(out string? error)
+    {
+        error = null;
+        try
+        {
+            using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
+            for (uint ai = 0; ; ai++)
+            {
+                if (factory.EnumAdapters1(ai, out IDXGIAdapter1 adapter).Failure) break;
+                try
+                {
+                    uint oi = 0;
+                    while (true)
+                    {
+                        if (adapter.EnumOutputs(oi++, out IDXGIOutput output).Failure) break;
+                        output.Dispose();
+                        return true;
+                    }
+                }
+                finally
+                {
+                    adapter.Dispose();
+                }
+            }
+            error = "未找到可用的 DXGI 输出";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
     public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
     {
         source = null;

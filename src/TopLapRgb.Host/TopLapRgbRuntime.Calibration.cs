@@ -320,6 +320,7 @@ public sealed partial class TopLapRgbRuntime
         // 校准可能从固件/待机模式启动并直接打开软件流；退出时必须按原运行模式交还或恢复。
         ApplyHardwareMode(mode);
         if (mode == RunMode.ActiveSoftware) WakeDeviceFromIdle();
+        SyncSignalSources();
         RequestWake();
     }
 
@@ -375,6 +376,7 @@ public sealed partial class TopLapRgbRuntime
         DcBrightnessCap = s.DcBrightnessCap,
         DcSpeedScale = s.DcSpeedScale,
         OpenInAppWindow = s.OpenInAppWindow,
+        RememberWindowBounds = s.RememberWindowBounds,
         PreferredPort = s.PreferredPort,
         LastUsedPort = s.LastUsedPort,
         Layers = s.Layers.Select(l => new LayerState

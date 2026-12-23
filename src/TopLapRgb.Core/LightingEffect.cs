@@ -33,6 +33,7 @@ public abstract class LightEffect
     public abstract string Name { get; }
     public virtual string MinCap => "perkey";
     public virtual bool RequiresAudio => false;
+    public virtual bool RequiresScreen => false;
     public virtual bool IsStatic => false;
     public virtual bool SupportsKeyColors => false;
     public abstract IReadOnlyList<ParamDef> Schema { get; }

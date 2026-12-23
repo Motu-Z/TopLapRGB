@@ -322,7 +322,8 @@ internal static class Program
         SuspendResumeNotification? powerNotification = null;
         async Task CleanupAsync()
         {
-            if (consoleMode) ConsoleBrowserLauncher.SaveWindowBounds(ConsoleTitle);
+            if (consoleMode && server.Runtime.GetStateSnapshot().RememberWindowBounds)
+                ConsoleBrowserLauncher.SaveWindowBounds(ConsoleTitle);
             try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
@@ -367,7 +368,11 @@ internal static class Program
             if (!powerNotification.IsRegistered)
                 Console.Error.WriteLine($"电源事件订阅失败：Win32 {powerNotification.LastError}");
             Console.WriteLine($"TopLapRGB: {server.Url}");
-            if (!args.Contains("--no-browser")) OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
+            if (!args.Contains("--no-browser"))
+            {
+                var openState = server.Runtime.GetStateSnapshot();
+                OpenBrowser(server.Url, openState.OpenInAppWindow, openState.RememberWindowBounds);
+            }
             TrayApplicationContext? trayContext = null;
             var activateThread = new Thread(() =>
             {
@@ -382,7 +387,8 @@ internal static class Program
                             continue;
                         }
                         if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) continue;
-                        OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
+                        var openState = server.Runtime.GetStateSnapshot();
+                        OpenBrowser(server.Url, openState.OpenInAppWindow, openState.RememberWindowBounds);
                     }
                 }
                 catch (ObjectDisposedException)
@@ -411,38 +417,15 @@ internal static class Program
 
     private static IScreenSampleSource? CreateScreenSampleSource(out string? error, int columns, int rows)
     {
-        const int dxgiFirstFrameTimeoutMs = 1000;
-        const int pollStepMs = 50;
-
-        if (DxgiScreenSampleSource.TryCreate(out var dxgi, out string? dxgiError, columns, rows, Console.WriteLine) && dxgi != null)
-        {
-            var sw = Stopwatch.StartNew();
-            while (dxgi.FrameCount == 0 && sw.ElapsedMilliseconds < dxgiFirstFrameTimeoutMs)
-            {
-                Thread.Sleep(pollStepMs);
-            }
-            if (dxgi.FrameCount > 0)
-            {
-                error = null;
-                return dxgi;
-            }
-            Console.WriteLine($"DXGI 启动 {dxgiFirstFrameTimeoutMs}ms 内未抓到有效帧，自动释放并回退至 GDI");
-            dxgi.Dispose();
-        }
-        else if (!string.IsNullOrEmpty(dxgiError))
-        {
-            Console.WriteLine($"DXGI 初始化失败（{dxgiError}），自动回退至 GDI");
-        }
-
-        if (GdiScreenSampleSource.TryCreate(out var gdi, out error, columns, rows, Console.WriteLine) && gdi != null)
-            return gdi;
+        if (OnDemandScreenSampleSource.TryCreate(out var source, out error, columns, rows, Console.WriteLine) && source != null)
+            return source;
         return null;
     }
 
     private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
 
-    private static void OpenBrowser(string url, bool openInAppWindow) =>
-        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => Console.Error.WriteLine(msg));
+    private static void OpenBrowser(string url, bool openInAppWindow, bool rememberWindowBounds) =>
+        ConsoleBrowserLauncher.Open(url, openInAppWindow, rememberWindowBounds, msg => Console.Error.WriteLine(msg));
 
     private static string FindLayoutFile(string[] args, IDeviceDriverEntry[] drivers)
     {

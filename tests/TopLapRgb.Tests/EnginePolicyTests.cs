@@ -56,6 +56,24 @@ public class EnginePolicyTests
     }
 
     [Fact]
+    public void ScreenConsumersActive_TracksVisibleScreenLayers()
+    {
+        var engine = new LightingEngine(TestLayouts.Generic(), screen: new StubScreen());
+        var state = State(ScreenAmbientEffect.EffectId);
+        engine.ApplyState(state);
+        Assert.True(engine.ScreenConsumersActive);
+
+        state.Layers[0].Visible = false;
+        engine.ApplyState(state);
+        Assert.False(engine.ScreenConsumersActive);
+
+        state.Layers[0].Visible = true;
+        state.Layers[0].Effect = WaveEffect.EffectId;
+        engine.ApplyState(state);
+        Assert.False(engine.ScreenConsumersActive);
+    }
+
+    [Fact]
     public void PowerSave_TakesMinOfEveryCap()
     {
         var state = State(WaveEffect.EffectId);

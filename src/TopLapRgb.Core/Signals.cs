@@ -21,6 +21,13 @@ public interface IAudioCaptureControl
     void StopRecording();
 }
 
+public interface IScreenCaptureControl
+{
+    bool IsSampling { get; }
+    void StartSampling();
+    void StopSampling();
+}
+
 public interface IScreenSampleSource
 {
     int Columns { get; }

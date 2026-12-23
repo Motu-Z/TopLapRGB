@@ -9,8 +9,6 @@ internal static class ConsoleBrowserLauncher
 {
     private const int SwRestore = 9;
     private const string ConsoleWindowTitle = "TopLapRGB";
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
     private static readonly (string ExeName, string[] FallbackRelativePaths)[] AppWindowBrowsers =
     [
         ("msedge.exe", [@"Microsoft\Edge\Application\msedge.exe"]),
@@ -22,9 +20,14 @@ internal static class ConsoleBrowserLauncher
         "qqbrowser", "360se", "360chrome", "sogouexplorer", "iexplore",
     };
 
-    public static void Open(string url, bool openInAppWindow, Action<string>? log = null)
+    private static string ConsoleProfileDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TopLapRgb",
+        "ConsoleProfile");
+
+    public static void Open(string url, bool openInAppWindow, bool rememberWindowBounds, Action<string>? log = null)
     {
-        if (openInAppWindow && TryOpenInAppWindow(url, log))
+        if (openInAppWindow && TryOpenInAppWindow(url, rememberWindowBounds, log))
             return;
 
         OpenDefaultBrowser(url, log);
@@ -142,22 +145,11 @@ internal static class ConsoleBrowserLauncher
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rect { public int Left, Top, Right, Bottom; }
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
-
-    private static bool TryOpenInAppWindow(string url, Action<string>? log)
+    private static bool TryOpenInAppWindow(string url, bool rememberWindowBounds, Action<string>? log)
     {
         foreach (var (exeName, relativePaths) in AppWindowBrowsers)
         {
@@ -166,23 +158,23 @@ internal static class ConsoleBrowserLauncher
 
             try
             {
+                Directory.CreateDirectory(ConsoleProfileDirectory);
                 var psi = new ProcessStartInfo(exePath)
                 {
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
-                WindowBounds? saved = WindowBoundsStore.LoadSanitized();
-                HashSet<IntPtr>? existing = null;
-                if (saved is { } bounds)
-                {
-                    psi.ArgumentList.Add($"--window-position={bounds.X},{bounds.Y}");
-                    psi.ArgumentList.Add($"--window-size={bounds.Width},{bounds.Height}");
-                    // 浏览器已有进程时新窗口会忽略 --window-position/--window-size，窗口出现后主动摆回保存位置。
-                    existing = SnapshotConsoleWindows(ConsoleWindowTitle);
-                }
+                // 独立 profile 避免合并进已有浏览器进程（否则窗口位置参数会被忽略且首帧会跳位）。
+                psi.ArgumentList.Add($"--user-data-dir={ConsoleProfileDirectory}");
+                psi.ArgumentList.Add("--no-first-run");
+                psi.ArgumentList.Add("--no-default-browser-check");
+                psi.ArgumentList.Add("--disable-background-mode");
+                var dip = rememberWindowBounds && WindowBoundsStore.LoadSanitized() is { } saved
+                    ? WindowBoundsStore.ToDip(saved)
+                    : WindowBoundsStore.DefaultCenteredDip();
+                psi.ArgumentList.Add($"--window-position={dip.X},{dip.Y}");
+                psi.ArgumentList.Add($"--window-size={dip.Width},{dip.Height}");
                 Process.Start(psi);
-                if (saved is { } target && existing != null)
-                    _ = RestoreBoundsWhenReadyAsync(existing, target);
                 return true;
             }
             catch (Exception ex)
@@ -191,64 +183,6 @@ internal static class ConsoleBrowserLauncher
             }
         }
         return false;
-    }
-
-    private static HashSet<IntPtr> SnapshotConsoleWindows(string exactTitle)
-    {
-        var handles = new HashSet<IntPtr>();
-        try
-        {
-            EnumWindows((hwnd, _) =>
-            {
-                if (IsConsoleWindow(hwnd, exactTitle)) handles.Add(hwnd);
-                return true;
-            }, IntPtr.Zero);
-        }
-        catch
-        {
-        }
-        return handles;
-    }
-
-    private static IntPtr FindNewConsoleWindow(HashSet<IntPtr> existing, string exactTitle)
-    {
-        IntPtr found = IntPtr.Zero;
-        try
-        {
-            EnumWindows((hwnd, _) =>
-            {
-                if (existing.Contains(hwnd) || !IsConsoleWindow(hwnd, exactTitle)) return true;
-                found = hwnd;
-                return false;
-            }, IntPtr.Zero);
-        }
-        catch
-        {
-        }
-        return found;
-    }
-
-    private static async Task RestoreBoundsWhenReadyAsync(HashSet<IntPtr> existing, WindowBounds bounds)
-    {
-        long deadline = Environment.TickCount64 + 8000;
-        while (Environment.TickCount64 < deadline)
-        {
-            IntPtr hwnd = FindNewConsoleWindow(existing, ConsoleWindowTitle);
-            if (hwnd != IntPtr.Zero)
-            {
-                ApplyWindowBounds(hwnd, bounds);
-                return;
-            }
-            await Task.Delay(50).ConfigureAwait(false);
-        }
-    }
-
-    private static void ApplyWindowBounds(IntPtr hwnd, WindowBounds bounds)
-    {
-        if (GetWindowRect(hwnd, out Rect rect)
-            && rect.Left == bounds.X && rect.Top == bounds.Y
-            && rect.Right - rect.Left == bounds.Width && rect.Bottom - rect.Top == bounds.Height) return;
-        SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, SwpNoZOrder | SwpNoActivate);
     }
 
     private static void OpenDefaultBrowser(string url, Action<string>? log)

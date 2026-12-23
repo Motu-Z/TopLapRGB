@@ -40,6 +40,19 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
         _grid = new RgbColor[columns * rows];
     }
 
+    public static bool Probe(out string? error)
+    {
+        error = null;
+        IntPtr screen = GetDC(IntPtr.Zero);
+        if (screen == IntPtr.Zero)
+        {
+            error = "GetDC 失败";
+            return false;
+        }
+        ReleaseDC(IntPtr.Zero, screen);
+        return true;
+    }
+
     public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
     {
         source = null;

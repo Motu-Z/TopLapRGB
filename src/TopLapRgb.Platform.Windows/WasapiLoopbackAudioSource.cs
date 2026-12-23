@@ -449,44 +449,43 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
     private volatile bool _recording;
     private volatile bool _disposed;
 
-    internal WasapiLoopbackAudioSource(ILoopbackCaptureFactory factory, ILoopbackCaptureDevice capture, int deviceCheckIntervalMs = DeviceCheckIntervalMs)
+    internal WasapiLoopbackAudioSource(ILoopbackCaptureFactory factory, ILoopbackCaptureDevice? capture, int deviceCheckIntervalMs = DeviceCheckIntervalMs)
     {
         _factory = factory;
         _deviceCheckIntervalMs = deviceCheckIntervalMs;
-        AttachCaptureLocked(capture);
+        if (capture != null) AttachCaptureLocked(capture);
     }
 
     public int BandCount => SpectrumAnalyzer.BandCount;
     public bool IsRecording => _recording;
 
+    // 启动时只验证默认输出设备与混音格式，不保留采集客户端也不启动采集线程。
     public static bool TryCreate(out WasapiLoopbackAudioSource? source, out string? error)
     {
         source = null;
         error = null;
         WasapiLoopbackCaptureFactory? factory = null;
-        WasapiLoopbackAudioSource? created = null;
         try
         {
             factory = new WasapiLoopbackCaptureFactory();
-            var capture = factory.CreateDefault();
-            var format = capture.Format;
-            if (!IsSupportedFormat(format))
+            using (var probe = factory.CreateDefault())
             {
-                error = $"不支持的环回采样格式：{format}";
-                capture.Dispose();
-                factory.Dispose();
-                return false;
+                var format = probe.Format;
+                if (!IsSupportedFormat(format))
+                {
+                    error = $"不支持的环回采样格式：{format}";
+                    factory.Dispose();
+                    return false;
+                }
             }
-            created = new WasapiLoopbackAudioSource(factory, capture, DeviceCheckIntervalMs);
-            created.StartRecording();
-            source = created;
+            source = new WasapiLoopbackAudioSource(factory, null, DeviceCheckIntervalMs);
+            factory = null;
             return true;
         }
         catch (Exception ex)
         {
             error = ex.Message;
-            if (created != null) created.Dispose();
-            else factory?.Dispose();
+            factory?.Dispose();
             return false;
         }
     }
@@ -520,13 +519,7 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         lock (_captureGate)
         {
             if (_disposed) return;
-            if (_recording)
-            {
-                _recording = false;
-                try { _capture?.StopRecording(); }
-                catch { }
-            }
-            ResetBuffersLocked();
+            DetachCaptureLocked();
         }
     }
 
