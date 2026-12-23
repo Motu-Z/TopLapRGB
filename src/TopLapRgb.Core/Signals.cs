@@ -35,6 +35,12 @@ public interface IScreenSampleSource
     void Sample(Span<RgbColor> grid);
 }
 
+/// <summary>屏幕采样实际/首选后端名，供状态能力上报（"DXGI" / "GDI"）。</summary>
+public interface IScreenBackendInfo
+{
+    string Backend { get; }
+}
+
 public readonly record struct TelemetrySnapshot(PowerMode PowerMode, float CpuTemperatureC, int BatteryPercent, PowerEnv PowerEnv, bool CapsLock);
 
 public interface ITelemetryProvider

@@ -491,7 +491,7 @@
         <div class="card set-section">
           <h2>{store.t('setSecScreenBackend')}</h2>
           <div class="settings-kv">
-            <div class="settings-kv-row"><span class="k">{store.t('setCaptureSource')}</span><span class="v">DXGI / GDI</span></div>
+            <div class="settings-kv-row"><span class="k">{store.t('setCaptureSource')}</span><span class="v">{caps.screenBackend || 'None'}</span></div>
           </div>
         </div>
 

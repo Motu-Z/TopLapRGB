@@ -71,7 +71,8 @@ public sealed partial class TopLapRgbServer
                         _options.Telemetry != null,
                         firmware.CanRead,
                         firmware.CanWritePersist,
-                        _runtime.SupportsCalibration),
+                        _runtime.SupportsCalibration,
+                        _options.ScreenBackend ?? (_options.Screen != null ? "DXGI" : "None")),
                     Server: new ServerPayload(_options.PreferredPort, _port, _portFallback),
                     State: state);
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);

@@ -244,6 +244,7 @@ internal static class Program
             },
             Audio = audioSource,
             Screen = screenSource,
+            ScreenBackend = screenSource is IScreenBackendInfo info ? info.Backend : screenSource != null ? "DXGI" : "None",
             Power = powerMonitor,
             Idle = idleMonitor,
             RawInput = rawInput,

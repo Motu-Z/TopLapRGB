@@ -28,6 +28,26 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void DeviceLayoutMap_MissingInterfaceNumberIsWildcard()
+    {
+        const string json = """
+        {
+          "version": 1,
+          "devices": [
+            { "vid": "048D", "pid": "6006", "usage_page": "FF03", "dmi_board": "Board A", "profile": "wildcard-iface.json", "status": "experimental" },
+            { "vid": "048D", "pid": "6006", "usage_page": "FF03", "interface_number": 2, "dmi_board": "Board B", "profile": "explicit-iface.json", "status": "experimental" }
+          ]
+        }
+        """;
+        Assert.Equal("wildcard-iface.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x6006, 0xFF03,
+            "Board A", null, null, 1));
+        Assert.Equal("explicit-iface.json", DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x6006, 0xFF03,
+            "Board B", null, null, 2));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, 0x048D, 0x6006, 0xFF03,
+            "Board B", null, null, 1));
+    }
+
+    [Fact]
     public void DeviceLayoutMap_WildcardPriorityBiosPrefixUsageScopeAndDefault()
     {
         const string json = """

@@ -3,7 +3,7 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Platform.Windows;
 
 /// <summary>按需启动的屏幕采样：启动时只轻量探测能力，首次采样才创建 DXGI/GDI 资源，停止时彻底释放。</summary>
-public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCaptureControl, IDisposable
+public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCaptureControl, IScreenBackendInfo, IDisposable
 {
     private readonly object _sync = new();
     private readonly int _columns;
@@ -11,10 +11,18 @@ public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCap
     private readonly Action<string>? _log;
     private readonly bool _preferDxgi;
     private IScreenSampleSource? _active;
+    private string? _activeBackend;
     private bool _disposed;
 
     public int Columns => _columns;
     public int Rows => _rows;
+    public string Backend
+    {
+        get
+        {
+            lock (_sync) return _activeBackend ?? (_preferDxgi ? "DXGI" : "GDI");
+        }
+    }
 
     public bool IsSampling
     {
@@ -66,6 +74,7 @@ public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCap
                 if (DxgiScreenSampleSource.TryCreate(out var dxgi, out string? dxgiError, _columns, _rows, _log) && dxgi != null)
                 {
                     _active = dxgi;
+                    _activeBackend = "DXGI";
                     return;
                 }
                 _log?.Invoke($"DXGI 初始化失败（{dxgiError}），自动回退至 GDI");
@@ -73,6 +82,7 @@ public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCap
             if (GdiScreenSampleSource.TryCreate(out var gdi, out string? gdiError, _columns, _rows, _log) && gdi != null)
             {
                 _active = gdi;
+                _activeBackend = "GDI";
                 return;
             }
             _log?.Invoke($"屏幕采样启动失败：{gdiError}");
@@ -86,6 +96,7 @@ public sealed class OnDemandScreenSampleSource : IScreenSampleSource, IScreenCap
         {
             previous = _active as IDisposable;
             _active = null;
+            _activeBackend = null;
         }
         try { previous?.Dispose(); } catch { }
     }

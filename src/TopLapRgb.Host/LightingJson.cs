@@ -13,7 +13,7 @@ internal sealed record LedPayload(int Index, string Id, string Label, float X, f
 internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
 internal sealed record EffectPayload(string Id, string Name, string MinCap, IReadOnlyList<ParamDef> Schema);
 internal sealed record DevicePayload(bool Attached, string DriverId, string Key, string LayoutId, string LayoutName);
-internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, bool FirmwareRead, bool FirmwarePersist, bool SupportsCalibration = false);
+internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, bool FirmwareRead, bool FirmwarePersist, bool SupportsCalibration = false, string ScreenBackend = "None");
 internal sealed record ServerPayload(int PreferredPort, int ActualPort, bool PortFallback);
 internal sealed record StateResponsePayload(
     LayoutPayload Layout,

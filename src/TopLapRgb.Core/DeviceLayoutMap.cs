@@ -39,11 +39,10 @@ public static class DeviceLayoutMap
                 if (vid is ushort v && !HexEquals(ReadString(entry, "vid"), v)) continue;
                 if (pid is ushort p && !HexEquals(ReadString(entry, "pid"), p)) continue;
                 if (usagePage is ushort page && !HexEquals(ReadString(entry, "usage_page"), page)) continue;
-                if (interfaceNumber is int iface)
+                if (interfaceNumber is int iface
+                    && entry.TryGetProperty("interface_number", out var ifaceProp))
                 {
-                    int entryInterface = 0;
-                    if (entry.TryGetProperty("interface_number", out var ifaceProp)
-                        && (ifaceProp.ValueKind != JsonValueKind.Number || !ifaceProp.TryGetInt32(out entryInterface)))
+                    if (ifaceProp.ValueKind != JsonValueKind.Number || !ifaceProp.TryGetInt32(out int entryInterface))
                         continue;
                     if (entryInterface != iface) continue;
                 }

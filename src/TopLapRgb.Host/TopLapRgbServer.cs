@@ -20,6 +20,7 @@ public sealed class TopLapRgbServerOptions
     public ILightingDevice? Device { get; init; }
     public IAudioSpectrumSource? Audio { get; init; }
     public IScreenSampleSource? Screen { get; init; }
+    public string? ScreenBackend { get; init; }
     public ITelemetryProvider? Telemetry { get; init; }
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }

@@ -701,7 +701,17 @@ public class HostRuntimeTests
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeAcpiKeyEventSource();
-        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, source, HotkeyConfig.CreateDefault());
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs, source, hotkeys);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         await Task.Delay(150);
@@ -805,7 +815,17 @@ public class HostRuntimeTests
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeAcpiKeyEventSource();
-        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, HotkeyConfig.CreateDefault());
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, hotkeys);
         runtime.Start();
         int[] expectedCodes = [177, 178];
         Assert.Equal(expectedCodes, source.SubscribedCodes.OrderBy(c => c).ToArray());
@@ -823,7 +843,13 @@ public class HostRuntimeTests
         var keyboard = CreateDevice();
         var events = new List<bool>();
         var logs = new List<string>();
-        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, null, HotkeyConfig.CreateDefault());
+        var hotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings = [new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown }],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, null, hotkeys);
         runtime.Start();
         var owned = runtime.OwnedKeySource;
         Assert.NotNull(owned);
@@ -1339,6 +1365,7 @@ public class HostRuntimeTests
         Assert.Equal((3, 76, HotkeyAction.ToggleLighting), (normalized.GlobalBindings[0].Modifiers, normalized.GlobalBindings[0].VirtualKey, normalized.GlobalBindings[0].Action));
         Assert.Equal((2, 77, HotkeyAction.NextEffect), (normalized.GlobalBindings[1].Modifiers, normalized.GlobalBindings[1].VirtualKey, normalized.GlobalBindings[1].Action));
         Assert.Empty(HotkeyConfig.CreateDefault().GlobalBindings!);
+        Assert.Empty(HotkeyConfig.CreateDefault().Bindings!);
     }
 
     [Fact]
@@ -1429,7 +1456,7 @@ public class HostRuntimeTests
         Assert.Equal((3, 121, HotkeyAction.NextEffect), (normalized.GlobalBindings[1].Modifiers, normalized.GlobalBindings[1].VirtualKey, normalized.GlobalBindings[1].Action));
         Assert.Equal((3, 122, HotkeyAction.RestoreSoftware), (normalized.GlobalBindings[2].Modifiers, normalized.GlobalBindings[2].VirtualKey, normalized.GlobalBindings[2].Action));
         Assert.Equal((3, 123, HotkeyAction.RestoreAndNextEffect), (normalized.GlobalBindings[3].Modifiers, normalized.GlobalBindings[3].VirtualKey, normalized.GlobalBindings[3].Action));
-        Assert.Equal([177, 178], HotkeyConfig.CreateDefault().Bindings!.Select(b => b.Code).ToArray());
+        Assert.Empty(HotkeyConfig.CreateDefault().Bindings!);
     }
 
     [Fact]
@@ -1552,7 +1579,7 @@ public class HostRuntimeTests
         Directory.CreateDirectory(dir);
         try
         {
-            int[] defaultCodes = [177, 178];
+            int[] defaultCodes = [];
             var logs = new List<string>();
             var fromMissing = HotkeyConfigJson.ReadFromStateFile(Path.Combine(dir, "missing.json"), logs.Add);
             Assert.Equal(defaultCodes, fromMissing.Bindings!.Select(b => b.Code).ToArray());
@@ -1630,7 +1657,7 @@ public class HostRuntimeTests
             Assert.Equal(1, missing.State.Brightness);
             Assert.Equal(RunMode.ActiveSoftware, missing.State.RunMode);
             Assert.Single(missing.State.Layers);
-            Assert.Equal([177, 178], missing.Hotkeys.Bindings!.Select(b => b.Code).ToArray());
+            Assert.Empty(missing.Hotkeys.Bindings!);
             Assert.NotEmpty(logs);
 
             string bad = Path.Combine(dir, "bad.json");
@@ -1657,7 +1684,7 @@ public class HostRuntimeTests
             var fromBadState = HotkeyConfigJson.ReadStateDocument(badState, logs.Add);
             Assert.Equal(1, fromBadState.State.Brightness);
             Assert.Single(fromBadState.State.Layers);
-            Assert.Equal([177, 178], fromBadState.Hotkeys.Bindings!.Select(b => b.Code).ToArray());
+            Assert.Empty(fromBadState.Hotkeys.Bindings!);
             Assert.NotEmpty(logs);
 
             string stateOnly = Path.Combine(dir, "stateonly.json");
@@ -2686,7 +2713,17 @@ public class HostRuntimeTests
         var events = new List<bool>();
         var logs = new List<string>();
         var source = new FakeAcpiKeyEventSource();
-        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, HotkeyConfig.CreateDefault());
+        var defaultHotkeys = new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 25,
+            Bindings =
+            [
+                new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+            ],
+        };
+        await using var runtime = CreateRuntime(keyboard, () => false, events, logs, source, defaultHotkeys);
         var dirty = new List<string>();
         runtime.StateDirty += reason =>
         {
@@ -3147,7 +3184,16 @@ public class HostRuntimeTests
             Token = "test-token",
             ServeEmbeddedUi = false,
             AcpiKeyEvents = source,
-            Hotkeys = HotkeyConfig.CreateDefault(),
+            Hotkeys = new HotkeyConfig
+            {
+                Enabled = true,
+                BrightnessStepPercent = 25,
+                Bindings =
+                [
+                    new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                    new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+                ],
+            },
             HotkeysChanged = hk =>
             {
                 lock (received) received.Add(hk);
@@ -3250,7 +3296,16 @@ public class HostRuntimeTests
             Token = "test-token",
             ServeEmbeddedUi = false,
             AcpiKeyEvents = source,
-            Hotkeys = HotkeyConfig.CreateDefault(),
+            Hotkeys = new HotkeyConfig
+            {
+                Enabled = true,
+                BrightnessStepPercent = 25,
+                Bindings =
+                [
+                    new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
+                    new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
+                ],
+            },
         });
         await server.StartAsync();
         using var ws = new ClientWebSocket();

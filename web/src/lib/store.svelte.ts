@@ -232,14 +232,12 @@ class AppStore {
     telemetryAvailable: false,
     firmwareRead: false,
     firmwarePersist: false,
+    screenBackend: 'None',
   });
   hotkeys = $state<HotkeyConfig>({
     enabled: true,
     brightnessStepPercent: 25,
-    bindings: [
-      { code: 177, action: 'brightnessDown' },
-      { code: 178, action: 'brightnessUp' },
-    ],
+    bindings: [],
   });
   keys = $state<KeyGeom[]>([]);
   canvasH = $state(506);
@@ -617,6 +615,7 @@ class AppStore {
       telemetryAvailable: true,
       firmwareRead: !!b.firmware?.canRead,
       firmwarePersist: !!b.firmware?.canWritePersist,
+      screenBackend: 'None',
     };
   }
 

@@ -87,6 +87,7 @@ export interface Capabilities {
   firmwareRead: boolean;
   firmwarePersist: boolean;
   supportsCalibration?: boolean;
+  screenBackend?: string;
 }
 
 export type CalibrationMode = 'check' | 'unknown' | 'all' | 'layout';

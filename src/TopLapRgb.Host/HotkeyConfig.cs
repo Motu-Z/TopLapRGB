@@ -40,11 +40,7 @@ public sealed class HotkeyConfig
     {
         Enabled = true,
         BrightnessStepPercent = DefaultBrightnessStepPercent,
-        Bindings =
-        [
-            new HotkeyBinding { Code = 177, Action = HotkeyAction.BrightnessDown },
-            new HotkeyBinding { Code = 178, Action = HotkeyAction.BrightnessUp },
-        ],
+        Bindings = [],
         GlobalBindings = [],
     };
 
