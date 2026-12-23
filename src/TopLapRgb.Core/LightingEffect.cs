@@ -60,6 +60,7 @@ public abstract class LightEffect
 [JsonConverter(typeof(JsonStringEnumConverter<HwCapability>))]
 public enum HwCapability
 {
+    None,
     OneZone,
     FourZone,
     PerKey,

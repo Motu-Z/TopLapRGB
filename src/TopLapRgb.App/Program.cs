@@ -179,20 +179,23 @@ internal static class Program
         var idleMonitor = new GlobalIdleMonitor();
         using var rawInput = new RawInputKeyboard(layout);
 
-        ILightingDevice? device = null;
+        var devices = new List<ILightingDevice>();
         string? deviceMessage = null;
         string leaseWarning = "";
         foreach (var entry in drivers)
         {
-            if (entry.TryOpen(layout, out var opened, out string detail))
+            int before = devices.Count;
+            if (entry.TryOpen(layout, devices, out string detail))
             {
-                device = opened;
-                deviceMessage = detail;
-                break;
+                if (devices.Count > before) deviceMessage = detail;
             }
-            if (!string.IsNullOrEmpty(detail)) deviceMessage = detail;
+            else if (!string.IsNullOrEmpty(detail))
+            {
+                deviceMessage = detail;
+            }
             if (entry.LeaseWarning is { } warning) leaseWarning = warning;
         }
+        ILightingDevice? device = devices.FirstOrDefault();
 
         string statePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -266,9 +269,11 @@ internal static class Program
                 // 已持有单写者租约，直接重探测；新实例接管后由运行时释放旧实例。
                 foreach (var entry in drivers)
                 {
-                    if (!entry.TryOpen(layout, out var recovered, out _)) continue;
-                    device = recovered;
-                    return new HardwareRecoveryResult(recovered!);
+                    var recovered = new List<ILightingDevice>();
+                    if (!entry.TryOpen(layout, recovered, out _)) continue;
+                    foreach (var extra in recovered.Skip(1)) extra.Dispose();
+                    device = recovered[0];
+                    return new HardwareRecoveryResult(recovered[0]);
                 }
                 return null;
             },

@@ -4,6 +4,7 @@
 
 ### 变更
 
+- 设备能力模型改为扁平 `DeviceCapabilities`（`Primary` / `ZoneCount` / `Role` 及校准、固件、空闲控制能力），`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
 - 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
 - 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
 - 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置

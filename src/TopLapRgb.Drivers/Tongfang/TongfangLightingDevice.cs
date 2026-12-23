@@ -23,14 +23,28 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
         _keyOverrides = _overrideStore.Load(key);
         _pipeline = new TongfangOutputPipeline(layout, capability, keyboard, keyOverrides: _keyOverrides);
         _profile = TongfangKeyMap.ForLayout(layout, _keyOverrides);
-        Capabilities = LightingDeviceCapabilities.For(capability);
+        Capabilities = new DeviceCapabilities(
+            capability,
+            capability switch
+            {
+                HwCapability.PerKey => 0,
+                HwCapability.FourZone => 4,
+                HwCapability.OneZone => 1,
+                _ => 0,
+            },
+            DeviceRole.PrimaryKeyboard,
+            SupportsCalibration: true,
+            SupportsFirmwareRead: keyboard.State.CanRead,
+            SupportsFirmwarePersist: keyboard.State.CanWritePersist,
+            SupportsIdleControl: true,
+            GroupId: "laptop-internal");
     }
 
     public DeviceKey Key { get; }
     public string DriverId => Id;
     public bool SoftwareStreaming => _keyboard.SoftwareStreaming;
     public bool Faulted => _keyboard.Faulted;
-    public LightingDeviceCapabilities Capabilities { get; }
+    public DeviceCapabilities Capabilities { get; }
     public Func<string, bool>? InterfacePathFilter => TongfangHidFilter.Matches;
     public IFirmwareController? Firmware => _keyboard;
 

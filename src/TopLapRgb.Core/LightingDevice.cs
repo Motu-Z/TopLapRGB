@@ -1,25 +1,37 @@
 namespace TopLapRgb.Core;
 
-public enum AuxiliaryLightingKind
+public enum DeviceRole
 {
-    None,
+    PrimaryKeyboard,
+    SecondaryKeyboard,
     LightBar,
-    LightStrip,
+    Logo,
     LampArray,
+    Other,
 }
 
-/// <summary>主键盘规格与可选辅助分区（灯带/灯条/点阵）。</summary>
-public sealed record LightingDeviceCapabilities(
-    HwCapability Primary,
-    int AuxiliaryZoneCount = 0,
-    AuxiliaryLightingKind AuxiliaryKind = AuxiliaryLightingKind.None)
-{
-    public static LightingDeviceCapabilities PerKey { get; } = new(HwCapability.PerKey);
-    public static LightingDeviceCapabilities FourZone { get; } = new(HwCapability.FourZone);
-    public static LightingDeviceCapabilities OneZone { get; } = new(HwCapability.OneZone);
+/// <summary>跨设备联动归一化矩形，范围 [0..1]。</summary>
+public sealed record CoordRect(float X = 0f, float Y = 0f, float W = 1f, float H = 1f);
 
-    public static LightingDeviceCapabilities For(HwCapability primary) => primary switch
+/// <summary>扁平设备能力：主能力/分区数/角色与校准、固件、空闲控制能力。</summary>
+public sealed record DeviceCapabilities(
+    HwCapability Primary,
+    int ZoneCount,
+    DeviceRole Role,
+    bool SupportsCalibration = false,
+    bool SupportsFirmwareRead = false,
+    bool SupportsFirmwarePersist = false,
+    bool SupportsIdleControl = false,
+    string? GroupId = null,
+    CoordRect? CoordRect = null)
+{
+    public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard);
+    public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceRole.PrimaryKeyboard);
+    public static DeviceCapabilities OneZone { get; } = new(HwCapability.OneZone, 1, DeviceRole.PrimaryKeyboard);
+
+    public static DeviceCapabilities For(HwCapability primary) => primary switch
     {
+        HwCapability.None => new(HwCapability.None, 0, DeviceRole.Other),
         HwCapability.FourZone => FourZone,
         HwCapability.OneZone => OneZone,
         _ => PerKey,
@@ -33,7 +45,7 @@ public interface ILightingDevice : IDisposable
     string DriverId { get; }
     bool SoftwareStreaming { get; }
     bool Faulted { get; }
-    LightingDeviceCapabilities Capabilities => LightingDeviceCapabilities.PerKey;
+    DeviceCapabilities Capabilities => DeviceCapabilities.PerKey;
     Func<string, bool>? InterfacePathFilter => null;
     bool BeginSoftwareStreaming();
     bool ReenterSoftwareStreaming();
@@ -68,5 +80,6 @@ public interface IDeviceDriverEntry
     string DefaultLayoutId { get; }
     Func<string, bool> InterfacePathFilter { get; }
     string? LeaseWarning => null;
-    bool TryOpen(KeyboardLayout layout, out ILightingDevice? device, out string detail);
+    /// <summary>打开本驱动可提供的全部设备并追加到 devices；返回是否至少追加了一个设备。</summary>
+    bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail);
 }

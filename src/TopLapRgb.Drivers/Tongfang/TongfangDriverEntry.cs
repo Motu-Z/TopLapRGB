@@ -24,9 +24,8 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
     public Func<string, bool> InterfacePathFilter => TongfangHidFilter.Matches;
     public string? LeaseWarning { get; private set; }
 
-    public bool TryOpen(KeyboardLayout layout, out ILightingDevice? device, out string detail)
+    public bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail)
     {
-        device = null;
         detail = "";
         TongfangChannels? channels = null;
         if (_lease == null)
@@ -55,7 +54,7 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
             LeaseWarning = null;
             var descriptor = probe.Channels.PerKeyCandidates[0];
             var key = new DeviceKey(TongfangDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber));
-            device = new TongfangLightingDevice(layout, keyboard, key, probe.LedCapability);
+            devices.Add(new TongfangLightingDevice(layout, keyboard, key, probe.LedCapability));
             detail = probe.Detail;
             return true;
         }
