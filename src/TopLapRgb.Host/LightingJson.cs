@@ -12,32 +12,42 @@ internal sealed record ZonePayload(int Id, string Name);
 internal sealed record LedPayload(int Index, string Id, string Label, float X, float Y, float Width, float Height, int Zone);
 internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
 internal sealed record EffectPayload(string Id, string Name, string MinCap, IReadOnlyList<ParamDef> Schema);
-internal sealed record DevicePayload(bool Attached, string DriverId, string Key, string LayoutId, string LayoutName);
-internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, bool FirmwareRead, bool FirmwarePersist, bool SupportsCalibration = false, string ScreenBackend = "None");
+internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, string ScreenBackend = "None");
 internal sealed record ServerPayload(int PreferredPort, int ActualPort, bool PortFallback);
-internal sealed record StateResponsePayload(
-    LayoutPayload Layout,
-    EffectPayload[] Effects,
-    FirmwareState Firmware,
-    bool HardwareAttached,
-    bool HardwareFaulted,
+internal sealed record DeviceStateResponsePayload(
+    int DevIdx,
+    string DeviceKey,
+    string DriverId,
+    bool Attached,
+    bool Faulted,
     string LeaseWarning,
-    DevicePayload Device,
-    CapabilitiesPayload Capabilities,
+    DeviceCapabilities Capabilities,
+    FirmwareState Firmware,
+    LayoutPayload Layout,
+    DeviceLightingState State);
+internal sealed record StateResponsePayload(
+    int TopologyEpoch,
+    string PowerEnv,
     ServerPayload Server,
-    LightingState State);
+    CapabilitiesPayload Capabilities,
+    GlobalLightingState Global,
+    EffectPayload[] Effects,
+    DeviceStateResponsePayload[] Devices);
 internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
 internal sealed record FirmwareSavePayload(bool Persist);
 internal sealed record ControlErrorPayload(string Error, string Message);
 internal sealed record StateDirtyEventPayload(string Type, string Reason);
 internal sealed record HwEventPayload(string Type, string Level, string Message);
 internal sealed record ShutdownEventPayload(string Type);
-internal sealed record CalibrationStartRequest(string Mode);
-internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null);
-internal sealed record CalibrationExportRequest(string? Note = null);
+internal sealed record DevicesChangedEventPayload(string Type, int TopologyEpoch);
+internal sealed record DeviceStateEventPayload(string Type, string DeviceKey, bool Attached, bool Faulted, string Reason);
+internal sealed record CalibrationStartRequest(string Mode, string? DeviceKey = null);
+internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null, string? DeviceKey = null);
+internal sealed record CalibrationExportRequest(string? Note = null, string? DeviceKey = null);
+internal sealed record CalibrationStopRequest(string? DeviceKey = null);
 internal sealed record CalibrationExportResponse(string FileName, string Markdown, CalibrationDiff Diff, string LayoutPatch);
 internal sealed record CalibrationLayoutSummaryPayload(string Id, string Name);
-internal sealed record CalibrationLayoutRequest(string? LayoutId = null, string? LayoutJson = null);
+internal sealed record CalibrationLayoutRequest(string? LayoutId = null, string? LayoutJson = null, string? DeviceKey = null);
 internal sealed record CalibrationLayoutResponse(LayoutPayload Layout, CalibrationEventPayload Event);
 internal sealed record CalibrationEventPayload(
     string Type,
@@ -62,7 +72,8 @@ internal sealed record CalibrationEventPayload(
     Dictionary<string, int>? KeyOverrides = null,
     IReadOnlyList<CalibrationConflict>? Conflicts = null,
     IReadOnlyList<CalibrationUnlitKey>? UnlitLayoutKeys = null,
-    Dictionary<string, int>? LocalOverrides = null);
+    Dictionary<string, int>? LocalOverrides = null,
+    string? DeviceKey = null);
 
 /// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、4 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
 [JsonSourceGenerationOptions(
@@ -78,6 +89,13 @@ internal sealed record CalibrationEventPayload(
         typeof(CamelCaseHotkeyActionConverter),
     ])]
 [JsonSerializable(typeof(LightingState))]
+[JsonSerializable(typeof(GlobalLightingState))]
+[JsonSerializable(typeof(DeviceLightingState))]
+[JsonSerializable(typeof(LightingStateDocument))]
+[JsonSerializable(typeof(Dictionary<string, DeviceLightingState>))]
+[JsonSerializable(typeof(CoordRect))]
+[JsonSerializable(typeof(ScreenSettings))]
+[JsonSerializable(typeof(DeviceCapabilities))]
 [JsonSerializable(typeof(LayerState))]
 [JsonSerializable(typeof(List<LayerState>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
@@ -93,10 +111,7 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(List<GlobalHotkeyBinding>))]
 [JsonSerializable(typeof(HotkeyConfigJson.StateDocumentV2))]
 [JsonSerializable(typeof(HotkeyConfigJson.GlobalStateDocument))]
-[JsonSerializable(typeof(HotkeyConfigJson.DeviceStateDocument))]
 [JsonSerializable(typeof(HotkeyConfigJson.ScreenStateDocument))]
-[JsonSerializable(typeof(HotkeyConfigJson.RectDocument))]
-[JsonSerializable(typeof(Dictionary<string, HotkeyConfigJson.DeviceStateDocument>))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(FirmwareState))]
 [JsonSerializable(typeof(FirmwarePreset))]
@@ -105,6 +120,8 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(IReadOnlyList<ParamDef>))]
 [JsonSerializable(typeof(ParamVisibleWhen))]
 [JsonSerializable(typeof(VersionPayload))]
+[JsonSerializable(typeof(DeviceStateResponsePayload))]
+[JsonSerializable(typeof(DeviceStateResponsePayload[]))]
 [JsonSerializable(typeof(StateResponsePayload))]
 [JsonSerializable(typeof(FirmwarePresetPayload))]
 [JsonSerializable(typeof(FirmwareSavePayload))]
@@ -112,9 +129,12 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(StateDirtyEventPayload))]
 [JsonSerializable(typeof(HwEventPayload))]
 [JsonSerializable(typeof(ShutdownEventPayload))]
+[JsonSerializable(typeof(DevicesChangedEventPayload))]
+[JsonSerializable(typeof(DeviceStateEventPayload))]
 [JsonSerializable(typeof(CalibrationStartRequest))]
 [JsonSerializable(typeof(CalibrationStepRequest))]
 [JsonSerializable(typeof(CalibrationExportRequest))]
+[JsonSerializable(typeof(CalibrationStopRequest))]
 [JsonSerializable(typeof(CalibrationExportResponse))]
 [JsonSerializable(typeof(CalibrationLayoutSummaryPayload))]
 [JsonSerializable(typeof(List<CalibrationLayoutSummaryPayload>))]

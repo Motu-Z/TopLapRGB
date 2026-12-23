@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +14,38 @@ public class HostRuntimeTests
 {
     private static FakeLightingDevice CreateDevice() => new();
 
+    private static LightingStateDocument DeviceDocument(LightingState state, KeyboardLayout layout, ILightingDevice? device = null)
+    {
+        var document = new LightingStateDocument
+        {
+            Global = new GlobalLightingState
+            {
+                RunMode = state.RunMode,
+                TargetFps = state.TargetFps,
+                GlobalSpeedScale = state.GlobalSpeedScale,
+                UseGlobalInput = state.UseGlobalInput,
+                IdleTimeoutSeconds = state.IdleTimeoutSeconds,
+                DcPolicy = state.DcPolicy,
+                DcMaxFps = state.DcMaxFps,
+                DcBrightnessCap = state.DcBrightnessCap,
+                DcSpeedScale = state.DcSpeedScale,
+                OpenInAppWindow = state.OpenInAppWindow,
+                PreferredPort = state.PreferredPort,
+                LastUsedPort = state.LastUsedPort,
+            },
+        };
+        string key = device?.Key.Value ?? "default";
+        document.Devices[key] = new DeviceLightingState
+        {
+            LayoutId = layout.Id,
+            SyncMode = "independent",
+            CoordRect = new CoordRect(),
+            Brightness = state.Brightness,
+            Layers = state.Layers,
+        };
+        return document;
+    }
+
     private static (FakeLightingDevice Device, FakeFirmwareController Firmware) CreateFirmwareDevice(
         bool canWritePersist = true, string activePreset = "fw-3", params string[] failedPresets)
     {
@@ -27,7 +59,18 @@ public class HostRuntimeTests
             ]),
         };
         foreach (string preset in failedPresets) firmware.FailPresets.Add(preset);
-        return (new FakeLightingDevice(firmware), firmware);
+        var device = new FakeLightingDevice(firmware)
+        {
+            Capabilities = new DeviceCapabilities(
+                HwCapability.PerKey,
+                0,
+                DeviceRole.PrimaryKeyboard,
+                SupportsCalibration: true,
+                SupportsFirmwareRead: firmware.State.CanRead,
+                SupportsFirmwarePersist: firmware.State.CanWritePersist,
+                SupportsIdleControl: true),
+        };
+        return (device, firmware);
     }
 
     private static async Task<bool> WaitUntil(Func<bool> condition, int timeoutMs)
@@ -89,9 +132,8 @@ public class HostRuntimeTests
         state.RunMode = RunMode.ActiveSoftware;
         var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = device,
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -203,13 +245,12 @@ public class HostRuntimeTests
     }
 
     private static TopLapRgbRuntime CreateRuntime(KeyboardLayout layout, LightingState state, ILightingDevice device,
-        Func<bool> demand, List<string> logs, Func<ILightingDevice?, HardwareRecoveryResult?>? recoverer = null)
+        Func<bool> demand, List<string> logs, Func<ILightingDevice, HardwareRecoveryResult?>? recoverer = null)
     {
         return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = device,
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -223,7 +264,7 @@ public class HostRuntimeTests
     }
 
     private static TopLapRgbRuntime CreateRecoverableRuntime(KeyboardLayout layout, LightingState state, ILightingDevice device,
-        List<string> logs, Func<ILightingDevice?, HardwareRecoveryResult?> recoverer, List<TimeSpan> delays)
+        List<string> logs, Func<ILightingDevice, HardwareRecoveryResult?> recoverer, List<TimeSpan> delays)
     {
         var runtime = CreateRuntime(layout, state, device, () => true, logs, recoverer);
         runtime.RecoveryDelay = (delay, token) =>
@@ -357,7 +398,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
         int broadcast = 0;
-        runtime.FrameRendered += _ => Interlocked.Increment(ref broadcast);
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref broadcast);
         runtime.Start();
 
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -417,9 +458,8 @@ public class HostRuntimeTests
         state.RunMode = RunMode.FirmwareNative;
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = keyboard,
+            State = DeviceDocument(state, layout, keyboard),
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -480,9 +520,8 @@ public class HostRuntimeTests
         };
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = keyboard,
+            State = DeviceDocument(state, layout, keyboard),
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -493,7 +532,7 @@ public class HostRuntimeTests
             },
         });
         var frames = new List<RgbColor[]>();
-        runtime.FrameRendered += frame =>
+        runtime.FrameRendered += (_, _, frame) =>
         {
             lock (frames) frames.Add(frame.ToArray());
         };
@@ -538,9 +577,8 @@ public class HostRuntimeTests
         var frames = new List<RgbColor[]>();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = device,
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -551,7 +589,7 @@ public class HostRuntimeTests
                 lock (logs) logs.Add(m);
             },
         });
-        runtime.FrameRendered += frame =>
+        runtime.FrameRendered += (_, _, frame) =>
         {
             lock (frames) frames.Add(frame.ToArray());
         };
@@ -585,9 +623,8 @@ public class HostRuntimeTests
             var store = new KeyOverrideStore(dir);
             await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
             {
-                Layout = layout,
-                State = state,
-                Device = device,
+                State = DeviceDocument(state, layout, device),
+                Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
                 Audio = new StubAudio(),
                 Screen = new StubScreen(),
                 Telemetry = new StubTelemetry(),
@@ -632,9 +669,8 @@ public class HostRuntimeTests
         var device = new FakeRecoveryLightingDevice();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = device,
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -666,9 +702,8 @@ public class HostRuntimeTests
         var device = new FakeRecoveryLightingDevice();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
-            Device = device,
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = new StubTelemetry(),
@@ -1390,7 +1425,7 @@ public class HostRuntimeTests
                 ],
             };
             string path = Path.Combine(dir, "state.json");
-            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys));
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), hotkeys));
             string raw = File.ReadAllText(path);
             Assert.Contains("\"globalBindings\"", raw);
             Assert.Contains("\"toggleLighting\"", raw);
@@ -1398,12 +1433,12 @@ public class HostRuntimeTests
             Assert.Contains("\"restoreSoftware\"", raw);
             Assert.Contains("\"restoreAndNextEffect\"", raw);
 
-            var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.Equal(4, loaded.Hotkeys.GlobalBindings!.Count);
-            Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (loaded.Hotkeys.GlobalBindings[0].Modifiers, loaded.Hotkeys.GlobalBindings[0].VirtualKey, loaded.Hotkeys.GlobalBindings[0].Action));
-            Assert.Equal((3, 121, HotkeyAction.NextEffect), (loaded.Hotkeys.GlobalBindings[1].Modifiers, loaded.Hotkeys.GlobalBindings[1].VirtualKey, loaded.Hotkeys.GlobalBindings[1].Action));
-            Assert.Equal((6, 117, HotkeyAction.RestoreSoftware), (loaded.Hotkeys.GlobalBindings[2].Modifiers, loaded.Hotkeys.GlobalBindings[2].VirtualKey, loaded.Hotkeys.GlobalBindings[2].Action));
-            Assert.Equal((6, 118, HotkeyAction.RestoreAndNextEffect), (loaded.Hotkeys.GlobalBindings[3].Modifiers, loaded.Hotkeys.GlobalBindings[3].VirtualKey, loaded.Hotkeys.GlobalBindings[3].Action));
+            var loaded = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.Equal(4, loaded.GlobalBindings!.Count);
+            Assert.Equal((3, 120, HotkeyAction.ToggleLighting), (loaded.GlobalBindings[0].Modifiers, loaded.GlobalBindings[0].VirtualKey, loaded.GlobalBindings[0].Action));
+            Assert.Equal((3, 121, HotkeyAction.NextEffect), (loaded.GlobalBindings[1].Modifiers, loaded.GlobalBindings[1].VirtualKey, loaded.GlobalBindings[1].Action));
+            Assert.Equal((6, 117, HotkeyAction.RestoreSoftware), (loaded.GlobalBindings[2].Modifiers, loaded.GlobalBindings[2].VirtualKey, loaded.GlobalBindings[2].Action));
+            Assert.Equal((6, 118, HotkeyAction.RestoreAndNextEffect), (loaded.GlobalBindings[3].Modifiers, loaded.GlobalBindings[3].VirtualKey, loaded.GlobalBindings[3].Action));
 
             string legacy = Path.Combine(dir, "legacy.json");
             File.WriteAllText(legacy, "{\"hotkeys\":{\"enabled\":true,\"brightnessStepPercent\":25,\"bindings\":[{\"code\":177,\"action\":\"brightnessDown\"}]}}");
@@ -1479,18 +1514,18 @@ public class HostRuntimeTests
                 GlobalBindings = [],
             };
             string path = Path.Combine(dir, "state.json");
-            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument("generic", DefaultState.Create(), hotkeys));
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument(DeviceDocument(DefaultState.Create(), TestLayouts.Generic()), hotkeys));
             string raw = File.ReadAllText(path);
             Assert.Contains("\"restoreSoftware\"", raw);
             Assert.Contains("\"restoreAndNextEffect\"", raw);
-            var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.Equal(3, loaded.Hotkeys.Bindings!.Count);
+            var loaded = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.Equal(3, loaded.Bindings!.Count);
             Assert.Equal(
                 [190, 191],
-                loaded.Hotkeys.Bindings!.Where(b => b.Code >= 190).Select(b => b.Code).ToArray());
+                loaded.Bindings!.Where(b => b.Code >= 190).Select(b => b.Code).ToArray());
             Assert.Equal(
                 [HotkeyAction.RestoreSoftware, HotkeyAction.RestoreAndNextEffect],
-                loaded.Hotkeys.Bindings!.Where(b => b.Code >= 190).Select(b => b.Action).ToArray());
+                loaded.Bindings!.Where(b => b.Code >= 190).Select(b => b.Action).ToArray());
         }
         finally
         {
@@ -1640,60 +1675,65 @@ public class HostRuntimeTests
                 Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessUp }],
             };
             string path = Path.Combine(dir, "state.json");
-            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys));
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), hotkeys));
 
             var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.Equal(0.5, loaded.State.Brightness, 6);
-            Assert.Equal(RunMode.Idle, loaded.State.RunMode);
-            Assert.Equal(24, loaded.State.TargetFps);
-            Assert.Single(loaded.State.Layers);
-            Assert.Equal("wave", loaded.State.Layers[0].Effect);
-            Assert.False(loaded.Hotkeys.Enabled);
-            Assert.Equal(10, loaded.Hotkeys.BrightnessStepPercent);
-            Assert.Equal(200, loaded.Hotkeys.Bindings![0].Code);
+            Assert.Equal(RunMode.Idle, loaded.Global.RunMode);
+            Assert.Equal(24, loaded.Global.TargetFps);
+            var device = loaded.Devices["default"];
+            Assert.Equal(0.5, device.Brightness, 6);
+            Assert.Single(device.Layers);
+            Assert.Equal("wave", device.Layers[0].Effect);
+            var loadedHotkeys = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.False(loadedHotkeys.Enabled);
+            Assert.Equal(10, loadedHotkeys.BrightnessStepPercent);
+            Assert.Equal(200, loadedHotkeys.Bindings![0].Code);
 
             var logs = new List<string>();
             var missing = HotkeyConfigJson.ReadStateDocument(Path.Combine(dir, "missing.json"), logs.Add);
-            Assert.Equal(1, missing.State.Brightness);
-            Assert.Equal(RunMode.ActiveSoftware, missing.State.RunMode);
-            Assert.Single(missing.State.Layers);
-            Assert.Empty(missing.Hotkeys.Bindings!);
+            Assert.Equal(RunMode.ActiveSoftware, missing.Global.RunMode);
+            Assert.Empty(missing.Devices);
+            var missingHotkeys = HotkeyConfigJson.ReadFromStateFile(Path.Combine(dir, "missing.json"), logs.Add);
+            Assert.Empty(missingHotkeys.Bindings!);
             Assert.NotEmpty(logs);
 
             string bad = Path.Combine(dir, "bad.json");
             File.WriteAllText(bad, "{not json");
             logs.Clear();
             var fromBad = HotkeyConfigJson.ReadStateDocument(bad, logs.Add);
-            Assert.Single(fromBad.State.Layers);
-            Assert.Equal(25, fromBad.Hotkeys.BrightnessStepPercent);
+            Assert.Empty(fromBad.Devices);
+            var fromBadHotkeys = HotkeyConfigJson.ReadFromStateFile(bad, logs.Add);
+            Assert.Equal(25, fromBadHotkeys.BrightnessStepPercent);
             Assert.NotEmpty(logs);
 
             string noState = Path.Combine(dir, "nostate.json");
             File.WriteAllText(noState, "{\"layoutId\":\"generic\",\"hotkeys\":{\"enabled\":false,\"brightnessStepPercent\":50,\"bindings\":[{\"code\":300,\"action\":\"brightnessDown\"}]}}");
             logs.Clear();
             var fromNoState = HotkeyConfigJson.ReadStateDocument(noState, logs.Add);
-            Assert.Equal("wave", fromNoState.State.Layers[0].Effect);
-            Assert.False(fromNoState.Hotkeys.Enabled);
-            Assert.Equal(50, fromNoState.Hotkeys.BrightnessStepPercent);
-            Assert.Equal(300, fromNoState.Hotkeys.Bindings![0].Code);
+            Assert.Equal("wave", fromNoState.Devices["default"].Layers[0].Effect);
+            var fromNoStateHotkeys = HotkeyConfigJson.ReadFromStateFile(noState, logs.Add);
+            Assert.False(fromNoStateHotkeys.Enabled);
+            Assert.Equal(50, fromNoStateHotkeys.BrightnessStepPercent);
+            Assert.Equal(300, fromNoStateHotkeys.Bindings![0].Code);
             Assert.NotEmpty(logs);
 
             string badState = Path.Combine(dir, "badstate.json");
             File.WriteAllText(badState, "{\"state\":{\"brightness\":\"oops\"}}");
             logs.Clear();
             var fromBadState = HotkeyConfigJson.ReadStateDocument(badState, logs.Add);
-            Assert.Equal(1, fromBadState.State.Brightness);
-            Assert.Single(fromBadState.State.Layers);
-            Assert.Empty(fromBadState.Hotkeys.Bindings!);
+            Assert.Equal(1, fromBadState.Devices["default"].Brightness);
+            Assert.Single(fromBadState.Devices["default"].Layers);
+            var fromBadStateHotkeys = HotkeyConfigJson.ReadFromStateFile(badState, logs.Add);
+            Assert.Empty(fromBadStateHotkeys.Bindings!);
             Assert.NotEmpty(logs);
 
             string stateOnly = Path.Combine(dir, "stateonly.json");
             File.WriteAllText(stateOnly, "{\"state\":{\"brightness\":0.75,\"runMode\":\"Idle\"}}");
             logs.Clear();
             var fromStateOnly = HotkeyConfigJson.ReadStateDocument(stateOnly, logs.Add);
-            Assert.Equal(0.75, fromStateOnly.State.Brightness, 6);
-            Assert.Equal(RunMode.Idle, fromStateOnly.State.RunMode);
-            Assert.Equal(25, fromStateOnly.Hotkeys.BrightnessStepPercent);
+            Assert.Equal(0.75, fromStateOnly.Devices["default"].Brightness, 6);
+            Assert.Equal(RunMode.Idle, fromStateOnly.Global.RunMode);
+            Assert.Equal(25, HotkeyConfigJson.ReadFromStateFile(stateOnly, logs.Add).BrightnessStepPercent);
             Assert.NotEmpty(logs);
         }
         finally
@@ -1726,36 +1766,40 @@ public class HostRuntimeTests
                   "hotkeys": { "enabled": false, "brightnessStepPercent": 50, "bindings": [ { "code": 300, "action": "brightnessUp" } ] }
                 }
                 """);
+            string[] keys = ["hid:048D:6006:FF03:1"];
+            var loaded = HotkeyConfigJson.ReadStateDocument(path, null, keys);
+            Assert.Equal(RunMode.Idle, loaded.Global.RunMode);
+            Assert.Equal(30, loaded.Global.TargetFps);
+            Assert.Equal(1.2, loaded.Global.GlobalSpeedScale, 6);
+            Assert.False(loaded.Devices.ContainsKey("default"));
+            var device = loaded.Devices["hid:048D:6006:FF03:1"];
+            Assert.Equal(0.65, device.Brightness, 6);
+            Assert.Single(device.Layers);
+            Assert.Equal("static", device.Layers[0].Effect);
+            var hotkeys = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.False(hotkeys.Enabled);
+            Assert.Equal(50, hotkeys.BrightnessStepPercent);
+            Assert.Equal(HotkeyAction.BrightnessUp, hotkeys.Bindings![0].Action);
 
-            var loaded = HotkeyConfigJson.ReadStateDocument(path, preferredDeviceKey: "hid:048D:6006:FF03:1");
-            Assert.Equal(RunMode.Idle, loaded.State.RunMode);
-            Assert.Equal(0.65, loaded.State.Brightness, 6);
-            Assert.Equal(30, loaded.State.TargetFps);
-            Assert.Equal(1.2, loaded.State.GlobalSpeedScale, 6);
-            Assert.Single(loaded.State.Layers);
-            Assert.Equal("static", loaded.State.Layers[0].Effect);
-            Assert.False(loaded.Hotkeys.Enabled);
-            Assert.Equal(50, loaded.Hotkeys.BrightnessStepPercent);
-            Assert.Equal(HotkeyAction.BrightnessUp, loaded.Hotkeys.Bindings![0].Action);
-
-            string migrated = HotkeyConfigJson.SerializeStateDocument("tongfang-gm5-ansi-85", loaded.State, loaded.Hotkeys, "hid:048D:6006:FF03:1");
+            string migrated = HotkeyConfigJson.SerializeStateDocument(loaded, hotkeys);
             using var doc = JsonDocument.Parse(migrated);
             var root = doc.RootElement;
             Assert.Equal(2, root.GetProperty("version").GetInt32());
-            Assert.Equal("Idle", root.GetProperty("global").GetProperty("runMode").GetString());
-            Assert.Equal(0.65, root.GetProperty("global").GetProperty("brightness").GetDouble());
-            Assert.Equal(JsonValueKind.Null, root.GetProperty("global").GetProperty("screen").GetProperty("displayId").ValueKind);
-            var device = root.GetProperty("devices").GetProperty("hid:048D:6006:FF03:1");
-            Assert.Equal("tongfang-gm5-ansi-85", device.GetProperty("layoutId").GetString());
-            Assert.Equal("static", device.GetProperty("layers")[0].GetProperty("effect").GetString());
-            Assert.Equal("independent", device.GetProperty("syncMode").GetString());
-            Assert.Equal(1, device.GetProperty("coordRect").GetProperty("w").GetDouble());
-            Assert.Equal(50, root.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
+            var global = root.GetProperty("global");
+            Assert.Equal("Idle", global.GetProperty("runMode").GetString());
+            Assert.False(global.TryGetProperty("brightness", out _));
+            Assert.Equal(JsonValueKind.Null, global.GetProperty("screen").GetProperty("displayId").ValueKind);
+            var migratedDevice = root.GetProperty("devices").GetProperty("hid:048D:6006:FF03:1");
+            Assert.Equal("tongfang-gm5-ansi-85", migratedDevice.GetProperty("layoutId").GetString());
+            Assert.Equal("static", migratedDevice.GetProperty("layers")[0].GetProperty("effect").GetString());
+            Assert.Equal("independent", migratedDevice.GetProperty("syncMode").GetString());
+            Assert.Equal(1, migratedDevice.GetProperty("coordRect").GetProperty("w").GetDouble());
+            Assert.Equal(50, global.GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
 
             string keyed = Path.Combine(dir, "keyed.json");
             File.WriteAllText(keyed, migrated);
-            var byKey = HotkeyConfigJson.ReadStateDocument(keyed, preferredDeviceKey: "hid:048D:6006:FF03:1");
-            Assert.Equal(RunMode.Idle, byKey.State.RunMode);
+            var byKey = HotkeyConfigJson.ReadStateDocument(keyed, null, keys);
+            Assert.Equal(RunMode.Idle, byKey.Global.RunMode);
         }
         finally
         {
@@ -1771,22 +1815,40 @@ public class HostRuntimeTests
         try
         {
             string bad = Path.Combine(dir, "bad.json");
-            File.WriteAllText(bad, "{\"version\":2,\"global\":{\"brightness\":\"oops\"},\"devices\":{\"default\":{\"layers\":\"oops\"}}}");
+            File.WriteAllText(bad, "{\"version\":2,\"global\":{\"targetFps\":\"oops\"},\"devices\":{\"default\":{\"layers\":\"oops\"}}}");
             var logs = new List<string>();
             var fallback = HotkeyConfigJson.ReadStateDocument(bad, logs.Add);
-            Assert.Equal(1, fallback.State.Brightness);
-            Assert.Equal("wave", fallback.State.Layers[0].Effect);
-            Assert.Empty(fallback.Hotkeys.Bindings!);
+            Assert.Equal(RunMode.ActiveSoftware, fallback.Global.RunMode);
+            Assert.Equal(15, fallback.Global.TargetFps);
+            Assert.Empty(fallback.Devices);
             Assert.NotEmpty(logs);
 
             string path = Path.Combine(dir, "keep.json");
-            var state = DefaultState.Create();
-            state.Brightness = 0.3;
+            string keyboardKey = "hid:048D:6006:FF03:1";
+            string lightKey = "ec:tongfang:lapkc71f:lightbar";
+            var document = new LightingStateDocument();
+            document.Devices[keyboardKey] = new DeviceLightingState
+            {
+                LayoutId = "tongfang-gm5-ansi-85",
+                Brightness = 0.3,
+                Layers = DefaultState.Create().Layers,
+            };
+            document.Devices[lightKey] = new DeviceLightingState
+            {
+                LayoutId = "tongfang-ec-lightbar-1",
+                SyncMode = "linked",
+                CoordRect = new CoordRect(0, 0.9f, 1, 0.1f),
+                Brightness = 1,
+                Layers = [],
+            };
             var initial = new HotkeyConfig { Enabled = true, BrightnessStepPercent = 10, Bindings = [] };
-            HotkeyConfigJson.WriteStateFile(path, "generic", state, initial, "hid:048D:6006:FF03:1");
+            HotkeyConfigJson.WriteStateFile(path, document, initial);
             string before = File.ReadAllText(path);
             using (var doc = JsonDocument.Parse(before))
-                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty("hid:048D:6006:FF03:1", out _));
+            {
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty(keyboardKey, out _));
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty(lightKey, out _));
+            }
 
             var updated = new HotkeyConfig
             {
@@ -1796,13 +1858,19 @@ public class HostRuntimeTests
             };
             HotkeyConfigJson.WriteHotkeysToStateFile(path, updated);
             Assert.False(File.Exists(path + ".tmp"));
-            var reloaded = HotkeyConfigJson.ReadStateDocument(path, preferredDeviceKey: "hid:048D:6006:FF03:1");
-            Assert.Equal(0.3, reloaded.State.Brightness, 6);
-            Assert.False(reloaded.Hotkeys.Enabled);
-            Assert.Equal(40, reloaded.Hotkeys.BrightnessStepPercent);
-            Assert.Equal(300, reloaded.Hotkeys.Bindings![0].Code);
+            var reloaded = HotkeyConfigJson.ReadStateDocument(path, null, [keyboardKey, lightKey]);
+            Assert.Equal(0.3, reloaded.Devices[keyboardKey].Brightness, 6);
+            Assert.Equal("linked", reloaded.Devices[lightKey].SyncMode);
+            Assert.Equal(0.1f, reloaded.Devices[lightKey].CoordRect.H);
+            var reloadedHotkeys = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.False(reloadedHotkeys.Enabled);
+            Assert.Equal(40, reloadedHotkeys.BrightnessStepPercent);
+            Assert.Equal(300, reloadedHotkeys.Bindings![0].Code);
             using (var doc = JsonDocument.Parse(File.ReadAllText(path)))
-                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty("hid:048D:6006:FF03:1", out _));
+            {
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty(keyboardKey, out _));
+                Assert.True(doc.RootElement.GetProperty("devices").TryGetProperty(lightKey, out _));
+            }
         }
         finally
         {
@@ -1823,27 +1891,33 @@ public class HostRuntimeTests
                 new HotkeyBinding { Code = 201, Action = HotkeyAction.BrightnessUp },
             ],
         };
+        var layout = TestLayouts.Generic();
         var state1 = DefaultState.Create();
         state1.Brightness = 0.5;
-        string first = HotkeyConfigJson.SerializeStateDocument("tongfang-ansi-101", state1, hotkeys);
+        var doc1 = DeviceDocument(state1, layout);
+        doc1.Devices["default"].LayoutId = "tongfang-ansi-101";
+        string first = HotkeyConfigJson.SerializeStateDocument(doc1, hotkeys);
 
         var state2 = DefaultState.Create();
         state2.Brightness = 0.9;
-        string second = HotkeyConfigJson.SerializeStateDocument("tongfang-ansi-101", state2, hotkeys);
+        var doc2 = DeviceDocument(state2, layout);
+        doc2.Devices["default"].LayoutId = "tongfang-ansi-101";
+        string second = HotkeyConfigJson.SerializeStateDocument(doc2, hotkeys);
 
-        using var doc1 = JsonDocument.Parse(first);
-        using var doc2 = JsonDocument.Parse(second);
-        Assert.Equal(2, doc1.RootElement.GetProperty("version").GetInt32());
-        var global1 = doc1.RootElement.GetProperty("global");
-        var global2 = doc2.RootElement.GetProperty("global");
-        Assert.Equal(0.5, global1.GetProperty("brightness").GetDouble());
-        Assert.Equal(0.9, global2.GetProperty("brightness").GetDouble());
+        using var parsed1 = JsonDocument.Parse(first);
+        using var parsed2 = JsonDocument.Parse(second);
+        Assert.Equal(2, parsed1.RootElement.GetProperty("version").GetInt32());
+        var global1 = parsed1.RootElement.GetProperty("global");
+        var global2 = parsed2.RootElement.GetProperty("global");
+        Assert.False(global2.TryGetProperty("brightness", out _));
         Assert.Equal("ActiveSoftware", global2.GetProperty("runMode").GetString());
         Assert.Equal(global1.GetProperty("hotkeys").GetRawText(), global2.GetProperty("hotkeys").GetRawText());
-        var device2 = doc2.RootElement.GetProperty("devices").GetProperty("default");
+        var device1 = parsed1.RootElement.GetProperty("devices").GetProperty("default");
+        var device2 = parsed2.RootElement.GetProperty("devices").GetProperty("default");
+        Assert.Equal(0.5, device1.GetProperty("brightness").GetDouble());
+        Assert.Equal(0.9, device2.GetProperty("brightness").GetDouble());
         Assert.Equal("tongfang-ansi-101", device2.GetProperty("layoutId").GetString());
         Assert.Equal("independent", device2.GetProperty("syncMode").GetString());
-        Assert.Equal(0.9, device2.GetProperty("brightness").GetDouble());
         Assert.Single(device2.GetProperty("layers").EnumerateArray());
 
         var node = global2.GetProperty("hotkeys");
@@ -1851,7 +1925,7 @@ public class HostRuntimeTests
         Assert.Equal(200, node.GetProperty("bindings")[0].GetProperty("code").GetInt32());
         Assert.Equal("brightnessDown", node.GetProperty("bindings")[0].GetProperty("action").GetString());
 
-        var readBack = HotkeyConfigJson.ReadHotkeysFromElement(doc2.RootElement);
+        var readBack = HotkeyConfigJson.ReadHotkeysFromElement(parsed2.RootElement);
         Assert.Equal(10, readBack.BrightnessStepPercent);
         Assert.Equal(201, readBack.Bindings![1].Code);
         Assert.Equal(HotkeyAction.BrightnessUp, readBack.Bindings[1].Action);
@@ -1860,13 +1934,16 @@ public class HostRuntimeTests
     [Fact]
     public async Task Runtime_ApplyState_PreservesReadOnlyFieldsAndClampsDcSettings()
     {
+        var layout = TestLayouts.Generic();
+        var device = new FakeLightingDevice { Capabilities = DeviceCapabilities.FourZone };
         var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = new LightingState { PowerEnv = PowerEnv.DC, HwCap = HwCapability.FourZone, LastUsedPort = 23456 },
+            State = DeviceDocument(new LightingState { PowerEnv = PowerEnv.DC, HwCap = HwCapability.FourZone, LastUsedPort = 23456 }, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
         });
         await using (runtime)
         {
+            var initialPower = runtime.GetStateSnapshot().PowerEnv;
             runtime.ApplyState(new LightingState
             {
                 PowerEnv = PowerEnv.AC,
@@ -1878,7 +1955,7 @@ public class HostRuntimeTests
                 OpenInAppWindow = false,
             });
             var snapshot = runtime.GetStateSnapshot();
-            Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
+            Assert.Equal(initialPower, snapshot.PowerEnv);
             Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
             Assert.Equal(30, snapshot.DcMaxFps);
             Assert.Equal(1, snapshot.DcBrightnessCap);
@@ -1897,7 +1974,7 @@ public class HostRuntimeTests
                 PreferredPort = 80,
             });
             snapshot = runtime.GetStateSnapshot();
-            Assert.Equal(PowerEnv.DC, snapshot.PowerEnv);
+            Assert.Equal(initialPower, snapshot.PowerEnv);
             Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
             Assert.Equal(15, snapshot.DcMaxFps);
             Assert.Equal(0, snapshot.DcBrightnessCap);
@@ -1907,27 +1984,39 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public async Task Server_PostState_RejectsOversizedBody()
+    public async Task Server_PostState_RemovedAndGlobalRejectsOversizedBody()
     {
+        var layout = TestLayouts.Generic();
+        var device = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, device),
             Token = "test-token",
             ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
         });
         await server.StartAsync();
         using var http = new HttpClient();
-        string url = server.Url + "/api/state";
 
-        using var okReq = new HttpRequestMessage(HttpMethod.Post, url)
+        using (var removedReq = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/state")
         {
             Content = new StringContent("{\"brightness\":0.5}", System.Text.Encoding.UTF8, "application/json"),
+        })
+        {
+            removedReq.Headers.Add("X-Token", "test-token");
+            using var removedResp = await http.SendAsync(removedReq);
+            Assert.Equal(HttpStatusCode.NotFound, removedResp.StatusCode);
+        }
+
+        string url = server.Url + "/api/state/global";
+        using var okReq = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent("{\"targetFps\":30}", System.Text.Encoding.UTF8, "application/json"),
         };
         okReq.Headers.Add("X-Token", "test-token");
         using var okResp = await http.SendAsync(okReq);
         Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
-        Assert.Equal(0.5, server.Runtime.GetStateSnapshot().Brightness, 6);
+        Assert.Equal(30, server.Runtime.GetGlobalStateSnapshot().TargetFps);
 
         using var bigReq = new HttpRequestMessage(HttpMethod.Post, url)
         {
@@ -1936,7 +2025,7 @@ public class HostRuntimeTests
         bigReq.Headers.Add("X-Token", "test-token");
         using var bigResp = await http.SendAsync(bigReq);
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, bigResp.StatusCode);
-        Assert.Equal(0.5, server.Runtime.GetStateSnapshot().Brightness, 6);
+        Assert.Equal(30, server.Runtime.GetGlobalStateSnapshot().TargetFps);
         await server.StopAsync();
     }
 
@@ -1945,21 +2034,20 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
         await server.StartAsync();
         int port = new Uri(server.Url).Port;
         using var http = new HttpClient();
-        string url = server.Url + "/api/state";
+        string url = server.Url + "/api/state/global";
 
         async Task<HttpStatusCode> PostAsync(string? token, string? origin)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, url)
             {
-                Content = new StringContent("{\"brightness\":0.5}", System.Text.Encoding.UTF8, "application/json"),
+                Content = new StringContent("{\"targetFps\":30}", System.Text.Encoding.UTF8, "application/json"),
             };
             if (token != null) req.Headers.TryAddWithoutValidation("X-Token", token);
             if (origin != null) req.Headers.TryAddWithoutValidation("Origin", origin);
@@ -1983,8 +2071,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
         });
         await server.StartAsync();
@@ -2003,8 +2090,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
@@ -2041,7 +2127,7 @@ public class HostRuntimeTests
         Assert.Contains("\"runMode\":\"Idle\"", json);
         Assert.Contains("\"dcPolicy\":\"PowerSave\"", json);
         var hotkeys = new HotkeyConfig { Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }] };
-        string doc = HotkeyConfigJson.SerializeStateDocument("generic", state, hotkeys);
+        string doc = HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), hotkeys);
         Assert.Contains("\"action\":\"brightnessDown\"", doc);
     }
 
@@ -2112,7 +2198,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
         int frames = 0;
-        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
         int subscriberEntered = 0;
         var releaseSubscriber = new ManualResetEventSlim(false);
         runtime.StateChanged += _ =>
@@ -2146,7 +2232,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, WaveLayerState(30, 0), keyboard, () => true, logs);
         int frames = 0;
-        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
@@ -2166,7 +2252,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, WaveLayerState(15, 1), keyboard, () => true, logs);
         int frames = 0;
-        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
@@ -2195,7 +2281,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, StaticLayerState(30, 0), keyboard, () => true, logs);
         int frames = 0;
-        runtime.FrameRendered += _ => Interlocked.Increment(ref frames);
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
         Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
@@ -2291,7 +2377,7 @@ public class HostRuntimeTests
         int recoverCalls = 0;
         ILightingDevice? failedArg = null;
         FakeLightingDevice? recoveredKeyboard = null;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             failedArg = failed;
@@ -2339,7 +2425,7 @@ public class HostRuntimeTests
         var delays = new List<TimeSpan>();
         ILightingDevice? failedArg = null;
         FakeLightingDevice? recoveredKeyboard = null;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             failedArg = failed;
             recoveredKeyboard = CreateDevice();
@@ -2371,7 +2457,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2408,7 +2494,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2473,7 +2559,7 @@ public class HostRuntimeTests
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
         FakeLightingDevice? recoveredKeyboard = null;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             recoveredKeyboard = CreateDevice();
@@ -2519,7 +2605,7 @@ public class HostRuntimeTests
         var logs = new List<string>();
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             return null;
@@ -2549,8 +2635,7 @@ public class HostRuntimeTests
         var layout = TestLayouts.Generic();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout),
             Log = msg =>
             {
                 lock (logs) logs.Add(msg);
@@ -2565,8 +2650,7 @@ public class HostRuntimeTests
         int recoverCalls = 0;
         await using var stopped = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout),
             HardwareRecoverer = _ =>
             {
                 Interlocked.Increment(ref recoverCalls);
@@ -2593,7 +2677,7 @@ public class HostRuntimeTests
         var delays = new List<TimeSpan>();
         int recoverCalls = 0;
         FakeLightingDevice? recoveredKeyboard = null;
-        HardwareRecoveryResult? Recover(ILightingDevice? failed)
+        HardwareRecoveryResult? Recover(ILightingDevice failed)
         {
             Interlocked.Increment(ref recoverCalls);
             recoveredKeyboard = CreateDevice();
@@ -2620,8 +2704,8 @@ public class HostRuntimeTests
         var audio = new SwitchableAudio();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
+            State = DeviceDocument(state, layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
             Audio = audio,
             FrameDemand = () => false,
             Log = _ => { },
@@ -2678,8 +2762,8 @@ public class HostRuntimeTests
         var screen = new SwitchableScreen();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
+            State = DeviceDocument(state, layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
             Screen = screen,
             FrameDemand = () => false,
             Log = _ => { },
@@ -2723,8 +2807,8 @@ public class HostRuntimeTests
         var audio = new SwitchableAudio();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = layout,
-            State = state,
+            State = DeviceDocument(state, layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
             Audio = audio,
             FrameDemand = () => false,
             Log = _ => { },
@@ -2741,8 +2825,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
@@ -2777,8 +2860,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
@@ -2792,7 +2874,8 @@ public class HostRuntimeTests
         {
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
             string body = await resp.Content.ReadAsStringAsync();
-            Assert.Contains("\"state\"", body);
+            Assert.Contains("\"global\"", body);
+            Assert.Contains("\"devices\"", body);
         }
         using (var socket = new ClientWebSocket())
         {
@@ -2896,16 +2979,17 @@ public class HostRuntimeTests
     [Fact]
     public async Task Server_State_ExposesHardwareCapabilitiesAndLeaseWarning()
     {
+        var layout = TestLayouts.Generic();
+        var keyboard = new FakeLightingDevice(key: "hid:FAKE:0009:0:0");
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
             Audio = new StubAudio(),
             Screen = new StubScreen(),
             Telemetry = null,
-            LeaseWarning = "device busy",
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout, LeaseWarning = "device busy" }],
         });
         await server.StartAsync();
         using var http = new HttpClient();
@@ -2913,19 +2997,31 @@ public class HostRuntimeTests
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        Assert.True(root.TryGetProperty("layout", out _));
+        Assert.True(root.TryGetProperty("topologyEpoch", out _));
+        Assert.True(root.TryGetProperty("powerEnv", out _));
+        Assert.True(root.TryGetProperty("global", out _));
         Assert.True(root.TryGetProperty("effects", out _));
-        Assert.True(root.TryGetProperty("firmware", out _));
-        Assert.True(root.TryGetProperty("state", out _));
-        Assert.False(root.GetProperty("hardwareAttached").GetBoolean());
-        Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
-        Assert.Equal("device busy", root.GetProperty("leaseWarning").GetString());
+        Assert.False(root.TryGetProperty("layout", out _));
+        Assert.False(root.TryGetProperty("state", out _));
+        Assert.False(root.TryGetProperty("firmware", out _));
         var caps = root.GetProperty("capabilities");
         Assert.True(caps.GetProperty("audioAvailable").GetBoolean());
         Assert.True(caps.GetProperty("screenAvailable").GetBoolean());
         Assert.False(caps.GetProperty("telemetryAvailable").GetBoolean());
-        Assert.False(caps.GetProperty("firmwareRead").GetBoolean());
-        Assert.False(caps.GetProperty("firmwarePersist").GetBoolean());
+        var devices = root.GetProperty("devices");
+        Assert.Equal(1, devices.GetArrayLength());
+        var device = devices[0];
+        Assert.Equal(0, device.GetProperty("devIdx").GetInt32());
+        Assert.Equal("hid:FAKE:0009:0:0", device.GetProperty("deviceKey").GetString());
+        Assert.True(device.GetProperty("attached").GetBoolean());
+        Assert.False(device.GetProperty("faulted").GetBoolean());
+        Assert.Equal("device busy", device.GetProperty("leaseWarning").GetString());
+        var deviceCaps = device.GetProperty("capabilities");
+        Assert.False(deviceCaps.GetProperty("supportsFirmwareRead").GetBoolean());
+        Assert.False(deviceCaps.GetProperty("supportsFirmwarePersist").GetBoolean());
+        Assert.True(device.TryGetProperty("layout", out _));
+        Assert.True(device.TryGetProperty("firmware", out _));
+        Assert.True(device.TryGetProperty("state", out _));
         await server.StopAsync();
     }
 
@@ -2937,11 +3033,10 @@ public class HostRuntimeTests
         var (keyboard, firmware) = CreateFirmwareDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = keyboard,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
         });
         await server.StartAsync();
         using var http = new HttpClient();
@@ -2974,12 +3069,11 @@ public class HostRuntimeTests
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
             var root = doc.RootElement;
-            Assert.True(root.GetProperty("hardwareAttached").GetBoolean());
-            Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
-            Assert.Equal("fw-2", root.GetProperty("firmware").GetProperty("activePreset").GetString());
-            var caps = root.GetProperty("capabilities");
-            Assert.True(caps.GetProperty("firmwareRead").GetBoolean());
-            Assert.True(caps.GetProperty("firmwarePersist").GetBoolean());
+            Assert.True(root.GetProperty("devices")[0].GetProperty("attached").GetBoolean());
+            Assert.False(root.GetProperty("devices")[0].GetProperty("faulted").GetBoolean());
+            Assert.Equal("fw-2", root.GetProperty("devices")[0].GetProperty("firmware").GetProperty("activePreset").GetString());
+            Assert.True(root.GetProperty("devices")[0].GetProperty("capabilities").GetProperty("supportsFirmwareRead").GetBoolean());
+            Assert.True(root.GetProperty("devices")[0].GetProperty("capabilities").GetProperty("supportsFirmwarePersist").GetBoolean());
         }
 
         using (var missing = await PostAsync("test-token", "{\"presetId\":\"fw-999\"}"))
@@ -3015,8 +3109,8 @@ public class HostRuntimeTests
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
-            Assert.Equal("FirmwareNative", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
-            Assert.Equal("fw-2", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
+            Assert.Equal("FirmwareNative", doc.RootElement.GetProperty("global").GetProperty("runMode").GetString());
+            Assert.Equal("fw-2", doc.RootElement.GetProperty("devices")[0].GetProperty("firmware").GetProperty("activePreset").GetString());
         }
         int outputsAfterSwitch = keyboard.SubmitCalls;
         await Task.Delay(300);
@@ -3033,11 +3127,10 @@ public class HostRuntimeTests
         var (keyboard, firmware) = CreateFirmwareDevice(failedPresets: "fw-51");
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = keyboard,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -3061,8 +3154,8 @@ public class HostRuntimeTests
         using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
-            Assert.Equal("ActiveSoftware", doc.RootElement.GetProperty("state").GetProperty("runMode").GetString());
-            Assert.Equal("fw-3", doc.RootElement.GetProperty("firmware").GetProperty("activePreset").GetString());
+            Assert.Equal("ActiveSoftware", doc.RootElement.GetProperty("global").GetProperty("runMode").GetString());
+            Assert.Equal("fw-3", doc.RootElement.GetProperty("devices")[0].GetProperty("firmware").GetProperty("activePreset").GetString());
         }
         Assert.True(keyboard.HandBackCalls > 0);
         await server.StopAsync();
@@ -3076,11 +3169,10 @@ public class HostRuntimeTests
         var (keyboard, firmware) = CreateFirmwareDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = keyboard,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -3131,8 +3223,8 @@ public class HostRuntimeTests
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
             var root = doc.RootElement;
-            Assert.Equal("FirmwareNative", root.GetProperty("state").GetProperty("runMode").GetString());
-            Assert.Equal("fw-51", root.GetProperty("firmware").GetProperty("activePreset").GetString());
+            Assert.Equal("FirmwareNative", root.GetProperty("global").GetProperty("runMode").GetString());
+            Assert.Equal("fw-51", root.GetProperty("devices")[0].GetProperty("firmware").GetProperty("activePreset").GetString());
         }
         int outputsAfterSave = keyboard.SubmitCalls;
         await Task.Delay(300);
@@ -3146,8 +3238,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
@@ -3174,11 +3265,10 @@ public class HostRuntimeTests
         var (device, _) = CreateFirmwareDevice(canWritePersist: false, activePreset: "fw-2");
         await using var persistServer = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic(), device),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = device,
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = TestLayouts.Generic() }],
         });
         await persistServer.StartAsync();
         using (var req = new HttpRequestMessage(HttpMethod.Post, persistServer.Url + "/api/firmware/save")
@@ -3202,9 +3292,8 @@ public class HostRuntimeTests
         var (device, _) = CreateFirmwareDevice(activePreset: "fw-2");
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
-            Device = device,
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic(), device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = TestLayouts.Generic() }],
         });
         runtime.Start();
         Assert.Equal(FirmwareOperationStatus.Ok, runtime.SwitchFirmwarePreset("fw-2", false));
@@ -3223,8 +3312,7 @@ public class HostRuntimeTests
     {
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
             Token = "test-token",
             ServeEmbeddedUi = false,
         });
@@ -3249,11 +3337,10 @@ public class HostRuntimeTests
         var device = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic(), device),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = device,
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = TestLayouts.Generic() }],
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => device.SoftwareStreaming && device.SubmitCalls > 0, 2000));
@@ -3262,11 +3349,10 @@ public class HostRuntimeTests
         {
             using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
             var root = doc.RootElement;
-            Assert.True(root.GetProperty("hardwareAttached").GetBoolean());
-            Assert.False(root.GetProperty("hardwareFaulted").GetBoolean());
-            var caps = root.GetProperty("capabilities");
-            Assert.False(caps.GetProperty("firmwareRead").GetBoolean());
-            Assert.False(caps.GetProperty("firmwarePersist").GetBoolean());
+            Assert.True(root.GetProperty("devices")[0].GetProperty("attached").GetBoolean());
+            Assert.False(root.GetProperty("devices")[0].GetProperty("faulted").GetBoolean());
+            Assert.False(root.GetProperty("devices")[0].GetProperty("capabilities").GetProperty("supportsFirmwareRead").GetBoolean());
+            Assert.False(root.GetProperty("devices")[0].GetProperty("capabilities").GetProperty("supportsFirmwarePersist").GetBoolean());
         }
         foreach (var (url, body) in new[]
         {
@@ -3293,12 +3379,14 @@ public class HostRuntimeTests
     {
         var source = new FakeAcpiKeyEventSource();
         var received = new List<HotkeyConfig>();
+        var layout = TestLayouts.Generic();
+        var keyboard = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
             AcpiKeyEvents = source,
             Hotkeys = new HotkeyConfig
             {
@@ -3405,12 +3493,13 @@ public class HostRuntimeTests
     {
         var source = new FakeAcpiKeyEventSource();
         var layout = TestLayouts.Generic();
+        var keyboard = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
             AcpiKeyEvents = source,
             Hotkeys = new HotkeyConfig
             {
@@ -3429,7 +3518,10 @@ public class HostRuntimeTests
         await ws.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
 
         byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
-        Assert.Equal(1 + layout.Leds.Length * 3, frame.Length);
+        Assert.Equal(3 + layout.Leds.Length * 3, frame.Length);
+        Assert.Equal(0x01, frame[0]);
+        Assert.Equal(0, frame[1]);
+        Assert.Equal(server.Runtime.TopologyEpoch & 0xFF, frame[2]);
 
         source.Raise(177);
         Assert.Equal(0.75, server.Runtime.GetStateSnapshot().Brightness, 6);
@@ -3456,11 +3548,10 @@ public class HostRuntimeTests
         var keyboard = CreateDevice();
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
             Token = "test-token",
             ServeEmbeddedUi = false,
-            Device = keyboard,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
         });
         await server.StartAsync();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -3468,7 +3559,10 @@ public class HostRuntimeTests
         string wsUrl = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=test-token";
         await ws.ConnectAsync(new Uri(wsUrl), CancellationToken.None);
         byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
-        Assert.Equal(1 + layout.Leds.Length * 3, frame.Length);
+        Assert.Equal(3 + layout.Leds.Length * 3, frame.Length);
+        Assert.Equal(0x01, frame[0]);
+        Assert.Equal(0, frame[1]);
+        Assert.Equal(server.Runtime.TopologyEpoch & 0xFF, frame[2]);
 
         keyboard.FailWrites = true;
         byte[] evt = await ReceiveUntilAsync(ws, m =>
@@ -3490,14 +3584,16 @@ public class HostRuntimeTests
     [Fact]
     public async Task Runtime_StatePersistAsync_CoalescesAndFlushesFinalStateOnStop()
     {
-        var persisted = new List<LightingState>();
+        var layout = TestLayouts.Generic();
+        var device = CreateDevice();
+        var persisted = new List<LightingStateDocument>();
         var firstEntered = new ManualResetEventSlim(false);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         int calls = 0;
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = DefaultState.Create(),
+            State = DeviceDocument(DefaultState.Create(), layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Log = _ => { },
             StatePersistAsync = async (state, token) =>
             {
@@ -3529,7 +3625,7 @@ public class HostRuntimeTests
         lock (persisted)
         {
             Assert.NotEmpty(persisted);
-            Assert.Equal(0.8, persisted[^1].Brightness, 6);
+            Assert.Equal(0.8, persisted[^1].Devices[device.Key.Value].Brightness, 6);
         }
     }
 
@@ -3574,7 +3670,7 @@ public class HostRuntimeTests
             {
                 var root = doc.RootElement;
                 Assert.Equal(2, root.GetProperty("version").GetInt32());
-                Assert.Equal(0.4, root.GetProperty("global").GetProperty("brightness").GetDouble());
+                Assert.Equal(0.4, root.GetProperty("devices").GetProperty("default").GetProperty("brightness").GetDouble());
                 Assert.Equal(10, root.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
                 Assert.Equal("generic", root.GetProperty("devices").GetProperty("default").GetProperty("layoutId").GetString());
             }
@@ -3613,8 +3709,7 @@ public class HostRuntimeTests
         state.PreferredPort = occupiedPort;
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = state,
+            State = DeviceDocument(state, TestLayouts.Generic()),
             PreferredPort = occupiedPort,
             ServeEmbeddedUi = false,
         });
@@ -3636,26 +3731,627 @@ public class HostRuntimeTests
         int firstPort;
         await using (var first = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = state,
+            State = DeviceDocument(state, TestLayouts.Generic()),
             ServeEmbeddedUi = false,
         }))
         {
             await first.StartAsync();
             firstPort = first.Port;
-            Assert.Equal(firstPort, state.LastUsedPort);
+            Assert.Equal(firstPort, first.Runtime.GetGlobalStateSnapshot().LastUsedPort);
+            state.LastUsedPort = first.Runtime.GetGlobalStateSnapshot().LastUsedPort;
         }
 
         await using var second = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = TestLayouts.Generic(),
-            State = state,
+            State = DeviceDocument(state, TestLayouts.Generic()),
             PreferredPort = 0,
             ServeEmbeddedUi = false,
         });
         await second.StartAsync();
         Assert.Equal(firstPort, second.Port);
         Assert.False(second.PortFallback);
+    }
+
+    private static LightingStateDocument DocumentForDevices(params (ILightingDevice Device, KeyboardLayout Layout)[] devices)
+    {
+        var doc = new LightingStateDocument { Global = new GlobalLightingState() };
+        foreach (var (device, layout) in devices)
+        {
+            doc.Devices[device.Key.Value] = new DeviceLightingState
+            {
+                LayoutId = layout.Id,
+                SyncMode = "independent",
+                CoordRect = new CoordRect(),
+                Brightness = 1,
+                Layers = DefaultState.Create().Layers,
+            };
+        }
+        return doc;
+    }
+
+    private static async Task<HttpResponseMessage> PostJsonAsync(HttpClient http, string url, string? token, string body)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        if (token != null) req.Headers.Add("X-Token", token);
+        return await http.SendAsync(req);
+    }
+
+    private static async Task<ClientWebSocket> ConnectWsAsync(TopLapRgbServer server, string token = "test-token")
+    {
+        var ws = new ClientWebSocket();
+        string url = server.Url.Replace("http://", "ws://", StringComparison.Ordinal) + "/ws?token=" + token;
+        await ws.ConnectAsync(new Uri(url), CancellationToken.None);
+        return ws;
+    }
+
+    private static JsonDocument ParseWsEvent(byte[] message)
+    {
+        Assert.Equal(0x02, message[0]);
+        return JsonDocument.Parse(Encoding.UTF8.GetString(message, 1, message.Length - 1));
+    }
+
+    [Fact]
+    public async Task Server_StateApi_GlobalIgnoresBrightnessAndDeviceStateRequiresEncodedKnownKey()
+    {
+        var layout = TestLayouts.Generic();
+        var a = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
+        var b = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((a, layout), (b, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = a, Layout = layout },
+                new RuntimeDeviceOptions { Device = b, Layout = layout },
+            ],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/state/global", "test-token",
+            "{\"targetFps\":30,\"brightness\":0.2,\"lastUsedPort\":65000,\"powerEnv\":\"DC\"}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+        var global = server.Runtime.GetGlobalStateSnapshot();
+        Assert.Equal(30, global.TargetFps);
+        Assert.Equal(server.Port, global.LastUsedPort);
+        Assert.Equal(1, server.Runtime.GetDeviceState(a.Key.Value)!.Brightness, 6);
+        Assert.Equal(1, server.Runtime.GetDeviceState(b.Key.Value)!.Brightness, 6);
+
+        string encoded = Uri.EscapeDataString(b.Key.Value);
+        string body = "{\"layoutId\":\"evil\",\"syncMode\":\"linked\",\"coordRect\":{\"x\":0.1,\"y\":0.2,\"w\":0.5,\"h\":0.5},"
+            + "\"brightness\":0.4,\"layers\":[{\"id\":\"l1\",\"effect\":\"static\",\"visible\":true}],\"hwCap\":\"OneZone\"}";
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/devices/" + encoded + "/state", "test-token", body))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+        var stateB = server.Runtime.GetDeviceState(b.Key.Value)!;
+        Assert.Equal(0.4, stateB.Brightness, 6);
+        Assert.Equal("linked", stateB.SyncMode);
+        Assert.Equal(0.1f, stateB.CoordRect.X);
+        Assert.Equal(layout.Id, stateB.LayoutId);
+        Assert.Equal(1, server.Runtime.GetDeviceState(a.Key.Value)!.Brightness, 6);
+        Assert.Equal("independent", server.Runtime.GetDeviceState(a.Key.Value)!.SyncMode);
+
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var bView = doc.RootElement.GetProperty("devices").EnumerateArray()
+                .First(d => d.GetProperty("deviceKey").GetString() == b.Key.Value);
+            Assert.Equal("PerKey", bView.GetProperty("capabilities").GetProperty("primary").GetString());
+            Assert.Equal(layout.Id, bView.GetProperty("state").GetProperty("layoutId").GetString());
+        }
+
+        string unknown = Uri.EscapeDataString("hid:FAKE:9999:0:0");
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/devices/" + unknown + "/state", "test-token", "{\"brightness\":0.5}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("device_not_found", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/devices/" + encoded + "/state", "wrong", "{\"brightness\":0.5}"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        }
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwareEndpoints_RespectDeviceKeyAndRejectUnknown()
+    {
+        var layout = TestLayouts.Generic();
+        var (keyboard, firmware) = CreateFirmwareDevice();
+        var noFirmware = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((keyboard, layout), (noFirmware, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = layout },
+                new RuntimeDeviceOptions { Device = noFirmware, Layout = layout },
+            ],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string presetUrl = server.Url + "/api/firmware/preset";
+        string saveUrl = server.Url + "/api/firmware/save";
+        string fwKey = keyboard.Key.Value;
+        string noFwKey = noFirmware.Key.Value;
+
+        using (var resp = await PostJsonAsync(http, presetUrl, "test-token", $"{{\"presetId\":\"fw-2\",\"persist\":false,\"deviceKey\":\"{noFwKey}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("firmware_unavailable", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, presetUrl, "test-token", "{\"presetId\":\"fw-2\",\"persist\":false,\"deviceKey\":\"hid:FAKE:9999:0:0\"}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("device_not_found", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, presetUrl, "test-token", "{\"presetId\":\"fw-2\",\"deviceKey\":123}"))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, presetUrl, "test-token", $"{{\"presetId\":\"fw-2\",\"persist\":false,\"deviceKey\":\"{fwKey}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+        Assert.Equal("fw-2", firmware.State.ActivePreset);
+
+        using (var resp = await PostJsonAsync(http, saveUrl, "test-token", $"{{\"persist\":false,\"deviceKey\":\"{noFwKey}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("firmware_unavailable", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, saveUrl, "test-token", "{\"persist\":false,\"deviceKey\":\"hid:FAKE:9999:0:0\"}"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("device_not_found", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, saveUrl, "test-token", $"{{\"persist\":false,\"deviceKey\":\"{fwKey}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+        Assert.Equal(1, keyboard.SaveCalls);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_Calibration_DeviceKeyRoutingBusyAndCalEvent()
+    {
+        var layout = TestLayouts.Generic();
+        var caps = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true);
+        var a = new FakeRawDevice("hid:FAKE:0001:0:0", caps);
+        var b = new FakeRawDevice("hid:FAKE:0002:0:0", caps);
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((a, layout), (b, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = a, Layout = layout },
+                new RuntimeDeviceOptions { Device = b, Layout = layout },
+            ],
+        });
+        await server.StartAsync();
+        using var ws = await ConnectWsAsync(server);
+        using var http = new HttpClient();
+        string startUrl = server.Url + "/api/calibration/start";
+        string stepUrl = server.Url + "/api/calibration/step";
+        string stopUrl = server.Url + "/api/calibration/stop";
+        string keyA = a.Key.Value;
+        string keyB = b.Key.Value;
+
+        using (var resp = await PostJsonAsync(http, startUrl, "test-token", "{\"mode\":\"check\",\"deviceKey\":\"hid:FAKE:9999:0:0\"}"))
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        using (var resp = await PostJsonAsync(http, startUrl, "test-token", $"{{\"mode\":\"check\",\"deviceKey\":\"{keyA}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("cal_event", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal(keyA, doc.RootElement.GetProperty("deviceKey").GetString());
+        }
+        byte[] calEvt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            string json = Encoding.UTF8.GetString(m, 1, m.Length - 1);
+            return json.Contains("\"cal_event\"", StringComparison.Ordinal);
+        }, 3000);
+        using (var doc = ParseWsEvent(calEvt))
+        {
+            Assert.Equal("cal_event", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal(keyA, doc.RootElement.GetProperty("deviceKey").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, startUrl, "test-token", $"{{\"mode\":\"check\",\"deviceKey\":\"{keyB}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("calibration_busy", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, stepUrl, "test-token", "{\"action\":\"flash\",\"deviceKey\":\"hid:FAKE:9999:0:0\"}"))
+            Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+        using (var resp = await PostJsonAsync(http, stepUrl, "test-token", $"{{\"action\":\"flash\",\"deviceKey\":\"{keyB}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("calibration_busy", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, stepUrl, "test-token", $"{{\"action\":\"pause_capture\",\"deviceKey\":\"{keyA}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal(keyA, doc.RootElement.GetProperty("deviceKey").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, stopUrl, "test-token", $"{{\"deviceKey\":\"{keyB}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("calibration_busy", doc.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, stopUrl, "test-token", $"{{\"deviceKey\":\"{keyA}\"}}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal(keyA, doc.RootElement.GetProperty("deviceKey").GetString());
+        }
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_AttachDevice_BroadcastsTopologyChangeAndDeviceState()
+    {
+        var layout = TestLayouts.Generic();
+        var first = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((first, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = first, Layout = layout }],
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => first.SubmitCalls > 0, 2000));
+        using var ws = await ConnectWsAsync(server);
+        await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
+        int epoch0 = server.Runtime.TopologyEpoch;
+        var second = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        Assert.True(server.Runtime.AttachDevice(second, layout));
+
+        byte[] changed = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            return Encoding.UTF8.GetString(m, 1, m.Length - 1).Contains("\"devices-changed\"", StringComparison.Ordinal);
+        }, 3000);
+        using (var doc = ParseWsEvent(changed))
+        {
+            Assert.Equal("devices-changed", doc.RootElement.GetProperty("type").GetString());
+            int epoch = doc.RootElement.GetProperty("topologyEpoch").GetInt32();
+            Assert.Equal((epoch0 + 1) & 0xFF, epoch);
+            Assert.Equal(server.Runtime.TopologyEpoch, epoch);
+        }
+        byte[] stateEvt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            return Encoding.UTF8.GetString(m, 1, m.Length - 1).Contains("\"device-state\"", StringComparison.Ordinal);
+        }, 3000);
+        using (var doc = ParseWsEvent(stateEvt))
+        {
+            Assert.Equal("device-state", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal(second.Key.Value, doc.RootElement.GetProperty("deviceKey").GetString());
+            Assert.True(doc.RootElement.GetProperty("attached").GetBoolean());
+            Assert.False(doc.RootElement.GetProperty("faulted").GetBoolean());
+            Assert.Equal("attached", doc.RootElement.GetProperty("reason").GetString());
+        }
+        byte[] newFrame = await ReceiveUntilAsync(ws, m => m.Length >= 3 && m[0] == 0x01 && m[1] == 1, 3000);
+        Assert.Equal(3 + layout.Leds.Length * 3, newFrame.Length);
+        Assert.Equal(server.Runtime.TopologyEpoch & 0xFF, newFrame[2]);
+        Assert.Equal(2, server.Runtime.GetDeviceViews().Count);
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FaultedDevice_IsolatedAndRecoversWithoutTopologyChange()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var primary = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
+        var aux = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        int recoverCalls = 0;
+        FakeLightingDevice? recovered = null;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((primary, layout), (aux, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = primary, Layout = layout },
+                new RuntimeDeviceOptions { Device = aux, Layout = layout },
+            ],
+            HardwareRecoverer = failed =>
+            {
+                Interlocked.Increment(ref recoverCalls);
+                recovered = new FakeLightingDevice(key: failed.Key.Value);
+                return new HardwareRecoveryResult(recovered);
+            },
+        });
+        server.Runtime.RecoveryDelay = (_, t) => Task.Delay(80, t);
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => primary.SubmitCalls > 0 && aux.SubmitCalls > 0, 2000));
+        using var ws = await ConnectWsAsync(server);
+        await ReceiveUntilAsync(ws, m => m.Length > 1 && m[0] == 0x01 && m[1] == 1, 3000);
+        int epoch0 = server.Runtime.TopologyEpoch;
+        int auxBefore = aux.SubmitCalls;
+
+        primary.FailWrites = true;
+        byte[] faultEvt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            string json = Encoding.UTF8.GetString(m, 1, m.Length - 1);
+            return json.Contains("\"device-state\"", StringComparison.Ordinal)
+                && json.Contains(primary.Key.Value, StringComparison.Ordinal)
+                && json.Contains("\"reason\":\"faulted\"", StringComparison.Ordinal);
+        }, 4000);
+        using (var doc = ParseWsEvent(faultEvt))
+        {
+            Assert.Equal("device-state", doc.RootElement.GetProperty("type").GetString());
+            Assert.Equal(primary.Key.Value, doc.RootElement.GetProperty("deviceKey").GetString());
+            Assert.True(doc.RootElement.GetProperty("faulted").GetBoolean());
+            Assert.Equal("faulted", doc.RootElement.GetProperty("reason").GetString());
+        }
+        Assert.Equal(epoch0, server.Runtime.TopologyEpoch);
+        Assert.True(await WaitUntil(() => aux.SubmitCalls > auxBefore, 2000));
+
+        byte[] recoveredEvt = await ReceiveUntilAsync(ws, m =>
+        {
+            if (m.Length < 2 || m[0] != 0x02) return false;
+            string json = Encoding.UTF8.GetString(m, 1, m.Length - 1);
+            return json.Contains("\"device-state\"", StringComparison.Ordinal)
+                && json.Contains(primary.Key.Value, StringComparison.Ordinal)
+                && json.Contains("\"reason\":\"recovered\"", StringComparison.Ordinal);
+        }, 4000);
+        using (var doc = ParseWsEvent(recoveredEvt))
+        {
+            Assert.Equal(primary.Key.Value, doc.RootElement.GetProperty("deviceKey").GetString());
+            Assert.True(doc.RootElement.GetProperty("attached").GetBoolean());
+            Assert.False(doc.RootElement.GetProperty("faulted").GetBoolean());
+            Assert.Equal("recovered", doc.RootElement.GetProperty("reason").GetString());
+        }
+        Assert.Equal(epoch0, server.Runtime.TopologyEpoch);
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) == 1
+            && recovered is { SubmitCalls: > 0 }, 3000));
+        var views = server.Runtime.GetDeviceViews();
+        Assert.Equal(2, views.Count);
+        Assert.True(views[0].Attached);
+        Assert.False(views[0].Faulted);
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task FakeDevices_AuxLight_StartsWithoutPrimaryAndRendersZones()
+    {
+        var layout = TestLayouts.WithLeds(20);
+        var aux = new FakeLightingDevice(key: "ec:FAKE:lightbar:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.None, 20, DeviceRole.LightBar),
+        };
+        var doc = DocumentForDevices((aux, layout));
+        doc.Devices[aux.Key.Value].Layers =
+        [
+            new LayerState { Id = "l1", Effect = "static", Visible = true, Params = new Dictionary<string, string> { ["color"] = "#ffffff" } },
+        ];
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = doc,
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = aux, Layout = layout }],
+        });
+        await server.StartAsync();
+        Assert.True(await WaitUntil(() => aux.SoftwareStreaming && aux.SubmitCalls > 0, 2000));
+        Assert.Equal(20, aux.LastSubmittedFrame!.Length);
+
+        using var http = new HttpClient();
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var state = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var device = state.RootElement.GetProperty("devices")[0];
+            var caps = device.GetProperty("capabilities");
+            Assert.Equal("None", caps.GetProperty("primary").GetString());
+            Assert.Equal(20, caps.GetProperty("zoneCount").GetInt32());
+            Assert.Equal("LightBar", caps.GetProperty("role").GetString());
+            Assert.False(caps.GetProperty("supportsFirmwareRead").GetBoolean());
+            Assert.False(caps.GetProperty("supportsCalibration").GetBoolean());
+        }
+        using var ws = await ConnectWsAsync(server);
+        byte[] frame = await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
+        Assert.Equal(3 + 20 * 3, frame.Length);
+        Assert.Equal(0, frame[1]);
+
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/firmware/preset", "test-token", "{\"presetId\":\"fw-2\",\"persist\":false}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("firmware_unavailable", err.RootElement.GetProperty("error").GetString());
+        }
+        using (var resp = await PostJsonAsync(http, server.Url + "/api/calibration/start", "test-token", "{\"mode\":\"check\"}"))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("calibration_unavailable", err.RootElement.GetProperty("error").GetString());
+        }
+        ws.Abort();
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_DefaultDeviceState_ClaimedByPrimaryAndRemoved()
+    {
+        var layout = TestLayouts.Generic();
+        var device = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { TargetFps = 20 } };
+        doc.Devices["default"] = new DeviceLightingState
+        {
+            LayoutId = layout.Id,
+            Brightness = 0.42,
+            Layers = DefaultState.Create().Layers,
+        };
+        LightingStateDocument? persisted = null;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+            StatePersistAsync = (d, _) =>
+            {
+                persisted = d;
+                return Task.CompletedTask;
+            },
+        });
+        Assert.Equal(0.42, runtime.GetDeviceState(device.Key.Value)!.Brightness, 6);
+        Assert.True(runtime.ApplyDeviceState(device.Key.Value, new DeviceLightingState
+        {
+            Brightness = 0.5,
+            Layers = DefaultState.Create().Layers,
+        }));
+        await runtime.StopAsync();
+        Assert.NotNull(persisted);
+        Assert.True(persisted!.Devices.ContainsKey(device.Key.Value));
+        Assert.False(persisted.Devices.ContainsKey("default"));
+        Assert.Equal(0.5, persisted.Devices[device.Key.Value].Brightness, 6);
+    }
+
+    [Fact]
+    public async Task Runtime_VirtualCanvasSlot_RendersWithoutHardware()
+    {
+        var layout = TestLayouts.Generic();
+        var doc = new LightingStateDocument { Global = new GlobalLightingState() };
+        doc.Devices["default"] = new DeviceLightingState
+        {
+            LayoutId = layout.Id,
+            Brightness = 0.5,
+            Layers = DefaultState.Create().Layers,
+        };
+        int frames = 0;
+        int lastLen = 0;
+        int lastDev = -1;
+        int lastEpoch = -1;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.FrameRendered += (dev, epoch, frame) =>
+        {
+            if (dev != 0) return;
+            Interlocked.Increment(ref frames);
+            lastDev = dev;
+            lastLen = frame.Length;
+            lastEpoch = epoch;
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        Assert.Equal(0, lastDev);
+        Assert.Equal(layout.Leds.Length, lastLen);
+        Assert.Equal(runtime.TopologyEpoch & 0xFF, lastEpoch);
+        Assert.Equal(HwCapability.None, runtime.GetStateSnapshot().HwCap);
+        Assert.Equal(0.5, runtime.GetStateSnapshot().Brightness, 6);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task FakeDevices_SecondKeyboard_IsolatesLayoutsOverridesAndState()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-g4-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var layoutA = TestLayouts.Generic();
+            var layoutB = TestLayouts.WithLeds(8);
+            var a = new FakeRawDevice("hid:FAKE:0001:0:0",
+                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true));
+            var b = new FakeRawDevice("hid:FAKE:0002:0:0",
+                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.SecondaryKeyboard, SupportsCalibration: true));
+            var store = new KeyOverrideStore(dir);
+            store.Save(a.Key, new Dictionary<string, int> { ["Esc"] = 111 });
+            store.Save(b.Key, new Dictionary<string, int> { ["Esc"] = 222 });
+            await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+            {
+                State = DocumentForDevices((a, layoutA), (b, layoutB)),
+                Devices =
+                [
+                    new RuntimeDeviceOptions { Device = a, Layout = layoutA },
+                    new RuntimeDeviceOptions { Device = b, Layout = layoutB },
+                ],
+                KeyOverrideStore = store,
+                Audio = new StubAudio(),
+                Screen = new StubScreen(),
+                Telemetry = new StubTelemetry(),
+                FrameDemand = () => true,
+            });
+            int[] lengths = [0, 0];
+            runtime.FrameRendered += (idx, _, frame) =>
+            {
+                if ((uint)idx < 2) Volatile.Write(ref lengths[idx], frame.Length);
+            };
+            runtime.Start();
+            Assert.True(await WaitUntil(() => Volatile.Read(ref lengths[0]) > 0 && Volatile.Read(ref lengths[1]) > 0, 2000));
+            Assert.Equal(layoutA.Leds.Length, Volatile.Read(ref lengths[0]));
+            Assert.Equal(layoutB.Leds.Length, Volatile.Read(ref lengths[1]));
+            Assert.Equal(layoutA.Id, runtime.GetDeviceViews()[0].Layout.Id);
+            Assert.Equal(layoutB.Id, runtime.GetDeviceViews()[1].Layout.Id);
+
+            Assert.True(runtime.StartCalibration(a.Key.Value, KeyCalibrationMode.Check, out _, out var startA, out string? errA), errA);
+            Assert.Equal(CalibrationOperationStatus.Ok, startA);
+            Assert.True(runtime.StepCalibration(a.Key.Value, "pause_capture", null, null, null, out var evA, out var stepA, out string? stepErrA), stepErrA);
+            Assert.Equal(CalibrationOperationStatus.Ok, stepA);
+            Assert.Equal(111, evA.LocalOverrides!["Esc"]);
+            Assert.True(runtime.StopCalibration(a.Key.Value, out _, out var stopA, out string? stopErrA), stopErrA);
+            Assert.Equal(CalibrationOperationStatus.Ok, stopA);
+
+            Assert.True(runtime.StartCalibration(b.Key.Value, KeyCalibrationMode.Check, out _, out var startB, out string? errB), errB);
+            Assert.Equal(CalibrationOperationStatus.Ok, startB);
+            Assert.True(runtime.StepCalibration(b.Key.Value, "pause_capture", null, null, null, out var evB, out _, out string? stepErrB), stepErrB);
+            Assert.Equal(222, evB.LocalOverrides!["Esc"]);
+            Assert.True(runtime.StopCalibration(b.Key.Value, out _, out _, out _));
+
+            Assert.True(runtime.ApplyDeviceState(b.Key.Value, new DeviceLightingState
+            {
+                SyncMode = "linked",
+                Brightness = 0.3,
+                Layers = [new LayerState { Id = "l1", Effect = "static", Visible = true }],
+            }));
+            Assert.Equal(0.3, runtime.GetDeviceState(b.Key.Value)!.Brightness, 6);
+            Assert.Equal("linked", runtime.GetDeviceState(b.Key.Value)!.SyncMode);
+            Assert.Equal(1, runtime.GetDeviceState(a.Key.Value)!.Brightness, 6);
+            Assert.Equal("independent", runtime.GetDeviceState(a.Key.Value)!.SyncMode);
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
     }
 
     private static void AssertLayersEqual(LightingState expected, LightingState actual)

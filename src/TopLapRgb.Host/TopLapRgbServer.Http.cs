@@ -374,35 +374,69 @@ public sealed partial class TopLapRgbServer
     private sealed class WsClient
     {
         private readonly WebSocket _socket;
-        private byte[] _front;
-        private byte[] _back;
+        private FrameBuffer[] _frames;
         private readonly Queue<byte[]> _events = new();
         private readonly object _bufLock = new();
         private readonly SemaphoreSlim _signal = new(0, 1);
-        private bool _frameDirty;
         private int _closed;
 
-        public WsClient(WebSocket socket, int ledCount)
+        private sealed class FrameBuffer(int ledCount)
         {
-            _socket = socket;
-            _front = new byte[1 + ledCount * 3];
-            _back = new byte[1 + ledCount * 3];
-            _front[0] = 0x01;
-            _back[0] = 0x01;
+            public byte[] Front { get; set; } = Header(ledCount);
+            public byte[] Back { get; set; } = Header(ledCount);
+            public bool Dirty;
+
+            private static byte[] Header(int ledCount)
+            {
+                var buffer = new byte[3 + ledCount * 3];
+                buffer[0] = 0x01;
+                return buffer;
+            }
         }
 
-        public void CopyFrame(ReadOnlySpan<RgbColor> pixels)
+        public WsClient(WebSocket socket, int[] ledCounts, int epoch)
+        {
+            _socket = socket;
+            _frames = BuildFrames(ledCounts, epoch);
+        }
+
+        private static FrameBuffer[] BuildFrames(int[] ledCounts, int epoch)
+        {
+            var frames = new FrameBuffer[ledCounts.Length];
+            for (int i = 0; i < frames.Length; i++)
+            {
+                frames[i] = new FrameBuffer(ledCounts[i]);
+                frames[i].Front[1] = (byte)i;
+                frames[i].Front[2] = (byte)epoch;
+                frames[i].Back[1] = (byte)i;
+                frames[i].Back[2] = (byte)epoch;
+            }
+            return frames;
+        }
+
+        public void UpdateTopology(int[] ledCounts, int epoch)
+        {
+            lock (_bufLock) _frames = BuildFrames(ledCounts, epoch);
+        }
+
+        public void CopyFrame(int devIdx, int epoch, ReadOnlySpan<RgbColor> pixels)
         {
             lock (_bufLock)
             {
-                int o = 1;
+                if ((uint)devIdx >= (uint)_frames.Length) return;
+                var fb = _frames[devIdx];
+                if (fb.Back.Length != 3 + pixels.Length * 3) return;
+                fb.Back[0] = 0x01;
+                fb.Back[1] = (byte)devIdx;
+                fb.Back[2] = (byte)epoch;
+                int o = 3;
                 foreach (var c in pixels)
                 {
-                    _back[o++] = c.R;
-                    _back[o++] = c.G;
-                    _back[o++] = c.B;
+                    fb.Back[o++] = c.R;
+                    fb.Back[o++] = c.G;
+                    fb.Back[o++] = c.B;
                 }
-                _frameDirty = true;
+                fb.Dirty = true;
             }
         }
 
@@ -438,7 +472,7 @@ public sealed partial class TopLapRgbServer
                 {
                     await _signal.WaitAsync(token).ConfigureAwait(false);
                     byte[][] events;
-                    byte[]? frame = null;
+                    List<byte[]>? frames = null;
                     lock (_bufLock)
                     {
                         if (_events.Count > 0)
@@ -447,17 +481,22 @@ public sealed partial class TopLapRgbServer
                             _events.Clear();
                         }
                         else events = [];
-                        if (_frameDirty)
+                        for (int i = 0; i < _frames.Length; i++)
                         {
-                            (_front, _back) = (_back, _front);
-                            frame = _front;
-                            _frameDirty = false;
+                            var fb = _frames[i];
+                            if (!fb.Dirty) continue;
+                            (fb.Front, fb.Back) = (fb.Back, fb.Front);
+                            (frames ??= new List<byte[]>()).Add(fb.Front);
+                            fb.Dirty = false;
                         }
                     }
                     foreach (var payload in events)
                         await SendAsync(payload, token).ConfigureAwait(false);
-                    if (frame != null)
-                        await SendAsync(frame, token).ConfigureAwait(false);
+                    if (frames != null)
+                    {
+                        foreach (var frame in frames)
+                            await SendAsync(frame, token).ConfigureAwait(false);
+                    }
                     if (_socket.State != WebSocketState.Open) break;
                 }
             }

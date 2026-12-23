@@ -180,12 +180,13 @@ internal static class Program
         using var rawInput = new RawInputKeyboard(layout);
 
         var devices = new List<ILightingDevice>();
+        var opened = new List<(ILightingDevice Device, string LeaseWarning)>();
         string? deviceMessage = null;
-        string leaseWarning = "";
         foreach (var entry in drivers)
         {
             int before = devices.Count;
-            if (entry.TryOpen(layout, devices, out string detail))
+            bool ok = entry.TryOpen(layout, devices, out string detail);
+            if (ok)
             {
                 if (devices.Count > before) deviceMessage = detail;
             }
@@ -193,34 +194,39 @@ internal static class Program
             {
                 deviceMessage = detail;
             }
-            if (entry.LeaseWarning is { } warning) leaseWarning = warning;
+            string warning = entry.LeaseWarning ?? "";
+            for (int i = before; i < devices.Count; i++) opened.Add((devices[i], warning));
         }
-        ILightingDevice? device = devices.FirstOrDefault();
+        string leaseWarning = string.Join("; ", opened.Select(o => o.LeaseWarning).Where(w => w.Length > 0).Distinct());
+        var activeDevices = opened.Select(o => o.Device).ToList();
 
         string statePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TopLapRgb",
             "toplaprgb-state.json");
-        var loaded = HotkeyConfigJson.ReadStateDocument(statePath, msg => Console.WriteLine("[状态] " + msg), device?.Key.Value);
-        var state = loaded.State;
-        var hotkeys = loaded.Hotkeys;
-        state.PowerEnv = powerMonitor.Current;
+        string[] deviceKeys = opened
+            .OrderByDescending(o => o.Device.Capabilities.Primary != HwCapability.None)
+            .Select(o => o.Device.Key.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => Console.WriteLine("[状态] " + msg), deviceKeys);
+        var hotkeys = HotkeyConfigJson.ReadFromStateFile(statePath, msg => Console.WriteLine("[热键] " + msg));
 
         if (!rawInput.Start()) Console.Error.WriteLine($"RawInput 不可用：{rawInput.LastError}");
         if (audioSource == null) Console.Error.WriteLine($"音频频谱不可用：{audioError}");
         if (screenSource == null) Console.Error.WriteLine($"屏幕采样不可用：{screenError}");
-        if (device != null)
+        if (opened.Count > 0)
             Console.WriteLine($"硬件已挂载：{deviceMessage}");
         else if (!string.IsNullOrEmpty(deviceMessage))
             Console.WriteLine($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
 
         var saveGate = new SemaphoreSlim(1, 1);
-        async Task PersistStateAsync(LightingState snapshot, CancellationToken token)
+        async Task PersistStateAsync(LightingStateDocument snapshot, CancellationToken token)
         {
             await saveGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                HotkeyConfigJson.WriteStateFile(statePath, layout.Id, snapshot, hotkeys, device?.Key.Value);
+                HotkeyConfigJson.WriteStateFile(statePath, snapshot, hotkeys);
             }
             finally
             {
@@ -228,12 +234,21 @@ internal static class Program
             }
         }
 
+        var deviceOptions = opened.Select(o => new RuntimeDeviceOptions
+        {
+            Device = o.Device,
+            Layout = layout,
+            Firmware = o.Device.Firmware,
+            LeaseWarning = o.LeaseWarning,
+        }).ToList();
+        // 未挂载任何硬件时保留一个虚拟画布槽，前端仍可预览与编辑 devices["default"]。
+        if (deviceOptions.Count == 0)
+            deviceOptions.Add(new RuntimeDeviceOptions { Device = null, Layout = layout });
+
         var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
-            Layout = layout,
-            State = state,
-            Firmware = device?.Firmware ?? NullFirmwareController.Instance,
-            Device = device,
+            State = document,
+            Devices = deviceOptions,
             InterfacePathFilter = path =>
             {
                 foreach (var entry in drivers)
@@ -260,20 +275,30 @@ internal static class Program
                     saveGate.Release();
                 }
             },
-            PreferredPort = state.PreferredPort,
-            LeaseWarning = leaseWarning,
+            PreferredPort = document.Global.PreferredPort,
             Log = msg => Console.WriteLine(msg),
             StatePersistAsync = PersistStateAsync,
             HardwareRecoverer = failed =>
             {
                 // 已持有单写者租约，直接重探测；新实例接管后由运行时释放旧实例。
+                string failedKey = failed.Key.Value;
                 foreach (var entry in drivers)
                 {
                     var recovered = new List<ILightingDevice>();
                     if (!entry.TryOpen(layout, recovered, out _)) continue;
-                    foreach (var extra in recovered.Skip(1)) extra.Dispose();
-                    device = recovered[0];
-                    return new HardwareRecoveryResult(recovered[0]);
+                    ILightingDevice? match = null;
+                    foreach (var candidate in recovered)
+                    {
+                        if (match == null && string.Equals(candidate.Key.Value, failedKey, StringComparison.Ordinal))
+                            match = candidate;
+                        else
+                            candidate.Dispose();
+                    }
+                    if (match == null) continue;
+                    int index = activeDevices.FindIndex(d => string.Equals(d.Key.Value, failedKey, StringComparison.Ordinal));
+                    if (index >= 0) activeDevices[index] = match;
+                    else activeDevices.Add(match);
+                    return new HardwareRecoveryResult(match);
                 }
                 return null;
             },
@@ -282,16 +307,19 @@ internal static class Program
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void HandBackNow()
         {
-            try
+            foreach (var current in activeDevices)
             {
-                if (device is { } current && (current.SoftwareStreaming || current.Faulted))
+                try
                 {
-                    if (!current.HandBackToFirmware())
-                        current.HandBackBestEffort();
+                    if (current.SoftwareStreaming || current.Faulted)
+                    {
+                        if (!current.HandBackToFirmware())
+                            current.HandBackBestEffort();
+                    }
                 }
-            }
-            catch
-            {
+                catch
+                {
+                }
             }
         }
         Console.CancelKeyPress += (_, e) =>
@@ -326,7 +354,10 @@ internal static class Program
             try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
-            device?.Dispose();
+            foreach (var current in activeDevices)
+            {
+                try { current.Dispose(); } catch { }
+            }
             foreach (var entry in drivers) (entry as IDisposable)?.Dispose();
             audioSource?.Dispose();
             (screenSource as IDisposable)?.Dispose();
@@ -369,7 +400,7 @@ internal static class Program
             Console.WriteLine($"TopLapRGB: {server.Url}");
             if (!args.Contains("--no-browser"))
             {
-                var openState = server.Runtime.GetStateSnapshot();
+                var openState = server.Runtime.GetGlobalStateSnapshot();
                 OpenBrowser(server.Url, openState.OpenInAppWindow);
             }
             TrayApplicationContext? trayContext = null;
@@ -386,7 +417,7 @@ internal static class Program
                             continue;
                         }
                         if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) continue;
-                        var openState = server.Runtime.GetStateSnapshot();
+                        var openState = server.Runtime.GetGlobalStateSnapshot();
                         OpenBrowser(server.Url, openState.OpenInAppWindow);
                     }
                 }

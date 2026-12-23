@@ -16,10 +16,10 @@ internal sealed class FakeLightingDevice : ILightingDevice
     private int _saveCalls;
     private int _disposeCalls;
 
-    public FakeLightingDevice(IFirmwareController? firmware = null)
+    public FakeLightingDevice(IFirmwareController? firmware = null, string? key = null)
     {
         Firmware = firmware;
-        Key = new DeviceKey("hid:FAKE:0001:0:0");
+        Key = new DeviceKey(key ?? "hid:FAKE:0001:0:0");
     }
 
     public DeviceKey Key { get; }
@@ -133,6 +133,119 @@ internal sealed class FakeLightingDevice : ILightingDevice
     }
 }
 
+internal sealed class FakeRawDevice : ILightingDevice, IRawSlotTestable
+{
+    private readonly object _gate = new();
+    private bool _streaming;
+    private bool _faulted;
+    private int _submitCalls;
+    private int _rawWrites;
+    private int _overrideApplyCalls;
+    private IReadOnlyDictionary<string, int> _overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+    public FakeRawDevice(string key, DeviceCapabilities capabilities, IFirmwareController? firmware = null)
+    {
+        Key = new DeviceKey(key);
+        Capabilities = capabilities;
+        Firmware = firmware;
+    }
+
+    public DeviceKey Key { get; }
+    public string DriverId => "fake-raw";
+    public DeviceCapabilities Capabilities { get; }
+    public IFirmwareController? Firmware { get; set; }
+    public bool FailWrites { get; set; }
+    public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
+    public bool Faulted { get { lock (_gate) return _faulted; } }
+    public int SubmitCalls => Volatile.Read(ref _submitCalls);
+    public int RawWrites => Volatile.Read(ref _rawWrites);
+    public int OverrideApplyCalls => Volatile.Read(ref _overrideApplyCalls);
+    public IReadOnlyDictionary<string, int> LastOverrides { get { lock (_gate) return new Dictionary<string, int>(_overrides, StringComparer.OrdinalIgnoreCase); } }
+    public int RawFrameSize => 512;
+    public int RawSlotStride => 4;
+    public int RawFirstSlotOffset => 1;
+
+    public bool BeginSoftwareStreaming()
+    {
+        lock (_gate)
+        {
+            if (_faulted) return false;
+            _streaming = true;
+            return true;
+        }
+    }
+
+    public bool ReenterSoftwareStreaming() => BeginSoftwareStreaming();
+
+    public void StopSoftwareStreaming()
+    {
+        lock (_gate) _streaming = false;
+    }
+
+    public bool HandBackToFirmware()
+    {
+        lock (_gate)
+        {
+            _streaming = false;
+            return true;
+        }
+    }
+
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame)
+    {
+        lock (_gate)
+        {
+            Interlocked.Increment(ref _submitCalls);
+            if (_faulted || FailWrites)
+            {
+                _faulted = true;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    public IReadOnlyDictionary<string, int> GetReferenceKeyMap() =>
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Esc"] = 21 };
+
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>();
+
+    public IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int offset = 21;
+        foreach (var led in layout.Leds)
+        {
+            map[led.Id] = offset;
+            offset += 2;
+            if (offset >= RawFrameSize) break;
+        }
+        return map;
+    }
+
+    public IReadOnlySet<int> GetMirrorOffsetsForLayout(KeyboardLayout layout) => new HashSet<int>();
+
+    public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
+    {
+        Interlocked.Increment(ref _rawWrites);
+        lock (_gate) return _streaming;
+    }
+
+    public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
+    {
+        Interlocked.Increment(ref _overrideApplyCalls);
+        lock (_gate) _overrides = new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _streaming = false;
+        }
+    }
+}
+
 internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleControl, IDeviceMaintenance, IRawSlotTestable
 {
     private readonly object _gate = new();
@@ -147,6 +260,8 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
 
     public DeviceKey Key { get; } = new("hid:FAKE:0002:0:0");
     public string DriverId => "fake-recovery";
+    public DeviceCapabilities Capabilities { get; } = new(
+        HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true, SupportsIdleControl: true);
     public bool Faulted => false;
     public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
     public bool IsIdleSleeping { get { lock (_gate) return _idleSleeping; } }

@@ -1,5 +1,6 @@
 namespace TopLapRgb.Core;
 
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<DeviceRole>))]
 public enum DeviceRole
 {
     PrimaryKeyboard,

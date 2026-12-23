@@ -1,6 +1,3 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Threading.Channels;
 using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows;
 
@@ -8,145 +5,157 @@ namespace TopLapRgb.Host;
 
 public sealed partial class TopLapRgbRuntime
 {
-    private bool SubmitHardware(double minInterval)
+    private bool SubmitHardware(DeviceSlot slot, double minInterval)
     {
-        WakeDeviceFromIdle();
+        WakeDeviceFromIdle(slot);
         List<string>? reports = null;
         bool resolved;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            resolved = SubmitHardwareLocked(minInterval, ref reports);
+            resolved = SubmitHardwareLocked(slot, minInterval, ref reports);
         }
         FlushReports(reports);
-        TryStartRecovery();
+        TryStartRecovery(slot);
         return resolved;
     }
 
     private void TryStartRecovery()
     {
+        foreach (var slot in SnapshotSlots()) TryStartRecovery(slot);
+    }
+
+    private void TryStartRecovery(DeviceSlot slot)
+    {
+        if (_hardwareRecoverer == null) return;
         bool start;
         bool immediate;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            start = _recoveryNeeded;
-            immediate = _recoveryImmediate;
-            _recoveryNeeded = false;
-            _recoveryImmediate = false;
+            start = slot.RecoveryNeeded;
+            immediate = slot.RecoveryImmediate;
+            slot.RecoveryNeeded = false;
+            slot.RecoveryImmediate = false;
         }
-        if (start) StartRecovery(immediate);
+        if (start) StartRecovery(slot, immediate);
     }
 
     /// <summary>返回 true 表示本次提交已解决（写入、脏帧跳过或无需硬件）；false 表示被最小间隔节流，待下帧重试。</summary>
-    private bool SubmitHardwareLocked(double minInterval, ref List<string>? reports)
+    private bool SubmitHardwareLocked(DeviceSlot slot, double minInterval, ref List<string>? reports)
     {
-        if (_device == null) return true;
+        if (slot.Device == null) return true;
         if (_calibration.IsActive) return true;
-        if (_runModeSnapshot != RunMode.ActiveSoftware || _hardwareSuspended || _hardwareFaulted) return true;
+        if (_runModeSnapshotValue != (int)RunMode.ActiveSoftware || _hardwareSuspended || slot.Faulted) return true;
         try
         {
-            if (_device.Faulted)
+            if (slot.Device.Faulted)
             {
-                StopHardwareWithoutHandBackLocked();
+                StopHardwareWithoutHandBackLocked(slot, ref reports);
                 return true;
             }
-            if (!_device.SoftwareStreaming)
+            if (!slot.Device.SoftwareStreaming)
             {
-                if (!_device.BeginSoftwareStreaming())
+                if (!slot.Device.BeginSoftwareStreaming())
                 {
-                    if (_device.Faulted)
+                    if (slot.Device.Faulted)
                     {
-                        StopHardwareWithoutHandBackLocked();
+                        StopHardwareWithoutHandBackLocked(slot, ref reports);
                         return true;
                     }
-                    if (!_startFailLogged)
+                    if (!slot.StartFailLogged)
                     {
-                        _startFailLogged = true;
+                        slot.StartFailLogged = true;
                         AddReport(ref reports, "进入软件灯效模式失败，硬件输出已跳过");
                     }
                     return true;
                 }
-                InvalidateSubmittedFrameLocked();
-                SetSoftwareOutputLocked(true);
+                InvalidateSubmittedFrameLocked(slot);
+                SetSoftwareOutputLocked(slot, true);
             }
-            else if (!_softwareOutput)
+            else if (!slot.SoftwareOutput)
             {
-                InvalidateSubmittedFrameLocked();
-                SetSoftwareOutputLocked(true);
+                InvalidateSubmittedFrameLocked(slot);
+                SetSoftwareOutputLocked(slot, true);
             }
-            if (_hasSubmittedFrame && _hwFrame.AsSpan().SequenceEqual(_lastSubmittedFrame))
+            if (slot.HasSubmittedFrame && slot.HwFrame.AsSpan().SequenceEqual(slot.LastSubmittedFrame))
                 return true;
             double submitAt = _clock.Elapsed.TotalSeconds;
-            if (_hasSubmittedFrame && submitAt - _lastSubmitTime < minInterval)
+            if (slot.HasSubmittedFrame && submitAt - slot.LastSubmitTime < minInterval)
                 return false;
-            if (!_device.SubmitFrame(_hwFrame))
+            if (!slot.Device.SubmitFrame(slot.HwFrame))
             {
                 AddReport(ref reports, "硬件帧写入失败，已停止硬件输出");
-                StopHardwareWithoutHandBackLocked();
+                StopHardwareWithoutHandBackLocked(slot, ref reports);
                 return true;
             }
-            _hwFrame.AsSpan().CopyTo(_lastSubmittedFrame);
-            _hasSubmittedFrame = true;
-            _lastSubmitTime = submitAt;
+            slot.HwFrame.AsSpan().CopyTo(slot.LastSubmittedFrame);
+            slot.HasSubmittedFrame = true;
+            slot.LastSubmitTime = submitAt;
             return true;
         }
         catch (Exception ex)
         {
             AddReport(ref reports, "硬件帧写入异常：" + ex.GetType().Name + " " + ex.Message);
-            StopHardwareWithoutHandBackLocked();
+            StopHardwareWithoutHandBackLocked(slot, ref reports);
             return true;
         }
     }
 
-    private void InvalidateSubmittedFrameLocked()
+    private static void InvalidateSubmittedFrameLocked(DeviceSlot slot)
     {
-        _hasSubmittedFrame = false;
-        _lastSubmitTime = 0;
+        slot.HasSubmittedFrame = false;
+        slot.LastSubmitTime = 0;
     }
 
     private void NotifyDevicePowerSourceChanged()
     {
-        IDeviceMaintenance? maintenance;
-        lock (_hwGate)
+        foreach (var slot in SnapshotSlots())
         {
-            if (_stopping || _hardwareSuspended || _hardwareFaulted) return;
-            maintenance = _device as IDeviceMaintenance;
+            IDeviceMaintenance? maintenance;
+            lock (slot.HwGate)
+            {
+                if (_stopping || _hardwareSuspended || slot.Faulted) continue;
+                maintenance = slot.Device as IDeviceMaintenance;
+            }
+            if (maintenance == null) continue;
+            try { maintenance.NotifyPowerSourceChanged(); }
+            catch (Exception ex) { Report("设备电源状态通知异常：" + ex.GetType().Name + " " + ex.Message); }
         }
-        if (maintenance == null) return;
-        try { maintenance.NotifyPowerSourceChanged(); }
-        catch (Exception ex) { Report("设备电源状态通知异常：" + ex.GetType().Name + " " + ex.Message); }
     }
 
     private void RunDeviceMaintenance()
     {
-        IDeviceMaintenance? maintenance;
-        lock (_hwGate)
+        foreach (var slot in SnapshotSlots())
         {
-            if (_stopping || _calibration.IsActive || _hardwareSuspended || _hardwareFaulted) return;
-            maintenance = _device as IDeviceMaintenance;
+            IDeviceMaintenance? maintenance;
+            lock (slot.HwGate)
+            {
+                if (_stopping || _calibration.IsActive || _hardwareSuspended || slot.Faulted) continue;
+                maintenance = slot.Device as IDeviceMaintenance;
+            }
+            if (maintenance == null) continue;
+            DeviceMaintenanceResult result;
+            int percent;
+            try
+            {
+                result = maintenance.Maintain(out percent);
+            }
+            catch (Exception ex)
+            {
+                Report("设备维护异常：" + ex.GetType().Name + " " + ex.Message);
+                continue;
+            }
+            ApplyMaintenanceResult(slot, maintenance, result, percent);
         }
-        if (maintenance == null) return;
-        DeviceMaintenanceResult result;
-        int percent;
-        try
-        {
-            result = maintenance.Maintain(out percent);
-        }
-        catch (Exception ex)
-        {
-            Report("设备维护异常：" + ex.GetType().Name + " " + ex.Message);
-            return;
-        }
-        ApplyMaintenanceResult(maintenance, result, percent);
     }
 
-    private void ApplyMaintenanceResult(IDeviceMaintenance maintenance, DeviceMaintenanceResult result, int percent)
+    private void ApplyMaintenanceResult(DeviceSlot slot, IDeviceMaintenance maintenance, DeviceMaintenanceResult result, int percent)
     {
         if (result == DeviceMaintenanceResult.Ok) return;
         List<string>? reports = null;
         bool external = false;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            if (!ReferenceEquals(_device, maintenance)) return;
+            if (!ReferenceEquals(slot.Device, maintenance)) return;
             switch (result)
             {
                 case DeviceMaintenanceResult.ExternalControlDetected:
@@ -155,11 +164,11 @@ public sealed partial class TopLapRgbRuntime
                     break;
                 case DeviceMaintenanceResult.Disconnected:
                     AddReport(ref reports, "设备通道已断开，停止硬件输出");
-                    StopHardwareWithoutHandBackLocked();
+                    StopHardwareWithoutHandBackLocked(slot, ref reports);
                     break;
                 case DeviceMaintenanceResult.OutcomeUnknown:
                     AddReport(ref reports, "设备控制结果未知，已停止写入");
-                    StopHardwareWithoutHandBackLocked();
+                    StopHardwareWithoutHandBackLocked(slot, ref reports);
                     break;
             }
         }
@@ -169,7 +178,7 @@ public sealed partial class TopLapRgbRuntime
             HardwareBrightnessChanged?.Invoke(percent);
     }
 
-    private bool TryEnterDeviceIdleSleep(IDeviceIdleControl control)
+    private bool TryEnterDeviceIdleSleep(DeviceSlot slot, IDeviceIdleControl control)
     {
         bool slept;
         try { slept = control.TryEnterIdleSleep(); }
@@ -179,31 +188,31 @@ public sealed partial class TopLapRgbRuntime
             slept = false;
         }
         List<string>? reports = null;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            if (!ReferenceEquals(_device, control) || _hardwareSuspended || _hardwareFaulted) return false;
+            if (!ReferenceEquals(slot.Device, control) || _hardwareSuspended || slot.Faulted) return false;
             if (slept)
             {
-                SetSoftwareOutputLocked(false);
-                InvalidateSubmittedFrameLocked();
+                SetSoftwareOutputLocked(slot, false);
+                InvalidateSubmittedFrameLocked(slot);
             }
-            else if (_device.Faulted)
+            else if (slot.Device.Faulted)
             {
                 AddReport(ref reports, "空闲熄灯失败，已停止硬件输出");
-                StopHardwareWithoutHandBackLocked();
+                StopHardwareWithoutHandBackLocked(slot, ref reports);
             }
         }
         FlushReports(reports);
         return slept;
     }
 
-    private void WakeDeviceFromIdle()
+    private void WakeDeviceFromIdle(DeviceSlot slot)
     {
         IDeviceIdleControl? control = null;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            if (_stopping || _hardwareSuspended || _hardwareFaulted) return;
-            if (_device is IDeviceIdleControl idle && idle.IsIdleSleeping) control = idle;
+            if (_stopping || _hardwareSuspended || slot.Faulted) return;
+            if (slot.Device is IDeviceIdleControl idle && idle.IsIdleSleeping) control = idle;
         }
         if (control == null) return;
         bool woke;
@@ -214,50 +223,52 @@ public sealed partial class TopLapRgbRuntime
             woke = false;
         }
         List<string>? reports = null;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            if (!ReferenceEquals(_device, control)) return;
+            if (!ReferenceEquals(slot.Device, control)) return;
             if (woke)
             {
-                InvalidateSubmittedFrameLocked();
+                InvalidateSubmittedFrameLocked(slot);
             }
             else
             {
                 AddReport(ref reports, "空闲唤醒恢复失败，已停止硬件输出");
-                StopHardwareWithoutHandBackLocked();
+                StopHardwareWithoutHandBackLocked(slot, ref reports);
             }
         }
         FlushReports(reports);
     }
 
     /// <summary>写入失败后立即停写并隔离硬件，不再向可能已卡死的通道补写交还帧。</summary>
-    private void StopHardwareWithoutHandBackLocked()
+    private void StopHardwareWithoutHandBackLocked(DeviceSlot slot, ref List<string>? reports)
     {
-        _hardwareFaulted = true;
-        InvalidateSubmittedFrameLocked();
-        if (_hardwareRecoverer != null && !_recoveryRunning) _recoveryNeeded = true;
-        SetSoftwareOutputLocked(false);
+        bool wasFaulted = slot.Faulted;
+        slot.Faulted = true;
+        InvalidateSubmittedFrameLocked(slot);
+        if (_hardwareRecoverer != null && !slot.RecoveryRunning) slot.RecoveryNeeded = true;
+        SetSoftwareOutputLocked(slot, false);
+        if (!wasFaulted) QueueDeviceStateChange(slot, "faulted", attached: slot.Device != null, faulted: true);
     }
 
-    private void StartRecovery(bool immediate = false)
+    private void StartRecovery(DeviceSlot slot, bool immediate = false)
     {
         if (_hardwareRecoverer == null) return;
         var token = _loopCts.Token;
         if (token.IsCancellationRequested) return;
-        lock (_hwGate)
+        lock (slot.HwGate)
         {
-            if (_recoveryRunning || token.IsCancellationRequested) return;
-            _recoveryRunning = true;
-            _recoveryTask = Task.Run(() => RecoveryLoopAsync(token, immediate), CancellationToken.None);
+            if (slot.RecoveryRunning || token.IsCancellationRequested) return;
+            slot.RecoveryRunning = true;
+            slot.RecoveryTask = Task.Run(() => RecoveryLoopAsync(slot, token, immediate), CancellationToken.None);
         }
     }
 
-    private async Task RecoveryLoopAsync(CancellationToken token, bool immediateFirstProbe)
+    private async Task RecoveryLoopAsync(DeviceSlot slot, CancellationToken token, bool immediateFirstProbe)
     {
         try
         {
             int startGeneration;
-            lock (_hwGate) startGeneration = _hardwareGeneration;
+            lock (slot.HwGate) startGeneration = slot.HardwareGeneration;
             Report("硬件输出故障，启动自动恢复");
             string? lastError = null;
             bool exhausted = true;
@@ -280,14 +291,19 @@ public sealed partial class TopLapRgbRuntime
                     break;
                 }
                 ILightingDevice? previous;
-                lock (_hwGate)
+                lock (slot.HwGate)
                 {
-                    if (_hardwareSuspended || startGeneration != _hardwareGeneration)
+                    if (_hardwareSuspended || startGeneration != slot.HardwareGeneration)
                     {
                         exhausted = false;
                         return;
                     }
-                    previous = _device;
+                    previous = slot.Device;
+                }
+                if (previous == null)
+                {
+                    exhausted = false;
+                    break;
                 }
                 HardwareRecoveryResult? result = null;
                 try
@@ -302,18 +318,24 @@ public sealed partial class TopLapRgbRuntime
                 {
                     bool accepted = false;
                     ILightingDevice? replaced = null;
-                    lock (_hwGate)
+                    string oldKey = slot.Key;
+                    string newKey = result.Device.Key.Value;
+                    bool keyChanged = !string.Equals(oldKey, newKey, StringComparison.Ordinal);
+                    lock (slot.HwGate)
                     {
-                        if (!token.IsCancellationRequested && !_hardwareSuspended && startGeneration == _hardwareGeneration)
+                        if (!token.IsCancellationRequested && !_hardwareSuspended && startGeneration == slot.HardwareGeneration)
                         {
-                            replaced = _device;
-                            _device = result.Device;
-                            _hardwareFaulted = false;
-                            _startFailLogged = false;
-                            _recoveryNeeded = false;
-                            _recoveryImmediate = false;
-                            InvalidateSubmittedFrameLocked();
-                            Interlocked.Increment(ref _hardwareEpoch);
+                            replaced = slot.Device;
+                            slot.Device = result.Device;
+                            slot.Firmware = result.Device.Firmware ?? NullFirmwareController.Instance;
+                            slot.Capabilities = result.Device.Capabilities;
+                            slot.DriverId = result.Device.DriverId;
+                            slot.Faulted = false;
+                            slot.StartFailLogged = false;
+                            slot.RecoveryNeeded = false;
+                            slot.RecoveryImmediate = false;
+                            InvalidateSubmittedFrameLocked(slot);
+                            slot.HardwareEpoch++;
                             accepted = true;
                         }
                     }
@@ -324,11 +346,35 @@ public sealed partial class TopLapRgbRuntime
                         return;
                     }
                     if (!ReferenceEquals(replaced, result.Device)) replaced?.Dispose();
+                    int? epoch = null;
+                    lock (_gate)
+                    {
+                        if (keyChanged && _slots.Contains(slot))
+                        {
+                            if (_document.Devices.TryGetValue(newKey, out var existingState) && existingState != null)
+                            {
+                                slot.State = existingState;
+                            }
+                            else
+                            {
+                                var moved = CloneDevice(slot.State);
+                                slot.State = moved;
+                                _document.Devices[newKey] = moved;
+                            }
+                            slot.Key = newKey;
+                            slot.State.LayoutId = slot.Layout.Id;
+                            epoch = BumpTopologyLocked();
+                        }
+                        ApplyEngineToSlotLocked(slot);
+                    }
+                    if (epoch is { } newEpoch) DevicesChanged?.Invoke(newEpoch);
+                    QueueDeviceStateChange(slot, "recovered", attached: true, faulted: false);
+                    DrainDeviceStateEvents();
                     _rawInput?.ClearPressed();
                     Report("硬件已恢复");
-                    RunMode mode;
-                    lock (_gate) mode = _state.RunMode;
-                    if (mode == RunMode.ActiveSoftware) RequestFrameNow();
+                    bool activeSoftware;
+                    lock (_gate) activeSoftware = _document.Global.RunMode == RunMode.ActiveSoftware;
+                    if (activeSoftware) RequestFrameNow();
                     else RequestWake();
                     return;
                 }
@@ -341,7 +387,7 @@ public sealed partial class TopLapRgbRuntime
         }
         finally
         {
-            lock (_hwGate) _recoveryRunning = false;
+            lock (slot.HwGate) slot.RecoveryRunning = false;
         }
     }
 
@@ -356,19 +402,22 @@ public sealed partial class TopLapRgbRuntime
         List<string>? reports = null;
         bool frameNow = false;
         bool ok = true;
-        lock (_hwGate)
+        foreach (var slot in SnapshotSlots())
         {
-            _hardwareFaulted = false;
-            _startFailLogged = false;
-            if (_device != null)
+            lock (slot.HwGate)
             {
-                if (mode == RunMode.ActiveSoftware)
+                slot.Faulted = false;
+                slot.StartFailLogged = false;
+                if (slot.Device != null)
                 {
-                    if (!_hardwareSuspended) frameNow = true;
-                }
-                else
-                {
-                    ok = StopHardwareLocked(handBack: true, ref reports);
+                    if (mode == RunMode.ActiveSoftware)
+                    {
+                        if (!_hardwareSuspended) frameNow = true;
+                    }
+                    else
+                    {
+                        ok &= StopHardwareLocked(slot, handBack: true, ref reports);
+                    }
                 }
             }
         }
@@ -380,17 +429,18 @@ public sealed partial class TopLapRgbRuntime
     private void StopHardware(bool handBack)
     {
         List<string>? reports = null;
-        lock (_hwGate) StopHardwareLocked(handBack, ref reports);
+        foreach (var slot in SnapshotSlots())
+            lock (slot.HwGate) StopHardwareLocked(slot, handBack, ref reports);
         FlushReports(reports);
     }
 
-    private bool StopHardwareLocked(bool handBack, ref List<string>? reports)
+    private bool StopHardwareLocked(DeviceSlot slot, bool handBack, ref List<string>? reports)
     {
         bool ok = true;
-        bool wasStreaming = _softwareOutput || (_device?.SoftwareStreaming ?? false);
-        if (_device != null && wasStreaming)
+        bool wasStreaming = slot.SoftwareOutput || (slot.Device?.SoftwareStreaming ?? false);
+        if (slot.Device != null && wasStreaming)
         {
-            if (handBack && _device.Faulted)
+            if (handBack && slot.Device.Faulted)
             {
                 AddReport(ref reports, "设备通道已失效，跳过交还固件写入");
                 handBack = false;
@@ -400,15 +450,15 @@ public sealed partial class TopLapRgbRuntime
             {
                 if (handBack)
                 {
-                    if (!_device.HandBackToFirmware())
+                    if (!slot.Device.HandBackToFirmware())
                     {
                         AddReport(ref reports, "交还固件失败，键盘可能仍处于自定义帧模式");
                         ok = false;
                     }
                 }
-                else if (!_device.Faulted)
+                else if (!slot.Device.Faulted)
                 {
-                    _device.StopSoftwareStreaming();
+                    slot.Device.StopSoftwareStreaming();
                 }
             }
             catch (Exception ex)
@@ -417,16 +467,16 @@ public sealed partial class TopLapRgbRuntime
                 ok = false;
             }
         }
-        SetSoftwareOutputLocked(false);
-        InvalidateSubmittedFrameLocked();
+        SetSoftwareOutputLocked(slot, false);
+        InvalidateSubmittedFrameLocked(slot);
         return ok;
     }
 
-    // SoftwareOutputChanged 在 _hwGate 内同步触发：必须先于首帧提交（MRT 门控依赖），此时已脱离 _gate。
-    private void SetSoftwareOutputLocked(bool active)
+    // SoftwareOutputChanged 在 HwGate 内同步触发：必须先于首帧提交（MRT 门控依赖），此时已脱离 _gate。
+    private void SetSoftwareOutputLocked(DeviceSlot slot, bool active)
     {
-        if (_softwareOutput == active) return;
-        _softwareOutput = active;
+        if (slot.SoftwareOutput == active) return;
+        slot.SoftwareOutput = active;
         SoftwareOutputChanged?.Invoke(active);
     }
 
@@ -454,5 +504,4 @@ public sealed partial class TopLapRgbRuntime
         Interlocked.Exchange(ref _frameNowRequested, 1);
         RequestWake();
     }
-
 }

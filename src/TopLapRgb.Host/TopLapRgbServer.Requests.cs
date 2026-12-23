@@ -43,38 +43,32 @@ public sealed partial class TopLapRgbServer
             }
             case "/api/state":
             {
-                var layout = _runtime.Layout;
-                var state = _runtime.GetStateSnapshot();
-                var firmware = _runtime.Firmware.State;
+                var views = _runtime.GetDeviceViews();
+                var global = _runtime.GetGlobalStateSnapshot();
+                var capabilities = new CapabilitiesPayload(
+                    _options.Audio != null,
+                    _options.Screen != null,
+                    _options.Telemetry != null,
+                    _options.ScreenBackend ?? (_options.Screen is IScreenBackendInfo info ? info.Backend : _options.Screen != null ? "DXGI" : "None"));
+                var devices = views.Select(v => new DeviceStateResponsePayload(
+                    v.DevIdx,
+                    v.DeviceKey,
+                    v.DriverId,
+                    v.Attached,
+                    v.Faulted,
+                    v.LeaseWarning,
+                    v.Capabilities,
+                    v.Firmware.State,
+                    ToLayoutPayload(v.Layout),
+                    v.State)).ToArray();
                 var payload = new StateResponsePayload(
-                    Layout: new LayoutPayload(
-                        layout.Id,
-                        layout.Name,
-                        layout.Width,
-                        layout.Height,
-                        layout.Zones.Select(z => new ZonePayload(z.Id, z.Name)).ToArray(),
-                        layout.Leds.Select(l => new LedPayload(l.Index, l.Id, l.Label, l.X, l.Y, l.Width, l.Height, l.Zone)).ToArray()),
-                    Effects: _runtime.Effects.Select(e => new EffectPayload(e.Id, e.Name, e.MinCap, e.Schema)).ToArray(),
-                    Firmware: firmware,
-                    HardwareAttached: _runtime.HardwareAttached,
-                    HardwareFaulted: _runtime.HardwareFaulted,
-                    LeaseWarning: _options.LeaseWarning ?? "",
-                    Device: new DevicePayload(
-                        _runtime.HardwareAttached,
-                        _runtime.DeviceDriverId ?? "",
-                        _runtime.DeviceKey ?? "",
-                        layout.Id,
-                        layout.Name),
-                    Capabilities: new CapabilitiesPayload(
-                        _options.Audio != null,
-                        _options.Screen != null,
-                        _options.Telemetry != null,
-                        firmware.CanRead,
-                        firmware.CanWritePersist,
-                        _runtime.SupportsCalibration,
-                        _options.ScreenBackend ?? (_options.Screen != null ? "DXGI" : "None")),
-                    Server: new ServerPayload(_options.PreferredPort, _port, _portFallback),
-                    State: state);
+                    _runtime.TopologyEpoch,
+                    _runtime.PowerEnv.ToString(),
+                    new ServerPayload(_options.PreferredPort, _port, _portFallback),
+                    capabilities,
+                    global,
+                    _runtime.Effects.Select(e => new EffectPayload(e.Id, e.Name, e.MinCap, e.Schema)).ToArray(),
+                    devices);
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -92,8 +86,12 @@ public sealed partial class TopLapRgbServer
                 {
                     if (seen.Add(item.Id)) list.Add(new CalibrationLayoutSummaryPayload(item.Id, item.Name));
                 }
-                var current = _runtime.Layout;
-                if (seen.Add(current.Id)) list.Add(new CalibrationLayoutSummaryPayload(current.Id, current.Name));
+                foreach (var view in _runtime.GetDeviceViews())
+                {
+                    if (seen.Add(view.Layout.Id)) list.Add(new CalibrationLayoutSummaryPayload(view.Layout.Id, view.Layout.Name));
+                }
+                if (_runtime.CalibrationLayout is { } calibration && seen.Add(calibration.Id))
+                    list.Add(new CalibrationLayoutSummaryPayload(calibration.Id, calibration.Name));
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(list, HostJsonContext.Default.ListCalibrationLayoutSummaryPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -130,10 +128,15 @@ public sealed partial class TopLapRgbServer
 
     private async Task HandlePostAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
+        if (TryMatchDeviceStatePath(req.Path, out string rawKey))
+        {
+            await HandlePostDeviceStateAsync(stream, req, rawKey, cancellationToken).ConfigureAwait(false);
+            return;
+        }
         switch (req.Path)
         {
-            case "/api/state":
-                await HandlePostStateAsync(stream, req, cancellationToken).ConfigureAwait(false);
+            case "/api/state/global":
+                await HandlePostGlobalStateAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             case "/api/trigger":
                 await HandlePostTriggerAsync(stream, req, cancellationToken).ConfigureAwait(false);
@@ -168,25 +171,86 @@ public sealed partial class TopLapRgbServer
         }
     }
 
-    private async Task HandlePostStateAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    private static bool TryMatchDeviceStatePath(string path, out string rawKey)
+    {
+        const string prefix = "/api/devices/";
+        const string suffix = "/state";
+        if (path.StartsWith(prefix, StringComparison.Ordinal)
+            && path.EndsWith(suffix, StringComparison.Ordinal)
+            && path.Length > prefix.Length + suffix.Length)
+        {
+            rawKey = path[prefix.Length..^suffix.Length];
+            return true;
+        }
+        rawKey = "";
+        return false;
+    }
+
+    private async Task HandlePostGlobalStateAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
         var (body, status) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
         if (status != 0) { await WriteStatusAsync(stream, status, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少请求体", cancellationToken).ConfigureAwait(false);
+            return;
+        }
         try
         {
-            var next = JsonSerializer.Deserialize(body, HostJsonContext.Default.LightingState);
-            if (next == null) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
-            next.Layers ??= new List<LayerState>();
-            next.Layers = next.Layers.Where(l => l != null).ToList();
-            _runtime.ApplyState(next);
+            var next = JsonSerializer.Deserialize(body, HostJsonContext.Default.GlobalLightingState);
+            if (next == null)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不能为空", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            _runtime.ApplyGlobalState(next);
             await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
         }
         catch (JsonException)
         {
-            await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false);
+            await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private async Task HandlePostDeviceStateAsync(NetworkStream stream, HttpRequestData req, string rawKey, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        string deviceKey;
+        try { deviceKey = Uri.UnescapeDataString(rawKey); }
+        catch (UriFormatException)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 编码无效", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var (body, status) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (status != 0) { await WriteStatusAsync(stream, status, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少请求体", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        DeviceLightingState? next;
+        try
+        {
+            next = JsonSerializer.Deserialize(body, HostJsonContext.Default.DeviceLightingState);
+        }
+        catch (JsonException)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (next == null)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不能为空", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_runtime.ApplyDeviceState(deviceKey, next))
+        {
+            await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandlePostTriggerAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
@@ -222,6 +286,22 @@ public sealed partial class TopLapRgbServer
         }
     }
 
+    private static bool TryReadOptionalDeviceKey(JsonElement root, out string? deviceKey, out bool valid)
+    {
+        deviceKey = null;
+        valid = true;
+        if (!root.TryGetProperty("deviceKey", out var el)) return true;
+        if (el.ValueKind == JsonValueKind.Null) return true;
+        if (el.ValueKind != JsonValueKind.String)
+        {
+            valid = false;
+            return false;
+        }
+        string? value = el.GetString();
+        deviceKey = string.IsNullOrWhiteSpace(value) ? null : value;
+        return true;
+    }
+
     private async Task HandlePostFirmwarePresetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
@@ -229,6 +309,7 @@ public sealed partial class TopLapRgbServer
         if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
         if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
         string? presetId = null;
+        string? deviceKey = null;
         bool persist = false;
         try
         {
@@ -249,6 +330,11 @@ public sealed partial class TopLapRgbServer
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "presetId 不能为空", cancellationToken).ConfigureAwait(false);
                 return;
             }
+            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out bool validKey))
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
+                return;
+            }
             if (doc.RootElement.TryGetProperty("persist", out var persistEl))
             {
                 if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
@@ -265,14 +351,17 @@ public sealed partial class TopLapRgbServer
             return;
         }
 
-        var status = _runtime.SwitchFirmwarePreset(presetId!, persist);
+        var status = _runtime.SwitchFirmwarePreset(deviceKey, presetId!, persist);
         switch (status)
         {
             case FirmwareOperationStatus.Ok:
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwarePresetPayload(presetId!, persist), HostJsonContext.Default.FirmwarePresetPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 break;
+            case FirmwareOperationStatus.DeviceNotFound:
+                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
+                break;
             case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，固件预设不可用", cancellationToken).ConfigureAwait(false);
+                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "当前设备无固件预设控制能力", cancellationToken).ConfigureAwait(false);
                 break;
             case FirmwareOperationStatus.PresetNotFound:
                 await WriteControlErrorAsync(stream, 404, "preset_not_found", $"未知固件预设：{presetId}", cancellationToken).ConfigureAwait(false);
@@ -293,12 +382,18 @@ public sealed partial class TopLapRgbServer
         if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
         if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
         bool persist = false;
+        string? deviceKey = null;
         try
         {
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out _))
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
                 return;
             }
             if (doc.RootElement.TryGetProperty("persist", out var persistEl))
@@ -317,14 +412,17 @@ public sealed partial class TopLapRgbServer
             return;
         }
 
-        var status = _runtime.SaveFirmwareFrame(persist);
+        var status = _runtime.SaveFirmwareFrame(deviceKey, persist);
         switch (status)
         {
             case FirmwareOperationStatus.Ok:
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwareSavePayload(persist), HostJsonContext.Default.FirmwareSavePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 break;
+            case FirmwareOperationStatus.DeviceNotFound:
+                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
+                break;
             case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "未检测到兼容硬件，无法写入固件", cancellationToken).ConfigureAwait(false);
+                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "当前设备无固件写入能力", cancellationToken).ConfigureAwait(false);
                 break;
             case FirmwareOperationStatus.PersistUnavailable:
                 await WriteControlErrorAsync(stream, 409, "persist_unavailable", "当前硬件不支持写入闪存存档", cancellationToken).ConfigureAwait(false);
@@ -401,19 +499,21 @@ public sealed partial class TopLapRgbServer
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
 
         using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(30));
-        var client = new WsClient(socket, _runtime.Layout.Leds.Length);
+        WsClient? client = null;
         bool stopping;
         lock (_gate)
         {
             stopping = _stopping;
             if (!stopping)
             {
-                if (_hasLatestFrame) client.CopyFrame(_latestFrame);
+                client = new WsClient(socket, _deviceLedCounts, _topologyEpoch);
+                for (int i = 0; i < _deviceLedCounts.Length; i++)
+                    if (_hasLatestFrames[i]) client.CopyFrame(i, _topologyEpoch, _latestFrames[i]);
                 _clients.Add(client);
                 Interlocked.Increment(ref _clientCount);
             }
         }
-        if (stopping)
+        if (stopping || client == null)
         {
             await CloseSocketAsync(socket, WebSocketCloseStatus.EndpointUnavailable).ConfigureAwait(false);
             return false;
@@ -444,26 +544,75 @@ public sealed partial class TopLapRgbServer
         return false;
     }
 
-    private void OnFrameRendered(ReadOnlyMemory<RgbColor> frame)
+    private void OnFrameRendered(int devIdx, int epoch, ReadOnlyMemory<RgbColor> frame)
     {
         WsClient[] targets;
         lock (_gate)
         {
-            ReadOnlySpan<RgbColor> pixels = frame.Span;
-            pixels.CopyTo(_latestFrame);
-            _hasLatestFrame = true;
+            if ((uint)devIdx < (uint)_latestFrames.Length && _latestFrames[devIdx].Length == frame.Length)
+            {
+                frame.Span.CopyTo(_latestFrames[devIdx]);
+                _hasLatestFrames[devIdx] = true;
+            }
             if (_clients.Count == 0) return;
-            foreach (var client in _clients) client.CopyFrame(pixels);
+            foreach (var client in _clients) client.CopyFrame(devIdx, epoch, frame.Span);
             targets = _clients.ToArray();
         }
         foreach (var client in targets) client.Kick();
     }
 
+    private void OnDevicesChanged(int epoch)
+    {
+        var views = _runtime.GetDeviceViews();
+        int[] counts = views.Select(v => v.Layout.Leds.Length).ToArray();
+        WsClient[] targets;
+        lock (_gate)
+        {
+            _topologyEpoch = epoch;
+            _deviceLedCounts = counts;
+            _latestFrames = new RgbColor[counts.Length][];
+            _hasLatestFrames = new bool[counts.Length];
+            for (int i = 0; i < counts.Length; i++) _latestFrames[i] = new RgbColor[counts[i]];
+            foreach (var client in _clients) client.UpdateTopology(counts, epoch);
+            targets = _clients.ToArray();
+        }
+        foreach (var client in targets) client.Kick();
+        BroadcastEvent(JsonSerializer.Serialize(new DevicesChangedEventPayload("devices-changed", epoch), HostJsonContext.Default.DevicesChangedEventPayload));
+    }
+
+    private void OnDeviceStateChanged(RuntimeDeviceStateChange change) =>
+        BroadcastEvent(JsonSerializer.Serialize(
+            new DeviceStateEventPayload("device-state", change.DeviceKey, change.Attached, change.Faulted, change.Reason),
+            HostJsonContext.Default.DeviceStateEventPayload));
+
     private void OnStateDirty(string reason) =>
         BroadcastEvent(JsonSerializer.Serialize(new StateDirtyEventPayload("state-dirty", reason), HostJsonContext.Default.StateDirtyEventPayload));
 
     private void OnCalibrationChanged(CalibrationEventSnapshot snapshot) =>
-        BroadcastEvent(JsonSerializer.Serialize(ToCalibrationEventPayload(snapshot), HostJsonContext.Default.CalibrationEventPayload));
+        BroadcastEvent(JsonSerializer.Serialize(ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey), HostJsonContext.Default.CalibrationEventPayload));
+
+    private static async Task WriteOperationErrorAsync(
+        NetworkStream stream,
+        CalibrationOperationStatus status,
+        string? error,
+        int fallbackStatus,
+        string fallbackError,
+        string fallbackMessage,
+        CancellationToken cancellationToken)
+    {
+        switch (status)
+        {
+            case CalibrationOperationStatus.Busy:
+                await WriteControlErrorAsync(stream, 409, "calibration_busy", error ?? "其他设备正在进行校准", cancellationToken).ConfigureAwait(false);
+                break;
+            case CalibrationOperationStatus.DeviceNotFound:
+                await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
+                break;
+            default:
+                await WriteControlErrorAsync(stream, fallbackStatus, fallbackError, error ?? fallbackMessage, cancellationToken).ConfigureAwait(false);
+                break;
+        }
+    }
 
     private async Task HandlePostCalibrationStartAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
@@ -486,12 +635,12 @@ public sealed partial class TopLapRgbServer
             await WriteControlErrorAsync(stream, 400, "invalid_mode", "mode 仅支持 check / unknown / all", cancellationToken).ConfigureAwait(false);
             return;
         }
-        if (!_runtime.StartCalibration(mode.Value, out var snapshot, out string? error) || snapshot == null)
+        if (!_runtime.StartCalibration(request?.DeviceKey, mode.Value, out var snapshot, out var status, out string? error) || snapshot == null)
         {
-            await WriteControlErrorAsync(stream, 409, "calibration_unavailable", error ?? "无法启动校准", cancellationToken).ConfigureAwait(false);
+            await WriteOperationErrorAsync(stream, status, error, 409, "calibration_unavailable", "无法启动校准", cancellationToken).ConfigureAwait(false);
             return;
         }
-        var ev = ToCalibrationEventPayload(snapshot);
+        var ev = ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request?.DeviceKey);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
@@ -509,12 +658,12 @@ public sealed partial class TopLapRgbServer
             await WriteControlErrorAsync(stream, 400, "invalid_action", "缺少 action 字段", cancellationToken).ConfigureAwait(false);
             return;
         }
-        if (!_runtime.StepCalibration(request.Action, request.Mode, request.Label, request.Index, out var snapshot, out string? error))
+        if (!_runtime.StepCalibration(request.DeviceKey, request.Action, request.Mode, request.Label, request.Index, out var snapshot, out var status, out string? error))
         {
-            await WriteControlErrorAsync(stream, 400, "calibration_step_failed", error ?? "校准操作失败", cancellationToken).ConfigureAwait(false);
+            await WriteOperationErrorAsync(stream, status, error, 400, "calibration_step_failed", "校准操作失败", cancellationToken).ConfigureAwait(false);
             return;
         }
-        var ev = ToCalibrationEventPayload(snapshot);
+        var ev = ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request.DeviceKey);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
@@ -529,7 +678,14 @@ public sealed partial class TopLapRgbServer
             try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationExportRequest); }
             catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
         }
-        var result = _runtime.ExportCalibrationDetailed(request?.Note);
+        if (!_runtime.TryExportCalibrationDetailed(request?.Note, request?.DeviceKey, out var result, out string? error) || result == null)
+        {
+            if (!string.IsNullOrEmpty(request?.DeviceKey) && !_runtime.IsKnownDeviceKey(request.DeviceKey))
+                await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
+            else
+                await WriteControlErrorAsync(stream, 409, "calibration_unavailable", error ?? "无法导出校准结果", cancellationToken).ConfigureAwait(false);
+            return;
+        }
         var resp = new CalibrationExportResponse(result.FileName, result.Markdown, result.Diff, result.LayoutPatchJson);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationExportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
@@ -563,9 +719,14 @@ public sealed partial class TopLapRgbServer
             string id = request.LayoutId.Trim();
             if (!LayoutLibrary.TryLoadBuiltIn(id, out layout))
             {
-                if (string.Equals(id, _runtime.Layout.Id, StringComparison.OrdinalIgnoreCase))
-                    layout = _runtime.Layout;
-                else if (string.Equals(id, _runtime.CalibrationLayout.Id, StringComparison.OrdinalIgnoreCase))
+                var views = _runtime.GetDeviceViews();
+                foreach (var view in views)
+                {
+                    if (!string.Equals(id, view.Layout.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                    layout = view.Layout;
+                    break;
+                }
+                if (layout == null && string.Equals(id, _runtime.CalibrationLayout?.Id, StringComparison.OrdinalIgnoreCase))
                     layout = _runtime.CalibrationLayout;
             }
         }
@@ -574,12 +735,12 @@ public sealed partial class TopLapRgbServer
             await WriteControlErrorAsync(stream, 404, "layout_not_found", "未找到指定布局", cancellationToken).ConfigureAwait(false);
             return;
         }
-        if (!_runtime.SelectCalibrationLayout(layout, out var snapshot, out string? error) || snapshot == null)
+        if (!_runtime.SelectCalibrationLayout(request.DeviceKey, layout, out var snapshot, out var status, out string? error) || snapshot == null)
         {
-            await WriteControlErrorAsync(stream, 409, "layout_unavailable", error ?? "无法切换校准布局", cancellationToken).ConfigureAwait(false);
+            await WriteOperationErrorAsync(stream, status, error, 409, "layout_unavailable", "无法切换校准布局", cancellationToken).ConfigureAwait(false);
             return;
         }
-        var resp = new CalibrationLayoutResponse(ToLayoutPayload(layout), ToCalibrationEventPayload(snapshot));
+        var resp = new CalibrationLayoutResponse(ToLayoutPayload(layout), ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request.DeviceKey));
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationLayoutResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
@@ -595,12 +756,25 @@ public sealed partial class TopLapRgbServer
     private async Task HandlePostCalibrationStopAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var snapshot = _runtime.StopCalibration();
-        var ev = ToCalibrationEventPayload(snapshot);
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        CalibrationStopRequest? request = null;
+        if (body != null && body.Length > 0)
+        {
+            try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStopRequest); }
+            catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        }
+        string? eventKey = request?.DeviceKey ?? _runtime.CalibrationDeviceKey;
+        if (!_runtime.StopCalibration(request?.DeviceKey, out var snapshot, out var status, out string? error))
+        {
+            await WriteOperationErrorAsync(stream, status, error, 409, "calibration_unavailable", "停止校准失败", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var ev = ToCalibrationEventPayload(snapshot, eventKey);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
-    private static CalibrationEventPayload ToCalibrationEventPayload(CalibrationEventSnapshot snapshot) =>
+    private static CalibrationEventPayload ToCalibrationEventPayload(CalibrationEventSnapshot snapshot, string? deviceKey) =>
         new(
             Type: "cal_event",
             Phase: snapshot.Phase.ToString(),
@@ -624,7 +798,8 @@ public sealed partial class TopLapRgbServer
             KeyOverrides: snapshot.KeyOverrides == null ? null : new Dictionary<string, int>(snapshot.KeyOverrides, StringComparer.OrdinalIgnoreCase),
             Conflicts: snapshot.Conflicts,
             UnlitLayoutKeys: snapshot.UnlitLayoutKeys,
-            LocalOverrides: snapshot.LocalOverrides == null ? null : new Dictionary<string, int>(snapshot.LocalOverrides, StringComparer.OrdinalIgnoreCase));
+            LocalOverrides: snapshot.LocalOverrides == null ? null : new Dictionary<string, int>(snapshot.LocalOverrides, StringComparer.OrdinalIgnoreCase),
+            DeviceKey: deviceKey);
 
     private void OnRuntimeLog(string line)
     {

@@ -1,102 +1,217 @@
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Threading.Channels;
 using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows;
 
 namespace TopLapRgb.Host;
 
+public enum CalibrationOperationStatus
+{
+    Ok,
+    DeviceNotFound,
+    Unsupported,
+    Busy,
+    Suspended,
+    Faulted,
+    BeginFailed,
+    Unavailable,
+}
+
 public sealed partial class TopLapRgbRuntime
 {
     public bool SupportsCalibration
     {
-        get { lock (_hwGate) return _device is IRawSlotTestable; }
+        get
+        {
+            lock (_gate)
+            {
+                var slot = _calibrationSlot ?? (_slots.Count > 0 ? _slots[0] : null);
+                return slot?.Capabilities.SupportsCalibration == true;
+            }
+        }
     }
 
-    public KeyboardLayout CalibrationLayout => _calibrationLayout;
-
-    public bool StartCalibration(KeyCalibrationMode mode, out CalibrationEventSnapshot? snapshot, out string? error)
+    public KeyboardLayout CalibrationLayout
     {
-        WakeDeviceFromIdle();
-        IRawSlotTestable? raw;
-        DeviceKey? deviceKey = null;
-        lock (_hwGate)
+        get
         {
-            raw = _device as IRawSlotTestable;
+            lock (_gate)
+            {
+                var slot = _calibrationSlot ?? (_slots.Count > 0 ? _slots[0] : null);
+                return slot?.CalibrationLayout!;
+            }
+        }
+    }
+
+    public string? CalibrationDeviceKey
+    {
+        get { lock (_gate) return _calibrationSlot?.Key; }
+    }
+
+    private DeviceSlot? ResolveSlotForCalibrationLocked(string? deviceKey, bool preferOwner, out bool unknownDevice)
+    {
+        unknownDevice = false;
+        if (!string.IsNullOrEmpty(deviceKey))
+        {
+            var exact = FindSlotByKeyLocked(deviceKey);
+            if (exact == null) unknownDevice = true;
+            return exact;
+        }
+        if (preferOwner && _calibration.IsActive && _calibrationSlot != null) return _calibrationSlot;
+        foreach (var slot in _slots)
+            if (slot.Capabilities.SupportsCalibration) return slot;
+        return _slots.Count > 0 ? _slots[0] : null;
+    }
+
+    public bool StartCalibration(KeyCalibrationMode mode, out CalibrationEventSnapshot? snapshot, out string? error) =>
+        StartCalibration(null, mode, out snapshot, out _, out error);
+
+    public bool StartCalibration(string? deviceKey, KeyCalibrationMode mode, out CalibrationEventSnapshot? snapshot,
+        out CalibrationOperationStatus status, out string? error)
+    {
+        DeviceSlot? target;
+        lock (_gate)
+        {
+            target = ResolveSlotForCalibrationLocked(deviceKey, preferOwner: false, out bool unknown);
+            if (target == null)
+            {
+                snapshot = null;
+                status = unknown ? CalibrationOperationStatus.DeviceNotFound : CalibrationOperationStatus.Unsupported;
+                error = unknown ? "未找到指定设备" : "当前设备不支持原始槽位校准";
+                return false;
+            }
+            if (_calibration.IsActive && _calibrationSlot != null && !ReferenceEquals(_calibrationSlot, target))
+            {
+                snapshot = null;
+                status = CalibrationOperationStatus.Busy;
+                error = "其他设备正在进行校准";
+                return false;
+            }
+        }
+        IRawSlotTestable? raw;
+        WakeDeviceFromIdle(target);
+        lock (target.HwGate)
+        {
+            raw = target.Device as IRawSlotTestable;
             if (raw == null)
             {
                 snapshot = null;
+                status = CalibrationOperationStatus.Unsupported;
                 error = "当前设备不支持原始槽位校准";
                 return false;
             }
             if (_hardwareSuspended)
             {
                 snapshot = null;
+                status = CalibrationOperationStatus.Suspended;
                 error = "系统休眠中，无法启动校准";
                 return false;
             }
-            if (_hardwareFaulted)
+            if (target.Faulted)
             {
                 snapshot = null;
+                status = CalibrationOperationStatus.Faulted;
                 error = "硬件输出已隔离，无法启动校准";
                 return false;
             }
-            if (!_device!.SoftwareStreaming && !_device.BeginSoftwareStreaming())
+            if (target.Device == null || (!target.Device.SoftwareStreaming && !target.Device.BeginSoftwareStreaming()))
             {
                 snapshot = null;
+                status = CalibrationOperationStatus.BeginFailed;
                 error = "进入软件灯效模式失败，无法启动校准";
                 return false;
             }
-            deviceKey = _device.Key;
         }
-
-        snapshot = _calibration.Start(mode, raw, _calibrationLayout);
-        if (deviceKey is { } key)
-            _calibration.SetLocalOverrides(_keyOverrideStore.Load(key));
+        string key;
+        lock (_gate)
+        {
+            if (_calibration.IsActive && _calibrationSlot != null && !ReferenceEquals(_calibrationSlot, target))
+            {
+                snapshot = null;
+                status = CalibrationOperationStatus.Busy;
+                error = "其他设备正在进行校准";
+                return false;
+            }
+            _calibrationSlot = target;
+            key = target.Key;
+            snapshot = _calibration.Start(mode, raw, target.CalibrationLayout);
+        }
+        _calibration.SetLocalOverrides(_keyOverrideStore.Load(new DeviceKey(key)));
         InvalidateCalibrationWrites();
-        ApplyCalibrationOutput(snapshot);
+        ApplyCalibrationOutput(target, snapshot);
         CalibrationChanged?.Invoke(snapshot);
+        status = CalibrationOperationStatus.Ok;
         error = null;
         return true;
     }
 
-    public bool SelectCalibrationLayout(KeyboardLayout layout, out CalibrationEventSnapshot? snapshot, out string? error)
+    public bool SelectCalibrationLayout(KeyboardLayout layout, out CalibrationEventSnapshot? snapshot, out string? error) =>
+        SelectCalibrationLayout(null, layout, out snapshot, out _, out error);
+
+    public bool SelectCalibrationLayout(string? deviceKey, KeyboardLayout layout, out CalibrationEventSnapshot? snapshot,
+        out CalibrationOperationStatus status, out string? error)
     {
         if (layout.Leds.Length == 0)
         {
             snapshot = null;
+            status = CalibrationOperationStatus.Unavailable;
             error = "布局不包含任何按键";
             return false;
         }
-        IRawSlotTestable? raw;
-        lock (_hwGate)
+        DeviceSlot? target;
+        bool unknown;
+        lock (_gate)
         {
-            raw = _device as IRawSlotTestable;
-            if (raw == null)
+            target = ResolveSlotForCalibrationLocked(deviceKey, preferOwner: true, out unknown);
+            if (target != null && _calibration.IsActive && _calibrationSlot != null && !ReferenceEquals(_calibrationSlot, target))
             {
                 snapshot = null;
-                error = "当前设备不支持键位校准";
+                status = CalibrationOperationStatus.Busy;
+                error = "其他设备正在进行校准";
                 return false;
             }
         }
+        if (target == null)
+        {
+            snapshot = null;
+            status = unknown ? CalibrationOperationStatus.DeviceNotFound : CalibrationOperationStatus.Unsupported;
+            error = unknown ? "未找到指定设备" : "当前设备不支持键位校准";
+            return false;
+        }
+        IRawSlotTestable? raw;
+        lock (target.HwGate) raw = target.Device as IRawSlotTestable;
+        if (raw == null)
+        {
+            snapshot = null;
+            status = CalibrationOperationStatus.Unsupported;
+            error = "当前设备不支持键位校准";
+            return false;
+        }
         var map = raw.GetKeyMapForLayout(layout);
         var mirrors = raw.GetMirrorOffsetsForLayout(layout);
-        _calibrationLayout = layout;
+        target.CalibrationLayout = layout;
         snapshot = _calibration.SelectLayout(layout, map, mirrors);
         if (_calibration.IsActive)
         {
             InvalidateCalibrationWrites();
-            ApplyCalibrationOutput(snapshot);
+            ApplyCalibrationOutput(target, snapshot);
         }
         CalibrationChanged?.Invoke(snapshot);
+        status = CalibrationOperationStatus.Ok;
         error = null;
         return true;
     }
 
     public bool ApplyCalibrationOverrides(out CalibrationEventSnapshot snapshot, out string? error)
     {
+        DeviceSlot? slot;
+        lock (_gate) slot = _calibrationSlot ?? (_slots.Count > 0 ? _slots[0] : null);
         ILightingDevice? device;
-        lock (_hwGate) device = _device;
+        if (slot == null)
+        {
+            snapshot = _calibration.GetEventSnapshot();
+            error = "未检测到设备，无法应用键位映射";
+            return false;
+        }
+        lock (slot.HwGate) device = slot.Device;
         if (device == null)
         {
             snapshot = _calibration.GetEventSnapshot();
@@ -111,9 +226,9 @@ public sealed partial class TopLapRgbRuntime
             _keyOverrideStore.Save(device.Key, merged);
             device.ApplyKeyOverrides(merged);
             _calibration.SetLocalOverrides(merged);
-            RefreshCalibrationReferenceMapLocked(device);
+            RefreshCalibrationReferenceMap(slot, device);
             snapshot = _calibration.GetEventSnapshot();
-            InvalidateSubmittedFrameAndWake();
+            InvalidateSubmittedFrameAndWake(slot);
             error = null;
             return true;
         }
@@ -127,8 +242,16 @@ public sealed partial class TopLapRgbRuntime
 
     public bool RestoreDefaultKeyMapping(out CalibrationEventSnapshot snapshot, out string? error)
     {
+        DeviceSlot? slot;
+        lock (_gate) slot = _calibrationSlot ?? (_slots.Count > 0 ? _slots[0] : null);
         ILightingDevice? device;
-        lock (_hwGate) device = _device;
+        if (slot == null)
+        {
+            snapshot = _calibration.GetEventSnapshot();
+            error = "未检测到设备，无法恢复默认映射";
+            return false;
+        }
+        lock (slot.HwGate) device = slot.Device;
         if (device == null)
         {
             snapshot = _calibration.GetEventSnapshot();
@@ -139,24 +262,24 @@ public sealed partial class TopLapRgbRuntime
         device.ApplyKeyOverrides(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
         _calibration.ClearKeyOverrides();
         _calibration.SetLocalOverrides(new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase));
-        RefreshCalibrationReferenceMapLocked(device);
+        RefreshCalibrationReferenceMap(slot, device);
         snapshot = _calibration.GetEventSnapshot();
-        InvalidateSubmittedFrameAndWake();
+        InvalidateSubmittedFrameAndWake(slot);
         error = null;
         return true;
     }
 
-    private void RefreshCalibrationReferenceMapLocked(ILightingDevice device)
+    private void RefreshCalibrationReferenceMap(DeviceSlot slot, ILightingDevice device)
     {
         if (device is not IRawSlotTestable raw) return;
-        var map = raw.GetKeyMapForLayout(_calibrationLayout);
-        var mirrors = raw.GetMirrorOffsetsForLayout(_calibrationLayout);
+        var map = raw.GetKeyMapForLayout(slot.CalibrationLayout);
+        var mirrors = raw.GetMirrorOffsetsForLayout(slot.CalibrationLayout);
         _calibration.UpdateReferenceMap(map, mirrors);
     }
 
-    private void InvalidateSubmittedFrameAndWake()
+    private void InvalidateSubmittedFrameAndWake(DeviceSlot slot)
     {
-        lock (_hwGate) InvalidateSubmittedFrameLocked();
+        lock (slot.HwGate) InvalidateSubmittedFrameLocked(slot);
         RequestFrameNow();
     }
 
@@ -166,12 +289,47 @@ public sealed partial class TopLapRgbRuntime
         string? label,
         int? index,
         out CalibrationEventSnapshot snapshot,
+        out string? error) =>
+        StepCalibration(null, action, mode, label, index, out snapshot, out _, out error);
+
+    public bool StepCalibration(
+        string? deviceKey,
+        string action,
+        string? mode,
+        string? label,
+        int? index,
+        out CalibrationEventSnapshot snapshot,
+        out CalibrationOperationStatus status,
         out string? error)
     {
         error = null;
+        status = CalibrationOperationStatus.Ok;
+        DeviceSlot? owner;
+        lock (_gate)
+        {
+            if (!string.IsNullOrEmpty(deviceKey))
+            {
+                if (FindSlotByKeyLocked(deviceKey) == null)
+                {
+                    snapshot = _calibration.GetEventSnapshot();
+                    status = CalibrationOperationStatus.DeviceNotFound;
+                    error = "未找到指定设备";
+                    return false;
+                }
+                if (_calibration.IsActive && _calibrationSlot != null && !string.Equals(_calibrationSlot.Key, deviceKey, StringComparison.Ordinal))
+                {
+                    snapshot = _calibration.GetEventSnapshot();
+                    status = CalibrationOperationStatus.Busy;
+                    error = "其他设备正在进行校准";
+                    return false;
+                }
+            }
+            owner = _calibrationSlot;
+        }
         if (!_calibration.IsActive && !string.Equals(action, "resume_capture", StringComparison.OrdinalIgnoreCase))
         {
             snapshot = _calibration.GetEventSnapshot();
+            status = CalibrationOperationStatus.Unavailable;
             error = "当前未处于校准模式";
             return false;
         }
@@ -180,11 +338,11 @@ public sealed partial class TopLapRgbRuntime
         {
             case "skip":
                 snapshot = _calibration.Skip();
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "back":
                 snapshot = _calibration.Back();
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "flash":
                 snapshot = _calibration.GetEventSnapshot();
@@ -192,7 +350,7 @@ public sealed partial class TopLapRgbRuntime
                 break;
             case "label":
                 snapshot = _calibration.ApplyManualLabel(label ?? string.Empty);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "pause_capture":
                 _calibration.SetCapturePaused(true);
@@ -210,24 +368,25 @@ public sealed partial class TopLapRgbRuntime
                         ? KeyCalibrationMode.Layout
                         : KeyCalibrationMode.Unknown;
                 snapshot = _calibration.TransitionToSweep(sweepMode);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             }
             case "layout_ok":
                 snapshot = _calibration.ConfirmLayoutKey();
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "layout_wrong":
                 snapshot = _calibration.RecordLayoutWrong(label ?? string.Empty);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "layout_unlit":
                 snapshot = _calibration.RecordLayoutUnlit();
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "apply_overrides":
                 if (!ApplyCalibrationOverrides(out snapshot, out error))
                 {
+                    status = CalibrationOperationStatus.Unavailable;
                     CalibrationChanged?.Invoke(snapshot);
                     return false;
                 }
@@ -235,56 +394,59 @@ public sealed partial class TopLapRgbRuntime
             case "restore_defaults":
                 if (!RestoreDefaultKeyMapping(out snapshot, out error))
                 {
+                    status = CalibrationOperationStatus.Unavailable;
                     CalibrationChanged?.Invoke(snapshot);
                     return false;
                 }
                 break;
             case "to_unlit":
                 snapshot = _calibration.TransitionToUnlitCapture();
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "to_verify":
                 snapshot = _calibration.TransitionToVerify();
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "verify_light":
                 snapshot = _calibration.ResolveVerifyTarget(label ?? string.Empty);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "verify_candidate":
                 snapshot = _calibration.ResolveVerifyCandidate(label ?? string.Empty);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "verify_step":
                 snapshot = _calibration.StepVerifyTarget(int.TryParse(label, out int delta) ? delta : 1);
-                ApplyCalibrationOutput(snapshot);
+                ApplyCalibrationOutput(owner, snapshot);
                 break;
             case "verify_ok":
                 snapshot = _calibration.RecordVerify("ok", null);
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "verify_wrong":
                 snapshot = _calibration.RecordVerify("wrong", label);
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "verify_skip":
                 snapshot = _calibration.RecordVerify("skip", null);
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "clear_verify":
                 snapshot = _calibration.ClearVerifyTarget();
-                WriteAllBlackRawSlot();
+                WriteAllBlackRawSlot(owner);
                 break;
             case "remove_unlit":
                 _calibration.TryRemoveUnlitKey(index ?? -1, out snapshot);
                 break;
             default:
                 snapshot = _calibration.GetEventSnapshot();
+                status = CalibrationOperationStatus.Unavailable;
                 error = "未知校准动作：" + action;
                 return false;
         }
 
         CalibrationChanged?.Invoke(snapshot);
+        status = CalibrationOperationStatus.Ok;
         return true;
     }
 
@@ -296,15 +458,44 @@ public sealed partial class TopLapRgbRuntime
 
     public CalibrationExportResult ExportCalibrationDetailed(string? note)
     {
+        TryExportCalibrationDetailed(note, null, out var result, out _);
+        return result!;
+    }
+
+    public bool TryExportCalibrationDetailed(string? note, string? deviceKey, out CalibrationExportResult? result, out string? error)
+    {
+        error = null;
+        DeviceSlot? slot = null;
+        bool unknown = false;
+        lock (_gate)
+        {
+            if (!string.IsNullOrEmpty(deviceKey))
+            {
+                slot = FindSlotByKeyLocked(deviceKey);
+                unknown = slot == null;
+            }
+            else
+            {
+                slot = _calibrationSlot ?? (_slots.Count > 0 ? _slots[0] : null);
+            }
+        }
+        if (unknown)
+        {
+            result = null;
+            error = "未找到指定设备";
+            return false;
+        }
         var sys = SystemBoardInfo.ReadSystemContext();
         string? vidPid = null;
         string? usagePage = null;
         string? fw = null;
-        lock (_hwGate)
+        if (slot != null)
         {
-            if (_device != null)
+            ILightingDevice? device;
+            lock (slot.HwGate) device = slot.Device;
+            if (device != null)
             {
-                string keyId = _device.Key.Value;
+                string keyId = device.Key.Value;
                 string[] parts = keyId.Split(':');
                 if (parts.Length >= 3 && parts[0].Equals("hid", StringComparison.OrdinalIgnoreCase))
                 {
@@ -315,16 +506,50 @@ public sealed partial class TopLapRgbRuntime
                 {
                     vidPid = keyId;
                 }
+                if (device is IRawSlotTestable raw && raw.FirmwareVersion is byte fwByte)
+                    fw = $"0x{fwByte:X2}";
             }
-            if (_device is IRawSlotTestable raw && raw.FirmwareVersion is byte fwByte)
-                fw = $"0x{fwByte:X2}";
         }
         var ctx = new CalibrationDeviceContext(sys.DmiBoard, sys.SystemModel, sys.BiosVersion, vidPid, usagePage, fw);
-        return _calibration.ExportReportDetailed(ctx, note);
+        result = _calibration.ExportReportDetailed(ctx, note);
+        return true;
     }
 
     public CalibrationEventSnapshot StopCalibration()
     {
+        var snapshot = StopCalibrationCore(null, out _, out _);
+        return snapshot;
+    }
+
+    public bool StopCalibration(string? deviceKey, out CalibrationEventSnapshot snapshot, out CalibrationOperationStatus status, out string? error)
+    {
+        snapshot = StopCalibrationCore(deviceKey, out status, out error);
+        return status == CalibrationOperationStatus.Ok;
+    }
+
+    private CalibrationEventSnapshot StopCalibrationCore(string? deviceKey, out CalibrationOperationStatus status, out string? error)
+    {
+        status = CalibrationOperationStatus.Ok;
+        error = null;
+        lock (_gate)
+        {
+            if (!string.IsNullOrEmpty(deviceKey))
+            {
+                if (FindSlotByKeyLocked(deviceKey) == null)
+                {
+                    status = CalibrationOperationStatus.DeviceNotFound;
+                    error = "未找到指定设备";
+                    return _calibration.GetEventSnapshot();
+                }
+                if (_calibration.IsActive && _calibrationSlot != null
+                    && !string.Equals(_calibrationSlot.Key, deviceKey, StringComparison.Ordinal))
+                {
+                    status = CalibrationOperationStatus.Busy;
+                    error = "其他设备正在进行校准";
+                    return _calibration.GetEventSnapshot();
+                }
+            }
+        }
         bool wasActive = _calibration.IsActive;
         var snapshot = _calibration.Stop();
         InvalidateCalibrationWrites();
@@ -334,6 +559,7 @@ public sealed partial class TopLapRgbRuntime
             RestoreAfterCalibration();
             CalibrationChanged?.Invoke(snapshot);
         }
+        lock (_gate) _calibrationSlot = null;
         return snapshot;
     }
 
@@ -359,43 +585,47 @@ public sealed partial class TopLapRgbRuntime
     private bool IsCalibrationWriteValid(int generation) =>
         Volatile.Read(ref _calibrationGeneration) == generation && _calibration.Phase == KeyCalibrationPhase.Sweep;
 
-    private void ApplyCalibrationOutput(CalibrationEventSnapshot snapshot)
+    private void ApplyCalibrationOutput(DeviceSlot? slot, CalibrationEventSnapshot snapshot)
     {
+        if (slot == null) return;
         if (snapshot.Phase == KeyCalibrationPhase.ColorCheck)
         {
-            var frame = KeyCalibrationSession.BuildColorCheckFrame(_calibrationLayout);
-            lock (_hwGate)
+            var frame = KeyCalibrationSession.BuildColorCheckFrame(slot.CalibrationLayout);
+            lock (slot.HwGate)
             {
-                if (_device != null && _device.SoftwareStreaming)
-                    _device.SubmitFrame(frame);
+                if (slot.Device != null && slot.Device.SoftwareStreaming)
+                    slot.Device.SubmitFrame(frame);
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.Sweep)
         {
             var rawFrame = _calibration.BuildCurrentRawSweepFrame();
-            lock (_hwGate)
+            lock (slot.HwGate)
             {
-                if (_device is IRawSlotTestable raw)
+                if (slot.Device is IRawSlotTestable raw)
                     raw.TryWriteRawSlotFrame(rawFrame);
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.Verify)
         {
             var rawFrame = _calibration.BuildCurrentRawVerifyFrame();
-            lock (_hwGate)
+            lock (slot.HwGate)
             {
-                if (_device is IRawSlotTestable raw)
+                if (slot.Device is IRawSlotTestable raw)
                     raw.TryWriteRawSlotFrame(rawFrame);
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.UnlitCapture)
         {
-            WriteAllBlackRawSlot();
+            WriteAllBlackRawSlot(slot);
         }
     }
 
     private void FlashCurrentCalibrationSlot()
     {
+        DeviceSlot? slot;
+        lock (_gate) slot = _calibrationSlot;
+        if (slot == null) return;
         var snap = _calibration.GetEventSnapshot();
         if (snap.Phase != KeyCalibrationPhase.Sweep) return;
         var lit = _calibration.BuildCurrentRawSweepFrame();
@@ -408,17 +638,17 @@ public sealed partial class TopLapRgbRuntime
                 for (int i = 0; i < 2; i++)
                 {
                     if (!IsCalibrationWriteValid(generation)) return;
-                    lock (_hwGate)
+                    lock (slot.HwGate)
                     {
                         if (!IsCalibrationWriteValid(generation)) return;
-                        if (_device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
+                        if (slot.Device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
                     }
                     Thread.Sleep(140);
                     if (!IsCalibrationWriteValid(generation)) return;
-                    lock (_hwGate)
+                    lock (slot.HwGate)
                     {
                         if (!IsCalibrationWriteValid(generation)) return;
-                        if (_device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                        if (slot.Device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
                     }
                     Thread.Sleep(140);
                 }
@@ -427,22 +657,22 @@ public sealed partial class TopLapRgbRuntime
         }
     }
 
-    private void WriteAllBlackRawSlot()
+    private void WriteAllBlackRawSlot(DeviceSlot? slot)
     {
-        lock (_hwGate)
+        if (slot == null) return;
+        lock (slot.HwGate)
         {
-            if (_device is IRawSlotTestable raw)
+            if (slot.Device is IRawSlotTestable raw)
                 raw.TryWriteRawSlotFrame(new byte[raw.RawFrameSize]);
         }
     }
 
     private void RestoreAfterCalibration()
     {
+        DeviceSlot? slot;
+        lock (_gate) slot = _calibrationSlot;
+        if (slot != null) lock (slot.HwGate) InvalidateSubmittedFrameLocked(slot);
         RunMode mode;
-        lock (_hwGate)
-        {
-            InvalidateSubmittedFrameLocked();
-        }
         lock (_gate)
         {
             if (_idleActive)
@@ -452,22 +682,20 @@ public sealed partial class TopLapRgbRuntime
                 _idleSnapshot = null;
                 if (snapshot != null)
                 {
-                    snapshot.PowerEnv = _state.PowerEnv;
-                    _state = snapshot;
-                    _runModeSnapshot = _state.RunMode;
-                    _useGlobalInputSnapshot = _state.UseGlobalInput;
-                    _engine.ApplyState(_state);
+                    _document = snapshot;
+                    RebindAndApplyEnginesLocked();
                 }
             }
-            _engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            foreach (var s in _slots) s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             _nextFrame = 0;
-            mode = _state.RunMode;
-            _forceFrame = true;
-            _hasLastFrame = false;
+            _forceFrameAll = true;
+            foreach (var s in _slots) s.HasLastFrame = false;
+            mode = _document.Global.RunMode;
         }
         // 校准可能从固件/待机模式启动并直接打开软件流；退出时必须按原运行模式交还或恢复。
         ApplyHardwareMode(mode);
-        if (mode == RunMode.ActiveSoftware) WakeDeviceFromIdle();
+        if (mode == RunMode.ActiveSoftware)
+            foreach (var s in _slots) WakeDeviceFromIdle(s);
         SyncSignalSources();
         RequestWake();
     }
@@ -478,14 +706,16 @@ public sealed partial class TopLapRgbRuntime
         if (!_calibration.IsActive) return;
         if (_calibration.HandleRawKeyDown(vk, extended, makeCode, out var snapshot, e1) && snapshot != null)
         {
-            ApplyCalibrationOutput(snapshot);
+            DeviceSlot? slot;
+            lock (_gate) slot = _calibrationSlot;
+            ApplyCalibrationOutput(slot, snapshot);
             CalibrationChanged?.Invoke(snapshot);
         }
     }
 
     private void OnRawKeyChanged(int led, bool pressed)
     {
-        if (_runModeSnapshot != RunMode.ActiveSoftware || !_useGlobalInputSnapshot) return;
+        if (!_runModeSnapshot || !_useGlobalInputSnapshot) return;
         _inputQueue.Enqueue((led, pressed, _clock.Elapsed.TotalSeconds));
         RequestWake();
     }
@@ -493,50 +723,4 @@ public sealed partial class TopLapRgbRuntime
     private void Report(string message) => Log?.Invoke("[toplaprgb] " + message);
 
     private static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
-
-    private static void NormalizeState(LightingState state)
-    {
-        state.Brightness = Math.Clamp(state.Brightness, 0, 1);
-        state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
-        state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
-        state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
-        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
-        state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
-        state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
-        state.PreferredPort = IsValidPort(state.PreferredPort) ? state.PreferredPort : 0;
-        state.LastUsedPort = IsValidPort(state.LastUsedPort) ? state.LastUsedPort : 0;
-        state.Layers ??= new List<LayerState>();
-        state.Layers.RemoveAll(l => l == null);
-    }
-
-    private static LightingState CloneState(LightingState s) => new()
-    {
-        HwCap = s.HwCap,
-        RunMode = s.RunMode,
-        PowerEnv = s.PowerEnv,
-        Brightness = s.Brightness,
-        TargetFps = s.TargetFps,
-        GlobalSpeedScale = s.GlobalSpeedScale,
-        UseGlobalInput = s.UseGlobalInput,
-        IdleTimeoutSeconds = s.IdleTimeoutSeconds,
-        DcPolicy = s.DcPolicy,
-        DcMaxFps = s.DcMaxFps,
-        DcBrightnessCap = s.DcBrightnessCap,
-        DcSpeedScale = s.DcSpeedScale,
-        OpenInAppWindow = s.OpenInAppWindow,
-        PreferredPort = s.PreferredPort,
-        LastUsedPort = s.LastUsedPort,
-        Layers = s.Layers.Select(l => new LayerState
-        {
-            Id = l.Id,
-            Effect = l.Effect,
-            Visible = l.Visible,
-            Blend = l.Blend,
-            Opacity = l.Opacity,
-            LumaKey = l.LumaKey,
-            Params = l.Params == null ? null : new Dictionary<string, string>(l.Params),
-            Mask = l.Mask == null ? null : (int[])l.Mask.Clone(),
-            KeyColors = l.KeyColors == null ? null : new Dictionary<int, string>(l.KeyColors),
-        }).ToList(),
-    };
 }

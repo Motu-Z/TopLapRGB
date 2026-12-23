@@ -1,4 +1,48 @@
+using System.Text.Json;
+
 namespace TopLapRgb.Core;
+
+/// <summary>全局参数（与单设备状态分离）；powerEnv 由运行时单独持有。</summary>
+public sealed class GlobalLightingState
+{
+    public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
+    public int TargetFps { get; set; } = 15;
+    public double GlobalSpeedScale { get; set; } = 1;
+    public bool UseGlobalInput { get; set; } = true;
+    public int IdleTimeoutSeconds { get; set; }
+    public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
+    public int DcMaxFps { get; set; } = 15;
+    public double DcBrightnessCap { get; set; } = 0.5;
+    public double DcSpeedScale { get; set; } = 0.7;
+    public bool OpenInAppWindow { get; set; } = true;
+    public int PreferredPort { get; set; }
+    public int LastUsedPort { get; set; }
+    public ScreenSettings Screen { get; set; } = new();
+}
+
+/// <summary>屏幕采样占位设置；0.3.0 仅持久化与透传，不参与校验。</summary>
+public sealed class ScreenSettings
+{
+    public string? DisplayId { get; set; }
+    public JsonElement? Roi { get; set; }
+}
+
+/// <summary>单设备灯光状态（devices[key]）。</summary>
+public sealed class DeviceLightingState
+{
+    public string LayoutId { get; set; } = "";
+    public string SyncMode { get; set; } = "independent";
+    public CoordRect CoordRect { get; set; } = new();
+    public double Brightness { get; set; } = 1;
+    public List<LayerState> Layers { get; set; } = new();
+}
+
+/// <summary>完整状态文档（global + 每设备；含未挂载设备的历史条目）。</summary>
+public sealed class LightingStateDocument
+{
+    public GlobalLightingState Global { get; set; } = new();
+    public Dictionary<string, DeviceLightingState> Devices { get; set; } = new(StringComparer.Ordinal);
+}
 
 public sealed class LightingState
 {

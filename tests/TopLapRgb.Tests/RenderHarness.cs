@@ -90,6 +90,19 @@ public static class TestLayouts
         return KeyboardLayout.FromJson(json);
     }
 
+    public static KeyboardLayout WithLeds(int count)
+    {
+        var keys = new System.Text.StringBuilder();
+        for (int i = 0; i < count; i++)
+        {
+            if (i > 0) keys.Append(',');
+            keys.Append("{\"label\":\"K").Append(i).Append("\",\"x\":").Append(i).Append('}');
+        }
+        string json = "{\"id\":\"zones-" + count + "\",\"name\":\"Zones " + count
+            + "\",\"unitsW\":" + count + ",\"unitsH\":1,\"rows\":[{\"y\":0,\"keys\":[" + keys + "]}]}";
+        return KeyboardLayout.FromJson(json);
+    }
+
     public static string FindLayoutFile(string name)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

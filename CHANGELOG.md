@@ -9,6 +9,7 @@
 - 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
 - 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
 - 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置
+- 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`
 
 ### 修复

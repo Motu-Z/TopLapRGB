@@ -14,10 +14,8 @@ namespace TopLapRgb.Host;
 
 public sealed class TopLapRgbServerOptions
 {
-    public required KeyboardLayout Layout { get; init; }
-    public required LightingState State { get; init; }
-    public IFirmwareController? Firmware { get; init; }
-    public ILightingDevice? Device { get; init; }
+    public required LightingStateDocument State { get; init; }
+    public IReadOnlyList<RuntimeDeviceOptions> Devices { get; init; } = [];
     public IAudioSpectrumSource? Audio { get; init; }
     public IScreenSampleSource? Screen { get; init; }
     public string? ScreenBackend { get; init; }
@@ -28,11 +26,10 @@ public sealed class TopLapRgbServerOptions
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<HotkeyConfig>? HotkeysChanged { get; init; }
-    public string? LeaseWarning { get; init; }
-    public Func<ILightingDevice?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Func<string, bool>? InterfacePathFilter { get; init; }
-    public Action<LightingState>? StateChanged { get; init; }
-    public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
+    public Action<LightingStateDocument>? StateChanged { get; init; }
+    public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
     public string? Token { get; init; }
     public int PreferredPort { get; init; }
@@ -72,8 +69,10 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     private readonly List<WsClient> _clients = new();
     private readonly ConcurrentDictionary<Task, byte> _connections = new();
     private readonly object _gate = new();
-    private readonly RgbColor[] _latestFrame;
-    private bool _hasLatestFrame;
+    private int _topologyEpoch;
+    private int[] _deviceLedCounts = [];
+    private RgbColor[][] _latestFrames = [];
+    private bool[] _hasLatestFrames = [];
     private TcpListener? _listener;
     private CancellationTokenSource? _serverCts;
     private Task? _acceptTask;
@@ -91,15 +90,12 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
             : options.Token;
         _tokenBytes = Encoding.UTF8.GetBytes(_token);
-        _latestFrame = new RgbColor[options.Layout.Leds.Length];
         _log = options.Log;
         _serveUi = options.ServeEmbeddedUi;
         _runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            Layout = options.Layout,
             State = options.State,
-            Firmware = options.Firmware,
-            Device = options.Device,
+            Devices = options.Devices,
             Audio = options.Audio,
             Screen = options.Screen,
             Telemetry = options.Telemetry,
@@ -116,8 +112,16 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         _runtime.FrameRendered += OnFrameRendered;
         _runtime.StateDirty += OnStateDirty;
         _runtime.CalibrationChanged += OnCalibrationChanged;
+        _runtime.DevicesChanged += OnDevicesChanged;
+        _runtime.DeviceStateChanged += OnDeviceStateChanged;
         _runtime.Log += OnRuntimeLog;
         if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
+        var views = _runtime.GetDeviceViews();
+        _topologyEpoch = _runtime.TopologyEpoch;
+        _deviceLedCounts = views.Select(v => v.Layout.Leds.Length).ToArray();
+        _latestFrames = new RgbColor[_deviceLedCounts.Length][];
+        _hasLatestFrames = new bool[_deviceLedCounts.Length];
+        for (int i = 0; i < _deviceLedCounts.Length; i++) _latestFrames[i] = new RgbColor[_deviceLedCounts[i]];
     }
 
     public string Url => _url;
@@ -141,7 +145,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             Report($"warning: invalid preferred port {preferredPort}, using automatic port");
             preferredPort = 0;
         }
-        int lastUsedPort = _runtime.GetStateSnapshot().LastUsedPort;
+        int lastUsedPort = _runtime.GetGlobalStateSnapshot().LastUsedPort;
         if (!IsValidPreferredPort(lastUsedPort)) lastUsedPort = 0;
 
         if (preferredPort > 0 && !TryBindLoopback(preferredPort, out listener))
@@ -173,7 +177,8 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         _runtime.Start();
         _runtime.RecordLastUsedPort(_port);
         StartDeviceChangeMonitor();
-        Report($"console={_url} layout={_runtime.Layout.Id} hardware={(_options.Device != null ? "user" : "none")}");
+        var views = _runtime.GetDeviceViews();
+        Report($"console={_url} layout={_runtime.Layout?.Id ?? ""} hardware={(views.Any(v => v.Attached) ? "user" : "none")}");
         return Task.CompletedTask;
     }
 
@@ -274,6 +279,8 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         _runtime.FrameRendered -= OnFrameRendered;
         _runtime.StateDirty -= OnStateDirty;
         _runtime.CalibrationChanged -= OnCalibrationChanged;
+        _runtime.DevicesChanged -= OnDevicesChanged;
+        _runtime.DeviceStateChanged -= OnDeviceStateChanged;
         _runtime.Log -= OnRuntimeLog;
         if (_options.StateChanged != null) _runtime.StateChanged -= _options.StateChanged;
     }
