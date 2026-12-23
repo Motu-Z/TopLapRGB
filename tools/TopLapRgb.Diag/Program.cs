@@ -12,9 +12,6 @@ internal static class Program
 {
     private const int EcCapabilityAddress = 1894;
     private const int MaxFileNameSegmentLength = 48;
-    private const string CandidateGroup = "candidate";
-    private const string AuxiliaryGroup = "auxiliary";
-    private const string OtherGroup = "other";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -127,38 +124,28 @@ internal static class Program
         IReadOnlyList<HidDeviceDescriptor> descriptors, int ecCapabilityAddress, DmiInfo dmiInfo, IEcByteReader? ecReader = null,
         bool layoutSpecified = false, Func<HidDeviceDescriptor, LampArrayReport?>? lampArrayInspector = null)
     {
-        bool tongfangMatched = TongfangDiagHook.Matches(descriptors);
-        var channels = tongfangMatched ? TongfangDiagHook.Inspect(descriptors) : null;
+        IDiagDriverHook hook = DiagDriverHooks.Resolve(descriptors);
         var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices.json"));
-        if (tongfangMatched) ecReader ??= new AcpiDriverEcReader();
-        byte ecByte = 0;
-        bool ecReadable = tongfangMatched && ecReader!.TryReadByte(ecCapabilityAddress, out ecByte);
-        var ec = new EcReport("0x766", ecReadable, ecReadable ? $"0x{ecByte:X2}" : null, ecReadable ? (ecByte & 0x04) != 0 : null);
+        var ec = hook.ReadEc(ecReader, ecCapabilityAddress);
         var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error, dmiInfo.BiosVersion);
 
-        var perKeyPaths = channels?.PerKeyCandidates.Select(d => d.Path).ToHashSet(StringComparer.Ordinal)
-            ?? new HashSet<string>(StringComparer.Ordinal);
-        var auxiliaryPaths = channels?.AuxiliaryDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal)
-            ?? new HashSet<string>(StringComparer.Ordinal);
         var devices = new List<DiagDevice>(descriptors.Count);
         var matches = new List<WhitelistMatch>();
         int candidateCount = 0, auxiliaryCount = 0, otherCount = 0;
         foreach (var descriptor in descriptors)
         {
-            string group = Classify(descriptor, tongfangMatched, perKeyPaths, auxiliaryPaths);
-            if (group == CandidateGroup) candidateCount++;
-            else if (group == AuxiliaryGroup) auxiliaryCount++;
+            string group = hook.Classify(descriptor);
+            if (group == DeviceGroups.Candidate) candidateCount++;
+            else if (group == DeviceGroups.Auxiliary) auxiliaryCount++;
             else otherCount++;
 
-            string? note = tongfangMatched
-                ? TongfangDiagHook.DeviceNote(descriptor, group)
-                : null;
+            string? note = hook.DeviceNote(descriptor, group);
 
             var match = registry.Match(descriptor, dmiInfo.Board, dmiInfo.BiosVersion);
             string status = match != null
                 ? match.Status
                 : registry.Configured ? DeviceRegistry.StatusUnlisted : DeviceRegistry.StatusUnconfigured;
-            string? protocol = tongfangMatched ? TongfangDiagHook.ProtocolName(descriptor) : null;
+            string? protocol = hook.ProtocolName(descriptor);
             string vid = $"{descriptor.VendorId:X4}";
             string pid = $"{descriptor.ProductId:X4}";
             string bcdDevice = $"0x{descriptor.VersionNumber:X4}";
@@ -177,12 +164,9 @@ internal static class Program
             }
         }
 
-        var probe = tongfangMatched
-            ? TongfangDiagHook.RunProbe(channels!, ecReader!)
-            : new ProbeReport(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
+        var probe = hook.RunProbe(ecReader);
         string effectiveLayoutName = ResolveLayoutName(repositoryRoot, layoutName, layoutSpecified, devices, matches);
-        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, effectiveLayoutName,
-            tongfangMatched ? TongfangDiagHook.KeyOffset : null);
+        var layoutInspection = LayoutInspector.Inspect(repositoryRoot, effectiveLayoutName, hook.KeyOffset);
         var layout = layoutInspection.Report;
 
         string whitelistMessage = !registry.Configured && registry.Error == null
@@ -219,7 +203,7 @@ internal static class Program
         return new DiagReport(
             DateTimeOffset.Now.ToString("o", CultureInfo.InvariantCulture),
             devices,
-            tongfangMatched ? TongfangDiagHook.DriverId : null,
+            hook.DriverId,
             new HidCounts(candidateCount, auxiliaryCount, otherCount),
             devices.Count == 0 ? "未发现设备" : null,
             probe,
@@ -236,7 +220,7 @@ internal static class Program
         if (layoutSpecified || matches.Count == 0) return requestedLayout;
 
         string? preferredProfile = devices
-            .Where(d => d.Group == CandidateGroup && !string.IsNullOrWhiteSpace(d.Profile))
+            .Where(d => d.Group == DeviceGroups.Candidate && !string.IsNullOrWhiteSpace(d.Profile))
             .Select(d => d.Profile)
             .FirstOrDefault(p => ProfileLayoutExists(repositoryRoot, p!))
             ?? matches
@@ -252,15 +236,6 @@ internal static class Program
         string name = Path.GetFileName(profile.Trim());
         string fileName = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json";
         return File.Exists(Path.Combine(repositoryRoot, "layouts", fileName));
-    }
-
-    private static string Classify(HidDeviceDescriptor descriptor, bool tongfangMatched,
-        HashSet<string> perKeyPaths, HashSet<string> auxiliaryPaths)
-    {
-        if (!tongfangMatched) return OtherGroup;
-        if (TongfangDiagHook.IsAuxiliary(descriptor, auxiliaryPaths)) return AuxiliaryGroup;
-        if (TongfangDiagHook.IsCandidate(descriptor, perKeyPaths)) return CandidateGroup;
-        return OtherGroup;
     }
 
     private static void WriteJson(DiagReport report)
@@ -286,7 +261,7 @@ internal static class Program
                 ? report.Dmi.SystemModel
                 : "Unknown";
         string boardSegment = SanitizeFileNameSegment(rawBoard);
-        var candidate = report.Devices.FirstOrDefault(d => d.Group == CandidateGroup);
+        var candidate = report.Devices.FirstOrDefault(d => d.Group == DeviceGroups.Candidate);
         return candidate != null
             ? $"TopLapRgb-Diag-{boardSegment}-{candidate.Vid}_{candidate.Pid}.json"
             : $"TopLapRgb-Diag-{boardSegment}.json";
@@ -381,9 +356,9 @@ internal static class Program
         {
             (string Key, string Label)[] groups =
             [
-                (CandidateGroup, "候选设备"),
-                (AuxiliaryGroup, "辅助设备"),
-                (OtherGroup, "其他设备"),
+                (DeviceGroups.Candidate, "候选设备"),
+                (DeviceGroups.Auxiliary, "辅助设备"),
+                (DeviceGroups.Other, "其他设备"),
             ];
             foreach (var (key, label) in groups)
             {

@@ -9,11 +9,6 @@ namespace TopLapRgb.Tests;
 
 public sealed class DeviceCompatibilityTests
 {
-    private const string LegacyJson =
-        "{\"version\":1,\"dirty\":true,\"devicePath\":\"\\\\?\\\\hid#vid_048d&pid_600b\",\"vendorId\":1165,\"productId\":24587,"
-        + "\"usagePage\":65283,\"usage\":1,\"interfaceNumber\":1,\"firmwareVersion\":34,\"lightingValid\":true,\"modeKind\":2,"
-        + "\"effectCode\":2,\"speed\":5,\"brightness\":100,\"directionByte\":0,\"rawSpeedByte\":5,\"rawBrightnessByte\":50}";
-
     [Fact]
     public void DeviceLayoutMap_ResolvesProfileByDmiBoardAndSkipsMissingLayout()
     {
@@ -157,56 +152,6 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
-    public void RestoreStore_ReadsLegacyTongfangMarker()
-    {
-        using var scope = new TempMarkerScope();
-        Directory.CreateDirectory(scope.StoreDirectory);
-        File.WriteAllText(Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName), LegacyJson);
-        var store = new TongfangRestoreMarkerStore();
-
-        Assert.True(store.TryRead("hid:048D:600B:FF03:1", out var snapshot));
-
-        Assert.NotNull(snapshot);
-        Assert.Equal("tongfang-ite", snapshot!.DriverId);
-        Assert.Equal("hid:048D:600B:FF03:1", snapshot.DeviceKey);
-        Assert.Equal(1, snapshot.Version);
-        using var payload = JsonDocument.Parse(snapshot.PayloadJson);
-        Assert.True(payload.RootElement.GetProperty("lightingValid").GetBoolean());
-        Assert.Equal(2, payload.RootElement.GetProperty("effectCode").GetInt32());
-        Assert.Equal(50, payload.RootElement.GetProperty("rawBrightnessByte").GetInt32());
-        Assert.Equal(34, payload.RootElement.GetProperty("firmwareVersion").GetInt32());
-    }
-
-    [Fact]
-    public void RestoreStore_RejectsLegacyMarkerForDifferentDevice()
-    {
-        using var scope = new TempMarkerScope();
-        Directory.CreateDirectory(scope.StoreDirectory);
-        File.WriteAllText(Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName), LegacyJson);
-        var store = new TongfangRestoreMarkerStore();
-
-        Assert.False(store.TryRead("hid:048D:600B:FF03:2", out var snapshot));
-        Assert.Null(snapshot);
-        Assert.True(store.TryRead("hid:048D:600B:FF03:1", out var matching));
-        Assert.NotNull(matching);
-    }
-
-    [Fact]
-    public void RestoreStore_LegacyMarkerForOtherDevice_DoesNotShadowNewFormat()
-    {
-        using var scope = new TempMarkerScope();
-        Directory.CreateDirectory(scope.StoreDirectory);
-        File.WriteAllText(Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName), LegacyJson);
-        var store = new TongfangRestoreMarkerStore();
-        const string otherKey = "hid:048D:600B:FF03:2";
-        var written = new DeviceRestoreSnapshot(otherKey, "tongfang-ite", "{\"effectCode\":3}", 2);
-        Assert.True(store.Write(written));
-
-        Assert.True(store.TryRead(otherKey, out var read));
-        Assert.Equal(written, read);
-    }
-
-    [Fact]
     public void DeviceLayoutMap_FiltersByInterfaceNumberWhenProvided()
     {
         const string json = """
@@ -234,27 +179,23 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
-    public void RestoreStore_NewFormatRoundTrip_AndClearKeepsLegacyMarker()
+    public void RestoreStore_NewFormatRoundTripAndClear()
     {
         using var scope = new TempMarkerScope();
         Directory.CreateDirectory(scope.StoreDirectory);
         var store = new TongfangRestoreMarkerStore();
         const string key = "hid:048D:600B:FF03:1";
-        var written = new DeviceRestoreSnapshot(key, "tongfang-ite", "{\"effectCode\":3}", 2);
+        var written = new DeviceRestoreSnapshot(key, TongfangRestoreMarkerStore.DriverId, "{\"effectCode\":3}", 2);
 
         Assert.True(store.Write(written));
         Assert.True(store.TryRead(key, out var read));
         Assert.Equal(written, read);
+        Assert.False(store.TryRead("hid:048D:600B:FF03:2", out _));
 
-        string legacyPath = Path.Combine(scope.StoreDirectory, TongfangModeMarker.FileName);
-        File.WriteAllText(legacyPath, LegacyJson);
         Assert.True(store.Clear(key));
-        Assert.True(File.Exists(legacyPath));
         Assert.Empty(Directory.GetFiles(scope.StoreDirectory, "restore-*.json"));
-        Assert.True(store.TryRead(key, out var afterClear));
-        Assert.NotNull(afterClear);
-        Assert.Equal("tongfang-ite", afterClear!.DriverId);
-        Assert.Equal(1, afterClear.Version);
+        Assert.False(store.TryRead(key, out var afterClear));
+        Assert.Null(afterClear);
     }
 
     [Fact]
@@ -274,6 +215,10 @@ public sealed class DeviceCompatibilityTests
         var malformed = provider.TryAcquire(new DeviceKey("not-a-device-key"), TimeSpan.FromMilliseconds(30));
         Assert.False(malformed.Succeeded);
         Assert.Null(malformed.Lease);
+
+        var legacy = provider.TryAcquire(new DeviceKey("TopLapRgb.Tongfang.Keyboard"), TimeSpan.FromMilliseconds(30));
+        Assert.False(legacy.Succeeded);
+        Assert.Null(legacy.Lease);
     }
 
     [Fact]

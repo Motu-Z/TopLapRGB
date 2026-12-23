@@ -1,4 +1,5 @@
 using TopLapRgb.Core;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
@@ -6,7 +7,8 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
 {
     private readonly Action<string>? _log;
     private readonly IEcByteReader _ec;
-    private TongfangDeviceLease? _lease;
+    private readonly IDeviceLeaseProvider _leaseProvider = new TongfangDeviceLeaseProvider();
+    private IDeviceLease? _lease;
     private bool _openedOnce;
 
     public TongfangDriverEntry(Action<string>? log = null, IEcByteReader? ec = null)
@@ -26,18 +28,27 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
     {
         device = null;
         detail = "";
+        TongfangChannels? channels = null;
         if (_lease == null)
         {
-            if (!TongfangDeviceLease.TryAcquire(TongfangDeviceLeaseProvider.LegacyLeaseName, TimeSpan.FromMilliseconds(200), out _lease, out string leaseMessage))
+            channels = TongfangChannelInspector.Inspect(HidEnumerator.Enumerate(TongfangIds.VendorId));
+            if (channels.PerKeyCandidates.FirstOrDefault() is { } candidate)
             {
-                LeaseWarning = leaseMessage;
-                detail = leaseMessage;
-                return false;
+                var candidateKey = new DeviceKey(TongfangDeviceKeyFormat.Format(
+                    candidate.VendorId, candidate.ProductId, candidate.UsagePage, candidate.InterfaceNumber));
+                var acquired = _leaseProvider.TryAcquire(candidateKey, TimeSpan.FromMilliseconds(200));
+                if (!acquired.Succeeded || acquired.Lease == null)
+                {
+                    LeaseWarning = string.IsNullOrEmpty(acquired.Detail) ? "设备租约获取失败" : acquired.Detail;
+                    detail = LeaseWarning;
+                    return false;
+                }
+                _lease = acquired.Lease;
+                // 持租约后先按标记做一次强杀自愈，再探测。
+                TongfangModeMarker.TrySelfHeal(_log);
             }
-            // 持租约后先按标记做一次强杀自愈，再探测。
-            TongfangModeMarker.TrySelfHeal(_log);
         }
-        var probe = TongfangProbe.Probe(ec: _ec, log: _log);
+        var probe = TongfangProbe.Probe(channels: channels, ec: _ec, log: _log);
         if (probe.Keyboard is { } keyboard && probe.Channels.PerKeyCandidates.Count > 0)
         {
             _openedOnce = true;

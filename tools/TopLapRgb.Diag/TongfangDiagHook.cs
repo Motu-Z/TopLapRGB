@@ -1,11 +1,72 @@
+using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Diag;
 
-internal static class TongfangDiagHook
+internal static class DeviceGroups
 {
-    public const string DriverId = "tongfang";
+    public const string Candidate = "candidate";
+    public const string Auxiliary = "auxiliary";
+    public const string Other = "other";
+}
+
+internal interface IDiagDriverHook
+{
+    string? DriverId { get; }
+    string Classify(HidDeviceDescriptor descriptor);
+    string? DeviceNote(HidDeviceDescriptor descriptor, string group);
+    string? ProtocolName(HidDeviceDescriptor descriptor);
+    EcReport ReadEc(IEcByteReader? ecReader, int address);
+    ProbeReport RunProbe(IEcByteReader? ecReader);
+    int? KeyOffset(string keyId);
+}
+
+internal static class DiagDriverHooks
+{
+    public static IDiagDriverHook Resolve(IReadOnlyList<HidDeviceDescriptor> descriptors) =>
+        TongfangDiagHook.Matches(descriptors)
+            ? new TongfangDiagHook(descriptors)
+            : EmptyDiagDriverHook.Instance;
+}
+
+internal sealed class EmptyDiagDriverHook : IDiagDriverHook
+{
+    public static readonly EmptyDiagDriverHook Instance = new();
+
+    public string? DriverId => null;
+
+    public string Classify(HidDeviceDescriptor descriptor) => DeviceGroups.Other;
+
+    public string? DeviceNote(HidDeviceDescriptor descriptor, string group) => null;
+
+    public string? ProtocolName(HidDeviceDescriptor descriptor) => null;
+
+    public EcReport ReadEc(IEcByteReader? ecReader, int address) => new($"0x{address:X}", false, null, null);
+
+    public ProbeReport RunProbe(IEcByteReader? ecReader) =>
+        new(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
+
+    public int? KeyOffset(string keyId) => null;
+}
+
+internal sealed class TongfangDiagHook : IDiagDriverHook
+{
+    public const string DriverIdValue = "tongfang";
+    private const ushort LampArrayUsagePage = 0x0059;
+
+    private readonly TongfangChannels _channels;
+    private readonly HashSet<string> _perKeyPaths;
+    private readonly HashSet<string> _auxiliaryPaths;
+
+    internal TongfangDiagHook(IReadOnlyList<HidDeviceDescriptor> descriptors)
+    {
+        _channels = TongfangChannelInspector.Inspect(descriptors);
+        _perKeyPaths = _channels.PerKeyCandidates.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
+        _auxiliaryPaths = _channels.AuxiliaryDevices.Select(d => d.Path).ToHashSet(StringComparer.Ordinal);
+    }
+
+    public string? DriverId => DriverIdValue;
 
     public static bool Matches(IReadOnlyList<HidDeviceDescriptor> descriptors)
     {
@@ -19,35 +80,49 @@ internal static class TongfangDiagHook
         return false;
     }
 
-    public static TongfangChannels Inspect(IReadOnlyList<HidDeviceDescriptor> descriptors) =>
-        TongfangChannelInspector.Inspect(descriptors);
+    public string Classify(HidDeviceDescriptor descriptor)
+    {
+        if (IsAuxiliary(descriptor, _auxiliaryPaths)) return DeviceGroups.Auxiliary;
+        if (IsCandidate(descriptor, _perKeyPaths)) return DeviceGroups.Candidate;
+        return DeviceGroups.Other;
+    }
 
-    public static string? ProtocolName(HidDeviceDescriptor d) =>
+    public string? ProtocolName(HidDeviceDescriptor d) =>
         d.VendorId == TongfangIds.VendorId
         && d.FeatureReportLength == TongfangIds.FeatureReportLength
         && d.OutputReportLength == TongfangIds.OutputReportLength
             ? "hid_8x65" : null;
 
-    public static bool IsAuxiliary(HidDeviceDescriptor d, HashSet<string> auxiliaryPaths) =>
-        auxiliaryPaths.Contains(d.Path)
-        || (d.VendorId == TongfangIds.VendorId && HidKeyboardScoring.IsLightingAuxiliary(d.ProductId));
-
-    public static bool IsCandidate(HidDeviceDescriptor d, HashSet<string> perKeyPaths) =>
-        perKeyPaths.Contains(d.Path) || HidKeyboardScoring.IsFourZoneDevice(d);
-
-    private const ushort LampArrayUsagePage = 0x0059;
-
-    public static string? DeviceNote(HidDeviceDescriptor d, string group)
+    public string? DeviceNote(HidDeviceDescriptor d, string group)
     {
         if (d.UsagePage == LampArrayUsagePage) return "HID LampArray（Windows 动态光效）";
         if (d.VendorId == TongfangIds.VendorId
             && d.ProductId == TongfangIds.FourZoneProductId
             && d.UsagePage == TongfangIds.FourZoneUsagePage)
             return "同方四分区 / 灯带通道";
-        return group == "other" ? ExclusionNote(d) : null;
+        return group == DeviceGroups.Other ? ExclusionNote(d) : null;
     }
 
-    public static string? ExclusionNote(HidDeviceDescriptor d)
+    public EcReport ReadEc(IEcByteReader? ecReader, int address)
+    {
+        var reader = ecReader ?? new AcpiDriverEcReader();
+        bool readable = reader.TryReadByte(address, out byte value);
+        return new EcReport($"0x{address:X}", readable, readable ? $"0x{value:X2}" : null, readable ? (value & 0x04) != 0 : null);
+    }
+
+    public ProbeReport RunProbe(IEcByteReader? ecReader) =>
+        RunProbe(_channels, ecReader ?? new AcpiDriverEcReader());
+
+    public int? KeyOffset(string keyId) => TongfangKeyMap.TryGetOffset(keyId, out int offset) ? offset : null;
+
+    private static bool IsAuxiliary(HidDeviceDescriptor d, HashSet<string> auxiliaryPaths) =>
+        auxiliaryPaths.Contains(d.Path)
+        || (d.VendorId == TongfangIds.VendorId && HidKeyboardScoring.IsLightingAuxiliary(d.ProductId));
+
+    private static bool IsCandidate(HidDeviceDescriptor d, HashSet<string> perKeyPaths) =>
+        perKeyPaths.Contains(d.Path) || HidKeyboardScoring.IsFourZoneDevice(d);
+
+    private static string? ExclusionNote(HidDeviceDescriptor d)
     {
         if (d.UsagePage == LampArrayUsagePage) return "HID LampArray（Windows 动态光效）";
         if (d.VendorId != TongfangIds.VendorId) return null;
@@ -56,9 +131,7 @@ internal static class TongfangDiagHook
         return "同方设备但不满足候选条件：" + (reason ?? "非逐键/4 区候选");
     }
 
-    public static int? KeyOffset(string keyId) => TongfangKeyMap.TryGetOffset(keyId, out int offset) ? offset : null;
-
-    public static ProbeReport RunProbe(TongfangChannels channels, IEcByteReader ecReader)
+    private static ProbeReport RunProbe(TongfangChannels channels, IEcByteReader ecReader)
     {
         TongfangProbeResult? result = null;
         try
@@ -67,7 +140,7 @@ internal static class TongfangDiagHook
             var capabilities = result.Capabilities;
             var firmware = result.Firmware;
             return new ProbeReport(
-                DriverId,
+                DriverIdValue,
                 result.Found,
                 result.LedCapability.ToString(),
                 new ProbeCapabilities(capabilities.Led.ToString(), capabilities.FirmwareSupported, capabilities.CanReadCurrent,
@@ -81,7 +154,7 @@ internal static class TongfangDiagHook
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return new ProbeReport(DriverId, false, null, null, null, null, "探针执行异常", null, ex.Message);
+            return new ProbeReport(DriverIdValue, false, null, null, null, null, "探针执行异常", null, ex.Message);
         }
         finally
         {

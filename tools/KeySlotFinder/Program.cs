@@ -75,20 +75,15 @@ internal static class Program
             return 0;
         }
 
-        string scanMode = cli.VerifyTokens.Count > 0
-            ? "verify"
-            : cli.ScanAll ? "all" : "unknown-only";
+        string scanMode = cli.VerifyTokens.Count > 0 ? "verify" : "all";
 
         Console.WriteLine("==========================================");
         Console.WriteLine($" TopLapRGB 键位槽位探测工具 KeySlotFinder v{GetToolVersion()}");
         Console.WriteLine("==========================================");
         Console.WriteLine($"[安全边界] {SafetyNotice}");
-        Console.WriteLine(scanMode switch
-        {
-            "verify" => $"当前模式：verify（按指令验证：{string.Join(", ", cli.VerifyTokens)}）",
-            "all" => "当前模式：all（扫描全部 128 个 HID 槽位，纯红点亮）",
-            _ => "当前模式：unknown-only（仅扫描尚未映射的 HID 槽位，纯红点亮）",
-        });
+        Console.WriteLine(scanMode == "verify"
+            ? $"当前模式：verify（按指令验证：{string.Join(", ", cli.VerifyTokens)}）"
+            : "当前模式：all（扫描全部 128 个 HID 槽位，纯红点亮）");
         Console.WriteLine();
         Console.Write("请先退出 TopLapRGB 及官方控灯软件，按回车开始…");
         Console.ReadLine();
@@ -109,8 +104,7 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("用法: KeySlotFinder [--all] [--verify <键名|offset>[,<键名|offset>...]]");
-        Console.WriteLine("  默认                  仅扫描未知空槽位（unknown-only）");
+        Console.WriteLine("用法: KeySlotFinder --all | --verify <键名|offset>[,<键名|offset>...]");
         Console.WriteLine("  --all                 扫描全部 128 个槽位（offset = 1, 5, 9, ..., 509）");
         Console.WriteLine("  --verify <清单>       反向点亮验证指定键名或 offset（支持逗号分隔批量清单）");
     }
@@ -151,7 +145,12 @@ internal static class Program
             }
         }
 
-        return new CliOptions(scanAll, help, verifyTokens, null);
+        if (help) return new CliOptions(scanAll, true, verifyTokens, null);
+        if (scanAll && verifyTokens.Count > 0)
+            return new CliOptions(scanAll, false, verifyTokens, "--all 与 --verify 不能同时使用");
+        if (!scanAll && verifyTokens.Count == 0)
+            return new CliOptions(false, false, verifyTokens, "请指定 --all 或 --verify");
+        return new CliOptions(scanAll, false, verifyTokens, null);
     }
 
     private static void AddVerifyTokens(List<string> dest, string raw)
@@ -268,10 +267,9 @@ internal static class Program
             else
             {
                 Dictionary<int, string> offsetLabels = BuildKnownOffsetLabels();
-                HashSet<int> knownOffsets = CollectKnownOffsets();
-                List<int> slotsToScan = cli.ScanAll ? EnumerateAllSlots() : EnumerateUnknownSlots(knownOffsets);
+                List<int> slotsToScan = EnumerateAllSlots();
                 totalSlots = slotsToScan.Count;
-                RunSweepLoop(keyboard, frame512, cli.ScanAll, scanMode, knownOffsets, offsetLabels, slotsToScan, results, rawHistory, failureCodes, ref streamHealthy);
+                RunSweepLoop(keyboard, frame512, scanMode, offsetLabels, slotsToScan, results, rawHistory, failureCodes, ref streamHealthy);
             }
         }
         finally
@@ -422,9 +420,7 @@ internal static class Program
     private static void RunSweepLoop(
         TongfangKeyboard keyboard,
         byte[] frame512,
-        bool scanAll,
         string scanMode,
-        HashSet<int> knownOffsets,
         Dictionary<int, string> offsetLabels,
         List<int> slotsToScan,
         Dictionary<string, int> results,
@@ -435,10 +431,6 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine($"帧长度：{TongfangIds.FrameSize} 字节（步长 {SlotStride}，共 {TongfangIds.FrameSize / SlotStride} 个槽位）");
         Console.WriteLine($"扫描模式：{scanMode}");
-        if (!scanAll)
-        {
-            Console.WriteLine($"已知占用槽位：{knownOffsets.Count} 个（TongfangKeyMap 映射 + 镜像位 [{string.Join(", ", KnownMirrorOffsets)}]）");
-        }
         Console.WriteLine($"待测槽位：{slotsToScan.Count} 个");
         Console.WriteLine();
         Console.WriteLine("操作说明：观察键盘上是否有按键亮起纯红；有就输入键名回车，没亮直接回车。");
@@ -463,9 +455,7 @@ internal static class Program
                 break;
             }
 
-            string knownHint = scanAll
-                ? (offsetLabels.TryGetValue(offset, out string? knownLabel) ? $" [当前已知: {knownLabel}]" : " [未映射]")
-                : string.Empty;
+            string knownHint = offsetLabels.TryGetValue(offset, out string? knownLabel) ? $" [当前已知: {knownLabel}]" : " [未映射]";
             Console.Write($"[{index + 1}/{slotsToScan.Count}] 当前槽位 offset = {offset}{knownHint} — 输入键名回车，没亮直接回车，f 闪烁，c 清除，b 回退，q 结束：");
             string? rawInput = Console.ReadLine();
             if (rawInput is null) break;
@@ -862,34 +852,11 @@ internal static class Program
         return string.Join(", ", toRemove);
     }
 
-    private static HashSet<int> CollectKnownOffsets()
-    {
-        var known = new HashSet<int>();
-        foreach (string keyId in TongfangKeyMap.KeyIds)
-        {
-            if (TongfangKeyMap.TryGetOffset(keyId, out int offset))
-                known.Add(offset);
-        }
-        foreach (int mirror in KnownMirrorOffsets) known.Add(mirror);
-        return known;
-    }
-
     internal static List<int> EnumerateAllSlots(int frameSize = TongfangIds.FrameSize, int firstOffset = FirstSlotOffset, int stride = SlotStride)
     {
         var slots = new List<int>();
         for (int offset = firstOffset; offset + 2 < frameSize; offset += stride)
             slots.Add(offset);
-        return slots;
-    }
-
-    internal static List<int> EnumerateUnknownSlots(HashSet<int> knownOffsets, int frameSize = TongfangIds.FrameSize, int firstOffset = FirstSlotOffset, int stride = SlotStride)
-    {
-        var slots = new List<int>();
-        for (int offset = firstOffset; offset + 2 < frameSize; offset += stride)
-        {
-            if (!knownOffsets.Contains(offset))
-                slots.Add(offset);
-        }
         return slots;
     }
 

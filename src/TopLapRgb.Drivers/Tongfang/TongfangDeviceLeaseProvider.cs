@@ -3,15 +3,14 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>同方键盘租约的厂商兼容适配：仅接受 legacy 名或同方逐键键盘规范键。</summary>
+/// <summary>同方键盘租约的厂商适配：仅接受同方逐键键盘规范键。</summary>
 public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
 {
-    // 同方默认租约键（OS 跨进程标识），保留 TopLapRgb.* 命名，勿删；统一设备键时再改名。
-    public const string LegacyLeaseName = "TopLapRgb.Tongfang.Keyboard";
+    private const string DefaultLeaseName = "TopLapRgb.Tongfang.Keyboard";
 
     private readonly string _leaseName;
 
-    public TongfangDeviceLeaseProvider() : this(LegacyLeaseName) { }
+    public TongfangDeviceLeaseProvider() : this(DefaultLeaseName) { }
 
     internal TongfangDeviceLeaseProvider(string leaseName)
     {
@@ -23,7 +22,7 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     {
         if (!TryMapToLeaseName(key, out string? leaseName))
             return new DeviceLeaseAcquireResult(false, null,
-                $"不支持的设备键：{key.Value}（仅支持 {LegacyLeaseName} 或同方逐键键盘规范键 hid:048D:<PID>:FF03:<Interface>）");
+                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘规范键 hid:048D:<PID>:FF03:<Interface>）");
         if (!TongfangDeviceLease.TryAcquire(leaseName!, wait, out var inner, out string message) || inner == null)
             return new DeviceLeaseAcquireResult(false, null, string.IsNullOrEmpty(message) ? "设备租约获取失败" : message);
         return new DeviceLeaseAcquireResult(true, new TongfangLease(key, inner), "");
@@ -32,11 +31,6 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     private bool TryMapToLeaseName(DeviceKey key, out string? leaseName)
     {
         leaseName = null;
-        if (string.Equals(key.Value, LegacyLeaseName, StringComparison.Ordinal))
-        {
-            leaseName = _leaseName;
-            return true;
-        }
         if (!TongfangDeviceKeyFormat.TryParse(key.Value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
             return false;
         if (vendorId != TongfangIds.VendorId) return false;

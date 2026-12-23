@@ -4,7 +4,12 @@ using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Diag;
 
-/// <summary>采集 HID LampArray（usage page 0x59 / usage 0x0001）描述信息；除发送 LampAttributesRequest Feature 报告读取逐灯属性外，不写颜色、不切 AutonomousMode。</summary>
+/// <summary>
+/// 采集 HID LampArray（usage page 0x0059 / usage 0x0001）描述信息。
+/// 副作用：优先以读写权限打开设备（失败时回退只读），并对每个 lamp_id 发送一次
+/// LampAttributesRequest Feature 报告后再读取响应；不写颜色、不发送更新报告、不切换 AutonomousMode。
+/// 上限：报告描述符 4096 字节、multi_update 512 槽、lamp_count 512 盏；超限时截断并写入 Report.Error。
+/// </summary>
 internal static class LampArrayInspector
 {
     internal const ushort LightingUsagePage = 0x0059;
@@ -66,7 +71,8 @@ internal static class LampArrayInspector
             int reportLength = hidCaps.FeatureReportByteLength;
 
             var caps = ReadValueCaps(preparsed, out int capsStatus);
-            var byteLengths = ResolveReportByteLengths(handle, caps);
+            var byteLengths = ResolveReportByteLengths(handle, caps, out string? descriptorWarning);
+            string? error = descriptorWarning;
             var reportIds = new Dictionary<string, byte>(StringComparer.Ordinal);
             var reports = new List<LampArrayReportEntry>();
             var unrecognized = new List<string>();
@@ -89,7 +95,6 @@ internal static class LampArrayInspector
             }
 
             var missing = ReportKinds.Where(k => !seen.Contains(k.Kind)).Select(k => k.Kind).ToArray();
-            string? error = null;
             int? maxSlots = null;
             if (reportIds.TryGetValue("multi_update", out byte multiId))
             {
@@ -97,7 +102,7 @@ internal static class LampArrayInspector
                 if (slots == 0) slots = CountUsageInstances(caps, multiId, 0x51);
                 if (slots > MaxMultiUpdateSlots)
                 {
-                    error = $"multi_update_slots={slots} 超出采集上限 {MaxMultiUpdateSlots}";
+                    error = AppendError(error, $"multi_update_slots={slots} 超出采集上限 {MaxMultiUpdateSlots}");
                     slots = MaxMultiUpdateSlots;
                 }
                 if (slots > 0) maxSlots = slots;
@@ -136,10 +141,7 @@ internal static class LampArrayInspector
                 int lampCount = Math.Min(Math.Max(attributes.LampCount, 0), MaxLampCount);
                 ushort? requestLink = FindLinkCollection(caps, requestId, 0x21);
                 if (lampCount != attributes.LampCount)
-                {
-                    string msg = $"lamp_count={attributes.LampCount} 超出采集上限 {MaxLampCount}";
-                    error = error == null ? msg : error + "; " + msg;
-                }
+                    error = AppendError(error, $"lamp_count={attributes.LampCount} 超出采集上限 {MaxLampCount}");
                 for (int lampId = 0; lampId < lampCount; lampId++)
                 {
                     if (requestLink == null)
@@ -207,9 +209,9 @@ internal static class LampArrayInspector
         return status == HidpStatusSuccess && count > 0 ? caps[..Math.Min(requested, count)] : [];
     }
 
-    private static Dictionary<byte, int> ResolveReportByteLengths(SafeFileHandle handle, LampArrayNative.HidpValueCaps[] caps)
+    private static Dictionary<byte, int> ResolveReportByteLengths(SafeFileHandle handle, LampArrayNative.HidpValueCaps[] caps, out string? warning)
     {
-        byte[]? descriptor = ReadReportDescriptor(handle);
+        byte[]? descriptor = ReadReportDescriptor(handle, out warning);
         if (descriptor is { Length: > 0 })
         {
             var parsed = ParseFeatureReportByteLengths(descriptor);
@@ -225,14 +227,24 @@ internal static class LampArrayInspector
         return fallback;
     }
 
-    private static byte[]? ReadReportDescriptor(SafeFileHandle handle)
+    private static byte[]? ReadReportDescriptor(SafeFileHandle handle, out string? warning)
     {
+        warning = null;
         var buffer = new byte[MaxReportDescriptorLength];
         if (!LampArrayNative.DeviceIoControl(handle, IoctlHidGetReportDescriptor, IntPtr.Zero, 0,
             buffer, (uint)buffer.Length, out uint returned, IntPtr.Zero) || returned == 0)
+        {
+            if (returned > MaxReportDescriptorLength)
+                warning = $"report_descriptor_bytes={returned} 超出采集上限 {MaxReportDescriptorLength}";
             return null;
+        }
+        if (returned > MaxReportDescriptorLength)
+            warning = $"report_descriptor_bytes={returned} 超出采集上限 {MaxReportDescriptorLength}";
         return buffer[..(int)Math.Min(returned, (uint)buffer.Length)];
     }
+
+    private static string AppendError(string? error, string message) =>
+        error == null ? message : error + "; " + message;
 
     internal static Dictionary<byte, int> ParseFeatureReportByteLengths(byte[] descriptor)
     {

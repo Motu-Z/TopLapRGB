@@ -139,8 +139,9 @@ public class DiagReportTests
 
         var lampDesc = new HidDeviceDescriptor(0x048D, 0xC193, 0x0059, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_c193");
         var fourDesc = new HidDeviceDescriptor(0x048D, 0xCE00, 0xFF12, 0x0001, 0, 65, 9, @"\\?\hid#vid_048d&pid_ce00");
-        Assert.Equal("HID LampArray（Windows 动态光效）", TongfangDiagHook.DeviceNote(lampDesc, "other"));
-        Assert.Equal("同方四分区 / 灯带通道", TongfangDiagHook.DeviceNote(fourDesc, "candidate"));
+        var hook = DiagDriverHooks.Resolve([lampDesc, fourDesc]);
+        Assert.Equal("HID LampArray（Windows 动态光效）", hook.DeviceNote(lampDesc, "other"));
+        Assert.Equal("同方四分区 / 灯带通道", hook.DeviceNote(fourDesc, "candidate"));
     }
 
     [Fact]

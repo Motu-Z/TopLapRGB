@@ -6,7 +6,6 @@
 
 | 组件 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| [NAudio](https://github.com/naudio/NAudio) | 2.2.1 | MIT | 音频环回采集 |
 | [Vortice.Direct3D11 / Vortice.DXGI](https://github.com/amerkoleci/Vortice.Windows) | 3.6.2 | MIT | 底层图形接口依赖 |
 | [Svelte](https://github.com/sveltejs/svelte) | 5.61.1 | MIT | 前端控制台框架 |
 

@@ -26,7 +26,6 @@
       zh: '依赖',
       en: 'Dependencies',
       items: [
-        { name: 'NAudio', url: 'https://github.com/naudio/NAudio' },
         { name: 'Vortice.Windows', url: 'https://github.com/amerkoleci/Vortice.Windows' },
         { name: 'Svelte', url: 'https://github.com/sveltejs/svelte' },
       ],

@@ -36,11 +36,12 @@ public class KeySlotFinderTests
     }
 
     [Fact]
-    public void EnumerateUnknownSlots_ExcludesKnownOffsets()
+    public void ParseArgs_RequiresExplicitMode()
     {
-        var known = new HashSet<int> { 1, 5, 13 };
-        var unknown = Program.EnumerateUnknownSlots(known, frameSize: 20, firstOffset: 1, stride: 4);
-        Assert.Equal([9, 17], unknown);
+        Assert.NotNull(Program.ParseArgs([]).Error);
+        Assert.NotNull(Program.ParseArgs(["--all", "--verify", "Enter"]).Error);
+        Assert.Null(Program.ParseArgs(["--all"]).Error);
+        Assert.Null(Program.ParseArgs(["--verify", "Enter"]).Error);
     }
 
     [Fact]

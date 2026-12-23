@@ -7,5 +7,4 @@ namespace TopLapRgb.Drivers.Tongfang;
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(MarkerSnapshot))]
 [JsonSerializable(typeof(TongfangRestoreMarkerStore.StoredSnapshot))]
-[JsonSerializable(typeof(TongfangRestoreMarkerStore.LegacyPayload))]
 internal sealed partial class TongfangJsonContext : JsonSerializerContext;
