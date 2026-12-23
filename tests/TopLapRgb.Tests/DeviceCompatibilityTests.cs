@@ -266,6 +266,28 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void LeaseProvider_DistinctDeviceKeys_AcquireIndependently()
+    {
+        var provider = new TongfangDeviceLeaseProvider("TopLapRgb.Test." + Guid.NewGuid().ToString("N"));
+        var first = provider.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), TimeSpan.FromMilliseconds(300));
+        var second = provider.TryAcquire(new DeviceKey("hid:048D:600B:FF03:2"), TimeSpan.FromMilliseconds(300));
+        try
+        {
+            Assert.True(first.Succeeded);
+            Assert.True(second.Succeeded);
+            Assert.NotNull(first.Lease);
+            Assert.NotNull(second.Lease);
+            Assert.Equal("hid:048D:600B:FF03:1", first.Lease!.Key.Value);
+            Assert.Equal("hid:048D:600B:FF03:2", second.Lease!.Key.Value);
+        }
+        finally
+        {
+            first.Lease?.Dispose();
+            second.Lease?.Dispose();
+        }
+    }
+
+    [Fact]
     public void HidChannel_WhenWriteUnreclaimed_IsAbandonedAndRejectsOpenAndWrite()
     {
         var native = new FakeHidNative

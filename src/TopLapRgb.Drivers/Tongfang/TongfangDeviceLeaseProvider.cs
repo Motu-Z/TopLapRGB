@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
@@ -6,16 +8,16 @@ namespace TopLapRgb.Drivers.Tongfang;
 /// <summary>同方键盘租约的厂商适配：仅接受同方逐键键盘规范键。</summary>
 public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
 {
-    private const string DefaultLeaseName = "TopLapRgb.Tongfang.Keyboard";
+    private const string DefaultLeasePrefix = "TopLapRgb.Device";
 
-    private readonly string _leaseName;
+    private readonly string _leasePrefix;
 
-    public TongfangDeviceLeaseProvider() : this(DefaultLeaseName) { }
+    public TongfangDeviceLeaseProvider() : this(DefaultLeasePrefix) { }
 
-    internal TongfangDeviceLeaseProvider(string leaseName)
+    internal TongfangDeviceLeaseProvider(string leasePrefix)
     {
-        if (string.IsNullOrWhiteSpace(leaseName)) throw new ArgumentException("leaseName 不能为空", nameof(leaseName));
-        _leaseName = leaseName;
+        if (string.IsNullOrWhiteSpace(leasePrefix)) throw new ArgumentException("leasePrefix 不能为空", nameof(leasePrefix));
+        _leasePrefix = leasePrefix;
     }
 
     public DeviceLeaseAcquireResult TryAcquire(DeviceKey key, TimeSpan wait)
@@ -36,7 +38,9 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
         if (vendorId != TongfangIds.VendorId) return false;
         if (!HidKeyboardScoring.IsPerKeyKeyboard(productId)) return false;
         if (usagePage != TongfangIds.PerKeyUsagePage) return false;
-        leaseName = _leaseName;
+        // 租约名按规范 DeviceKey 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名。
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.Value)))[..16].ToLowerInvariant();
+        leaseName = _leasePrefix + "." + hash;
         return true;
     }
 
