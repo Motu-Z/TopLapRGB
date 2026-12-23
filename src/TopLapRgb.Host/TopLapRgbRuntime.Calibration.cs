@@ -376,7 +376,6 @@ public sealed partial class TopLapRgbRuntime
         DcBrightnessCap = s.DcBrightnessCap,
         DcSpeedScale = s.DcSpeedScale,
         OpenInAppWindow = s.OpenInAppWindow,
-        RememberWindowBounds = s.RememberWindowBounds,
         PreferredPort = s.PreferredPort,
         LastUsedPort = s.LastUsedPort,
         Layers = s.Layers.Select(l => new LayerState

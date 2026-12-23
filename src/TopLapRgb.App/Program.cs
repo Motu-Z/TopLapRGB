@@ -322,8 +322,6 @@ internal static class Program
         SuspendResumeNotification? powerNotification = null;
         async Task CleanupAsync()
         {
-            if (consoleMode && server.Runtime.GetStateSnapshot().RememberWindowBounds)
-                ConsoleBrowserLauncher.SaveWindowBounds(ConsoleTitle);
             try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
@@ -371,7 +369,7 @@ internal static class Program
             if (!args.Contains("--no-browser"))
             {
                 var openState = server.Runtime.GetStateSnapshot();
-                OpenBrowser(server.Url, openState.OpenInAppWindow, openState.RememberWindowBounds);
+                OpenBrowser(server.Url, openState.OpenInAppWindow);
             }
             TrayApplicationContext? trayContext = null;
             var activateThread = new Thread(() =>
@@ -388,7 +386,7 @@ internal static class Program
                         }
                         if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) continue;
                         var openState = server.Runtime.GetStateSnapshot();
-                        OpenBrowser(server.Url, openState.OpenInAppWindow, openState.RememberWindowBounds);
+                        OpenBrowser(server.Url, openState.OpenInAppWindow);
                     }
                 }
                 catch (ObjectDisposedException)
@@ -424,8 +422,8 @@ internal static class Program
 
     private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
 
-    private static void OpenBrowser(string url, bool openInAppWindow, bool rememberWindowBounds) =>
-        ConsoleBrowserLauncher.Open(url, openInAppWindow, rememberWindowBounds, msg => Console.Error.WriteLine(msg));
+    private static void OpenBrowser(string url, bool openInAppWindow) =>
+        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => Console.Error.WriteLine(msg));
 
     private static string FindLayoutFile(string[] args, IDeviceDriverEntry[] drivers)
     {

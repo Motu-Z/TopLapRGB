@@ -8,7 +8,6 @@ namespace TopLapRgb.App;
 internal static class ConsoleBrowserLauncher
 {
     private const int SwRestore = 9;
-    private const string ConsoleWindowTitle = "TopLapRGB";
     private static readonly (string ExeName, string[] FallbackRelativePaths)[] AppWindowBrowsers =
     [
         ("msedge.exe", [@"Microsoft\Edge\Application\msedge.exe"]),
@@ -20,14 +19,9 @@ internal static class ConsoleBrowserLauncher
         "qqbrowser", "360se", "360chrome", "sogouexplorer", "iexplore",
     };
 
-    private static string ConsoleProfileDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "TopLapRgb",
-        "ConsoleProfile");
-
-    public static void Open(string url, bool openInAppWindow, bool rememberWindowBounds, Action<string>? log = null)
+    public static void Open(string url, bool openInAppWindow, Action<string>? log = null)
     {
-        if (openInAppWindow && TryOpenInAppWindow(url, rememberWindowBounds, log))
+        if (openInAppWindow && TryOpenInAppWindow(url, log))
             return;
 
         OpenDefaultBrowser(url, log);
@@ -35,22 +29,18 @@ internal static class ConsoleBrowserLauncher
 
     public static bool TryActivateExisting(string exactTitle, Action<string>? log = null)
     {
-        IntPtr found = TryFindExistingWindow(exactTitle, log);
-        if (found == IntPtr.Zero) return false;
-        ShowWindow(found, SwRestore);
-        SetForegroundWindow(found);
-        return true;
-    }
-
-    // 只查找、不激活：退出前据此保存窗口位置。
-    public static IntPtr TryFindExistingWindow(string exactTitle, Action<string>? log = null)
-    {
         IntPtr found = IntPtr.Zero;
         try
         {
             EnumWindows((hwnd, _) =>
             {
-                if (!IsConsoleWindow(hwnd, exactTitle)) return true;
+                if (!IsWindowVisible(hwnd)) return true;
+                int length = GetWindowTextLengthW(hwnd);
+                if (length <= 0) return true;
+                var title = new StringBuilder(length + 1);
+                GetWindowTextW(hwnd, title, title.Capacity);
+                if (!IsConsoleTitle(title.ToString(), exactTitle)) return true;
+                if (!IsBrowserWindow(hwnd)) return true;
                 found = hwnd;
                 return false;
             }, IntPtr.Zero);
@@ -58,28 +48,12 @@ internal static class ConsoleBrowserLauncher
         catch (Exception ex)
         {
             log?.Invoke("查找已有浏览器窗口失败：" + ex.Message);
-            return IntPtr.Zero;
+            return false;
         }
-        return found;
-    }
-
-    public static void SaveWindowBounds(string exactTitle) =>
-        WindowBoundsStore.Save(TryFindExistingWindow(exactTitle));
-
-    public static IntPtr TryGetForegroundConsoleWindow(string exactTitle)
-    {
-        IntPtr hwnd = GetForegroundWindow();
-        return hwnd != IntPtr.Zero && IsConsoleWindow(hwnd, exactTitle) ? hwnd : IntPtr.Zero;
-    }
-
-    private static bool IsConsoleWindow(IntPtr hwnd, string exactTitle)
-    {
-        if (!IsWindowVisible(hwnd)) return false;
-        int length = GetWindowTextLengthW(hwnd);
-        if (length <= 0) return false;
-        var title = new StringBuilder(length + 1);
-        GetWindowTextW(hwnd, title, title.Capacity);
-        return IsConsoleTitle(title.ToString(), exactTitle) && IsBrowserWindow(hwnd);
+        if (found == IntPtr.Zero) return false;
+        ShowWindow(found, SwRestore);
+        SetForegroundWindow(found);
+        return true;
     }
 
     // 只认控制台窗口标题（--app 窗口为精确标题；普通标签页带 " - 浏览器" 后缀），
@@ -142,14 +116,11 @@ internal static class ConsoleBrowserLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
 
-    private static bool TryOpenInAppWindow(string url, bool rememberWindowBounds, Action<string>? log)
+    private static bool TryOpenInAppWindow(string url, Action<string>? log)
     {
         foreach (var (exeName, relativePaths) in AppWindowBrowsers)
         {
@@ -158,22 +129,11 @@ internal static class ConsoleBrowserLauncher
 
             try
             {
-                Directory.CreateDirectory(ConsoleProfileDirectory);
                 var psi = new ProcessStartInfo(exePath)
                 {
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
-                // 独立 profile 避免合并进已有浏览器进程（否则窗口位置参数会被忽略且首帧会跳位）。
-                psi.ArgumentList.Add($"--user-data-dir={ConsoleProfileDirectory}");
-                psi.ArgumentList.Add("--no-first-run");
-                psi.ArgumentList.Add("--no-default-browser-check");
-                psi.ArgumentList.Add("--disable-background-mode");
-                var dip = rememberWindowBounds && WindowBoundsStore.LoadSanitized() is { } saved
-                    ? WindowBoundsStore.ToDip(saved)
-                    : WindowBoundsStore.DefaultCenteredDip();
-                psi.ArgumentList.Add($"--window-position={dip.X},{dip.Y}");
-                psi.ArgumentList.Add($"--window-size={dip.Width},{dip.Height}");
                 Process.Start(psi);
                 return true;
             }

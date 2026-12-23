@@ -263,10 +263,6 @@
             <button type="button" class="md-switch" role="switch" aria-checked={store.openInAppWindow} aria-label={store.t('setOpenInAppWindow')} onclick={() => store.openInAppWindow = !store.openInAppWindow}></button>
           </div>
           <div class="set-row">
-            <span class="set-label">{store.t('setRememberWindowBounds')}</span>
-            <button type="button" class="md-switch" role="switch" aria-checked={store.rememberWindowBounds} aria-label={store.t('setRememberWindowBounds')} onclick={() => store.rememberWindowBounds = !store.rememberWindowBounds}></button>
-          </div>
-          <div class="set-row">
             <div class="set-label-col">
               <span class="set-label">{store.t('setLocalPort')}</span>
               <p class="set-note">

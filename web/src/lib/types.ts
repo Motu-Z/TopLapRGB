@@ -189,7 +189,6 @@ export interface LightingState {
   dcBrightnessCap: number;
   dcSpeedScale: number;
   openInAppWindow?: boolean;
-  rememberWindowBounds?: boolean;
   preferredPort?: number;
   lastUsedPort?: number;
   layers: WireLayerState[];
