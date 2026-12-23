@@ -8,6 +8,9 @@ namespace TopLapRgb.App;
 internal static class ConsoleBrowserLauncher
 {
     private const int SwRestore = 9;
+    private const string ConsoleWindowTitle = "TopLapRGB";
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
     private static readonly (string ExeName, string[] FallbackRelativePaths)[] AppWindowBrowsers =
     [
         ("msedge.exe", [@"Microsoft\Edge\Application\msedge.exe"]),
@@ -44,13 +47,7 @@ internal static class ConsoleBrowserLauncher
         {
             EnumWindows((hwnd, _) =>
             {
-                if (!IsWindowVisible(hwnd)) return true;
-                int length = GetWindowTextLengthW(hwnd);
-                if (length <= 0) return true;
-                var title = new StringBuilder(length + 1);
-                GetWindowTextW(hwnd, title, title.Capacity);
-                if (!IsConsoleTitle(title.ToString(), exactTitle)) return true;
-                if (!IsBrowserWindow(hwnd)) return true;
+                if (!IsConsoleWindow(hwnd, exactTitle)) return true;
                 found = hwnd;
                 return false;
             }, IntPtr.Zero);
@@ -61,6 +58,19 @@ internal static class ConsoleBrowserLauncher
             return IntPtr.Zero;
         }
         return found;
+    }
+
+    public static void SaveWindowBounds(string exactTitle) =>
+        WindowBoundsStore.Save(TryFindExistingWindow(exactTitle));
+
+    private static bool IsConsoleWindow(IntPtr hwnd, string exactTitle)
+    {
+        if (!IsWindowVisible(hwnd)) return false;
+        int length = GetWindowTextLengthW(hwnd);
+        if (length <= 0) return false;
+        var title = new StringBuilder(length + 1);
+        GetWindowTextW(hwnd, title, title.Capacity);
+        return IsConsoleTitle(title.ToString(), exactTitle) && IsBrowserWindow(hwnd);
     }
 
     // 只认控制台窗口标题（--app 窗口为精确标题；普通标签页带 " - 浏览器" 后缀），
@@ -127,6 +137,17 @@ internal static class ConsoleBrowserLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
     private static bool TryOpenInAppWindow(string url, Action<string>? log)
     {
         foreach (var (exeName, relativePaths) in AppWindowBrowsers)
@@ -141,12 +162,18 @@ internal static class ConsoleBrowserLauncher
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
-                if (WindowBoundsStore.LoadSanitized() is { } bounds)
+                WindowBounds? saved = WindowBoundsStore.LoadSanitized();
+                HashSet<IntPtr>? existing = null;
+                if (saved is { } bounds)
                 {
                     psi.ArgumentList.Add($"--window-position={bounds.X},{bounds.Y}");
                     psi.ArgumentList.Add($"--window-size={bounds.Width},{bounds.Height}");
+                    // 浏览器已有进程时新窗口会忽略 --window-position/--window-size，窗口出现后主动摆回保存位置。
+                    existing = SnapshotConsoleWindows(ConsoleWindowTitle);
                 }
                 Process.Start(psi);
+                if (saved is { } target && existing != null)
+                    _ = RestoreBoundsWhenReadyAsync(existing, target);
                 return true;
             }
             catch (Exception ex)
@@ -155,6 +182,64 @@ internal static class ConsoleBrowserLauncher
             }
         }
         return false;
+    }
+
+    private static HashSet<IntPtr> SnapshotConsoleWindows(string exactTitle)
+    {
+        var handles = new HashSet<IntPtr>();
+        try
+        {
+            EnumWindows((hwnd, _) =>
+            {
+                if (IsConsoleWindow(hwnd, exactTitle)) handles.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+        return handles;
+    }
+
+    private static IntPtr FindNewConsoleWindow(HashSet<IntPtr> existing, string exactTitle)
+    {
+        IntPtr found = IntPtr.Zero;
+        try
+        {
+            EnumWindows((hwnd, _) =>
+            {
+                if (existing.Contains(hwnd) || !IsConsoleWindow(hwnd, exactTitle)) return true;
+                found = hwnd;
+                return false;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+        return found;
+    }
+
+    private static async Task RestoreBoundsWhenReadyAsync(HashSet<IntPtr> existing, WindowBounds bounds)
+    {
+        long deadline = Environment.TickCount64 + 8000;
+        while (Environment.TickCount64 < deadline)
+        {
+            IntPtr hwnd = FindNewConsoleWindow(existing, ConsoleWindowTitle);
+            if (hwnd != IntPtr.Zero)
+            {
+                ApplyWindowBounds(hwnd, bounds);
+                return;
+            }
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+    }
+
+    private static void ApplyWindowBounds(IntPtr hwnd, WindowBounds bounds)
+    {
+        if (GetWindowRect(hwnd, out Rect rect)
+            && rect.Left == bounds.X && rect.Top == bounds.Y
+            && rect.Right - rect.Left == bounds.Width && rect.Bottom - rect.Top == bounds.Height) return;
+        SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height, SwpNoZOrder | SwpNoActivate);
     }
 
     private static void OpenDefaultBrowser(string url, Action<string>? log)

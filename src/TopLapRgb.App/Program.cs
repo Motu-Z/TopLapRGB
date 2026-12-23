@@ -322,6 +322,7 @@ internal static class Program
         SuspendResumeNotification? powerNotification = null;
         async Task CleanupAsync()
         {
+            if (consoleMode) ConsoleBrowserLauncher.SaveWindowBounds(ConsoleTitle);
             try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
