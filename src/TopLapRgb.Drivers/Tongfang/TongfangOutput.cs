@@ -65,7 +65,7 @@ public sealed class TongfangFrameEncoder
             int offset = _ledOffsets[i];
             if (offset < 0) continue;
             var pwm = pixels[i].ToPwm();
-            TongfangKeyMap.SetKey(buffer, offset, pwm.R, pwm.G, pwm.B, _profile.MirrorOffset(offset));
+            TongfangKeyMap.SetKey(buffer, offset, pwm.R, pwm.G, pwm.B, _profile.MirrorOffsets(offset));
             mapped++;
         }
         return mapped;

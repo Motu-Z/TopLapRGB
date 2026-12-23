@@ -270,7 +270,7 @@ public sealed class KeyCalibrationSession
     private readonly HashSet<(int Vk, bool Extended, ushort MakeCode, string? KeyId)> _unlitSet = new();
 
     private readonly List<CalibrationVerifyEntry> _verifyResults = new();
-    private readonly Dictionary<int, int> _detectedMirrors = new();
+    private readonly Dictionary<int, List<int>> _detectedMirrors = new();
     private int _lastKeyMakeCode = -1;
     private bool _lastKeyExtended;
     private int _lastKeyOffset = -1;
@@ -283,6 +283,7 @@ public sealed class KeyCalibrationSession
     private KeyboardLayout? _layout;
     private List<LedPoint> _layoutKeys = new();
     private readonly Dictionary<string, int> _keyOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _diffOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<CalibrationConflict> _conflicts = new();
     private readonly Dictionary<string, CalibrationUnlitKey> _unlitLayoutKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<int>> _confirmedByKey = new(StringComparer.OrdinalIgnoreCase);
@@ -664,7 +665,7 @@ public sealed class KeyCalibrationSession
                         }
                         if (!string.IsNullOrWhiteSpace(actual))
                         {
-                            RecordOverrideLocked(actual, offset);
+                            RecordOverrideLocked(actual, offset, diff: true);
                             _unlitLayoutKeys.Remove(actual);
                         }
                     }
@@ -743,7 +744,7 @@ public sealed class KeyCalibrationSession
                     AddConflictLocked("slot_conflict", offset, expectedKey, actual,
                         $"槽位 {offset} 期望 {expectedKey}，实际亮起 {actual}");
                 }
-                RecordOverrideLocked(actual, offset);
+                RecordOverrideLocked(actual, offset, diff: true);
                 _unlitLayoutKeys.Remove(actual);
                 RecordEntryLocked(new CalibrationRecentEntry(offset, actual, actual));
             }
@@ -928,7 +929,7 @@ public sealed class KeyCalibrationSession
                             }
                             if (!string.IsNullOrWhiteSpace(keyId))
                             {
-                                RecordOverrideLocked(keyId, offset);
+                                RecordOverrideLocked(keyId, offset, diff: true);
                                 _unlitLayoutKeys.Remove(keyId);
                             }
                             RecordEntryLocked(new CalibrationRecentEntry(offset, label, keyId, vk, extended, makeCode));
@@ -949,7 +950,7 @@ public sealed class KeyCalibrationSession
                 if (_lastKeyOffset >= 0 && _lastKeyMakeCode == makeCode
                     && _lastKeyExtended == extended && _lastKeyOffset != offset)
                 {
-                    _detectedMirrors[_lastKeyOffset] = offset;
+                    RecordDetectedMirrorLocked(_lastKeyOffset, offset);
                 }
                 else
                 {
@@ -1107,22 +1108,29 @@ public sealed class KeyCalibrationSession
         KeyCalibrationMode mode;
         Dictionary<string, int> kvMap;
         CalibrationVerifyEntry[] verifyResults;
-        KeyValuePair<int, int>[] detectedMirrors;
+        Dictionary<int, int[]> detectedMirrors;
+        Dictionary<int, int[]> layoutMirrors;
         int[] unmappedSlots;
         string? layoutId;
         string? layoutName;
         Dictionary<string, int> keyOverrides;
+        Dictionary<string, int> diffOverrides;
         IReadOnlyList<CalibrationConflict> conflicts;
         CalibrationUnlitKey[] unlitLayoutKeys;
         lock (_gate)
         {
             mode = _mode;
             verifyResults = _verifyResults.ToArray();
-            detectedMirrors = _detectedMirrors.OrderBy(p => p.Key).ToArray();
+            detectedMirrors = _detectedMirrors.OrderBy(p => p.Key)
+                .ToDictionary(p => p.Key, p => p.Value.ToArray());
+            layoutMirrors = _layout == null
+                ? new Dictionary<int, int[]>()
+                : _layout.Mirrors.ToDictionary(p => p.Key, p => p.Value.ToArray());
             unmappedSlots = _skippedOffsets.OrderBy(x => x).ToArray();
             layoutId = _layout?.Id;
             layoutName = _layout?.Name;
             keyOverrides = new Dictionary<string, int>(_keyOverrides, StringComparer.OrdinalIgnoreCase);
+            diffOverrides = new Dictionary<string, int>(_diffOverrides, StringComparer.OrdinalIgnoreCase);
             conflicts = BuildConflictsLocked();
             unlitLayoutKeys = _unlitLayoutKeys.Values.OrderBy(k => k.KeyId, StringComparer.OrdinalIgnoreCase).ToArray();
             kvMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1255,16 +1263,30 @@ public sealed class KeyCalibrationSession
             string key = string.IsNullOrWhiteSpace(item.ActualKeyId) ? item.ActualLabel : item.ActualKeyId!;
             slotOverrides[key] = item.Offset;
         }
-        foreach (var (key, offset) in keyOverrides)
+        foreach (var (key, offset) in diffOverrides)
             slotOverrides[key] = offset;
-        var mirrors = new Dictionary<string, int>();
-        foreach (var (source, target) in detectedMirrors)
-            mirrors[source.ToString(CultureInfo.InvariantCulture)] = target;
+        var mirrors = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        foreach (var (source, targets) in layoutMirrors)
+            mirrors[source.ToString(CultureInfo.InvariantCulture)] = targets.Distinct().ToArray();
+        foreach (var (source, targets) in detectedMirrors)
+        {
+            string key = source.ToString(CultureInfo.InvariantCulture);
+            mirrors[key] = mirrors.TryGetValue(key, out int[]? existing)
+                ? existing.Concat(targets).Distinct().ToArray()
+                : targets.Distinct().ToArray();
+        }
+        var boundKeys = new HashSet<string>(slotOverrides.Keys, StringComparer.OrdinalIgnoreCase);
+        boundKeys.UnionWith(keyOverrides.Keys);
         var unlitList = new List<string>();
         foreach (var item in diff.UnlitKeys)
-            unlitList.Add(string.IsNullOrWhiteSpace(item.KeyId) ? item.Label : item.KeyId!);
+        {
+            string key = string.IsNullOrWhiteSpace(item.KeyId) ? item.Label : item.KeyId!;
+            if (!boundKeys.Contains(key)) unlitList.Add(key);
+        }
         foreach (var item in unlitLayoutKeys)
-            unlitList.Add(item.KeyId);
+        {
+            if (!boundKeys.Contains(item.KeyId)) unlitList.Add(item.KeyId);
+        }
         string[] unlitKeys = unlitList
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -1303,6 +1325,7 @@ public sealed class KeyCalibrationSession
         _unlitSet.Clear();
         _detectedMirrors.Clear();
         _keyOverrides.Clear();
+        _diffOverrides.Clear();
         _conflicts.Clear();
         _unlitLayoutKeys.Clear();
         _confirmedByKey.Clear();
@@ -1343,11 +1366,14 @@ public sealed class KeyCalibrationSession
             ? _layoutKeys[_index].Label
             : null;
 
-    private void RecordOverrideLocked(string keyId, int offset)
+    private void RecordOverrideLocked(string keyId, int offset, bool diff = false)
     {
         string clean = keyId.Trim();
         if (clean.Length == 0 || offset < 0) return;
         _keyOverrides[clean] = offset;
+        _unlitLayoutKeys.Remove(clean);
+        if (diff || !_refKeyMap.TryGetValue(clean, out int expected) || expected != offset)
+            _diffOverrides[clean] = offset;
         if (!_confirmedByKey.TryGetValue(clean, out var offsets))
         {
             offsets = new HashSet<int>();
@@ -1359,6 +1385,24 @@ public sealed class KeyCalibrationSession
             string detail = $"按键 {clean} 被确认到多个槽位：{string.Join(", ", offsets.OrderBy(x => x))}";
             AddConflictLocked("duplicate_binding", null, clean, null, detail);
         }
+    }
+
+    private void RecordDetectedMirrorLocked(int source, int target)
+    {
+        if (source < 0 || target < 0 || source == target) return;
+        int root = source;
+        foreach (var (knownSource, targets) in _detectedMirrors)
+        {
+            if (!targets.Contains(source)) continue;
+            root = knownSource;
+            break;
+        }
+        if (!_detectedMirrors.TryGetValue(root, out var list))
+        {
+            list = new List<int>();
+            _detectedMirrors[root] = list;
+        }
+        if (!list.Contains(target)) list.Add(target);
     }
 
     private void AddUnlitLayoutKeyLocked(string keyId, string label, int? offset)
@@ -1389,7 +1433,14 @@ public sealed class KeyCalibrationSession
     private IReadOnlyList<CalibrationConflict> BuildConflictsLocked()
     {
         var list = new List<CalibrationConflict>(_conflicts);
-        var effective = new Dictionary<string, int>(_refKeyMap, StringComparer.OrdinalIgnoreCase);
+        var layoutIds = _layout == null
+            ? null
+            : new HashSet<string>(_layout.Leds.Select(l => l.Id), StringComparer.OrdinalIgnoreCase);
+        var effective = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, offset) in _refKeyMap)
+        {
+            if (layoutIds == null || layoutIds.Contains(key)) effective[key] = offset;
+        }
         foreach (var (key, offset) in _keyOverrides) effective[key] = offset;
 
         var byOffset = new Dictionary<int, List<string>>();
@@ -1531,7 +1582,9 @@ internal sealed class CalibrationPatch
     [JsonPropertyName("layout_id")] public string? LayoutId { get; set; }
     [JsonPropertyName("layout_name")] public string? LayoutName { get; set; }
     [JsonPropertyName("slot_overrides")] public Dictionary<string, int> SlotOverrides { get; set; } = new();
-    [JsonPropertyName("mirrors")] public Dictionary<string, int> Mirrors { get; set; } = new();
+    [JsonPropertyName("mirrors")]
+    [JsonConverter(typeof(MirrorMapJsonConverter))]
+    public Dictionary<string, int[]> Mirrors { get; set; } = new();
     [JsonPropertyName("unmapped_slots")] public int[] UnmappedSlots { get; set; } = Array.Empty<int>();
     [JsonPropertyName("unlit_keys")] public string[] UnlitKeys { get; set; } = Array.Empty<string>();
 }

@@ -290,6 +290,7 @@ public class KeyCalibrationTests
         {
           "id": "mini", "name": "Mini", "width": 1, "height": 1,
           "zones": [{ "id": 0, "name": "main" }],
+          "mirrors": { "5": [29, 53], "345": 321 },
           "leds": [
             { "index": 0, "id": "Space", "label": "Space", "x": 0.5, "y": 0.8, "width": 0.2, "height": 0.1, "zone": 0 },
             { "index": 1, "id": "W", "label": "W", "x": 0.5, "y": 0.2, "width": 0.1, "height": 0.1, "zone": 0 },
@@ -392,9 +393,79 @@ public class KeyCalibrationTests
         var root = doc.RootElement;
         Assert.Equal("mini", root.GetProperty("layout_id").GetString());
         Assert.Equal("Mini", root.GetProperty("layout_name").GetString());
-        Assert.Equal(61, root.GetProperty("slot_overrides").GetProperty("Q").GetInt32());
+        Assert.False(root.GetProperty("slot_overrides").TryGetProperty("Q", out _));
         Assert.Equal(65, root.GetProperty("slot_overrides").GetProperty("E").GetInt32());
+        Assert.Equal([29, 53], root.GetProperty("mirrors").GetProperty("5").EnumerateArray().Select(e => e.GetInt32()).ToArray());
+        Assert.Equal(321, root.GetProperty("mirrors").GetProperty("345").GetInt32());
         Assert.Contains("布局校准结果", result.Markdown);
+    }
+
+    [Fact]
+    public void LayoutMode_IgnoresBaselineKeysOutsideLayoutInConflicts()
+    {
+        var layout = MiniLayout();
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Q"] = 61,
+            ["W"] = 65,
+            ["Space"] = 169,
+            ["Insert"] = 333,
+            ["NumLock"] = 65, // 同方基线键，不在 85 键 GM5/迷你布局 leds 内
+            ["Copilot"] = 169,
+        };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.TransitionToSweep(KeyCalibrationMode.Layout);
+        session.ConfirmLayoutKey();
+        session.ConfirmLayoutKey();
+        session.ConfirmLayoutKey();
+        session.ConfirmLayoutKey();
+        var snap = session.GetEventSnapshot();
+        Assert.Equal(KeyCalibrationPhase.Result, snap.Phase);
+        Assert.DoesNotContain(snap.Conflicts!, c => c.Kind == "duplicate_binding");
+    }
+
+    [Fact]
+    public void ExportReport_RemovesConfirmedBoundKeysFromUnlitKeys()
+    {
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Down"] = 337 };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, rawSlotStride: 4, rawFirstSlotOffset: 1);
+        session.TransitionToVerify();
+        session.ResolveVerifyTarget("Down");
+        session.ResolveVerifyCandidate("341");
+        session.RecordVerify("ok", null);
+        session.TransitionToUnlitCapture();
+        Assert.True(session.HandleRawKeyDown(0x28, true, 0x50, out _)); // 物理 Down
+
+        var ctx = new CalibrationDeviceContext("Board", "Model", "BIOS", "048D:6006", "FF03", "0x22");
+        var result = session.ExportReportDetailed(ctx, null);
+        using var doc = System.Text.Json.JsonDocument.Parse(result.LayoutPatchJson);
+        var root = doc.RootElement;
+        Assert.Equal(341, root.GetProperty("slot_overrides").GetProperty("Down").GetInt32());
+        Assert.DoesNotContain("Down", root.GetProperty("unlit_keys").EnumerateArray().Select(e => e.GetString() ?? string.Empty));
+    }
+
+    [Fact]
+    public void ExportReport_DetectsChainedOneToManyMirrors()
+    {
+        DateTimeOffset now = DateTimeOffset.Parse("2026-12-22T12:00:00Z");
+        var session = new KeyCalibrationSession(() => now, advanceCooldown: TimeSpan.FromMilliseconds(150));
+        session.StartForTest(KeyCalibrationMode.All, new Dictionary<string, int>(), new HashSet<int>(),
+            rawFrameSize: 64, rawSlotStride: 4, rawFirstSlotOffset: 1);
+        session.Skip(); // offset 1
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x2A, false, 0x2A, out _)); // offset 5 ShiftL
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x2A, false, 0x2A, out _)); // offset 9 镜像
+        now = now.AddMilliseconds(200);
+        Assert.True(session.HandleRawKeyDown(0x2A, false, 0x2A, out _)); // offset 13 同源第 3 目标
+
+        var ctx = new CalibrationDeviceContext("Board", "Model", "BIOS", "048D:6006", "FF03", "0x22");
+        var result = session.ExportReportDetailed(ctx, null);
+        using var doc = System.Text.Json.JsonDocument.Parse(result.LayoutPatchJson);
+        Assert.Equal([9, 13], doc.RootElement.GetProperty("mirrors").GetProperty("5")
+            .EnumerateArray().Select(e => e.GetInt32()).ToArray());
     }
 
     [Fact]

@@ -21,6 +21,8 @@ public sealed class DeviceCompatibilityTests
         Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6FR55xx", HasLayout));
         Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO ANYTHING Series-X6TEST", HasLayout));
         Assert.Equal("tongfang-gm5-ansi-85", DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "MECHREVO UMI PRO3", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation UMI PRO3", HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, "OTHER BOARD", HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, null, HasLayout));
         Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", _ => false));
@@ -111,8 +113,8 @@ public sealed class DeviceCompatibilityTests
             var layout = KeyboardLayout.LoadFile(file);
             var profile = TongfangKeyMap.ForLayout(layout);
             Assert.Equal(layout.Mirrors.Count, profile.Mirrors.Count);
-            foreach (var (source, target) in layout.Mirrors)
-                Assert.Equal(target, profile.MirrorOffset(source));
+            foreach (var (source, targets) in layout.Mirrors)
+                Assert.Equal(targets, profile.MirrorOffsets(source).ToArray());
             var used = new Dictionary<int, string>();
             foreach (var led in layout.Leds)
             {
@@ -137,7 +139,7 @@ public sealed class DeviceCompatibilityTests
           "height": 0.25,
           "coordOrigin": "topLeft",
           "zones": [{ "id": 0, "name": "main" }],
-          "mirrors": { "5": 29, "341": 317 },
+          "mirrors": { "5": [29, 53], "341": 317 },
           "slot_overrides": { "A": 333 },
           "unlit": ["B"],
           "leds": [
@@ -155,8 +157,53 @@ public sealed class DeviceCompatibilityTests
         Assert.Equal(125, c);
         Assert.False(profile.TryGetOffset("B", out _));
         Assert.True(profile.IsUnlit("B"));
-        Assert.Equal(29, profile.MirrorOffset(5));
-        Assert.Equal(317, profile.MirrorOffset(341));
+        Assert.Equal([29, 53], profile.MirrorOffsets(5).ToArray());
+        Assert.Equal([317], profile.MirrorOffsets(341).ToArray());
+        Assert.True(profile.IsMirrorTarget(53));
+    }
+
+    [Fact]
+    public void TongfangGm5Layout_UsesOneToManyMirrorsAndStaysOnNucX15()
+    {
+        var layout = KeyboardLayout.LoadFile(TestLayouts.FindLayoutFile("tongfang-gm5-ansi-85.json"));
+        var profile = TongfangKeyMap.ForLayout(layout);
+        Assert.Equal([29, 53], profile.MirrorOffsets(5).ToArray());
+        Assert.Equal([321], profile.MirrorOffsets(345).ToArray());
+        Assert.Equal([29, 53, 321], profile.Mirrors.Values.SelectMany(t => t).OrderBy(v => v).ToArray());
+
+        var encoder = new TongfangFrameEncoder(layout);
+        var pixels = new LinearRgba[layout.Leds.Length];
+        int shiftL = Array.FindIndex(layout.Leds, l => l.Id == "ShiftL");
+        Assert.True(shiftL >= 0);
+        pixels[shiftL] = LinearRgba.FromRgb(new RgbColor(255, 0, 0, 255));
+        var frame = new byte[TongfangIds.FrameSize];
+        Assert.True(encoder.EncodePerKey(pixels, frame) >= 85);
+        foreach (int offset in new[] { 5, 29, 53 })
+            Assert.True(frame[offset] > 0 && frame[offset + 1] == 0 && frame[offset + 2] == 0, $"offset={offset}");
+    }
+
+    [Fact]
+    public void LayoutJson_ValidatesFullLayoutAndRejectsPatchJson()
+    {
+        Exception error = Assert.Throws<InvalidDataException>(() => KeyboardLayout.FromJson(
+            """{"layout_id":"mini","slot_overrides":{"A":1},"mirrors":{"5":[29,53]}}"""));
+        Assert.Contains("补丁 JSON", error.Message);
+        Assert.Contains("完整布局", error.Message);
+
+        error = Assert.Throws<InvalidDataException>(() => KeyboardLayout.FromJson(
+            """{"id":"mini","name":"Mini","width":1,"height":1,"leds":[]}"""));
+        Assert.Contains("leds", error.Message);
+
+        error = Assert.Throws<InvalidDataException>(() => KeyboardLayout.FromJson("{not json"));
+        Assert.Contains("语法错误", error.Message);
+
+        error = Assert.Throws<InvalidDataException>(() => KeyboardLayout.FromJson(
+            """{"id":"mini","name":"Mini","width":1,"height":1,"leds":[{"index":0,"id":"A","x":0,"y":0,"width":0.1,"height":0.1},{"index":1,"id":"A","x":0.2,"y":0,"width":0.1,"height":0.1}]}"""));
+        Assert.Contains("id 重复", error.Message);
+
+        error = Assert.ThrowsAny<JsonException>(() => KeyboardLayout.FromJson(
+            """{"id":"mini","name":"Mini","width":1,"height":1,"mirrors":{"5":null},"leds":[{"index":0,"id":"A","x":0,"y":0,"width":0.1,"height":0.1}]}"""));
+        Assert.Contains("mirrors", error.Message);
     }
 
     [Fact]

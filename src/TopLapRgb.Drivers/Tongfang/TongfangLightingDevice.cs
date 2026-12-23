@@ -99,13 +99,13 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
         return map;
     }
 
-    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>(_profile.Mirrors.Values);
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>(_profile.Mirrors.Values.SelectMany(t => t));
 
     public IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout) =>
         TongfangKeyMap.BuildKeyMap(layout, _keyOverrides);
 
     public IReadOnlySet<int> GetMirrorOffsetsForLayout(KeyboardLayout layout) =>
-        new HashSet<int>(TongfangKeyMap.ForLayout(layout, _keyOverrides).Mirrors.Values);
+        new HashSet<int>(TongfangKeyMap.ForLayout(layout, _keyOverrides).Mirrors.Values.SelectMany(t => t));
 
     public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
     {

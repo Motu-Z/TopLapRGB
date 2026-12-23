@@ -10,6 +10,7 @@
 - 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
 - 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置
 - 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
+- 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`
 
 ### 修复
@@ -19,6 +20,8 @@
 - 修正驱动出口 `LinearRgba.ToPwm()` 的 gamma 方向：此前误用 `Pow(c, 1/2.2)` 抵消了 sRGB→线性转换，把约等于原始 sRGB 的字节直接送给线性 PWM 背光，导致部分颜色泛白；改为直接线性光强量化（`c * 255`），前端预览与物理键盘颜色趋于一致
 - 屏幕同步的饱和度调节改为 HSV 空间按 `s^(1/saturation²)` 幂律放大（仅对 `s >= 0.05` 生效，避免放大纯白/灰背景噪点），保持明度 V 不变、低通道下降，替代原 luma 线性拉伸，减少低饱和浅色画面发白
 - 按 Intel NUC Software Studio 官方 `KeyMapUS` / `GetKeySpan` 精确校准 `tongfang-gm5-ansi-85` 布局：补齐 10 项 `slot_overrides`（`Insert` 333、`ScrLk` 357、`CtrlR` 289、`Home` 377、`PgUp` 373、`PgDn` 369、`End` 365、`ShiftR` 317、`Up` 341、`Down` 337）与 `Enter` 镜像 345→321，修正导航键与右 Shift 错位；视觉键宽按官方 1u 比例重算，各键宽严格匹配官方 `GetKeySpan`
+- 修复键位校准导出补丁丢失原布局 `mirrors`、包含未变更键位、已确认绑定键仍出现在 `unlit_keys` 的问题；补丁改为仅导出差异项，冲突检测只比较当前布局 `leds` 内实际按键
+- 自定义布局导入返回具体校验原因，并区分完整布局 JSON 与 `slot_overrides` 补丁 JSON；校准界面补充 `Fn` 键由 EC 内部拦截、物理按下无事件属正常现象的说明
 
 ## [0.2.6] - 2026-12-23
 

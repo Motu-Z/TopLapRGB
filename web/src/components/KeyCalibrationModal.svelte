@@ -745,6 +745,9 @@
           <div class="cal-hero">
             <p class="cal-prompt-lg">{store.t('calSweepLayoutPrompt')}</p>
             <p class="set-note">{store.t('calSweepLayoutNote')}</p>
+            {#if isLayoutSweep && (cal.currentKeyId === 'Fn' || cal.currentKeyLabel === 'Fn')}
+              <p class="set-note">{store.t('calFnNote')}</p>
+            {/if}
           </div>
 
           {#if cal.recent.length > 0}
@@ -882,6 +885,9 @@
                   <span class="cal-chip is-danger">{item.label || item.keyId} ({item.keyId})</span>
                 {/each}
               </div>
+              {#if unlitLayoutKeys.some((item) => item.keyId === 'Fn')}
+                <p class="set-note">{store.t('calFnNote')}</p>
+              {/if}
             {/if}
           </div>
 

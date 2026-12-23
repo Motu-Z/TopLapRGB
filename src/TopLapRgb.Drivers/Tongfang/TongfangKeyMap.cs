@@ -30,7 +30,7 @@ public static class TongfangKeyMap
 
     private static readonly string[] BaselineIds = BuildIds();
     private static readonly Dictionary<string, int> BaselineOffsets = BuildOffsets();
-    private static readonly Dictionary<int, int> EmptyMirrors = new();
+    private static readonly Dictionary<int, int[]> EmptyMirrors = new();
     private static readonly TongfangSlotProfile BaselineProfile =
         new(BaselineOffsets, BaselineIds, EmptyMirrors, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
@@ -95,7 +95,12 @@ public static class TongfangKeyMap
                 if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
             }
         }
-        var mirrors = new Dictionary<int, int>(layout?.Mirrors ?? EmptyMirrors);
+        var mirrors = new Dictionary<int, int[]>();
+        if (layout != null)
+        {
+            foreach (var (source, targets) in layout.Mirrors)
+                mirrors[source] = targets.ToArray();
+        }
         return new TongfangSlotProfile(offsets, ids.ToArray(), mirrors, unlit);
     }
 
@@ -121,18 +126,22 @@ public static class TongfangKeyMap
         ForLayout(layout).TryGetOffset(keyId, out offset);
 
     internal static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b) =>
-        SetKey(buffer, offset, r, g, b, mirrorOffset: -1);
+        SetKey(buffer, offset, r, g, b, mirrorOffsets: null);
 
-    internal static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b, int mirrorOffset)
+    internal static void SetKey(Span<byte> buffer, int offset, byte r, byte g, byte b, IReadOnlyList<int>? mirrorOffsets)
     {
         if (offset < 0 || offset + 2 >= buffer.Length) return;
         buffer[offset] = r;
         buffer[offset + 1] = g;
         buffer[offset + 2] = b;
-        if (mirrorOffset < 0 || mirrorOffset + 2 >= buffer.Length) return;
-        buffer[mirrorOffset] = r;
-        buffer[mirrorOffset + 1] = g;
-        buffer[mirrorOffset + 2] = b;
+        if (mirrorOffsets == null) return;
+        foreach (int mirrorOffset in mirrorOffsets)
+        {
+            if (mirrorOffset < 0 || mirrorOffset + 2 >= buffer.Length) continue;
+            buffer[mirrorOffset] = r;
+            buffer[mirrorOffset + 1] = g;
+            buffer[mirrorOffset + 2] = b;
+        }
     }
 
     private static string[] BuildIds()
@@ -155,25 +164,25 @@ public sealed class TongfangSlotProfile
 {
     private readonly Dictionary<string, int> _offsets;
     private readonly string[] _keyIds;
-    private readonly Dictionary<int, int> _mirrors;
+    private readonly Dictionary<int, int[]> _mirrors;
     private readonly HashSet<int> _mirrorTargets;
     private readonly HashSet<string> _unlit;
 
     internal TongfangSlotProfile(
         Dictionary<string, int> offsets,
         string[] keyIds,
-        Dictionary<int, int> mirrors,
+        Dictionary<int, int[]> mirrors,
         HashSet<string> unlit)
     {
         _offsets = offsets;
         _keyIds = keyIds;
         _mirrors = mirrors;
         _unlit = unlit;
-        _mirrorTargets = new HashSet<int>(mirrors.Values);
+        _mirrorTargets = new HashSet<int>(mirrors.Values.SelectMany(t => t));
     }
 
     public IReadOnlyList<string> KeyIds => _keyIds;
-    public IReadOnlyDictionary<int, int> Mirrors => _mirrors;
+    public IReadOnlyDictionary<int, int[]> Mirrors => _mirrors;
     public int Count => _keyIds.Length;
 
     public bool TryGetOffset(string? keyId, out int offset)
@@ -183,7 +192,8 @@ public sealed class TongfangSlotProfile
         return _offsets.TryGetValue(keyId.Trim(), out offset);
     }
 
-    public int MirrorOffset(int offset) => _mirrors.TryGetValue(offset, out int target) ? target : -1;
+    public IReadOnlyList<int> MirrorOffsets(int offset) =>
+        _mirrors.TryGetValue(offset, out int[]? targets) ? targets : Array.Empty<int>();
 
     public bool IsMirrorTarget(int offset) => _mirrorTargets.Contains(offset);
 

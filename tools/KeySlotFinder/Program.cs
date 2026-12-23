@@ -13,11 +13,11 @@ namespace KeySlotFinder;
 
 internal static class Program
 {
-    /// <summary>
-    /// 与 TongfangKeyMap.SetKey 中硬编码的镜像槽位保持一致（ShiftL→29，ShiftR→317）。
-    /// 本工具不修改 src/，因此在此显式排除以避免重复测试已知镜像位。
-    /// </summary>
-    internal static readonly int[] KnownMirrorOffsets = [29, 317];
+        /// <summary>
+        /// 与布局 JSON 中常见镜像槽位对齐（ShiftL→29/53，ShiftR→317）。
+        /// 本工具不修改 src/，因此在此显式标注已知镜像位。
+        /// </summary>
+        internal static readonly int[] KnownMirrorOffsets = [29, 53, 317];
 
     internal const int SlotStride = 4;
     internal const int FirstSlotOffset = 1;
@@ -921,6 +921,7 @@ internal static class Program
                 labels[mirror] = mirror switch
                 {
                     29 => "已知镜像(ShiftL)",
+                    53 => "已知镜像(ShiftL 第 3 灯珠)",
                     317 => "已知镜像(ShiftR)",
                     _ => "已知镜像",
                 };

@@ -708,9 +708,14 @@ public sealed partial class TopLapRgbServer
         if (!string.IsNullOrWhiteSpace(request.LayoutJson))
         {
             try { layout = KeyboardLayout.FromJson(request.LayoutJson); }
-            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            catch (InvalidDataException ex)
             {
-                await WriteControlErrorAsync(stream, 400, "invalid_layout", "自定义布局 JSON 无效：" + ex.Message, cancellationToken).ConfigureAwait(false);
+                await WriteControlErrorAsync(stream, 400, "invalid_layout", ex.Message, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (JsonException ex)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_layout", "布局 JSON 字段格式错误：" + ex.Message, cancellationToken).ConfigureAwait(false);
                 return;
             }
         }

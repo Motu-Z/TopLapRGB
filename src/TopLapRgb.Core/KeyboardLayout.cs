@@ -18,26 +18,104 @@ public sealed class KeyboardLayout
     public required ZoneInfo[] Zones { get; init; }
     public required LedPoint[] Leds { get; init; }
     public IReadOnlyDictionary<string, int> SlotOverrides { get; init; } = EmptySlotOverrides;
-    public IReadOnlyDictionary<int, int> Mirrors { get; init; } = EmptyMirrors;
+    public IReadOnlyDictionary<int, int[]> Mirrors { get; init; } = EmptyMirrors;
     public IReadOnlyList<string> Unlit { get; init; } = Array.Empty<string>();
 
     private static readonly Dictionary<string, int> EmptySlotOverrides = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<int, int> EmptyMirrors = new();
+    private static readonly Dictionary<int, int[]> EmptyMirrors = new();
 
     /// <summary>物理宽高比（宽/高），用于等比例距离计算。</summary>
     public float AspectRatio => Width > 0f && Height > 0f ? Width / Height : 1f;
 
     public static KeyboardLayout FromJson(string json)
     {
-        var dto = JsonSerializer.Deserialize(json, KeyboardLayoutJsonContext.Default.LayoutDto) ?? throw new InvalidDataException("Empty layout JSON.");
+        if (string.IsNullOrWhiteSpace(json)) throw new InvalidDataException("布局 JSON 为空。");
+        using (JsonDocument probe = ParseDocument(json))
+        {
+            ValidateShape(probe.RootElement);
+        }
+        LayoutDto? dto = JsonSerializer.Deserialize(json, KeyboardLayoutJsonContext.Default.LayoutDto);
+        if (dto == null) throw new InvalidDataException("布局 JSON 内容为空。");
+        if (string.IsNullOrWhiteSpace(dto.Id)) throw new InvalidDataException("布局 JSON 缺少 id 字段。");
+        if (string.IsNullOrWhiteSpace(dto.Name)) throw new InvalidDataException("布局 JSON 缺少 name 字段。");
         var zones = BuildZones(dto.Zones);
-        if (dto.Leds is { Length: > 0 }) return FromNormalized(dto, zones);
-        if (dto.Rows == null || dto.Rows.Length == 0) throw new InvalidDataException("Layout has no rows.");
-        if (dto.UnitsW <= 0 || dto.UnitsH <= 0) throw new InvalidDataException("Layout units must be positive.");
-        var profile = BuildProfile(dto);
+        KeyboardLayout layout;
+        if (dto.Leds is { Length: > 0 })
+        {
+            layout = FromNormalized(dto, zones);
+        }
+        else
+        {
+            if (dto.Rows == null || dto.Rows.Length == 0) throw new InvalidDataException("布局 JSON 缺少非空的 leds 或 rows 按键列表。");
+            if (dto.UnitsW <= 0 || dto.UnitsH <= 0) throw new InvalidDataException("布局 JSON 的 unitsW / unitsH 必须为正数。");
+            layout = FromRows(dto, zones);
+        }
+        ValidateLeds(layout.Leds);
+        return layout;
+    }
 
+    public static KeyboardLayout LoadFile(string path) => FromJson(File.ReadAllText(path));
+
+    private static JsonDocument ParseDocument(string json)
+    {
+        try
+        {
+            return JsonDocument.Parse(json);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("布局 JSON 语法错误：" + ex.Message, ex);
+        }
+    }
+
+    private static void ValidateShape(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("布局 JSON 顶层必须是对象。");
+        bool hasLeds = HasNonEmptyArray(root, "leds");
+        bool hasRows = HasNonEmptyArray(root, "rows");
+        if (hasLeds || hasRows) return;
+        bool patchLike = HasProperty(root, "slot_overrides") || HasProperty(root, "mirrors")
+            || HasProperty(root, "unlit_keys") || HasProperty(root, "unmapped_slots")
+            || HasProperty(root, "layout_id") || HasProperty(root, "layout_name");
+        throw new InvalidDataException(patchLike
+            ? "检测到 slot_overrides 补丁 JSON，不是完整布局 JSON；请导入包含 leds/rows 的完整布局，或把补丁字段合并到布局文件后再导入。"
+            : "布局 JSON 缺少非空的 leds 或 rows 按键列表。");
+    }
+
+    private static bool HasProperty(JsonElement obj, string name)
+    {
+        foreach (var prop in obj.EnumerateObject())
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static bool HasNonEmptyArray(JsonElement obj, string name)
+    {
+        foreach (var prop in obj.EnumerateObject())
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase)
+                && prop.Value.ValueKind == JsonValueKind.Array
+                && prop.Value.GetArrayLength() > 0)
+                return true;
+        return false;
+    }
+
+    private static void ValidateLeds(LedPoint[] leds)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var indexes = new HashSet<int>();
+        foreach (var led in leds)
+        {
+            if (!indexes.Add(led.Index)) throw new InvalidDataException($"布局按键 index 重复：{led.Index}");
+            if (!ids.Add(led.Id)) throw new InvalidDataException($"布局按键 id 重复：{led.Id}");
+            if (led.Width <= 0 || led.Height <= 0) throw new InvalidDataException($"布局按键 {led.Id} 的宽高必须为正数。");
+        }
+    }
+
+    private static KeyboardLayout FromRows(LayoutDto dto, ZoneInfo[] zones)
+    {
         int zoneCount = zones.Length;
-        int rowCount = dto.Rows.Length;
+        int rowCount = dto.Rows!.Length;
         var leds = new List<LedPoint>();
         foreach (var row in dto.Rows)
         {
@@ -58,12 +136,12 @@ public sealed class KeyboardLayout
                     x, y, w / dto.UnitsW, 1f / dto.UnitsH, zone, rowIdx, k, rowCount, rowStart, rowLen));
             }
         }
-        if (leds.Count == 0) throw new InvalidDataException("Layout has no keys.");
-
+        if (leds.Count == 0) throw new InvalidDataException("布局 JSON 缺少有效按键。");
+        var profile = BuildProfile(dto);
         return new KeyboardLayout
         {
-            Id = dto.Id,
-            Name = dto.Name,
+            Id = dto.Id.Trim(),
+            Name = dto.Name.Trim(),
             Width = dto.UnitsW,
             Height = dto.UnitsH,
             Zones = zones,
@@ -74,11 +152,9 @@ public sealed class KeyboardLayout
         };
     }
 
-    public static KeyboardLayout LoadFile(string path) => FromJson(File.ReadAllText(path));
-
     private static KeyboardLayout FromNormalized(LayoutDto dto, ZoneInfo[] zones)
     {
-        if (dto.Width <= 0 || dto.Height <= 0) throw new InvalidDataException("Layout dimensions must be positive.");
+        if (dto.Width <= 0 || dto.Height <= 0) throw new InvalidDataException("布局 JSON 的 width / height 必须为正数。");
         var profile = BuildProfile(dto);
         var source = dto.Leds!;
         int count = source.Length;
@@ -138,8 +214,8 @@ public sealed class KeyboardLayout
 
         return new KeyboardLayout
         {
-            Id = dto.Id,
-            Name = dto.Name,
+            Id = dto.Id.Trim(),
+            Name = dto.Name.Trim(),
             Width = dto.Width,
             Height = dto.Height,
             Zones = zones,
@@ -150,7 +226,7 @@ public sealed class KeyboardLayout
         };
     }
 
-    private static (Dictionary<string, int> Overrides, Dictionary<int, int> Mirrors, string[] Unlit) BuildProfile(LayoutDto dto)
+    private static (Dictionary<string, int> Overrides, Dictionary<int, int[]> Mirrors, string[] Unlit) BuildProfile(LayoutDto dto)
     {
         var overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         if (dto.SlotOverrides != null)
@@ -158,16 +234,19 @@ public sealed class KeyboardLayout
             foreach (var (key, value) in dto.SlotOverrides)
             {
                 string id = key?.Trim() ?? string.Empty;
-                if (id.Length > 0) overrides[id] = value;
+                if (id.Length == 0) continue;
+                if (value < 0) throw new InvalidDataException($"slot_overrides 中 {id} 的槽位不能为负数：{value}");
+                overrides[id] = value;
             }
         }
-        var mirrors = new Dictionary<int, int>();
+        var mirrors = new Dictionary<int, int[]>();
         if (dto.Mirrors != null)
         {
             foreach (var (key, value) in dto.Mirrors)
             {
-                if (int.TryParse(key, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int source))
-                    mirrors[source] = value;
+                if (!int.TryParse(key, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int source) || source < 0)
+                    throw new InvalidDataException($"mirrors 键必须是非负整数槽位：{key}");
+                mirrors[source] = value;
             }
         }
         string[] unlit = dto.Unlit == null
@@ -225,7 +304,8 @@ public sealed class KeyboardLayout
         [JsonPropertyName("slot_overrides")]
         public Dictionary<string, int>? SlotOverrides { get; set; }
         [JsonPropertyName("mirrors")]
-        public Dictionary<string, int>? Mirrors { get; set; }
+        [JsonConverter(typeof(MirrorMapJsonConverter))]
+        public Dictionary<string, int[]>? Mirrors { get; set; }
         [JsonPropertyName("unlit")]
         public string[]? Unlit { get; set; }
     }
@@ -262,6 +342,78 @@ public sealed class KeyboardLayout
         public float X { get; set; }
         public float W { get; set; } = 1f;
         public int Zone { get; set; } = -1;
+    }
+}
+
+/// <summary>布局与校准补丁共用的一对多 mirrors 映射：单目标写整数，多目标写整数数组。</summary>
+internal sealed class MirrorMapJsonConverter : JsonConverter<Dictionary<string, int[]>>
+{
+    public override Dictionary<string, int[]> Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonException("mirrors 必须是对象（键为源槽位，值为目标槽位或目标槽位数组）");
+        var map = new Dictionary<string, int[]>(StringComparer.Ordinal);
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndObject) return map;
+            if (reader.TokenType != JsonTokenType.PropertyName)
+                throw new JsonException("mirrors 必须由槽位键值对组成");
+            string key = reader.GetString() ?? string.Empty;
+            reader.Read();
+            map[key] = ReadTargets(ref reader, key);
+        }
+        throw new JsonException("mirrors 对象未正常结束");
+    }
+
+    private static int[] ReadTargets(ref Utf8JsonReader reader, string key)
+    {
+        if (reader.TokenType == JsonTokenType.Number)
+        {
+            int target = ReadOffset(ref reader, key);
+            return [target];
+        }
+        if (reader.TokenType != JsonTokenType.StartArray)
+            throw new JsonException($"mirrors[{key}] 必须是整数槽位或整数槽位数组");
+        var targets = new List<int>();
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonTokenType.EndArray)
+            {
+                if (targets.Count == 0) throw new JsonException($"mirrors[{key}] 不能为空数组");
+                return targets.Distinct().ToArray();
+            }
+            if (reader.TokenType != JsonTokenType.Number)
+                throw new JsonException($"mirrors[{key}] 数组元素必须是整数槽位");
+            int target = ReadOffset(ref reader, key);
+            if (!targets.Contains(target)) targets.Add(target);
+        }
+        throw new JsonException($"mirrors[{key}] 数组未正常结束");
+    }
+
+    private static int ReadOffset(ref Utf8JsonReader reader, string key)
+    {
+        if (!reader.TryGetInt32(out int value) || value < 0)
+            throw new JsonException($"mirrors[{key}] 的槽位必须是非负整数");
+        return value;
+    }
+
+    public override void Write(Utf8JsonWriter writer, Dictionary<string, int[]> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        foreach (var (key, targets) in value)
+        {
+            writer.WritePropertyName(key);
+            int[] clean = (targets ?? Array.Empty<int>()).Distinct().ToArray();
+            if (clean.Length == 1)
+            {
+                writer.WriteNumberValue(clean[0]);
+                continue;
+            }
+            writer.WriteStartArray();
+            foreach (int target in clean) writer.WriteNumberValue(target);
+            writer.WriteEndArray();
+        }
+        writer.WriteEndObject();
     }
 }
 
