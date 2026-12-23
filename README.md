@@ -18,11 +18,10 @@
 
 从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载，按需选择：
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`：主程序，自带运行时，双击即用，体积较大。推荐。
-- `TopLapRGB-vX.Y.Z-win-x64-fd.zip`：主程序，体积较小，需预装运行时。
+- `TopLapRGB-vX.Y.Z-win-x64.zip`：主程序，NativeAOT 单文件，双击即用。推荐。
 - `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`：只读诊断工具，仅反馈新设备适配时下载。
 
-两个主程序包功能一致。自带运行时版只需 Windows 10 及以上（x64）；框架依赖版（`fd`）还需安装 **.NET 10 Desktop Runtime**。
+主程序只需 Windows 10 及以上（x64），无需预装 .NET 运行时。
 
 仅在本地 `127.0.0.1` 通信，无账号、无云端、无遥测。
 

@@ -30,31 +30,19 @@ jobs:
           corepack pnpm check
           corepack pnpm build
 
-      - name: Publish TopLapRGB (framework-dependent)
+      - name: Publish TopLapRGB (NativeAOT)
         shell: pwsh
         run: |
           $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
           dotnet publish src/TopLapRgb.App/TopLapRgb.App.csproj `
-            -c Release -r win-x64 --self-contained false `
+            -c Release -r win-x64 `
+            -p:PublishAot=true `
             -p:Version=$ver -p:VersionFromGit=false `
             -p:DebugType=None -p:DebugSymbols=false `
             -p:PublishDocumentationFiles=false `
             -p:SatelliteResourceLanguages=zh-Hans%3Ben `
-            -p:PublishReadyToRun=true `
-            -o dist/fd/TopLapRGB
-
-      - name: Publish TopLapRGB (self-contained)
-        shell: pwsh
-        run: |
-          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
-          dotnet publish src/TopLapRgb.App/TopLapRgb.App.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -p:Version=$ver -p:VersionFromGit=false `
-            -p:DebugType=None -p:DebugSymbols=false `
-            -p:PublishDocumentationFiles=false `
-            -p:SatelliteResourceLanguages=zh-Hans%3Ben `
-            -p:PublishReadyToRun=true `
-            -o dist/sc/TopLapRGB
+            -o dist/aot/TopLapRGB
+          Remove-Item dist/aot/TopLapRGB/*.pdb -Force -ErrorAction SilentlyContinue
 
       - name: Detect tool changes since previous tag
         id: changes
@@ -92,17 +80,12 @@ jobs:
           DIAG_CHANGED: ${{ steps.changes.outputs.diag_changed }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $fdZip   = "TopLapRGB-$tag-win-x64-fd.zip"
-          $scZip   = "TopLapRGB-$tag-win-x64.zip"
-          Copy-Item -Path layouts -Destination dist/fd/TopLapRGB/layouts -Recurse -Force
-          Copy-Item -Path layouts -Destination dist/sc/TopLapRGB/layouts -Recurse -Force
-          Copy-Item -Path devices.json -Destination dist/fd/TopLapRGB/devices.json -Force
-          Copy-Item -Path devices.json -Destination dist/sc/TopLapRGB/devices.json -Force
-          Compress-Archive -Path dist/fd/TopLapRGB/* -DestinationPath $fdZip -Force
-          Compress-Archive -Path dist/sc/TopLapRGB/* -DestinationPath $scZip -Force
+          $zip = "TopLapRGB-$tag-win-x64.zip"
+          Copy-Item -Path layouts -Destination dist/aot/TopLapRGB/layouts -Recurse -Force
+          Copy-Item -Path devices.json -Destination dist/aot/TopLapRGB/devices.json -Force
+          Compress-Archive -Path dist/aot/TopLapRGB/* -DestinationPath $zip -Force
           $hashes = @(
-            "$((Get-FileHash $fdZip -Algorithm SHA256).Hash.ToLower())  $fdZip"
-            "$((Get-FileHash $scZip -Algorithm SHA256).Hash.ToLower())  $scZip"
+            "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip"
           )
           if ($env:DIAG_CHANGED -eq 'true') {
             [xml]$diagProj = Get-Content -Path "tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" -Raw

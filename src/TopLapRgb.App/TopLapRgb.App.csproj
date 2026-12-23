@@ -12,7 +12,6 @@
     <InternalsVisibleTo Include="TopLapRgb.Tests" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
     <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
     <ProjectReference Include="..\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />

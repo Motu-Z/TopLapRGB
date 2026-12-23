@@ -3,6 +3,92 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Platform.Windows;
 
+/// <summary>系统挂起/恢复通知：走 PowerRegisterSuspendResumeNotification 回调，不依赖窗口或消息循环。</summary>
+public sealed class SuspendResumeNotification : IDisposable
+{
+    private const uint DeviceNotifyCallback = 2;
+    private const uint PbtApmSuspend = 0x0004;
+    private const uint PbtApmResumeSuspend = 0x0007;
+    private const uint PbtApmResumeAutomatic = 0x0012;
+
+    private readonly Action _onSuspend;
+    private readonly Action _onResume;
+    private nint _registration;
+    private unsafe DeviceNotifySubscribeParameters* _parameters;
+    private GCHandle _self;
+    private bool _disposed;
+
+    public SuspendResumeNotification(Action onSuspend, Action onResume)
+    {
+        _onSuspend = onSuspend;
+        _onResume = onResume;
+        _self = GCHandle.Alloc(this);
+        unsafe
+        {
+            _parameters = (DeviceNotifySubscribeParameters*)NativeMemory.Alloc((nuint)sizeof(DeviceNotifySubscribeParameters));
+            _parameters->Callback = &OnDeviceNotify;
+            _parameters->Context = GCHandle.ToIntPtr(_self);
+            LastError = (int)PowerRegisterSuspendResumeNotification(DeviceNotifyCallback, (nint)_parameters, out _registration);
+        }
+    }
+
+    /// <summary>注册返回 Win32 错误码，0 表示成功。</summary>
+    public int LastError { get; }
+
+    public bool IsRegistered => _registration != 0;
+
+    [UnmanagedCallersOnly]
+    private static uint OnDeviceNotify(nint context, uint type, nint setting)
+    {
+        try
+        {
+            if (GCHandle.FromIntPtr(context).Target is SuspendResumeNotification notification && !notification._disposed)
+            {
+                if (type == PbtApmSuspend) notification._onSuspend();
+                else if (type is PbtApmResumeAutomatic or PbtApmResumeSuspend) notification._onResume();
+            }
+        }
+        catch
+        {
+            // 回调穿越原生边界禁止抛异常。
+        }
+        return 0;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_registration != 0)
+        {
+            PowerUnregisterSuspendResumeNotification(_registration);
+            _registration = 0;
+        }
+        unsafe
+        {
+            if (_parameters != null)
+            {
+                NativeMemory.Free(_parameters);
+                _parameters = null;
+            }
+        }
+        if (_self.IsAllocated) _self.Free();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private unsafe struct DeviceNotifySubscribeParameters
+    {
+        public delegate* unmanaged<nint, uint, nint, uint> Callback;
+        public nint Context;
+    }
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerRegisterSuspendResumeNotification(uint flags, nint recipient, out nint registrationHandle);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerUnregisterSuspendResumeNotification(nint registrationHandle);
+}
+
 public sealed class SystemPowerStatusMonitor
 {
     public PowerEnv Current { get; private set; } = PowerEnv.AC;

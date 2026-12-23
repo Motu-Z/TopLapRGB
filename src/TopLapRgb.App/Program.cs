@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
@@ -320,9 +319,10 @@ internal static class Program
                 return shutdownTask;
             }
         }
+        SuspendResumeNotification? powerNotification = null;
         async Task CleanupAsync()
         {
-            try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+            try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
             device?.Dispose();
@@ -332,41 +332,39 @@ internal static class Program
         }
 
         const int resumeRecoveryDelayMs = 1500;
-        void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+        void OnSuspend()
         {
-            if (e.Mode == PowerModes.Suspend)
+            try
             {
+                server.SuspendOutput();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"休眠交还异常：{ex.Message}");
+            }
+        }
+        void OnResume()
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(resumeRecoveryDelayMs).ConfigureAwait(false);
                 try
                 {
-                    server.SuspendOutput();
+                    server.ResumeOutput();
                 }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine($"休眠交还异常：{ex.Message}");
+                    Console.Error.WriteLine($"唤醒恢复异常：{ex.Message}");
                 }
-                return;
-            }
-            if (e.Mode == PowerModes.Resume)
-            {
-                _ = Task.Run(async () =>
-                {
-                    await Task.Delay(resumeRecoveryDelayMs).ConfigureAwait(false);
-                    try
-                    {
-                        server.ResumeOutput();
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.Error.WriteLine($"唤醒恢复异常：{ex.Message}");
-                    }
-                });
-            }
+            });
         }
 
         try
         {
             server.StartAsync().GetAwaiter().GetResult();
-            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            powerNotification = new SuspendResumeNotification(OnSuspend, OnResume);
+            if (!powerNotification.IsRegistered)
+                Console.Error.WriteLine($"电源事件订阅失败：Win32 {powerNotification.LastError}");
             Console.WriteLine($"TopLapRGB: {server.Url}");
             if (!args.Contains("--no-browser")) OpenBrowser(server.Url, server.Runtime.GetStateSnapshot().OpenInAppWindow);
             TrayApplicationContext? trayContext = null;

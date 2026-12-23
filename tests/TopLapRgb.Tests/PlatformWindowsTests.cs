@@ -54,6 +54,21 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void SuspendResumeNotification_RegistersAndDisposes()
+    {
+        var notification = new SuspendResumeNotification(() => { }, () => { });
+        try
+        {
+            Assert.True(notification.IsRegistered, $"Win32 {notification.LastError}");
+        }
+        finally
+        {
+            notification.Dispose();
+            notification.Dispose();
+        }
+    }
+
+    [Fact]
     public void PowerDebouncer_AppliesOnlyAfterStableWindow()
     {
         var debouncer = new PowerStateDebouncer();

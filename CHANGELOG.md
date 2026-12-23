@@ -1,5 +1,15 @@
 # 更新日志
 
+## [0.2.6] - 2026-12-23
+
+### 变更
+
+- 发布包改为 NativeAOT 单文件 `TopLapRGB.exe`，无需预装 .NET 运行时；不再提供框架依赖版（`fd`）
+- 睡眠唤醒监听改用系统原生电源通知接口，托盘与 `--console` 模式统一覆盖，移除 `Microsoft.Win32.SystemEvents` 依赖
+- 跨进程设备租约统一走标准 HID 键 `hid:048D:<PID>:FF03:<Interface>`，不再兼容旧版 MRT 租约名与旧格式恢复标记
+- `KeySlotFinder` 取消默认的 `unknown-only` 模式，需显式指定 `--all` 或 `--verify`
+- `TopLapRgb.Diag` 的 LampArray 采集补充副作用说明与超限告警，驱动探测分支改为按驱动挂件统一分派
+
 ## [0.2.5] - 2026-12-23
 
 ### 新增
