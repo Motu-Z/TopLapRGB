@@ -6,10 +6,9 @@
 
 | 属性 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `Layout` | `KeyboardLayout` | 是 | 键盘布局（`layouts/<型号>.json`） |
-| `State` | `LightingState` | 是 | 初始灯效状态与运行模式 |
-| `Firmware` | `IFirmwareController` | 否 | 固件控制器；缺省使用 `Device?.Firmware` 或空实现 |
-| `Device` | `ILightingDevice` | 否 | 已探测并接管的灯效设备（如 `TongfangLightingDevice`）；`null` 时以虚拟预览运行 |
+| `State` | `LightingStateDocument` | 是 | 初始状态文档 v2（`global` 与按设备 `devices` 配置；支持从 v1 迁移） |
+| `Devices` | `IReadOnlyList<RuntimeDeviceOptions>` | 否 | 设备槽位列表；每项包含 `Device`（`ILightingDevice?`，`null` 为虚拟预览）、`Layout`（`KeyboardLayout`）、`Firmware`（`IFirmwareController?`）与 `LeaseWarning`；空列表时以单个虚拟画布运行 |
+| `ScreenBackend` | `string?` | 否 | 当前屏幕采样后端（`DXGI` / `GDI` / `None`），供前端展示 |
 | `Audio` | `IAudioSpectrumSource` | 否 | 音频频谱源；仅在有可见音频图层时按需采集 |
 | `Screen` | `IScreenSampleSource` | 否 | 屏幕取色源 |
 | `Telemetry` | `ITelemetryProvider` | 否 | 遥测（温度 / 电量 / 电源模式等） |
@@ -17,10 +16,12 @@
 | `Idle` | `GlobalIdleMonitor` | 否 | 全局空闲检测 |
 | `RawInput` | `RawInputKeyboard` | 否 | 全局原始键盘输入 |
 | `AcpiKeyEvents` | `IAcpiKeyEventSource` | 否 | ACPI 热键事件源 |
-| `Hotkeys` | `HotkeyConfig` | 否 | 热键配置（默认亮度键 177 / 178） |
-| `HardwareRecoverer` | `Func<ILightingDevice?, HardwareRecoveryResult?>` | 否 | 写失败后的设备重建回调 |
+| `Hotkeys` | `HotkeyConfig` | 否 | 热键配置（`bindings` 默认空） |
+| `HotkeysChanged` | `Action<HotkeyConfig>` | 否 | 热键配置变更回调 |
+| `HardwareRecoverer` | `Func<ILightingDevice, HardwareRecoveryResult?>?` | 否 | 按设备重建回调，入参为当前故障设备；返回新设备或 `null` 表示本次失败 |
 | `InterfacePathFilter` | `Func<string, bool>` | 否 | 设备到达热插拔过滤（入参为 HID 路径）；`null` 接受全部，通常传驱动条目 `IDeviceDriverEntry.InterfacePathFilter` |
-| `StateChanged` | `Action<LightingState>` | 否 | 状态变更回调（克隆快照，锁外触发） |
+| `StateChanged` | `Action<LightingStateDocument>` | 否 | 状态文档变更回调（克隆快照，锁外触发） |
+| `StatePersistAsync` | `Func<LightingStateDocument, CancellationToken, Task>?` | 否 | 状态持久化回调（经单消费者通道合并落盘） |
 | `Log` | `Action<string>` | 否 | 运行日志回调 |
 | `Token` | `string` | 否 | 控制台鉴权令牌；为空时自动生成 |
 | `PreferredPort` | `int` | 否 | 首选回环端口（`0` 表示自动，有效范围 `1024–65535`）；未指定时优先复用状态中记录的 `LastUsedPort` |
@@ -37,19 +38,21 @@
 
 `StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 加超时边界，再执行交还兜底。
 
-运行期控制：`server.SuspendOutput()`（休眠 / 会话结束交还固件）、`server.DetachHardware()` / `server.AttachHardware(device)`（唤醒重连，新设备为 `ILightingDevice`）。
+运行期控制：`server.SuspendOutput()` / `server.ResumeOutput()`（休眠交还与唤醒恢复）、`server.DetachHardware()` / `server.AttachHardware(device)`（单设备重连；多设备或指定布局请用 `server.Runtime.AttachDevice(device, layout)` / `RemoveDevice(deviceKey)`，设备增删会递增 `topologyEpoch` 并广播 `devices-changed`）。
 
 ## 3. 单写者租约
 
-宿主**必须先取得 `TongfangDeviceLease` 再探测硬件**（或通过 `TongfangDriverEntry` 驱动条目由其代为获取租约、探测并产出 `ILightingDevice`）：
+宿主通过驱动的 `IDeviceDriverEntry.TryOpen(layout, devices, out detail)` 由驱动条目代为获取租约、探测并追加 `ILightingDevice`，或使用 `IDeviceLeaseProvider` 按 `DeviceKey` 申请：
 
 ```csharp
-TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", wait, out var lease, out string message);
+var leases = new TongfangDeviceLeaseProvider();
+var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 ```
 
+- 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配设备并默认布局；其 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知。
+- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配 MRO57 Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。两者的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（Logo 恒返回 `false`）。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控
@@ -63,15 +66,16 @@ TongfangDeviceLease.TryAcquire("TopLapRgb.Tongfang.Keyboard", wait, out var leas
 
 ## 5. 硬件恢复
 
-`HardwareRecoverer` 为可选注入点，入参为当前设备（`ILightingDevice?`，可能为 `null`），返回新的 `HardwareRecoveryResult(ILightingDevice)`，或返回 `null` / 抛异常表示本次失败：
+`HardwareRecoverer` 为可选注入点，入参为故障设备 `ILightingDevice`，返回新的 `HardwareRecoveryResult(ILightingDevice)`，或返回 `null` / 抛异常表示本次失败：
 
 - 写失败后按 `2s → 4s → 8s → 16s → 30s` 退避重试，最多 5 次；调用期间不持内部锁。
 - 宿主应在持租约时执行重探测，成功后由运行时替换并释放旧设备；未注入时保持故障态。
-- `DetachHardware` / `AttachHardware` 会使进行中的恢复尝试失效。
+- 注入 `HardwareRecoverer` 后运行时才启动 HID 设备到达监听（`InterfacePathFilter` 过滤路径），到达通知触发对应设备恢复。
+- `DetachHardware` / `AttachHardware` 及设备增删会使进行中的恢复尝试失效。
 
 ## 6. 稳定边界
 
-当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`、`/api/trigger`、`/ws`（含 `?token=` 与同源校验）以及 `web/src/lib/types.ts`。契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 

@@ -15,8 +15,8 @@
 | 步骤 | 位置 | 说明 |
 | --- | --- | --- |
 | 1. 准备布局 | `layouts/<型号>.json` | 复制最接近的 JSON 并调整按键坐标与 `Zone`，核对键帽标签。 |
-| 2. 创建驱动项目 | `src/TopLapRgb.Drivers/<厂商>/` | 命名沿用 `TopLapRgb.Drivers.<厂商>`，引用 `TopLapRgb.Core`；需要 Win32 HID 时引用 `TopLapRgb.Platform.Windows` 共享层（`HidChannel` 150ms 超时设计），可参考同方驱动的探针实现。 |
-| 3. 实现契约 | 驱动项目内 | 实现 `ILightingDevice`（`SubmitFrame` / `SaveStaticFrame` 接收预乘线性光 `LinearRgba` 帧，驱动出口负责一次 Linear→PWM 量化，如 `LinearRgba.ToPwm()`；`SaveStaticFrame` 不支持持久化时保持默认返回 `false`）与 `IDeviceDriverEntry`（租约、探测、`DefaultLayoutId`、`InterfacePathFilter`、可选 `LeaseWarning`），参考 `TongfangLightingDevice` / `TongfangDriverEntry`。如需支持键位校准，可额外实现 `IRawSlotTestable`；其中 `GetKeyMapForLayout` / `GetMirrorOffsetsForLayout` / `ApplyKeyOverrides` 为带默认实现的可选成员，不实现时沿用参考映射且忽略本机覆盖。 |
+| 2. 创建驱动项目 | `src/TopLapRgb.Drivers/<厂商>/` | 命名沿用 `TopLapRgb.Drivers.<厂商>`，引用 `TopLapRgb.Core`；需要 Win32 HID 时引用 `TopLapRgb.Platform.Windows` 共享层（`HidChannel` 150ms 超时设计），可参考同方驱动的探针实现。标准 HID LampArray（Usage Page `0x59`）设备无需新增工程，已由 `TopLapRgb.Platform.Windows.LampArray` 统一接入。 |
+| 3. 实现契约 | 驱动项目内 | 实现 `ILightingDevice`（`SubmitFrame` / `SaveStaticFrame` 接收预乘线性光 `LinearRgba` 帧，驱动出口负责一次 Linear→PWM 量化，如 `LinearRgba.ToPwm()`；`SaveStaticFrame` 不支持持久化时保持默认返回 `false`；`Capabilities` 返回 `DeviceCapabilities`，含 `Primary` / `ZoneCount` / `Role` 与校准、固件、空闲控制能力）与 `IDeviceDriverEntry`（`DriverId`、`DefaultLayoutId`、`InterfacePathFilter`、可选 `LeaseWarning`，`TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail)` 追加一个或多个设备并返回是否至少追加一个；设备键使用规范 `DeviceKey`），参考 `TongfangLightingDevice` / `TongfangDriverEntry`。如需支持键位校准，可额外实现 `IRawSlotTestable`；其中 `GetKeyMapForLayout` / `GetMirrorOffsetsForLayout` / `ApplyKeyOverrides` 为带默认实现的可选成员，不实现时沿用参考映射且忽略本机覆盖。 |
 | 4. 注册接入 | `src/TopLapRgb.App/Program.cs` | 在 `IDeviceDriverEntry[] drivers` 静态列表中加入条目；`TopLapRgb.Host` 无需修改。 |
 | 5. 验证 | 构建与真机 | Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过，并在 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md) 记录真机验证结果。 |
 

@@ -16,6 +16,8 @@
 | 同方 GM5（Intel NUC X15 / LAPKC71F）   | `048D:6006` | 逐键 RGB（85 键 ANSI） | `experimental` | 按官方 `KeyMapUS` / `GetKeySpan` 校准 `tongfang-gm5-ansi-85`（含 10 项 `slot_overrides` 与一对多 `mirrors`，`ShiftL` 补齐槽位 `53`）；仅匹配 `Intel Corporation LAPKC71F`，不套用到 UMI PRO3。 |
 | 同方 4 区键盘                          | 待实测补充  | 4 区                   | `planned`      | 仅预留接口，暂未实现。                                                                                                                                                                                                                                                                                             |
 | 同方 1 区键盘                          | 待实测补充  | 1 区                   | `planned`      | 仅预留接口，暂未实现。                                                                                                                                                                                                                                                                                             |
+| 标准 HID LampArray                     | 任意        | 逐灯 / 分区            | `experimental` | 通用 `0x0059/0x0001` 协议接入（按报告描述符解析报告 ID / 长度 / 多灯槽位，Feature 报告分块写入颜色）；仅完成假 HID 单元测试，待真机样本验收。                                                                                                                                                                      |
+| 同方 EC Logo（MRO57 / 苍龙）           | EC 工程 `0x1A` | 单色 Logo            | `experimental` | 仅工程 ID `0x1A` 且 EC `0x7AB` bit0 为 1 时挂载；软件流写 `0x767`/`0x769-0x76B`/`0x7C5`/`0x7AB`/`0x78C`（单色、满亮度档、raw 0..50），交还时恢复进入前快照；已真机确认颜色可改且寄存器回读与交还恢复正确；面板仍复用键盘灯效，按设备能力裁剪留后续批次。 |
 
 ## 提交新机型信息
 
