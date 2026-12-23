@@ -202,7 +202,7 @@ internal sealed class TrayApplicationContext : IDisposable
         }
         else if (msg == WmTimer && wParam == (IntPtr)ConsoleBoundsTimerId)
         {
-            CaptureConsoleBounds();
+            CaptureConsoleBoundsIfForeground();
             return IntPtr.Zero;
         }
         else if (msg == WmExitTray)
@@ -389,12 +389,20 @@ internal sealed class TrayApplicationContext : IDisposable
         ConsoleBrowserLauncher.Open(_consoleUrl, _server.Runtime.GetStateSnapshot().OpenInAppWindow);
     }
 
-    // 窗口存活期间低频采样位置，仅在变化时写盘；窗口关闭后自然停采，保留最后一次有效值。
-    private void CaptureConsoleBounds()
+    // 仅控制台窗口在前台时低频采样，位置变化才写盘；退出时再兜底采一次。
+    private void CaptureConsoleBoundsIfForeground()
+    {
+        IntPtr hwnd = ConsoleBrowserLauncher.TryGetForegroundConsoleWindow("TopLapRGB");
+        if (hwnd != IntPtr.Zero) SaveConsoleBounds(hwnd);
+    }
+
+    private void CaptureConsoleBounds() =>
+        SaveConsoleBounds(ConsoleBrowserLauncher.TryFindExistingWindow("TopLapRGB"));
+
+    private void SaveConsoleBounds(IntPtr hwnd)
     {
         try
         {
-            IntPtr hwnd = ConsoleBrowserLauncher.TryFindExistingWindow("TopLapRGB");
             if (WindowBoundsStore.TryCapture(hwnd) is not { } bounds || bounds == _lastSavedBounds) return;
             WindowBoundsStore.Write(bounds);
             _lastSavedBounds = bounds;

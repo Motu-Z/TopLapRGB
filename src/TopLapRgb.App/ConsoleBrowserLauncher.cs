@@ -63,6 +63,12 @@ internal static class ConsoleBrowserLauncher
     public static void SaveWindowBounds(string exactTitle) =>
         WindowBoundsStore.Save(TryFindExistingWindow(exactTitle));
 
+    public static IntPtr TryGetForegroundConsoleWindow(string exactTitle)
+    {
+        IntPtr hwnd = GetForegroundWindow();
+        return hwnd != IntPtr.Zero && IsConsoleWindow(hwnd, exactTitle) ? hwnd : IntPtr.Zero;
+    }
+
     private static bool IsConsoleWindow(IntPtr hwnd, string exactTitle)
     {
         if (!IsWindowVisible(hwnd)) return false;
@@ -132,6 +138,9 @@ internal static class ConsoleBrowserLauncher
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
