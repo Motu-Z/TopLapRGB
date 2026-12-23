@@ -91,7 +91,7 @@ internal static class S
     public static ParamDef Mode(string[] opts, string def) => new("colorMode", "色彩模式", ParamKind.Enum, Fx.GroupColor, def, Options: opts);
 
     public static ParamDef Palette(string def, string[]? visibleColorModes = null) =>
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 8, 1,
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, 7, 1,
             VisibleWhen: visibleColorModes == null ? null : new ParamVisibleWhen("colorMode", visibleColorModes));
 
     public static ParamDef Loop() => new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, "bounce", Options: Opts.Loop);

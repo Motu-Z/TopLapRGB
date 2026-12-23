@@ -1,5 +1,16 @@
 # 更新日志
 
+## [未发布]
+
+### 变更
+
+- 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
+### 修复
+
+- 修正驱动出口 `LinearRgba.ToPwm()` 的 gamma 方向：此前误用 `Pow(c, 1/2.2)` 抵消了 sRGB→线性转换，把约等于原始 sRGB 的字节直接送给线性 PWM 背光，导致部分颜色泛白；改为直接线性光强量化（`c * 255`），前端预览与物理键盘颜色趋于一致
+- 屏幕同步的饱和度调节改为 HSV 空间按 `s^(1/saturation²)` 幂律放大（仅对 `s >= 0.05` 生效，避免放大纯白/灰背景噪点），保持明度 V 不变、低通道下降，替代原 luma 线性拉伸，减少低饱和浅色画面发白
+- 按 Intel NUC Software Studio 官方 `KeyMapUS` / `GetKeySpan` 精确校准 `tongfang-gm5-ansi-85` 布局：补齐 10 项 `slot_overrides`（`Insert` 333、`ScrLk` 357、`CtrlR` 289、`Home` 377、`PgUp` 373、`PgDn` 369、`End` 365、`ShiftR` 317、`Up` 341、`Down` 337）与 `Enter` 镜像 345→321，修正导航键与右 Shift 错位；视觉键宽按官方 1u 比例重算，各键宽严格匹配官方 `GetKeySpan`
+
 ## [0.2.6] - 2026-12-23
 
 ### 新增

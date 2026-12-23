@@ -15,7 +15,7 @@ public class ColorPipelineTests
         }
         Assert.Equal(0, LinearRgba.ToPwmByte(0f));
         Assert.Equal(255, LinearRgba.ToPwmByte(1f));
-        Assert.InRange(LinearRgba.ToPwmByte(0.5f), 184, 188);
+        Assert.Equal(128, LinearRgba.ToPwmByte(0.5f)); // 线性光强直接量化，不叠加显示 gamma
         Assert.True(LinearRgba.ToPwmByte(0.25f) < LinearRgba.ToPwmByte(0.5f));
     }
 

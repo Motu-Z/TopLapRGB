@@ -197,7 +197,7 @@ internal static class Fx
         {
             for (int i = 0; i < fallback.Length && i < dest.Length; i++) dest[n++] = fallback[i];
         }
-        return Math.Clamp(n, 1, 8);
+        return Math.Clamp(n, 1, 7);
     }
 
     public static RgbColor PaletteAt(ReadOnlySpan<RgbColor> pal, int count, float t, bool bounce)
@@ -255,7 +255,7 @@ internal sealed class ColorSet
     public RgbColor Bg = RgbColor.Transparent;
     public bool Bounce = true;
     public int Mode;
-    public readonly RgbColor[] Pal = new RgbColor[8];
+    public readonly RgbColor[] Pal = new RgbColor[7];
     public int PalCount = 2;
 
     public void Load(ParamReader p, ReadOnlySpan<RgbColor> fallbackPalette, bool hasBg = true, bool hasLoop = true)
@@ -274,7 +274,7 @@ internal sealed class ColorSet
         else
         {
             PalCount = 0;
-            for (int i = 0; i < fallbackPalette.Length && i < 8; i++) Pal[PalCount++] = fallbackPalette[i];
+            for (int i = 0; i < fallbackPalette.Length && i < 7; i++) Pal[PalCount++] = fallbackPalette[i];
         }
         if (PalCount < 1)
         {

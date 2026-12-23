@@ -90,16 +90,17 @@ public sealed class DeviceCompatibilityTests
         {
             var layout = KeyboardLayout.LoadFile(file);
             var profile = TongfangKeyMap.ForLayout(layout);
-            Assert.Equal(29, profile.MirrorOffset(5));
-            Assert.Equal(317, profile.MirrorOffset(341));
+            Assert.Equal(layout.Mirrors.Count, profile.Mirrors.Count);
+            foreach (var (source, target) in layout.Mirrors)
+                Assert.Equal(target, profile.MirrorOffset(source));
             var used = new Dictionary<int, string>();
-            foreach (string id in profile.KeyIds)
+            foreach (var led in layout.Leds)
             {
-                Assert.True(profile.TryGetOffset(id, out int offset));
+                if (profile.IsUnlit(led.Id) || !profile.TryGetOffset(led.Id, out int offset)) continue;
                 if (profile.IsMirrorTarget(offset)) continue;
                 Assert.False(used.TryGetValue(offset, out string? existing),
-                    $"{layout.Id} 槽位冲突 offset={offset}: {existing} / {id}");
-                used[offset] = id;
+                    $"{layout.Id} 槽位冲突 offset={offset}: {existing} / {led.Id}");
+                used[offset] = led.Id;
             }
         }
     }

@@ -49,11 +49,26 @@ public sealed class ScreenAmbientEffect : LightEffect
 
     private RgbColor Adjust(RgbColor c)
     {
-        float r = c.R, g = c.G, b = c.B;
-        float luma = 0.299f * r + 0.587f * g + 0.114f * b;
-        r = luma + (r - luma) * _saturation;
-        g = luma + (g - luma) * _saturation;
-        b = luma + (b - luma) * _saturation;
+        float r = c.R / 255f, g = c.G / 255f, b = c.B / 255f;
+        float max = MathF.Max(r, MathF.Max(g, b));
+        float min = MathF.Min(r, MathF.Min(g, b));
+        float delta = max - min;
+        float v = max;
+        float s = max > 0f ? delta / max : 0f;
+        float h = 0f;
+        if (delta > 0f)
+        {
+            if (max == r) h = ((g - b) / delta + (g < b ? 6f : 0f)) / 6f;
+            else if (max == g) h = ((b - r) / delta + 2f) / 6f;
+            else h = ((r - g) / delta + 4f) / 6f;
+        }
+        if (s >= 0.05f)
+        {
+            float exp = 1f / (_saturation * _saturation);
+            s = Math.Clamp(MathF.Pow(s, exp), 0f, 1f);
+        }
+        var boosted = RgbColor.FromHsv(h, s, v);
+        r = boosted.R; g = boosted.G; b = boosted.B;
         float m = MathF.Max(r, MathF.Max(g, b));
         float f = _brightness;
         float floor = _minBrightness * 255f;

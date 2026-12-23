@@ -55,7 +55,7 @@ export const EFFECT_GROUP: Record<string, string> = {
 export const groupOf = (fx: EffectDef | null | undefined): string =>
   fx ? EFFECT_GROUP[fx.id] || 'other' : 'other';
 
-export const PALETTE_MAX = 8;
+export const PALETTE_MAX = 7;
 export const PALETTE_MIN = 1;
 export const PALETTE_FALLBACK = [
   '#FF0000', '#FFA500', '#FFFF00', '#00FF00', '#00FFFF', '#0000FF', '#8800FF',

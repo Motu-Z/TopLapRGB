@@ -4,10 +4,9 @@ namespace TopLapRgb.Core;
 public readonly record struct LinearRgba(float R, float G, float B, float A)
 {
     private const int LutSize = 4096;
-    private const float DefaultPwmGamma = 2.2f;
     private static readonly float[] SrgbToLinearTable = BuildSrgbToLinear();
     private static readonly byte[] LinearToSrgbTable = BuildLinearToSrgb();
-    private static readonly byte[] LinearToPwmTable = BuildLinearToPwm(DefaultPwmGamma);
+    private static readonly byte[] LinearToPwmTable = BuildLinearToPwm();
 
     public static LinearRgba Transparent => default;
 
@@ -76,7 +75,7 @@ public readonly record struct LinearRgba(float R, float G, float B, float A)
     public RgbColor ToOpaqueSrgb() =>
         new(ToSrgbByte(R), ToSrgbByte(G), ToSrgbByte(B), 255);
 
-    /// <summary>驱动出口：预乘线性 → PWM 字节（γ≈2.2 查表）。</summary>
+    /// <summary>驱动出口：预乘线性光强 → PWM 占空比字节（线性量化，不叠加显示 gamma）。</summary>
     public RgbColor ToPwm() =>
         new(ToPwmByte(R), ToPwmByte(G), ToPwmByte(B), 255);
 
@@ -105,15 +104,11 @@ public readonly record struct LinearRgba(float R, float G, float B, float A)
         return table;
     }
 
-    private static byte[] BuildLinearToPwm(float gamma)
+    private static byte[] BuildLinearToPwm()
     {
         var table = new byte[LutSize];
-        float inv = 1f / gamma;
         for (int i = 0; i < table.Length; i++)
-        {
-            float c = i / (float)(LutSize - 1);
-            table[i] = RgbColor.ToByte(MathF.Pow(c, inv) * 255f);
-        }
+            table[i] = RgbColor.ToByte(i / (float)(LutSize - 1) * 255f);
         return table;
     }
 }

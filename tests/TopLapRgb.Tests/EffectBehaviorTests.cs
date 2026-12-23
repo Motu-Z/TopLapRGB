@@ -61,6 +61,34 @@ public class EffectBehaviorTests
     }
 
     [Fact]
+    public void ScreenAmbientEffect_HsvSaturationBoostsLowSaturationBlue()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var screen = new StubScreen { Color = new RgbColor(190, 210, 235, 255) };
+        var effect = Configure(new ScreenAmbientEffect(), new()
+        {
+            ["style"] = "average",
+            ["smoothing"] = "0",
+            ["saturation"] = "1.5",
+            ["brightness"] = "1",
+            ["minBrightness"] = "0",
+            ["ignoreBlackBars"] = "true",
+        });
+        var frame = new RgbColor[leds.Length];
+        effect.Render(frame, new EffectContext(0, 0, leds, null, screen));
+        var c = frame[0];
+        static float Sat(RgbColor x) =>
+            (MathF.Max(x.R, MathF.Max(x.G, x.B)) - MathF.Min(x.R, MathF.Min(x.G, x.B))) /
+            MathF.Max(1f, MathF.Max(x.R, MathF.Max(x.G, x.B)));
+
+        // s^(1/saturation^2) 幂律放大：saturation=1.5 时 exp≈0.444，浅蓝饱和度约 0.191→0.481。
+        Assert.True(Sat(c) > Sat(screen.Color) * 2.2f,
+            $"饱和度未明显提高: {Sat(screen.Color):F3} -> {Sat(c):F3}");
+        Assert.True(c.R < 140, $"低通道未明显下降: {c.R} vs {screen.Color.R}");
+        Assert.InRange(c.B, 233, 235); // 最高通道（明度）基本保持
+    }
+
+    [Fact]
     public void ScreenAmbientEffect_FloatSmoothingConvergesBeyondByteQuantization()
     {
         var leds = TestLayouts.Generic().Leds;
