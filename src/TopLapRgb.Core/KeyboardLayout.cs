@@ -56,6 +56,29 @@ public sealed class KeyboardLayout
 
     public static KeyboardLayout LoadFile(string path) => FromJson(File.ReadAllText(path));
 
+    /// <summary>为按灯寻址的辅灯设备生成单行线性布局，每灯一个 Zone。</summary>
+    public static KeyboardLayout CreateLinearZones(string id, string name, int count)
+    {
+        if (count <= 0) throw new ArgumentOutOfRangeException(nameof(count));
+        var zones = new ZoneInfo[count];
+        var leds = new LedPoint[count];
+        for (int i = 0; i < count; i++)
+        {
+            zones[i] = new ZoneInfo(i, $"Z{i}");
+            leds[i] = new LedPoint(i, $"L{i}", $"L{i + 1}", (i + 0.5f) / count, 0.5f, 1f / count, 1f,
+                i, 0, i, 1, 0, count);
+        }
+        return new KeyboardLayout
+        {
+            Id = id,
+            Name = name,
+            Width = count,
+            Height = 1,
+            Zones = zones,
+            Leds = leds,
+        };
+    }
+
     private static JsonDocument ParseDocument(string json)
     {
         try

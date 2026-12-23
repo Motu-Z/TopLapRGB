@@ -5,6 +5,7 @@ using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
+using TopLapRgb.Platform.Windows.LampArray;
 
 namespace TopLapRgb.App;
 
@@ -170,7 +171,7 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog)];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new LampArrayDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
@@ -180,23 +181,24 @@ internal static class Program
         using var rawInput = new RawInputKeyboard(layout);
 
         var devices = new List<ILightingDevice>();
-        var opened = new List<(ILightingDevice Device, string LeaseWarning)>();
-        string? deviceMessage = null;
+        var opened = new List<(ILightingDevice Device, string LeaseWarning, KeyboardLayout Layout)>();
+        var deviceMessages = new List<string>();
         foreach (var entry in drivers)
         {
             int before = devices.Count;
             bool ok = entry.TryOpen(layout, devices, out string detail);
             if (ok)
             {
-                if (devices.Count > before) deviceMessage = detail;
+                if (devices.Count > before && !string.IsNullOrEmpty(detail)) deviceMessages.Add(detail);
             }
             else if (!string.IsNullOrEmpty(detail))
             {
-                deviceMessage = detail;
+                deviceMessages.Add(detail);
             }
             string warning = entry.LeaseWarning ?? "";
-            for (int i = before; i < devices.Count; i++) opened.Add((devices[i], warning));
+            for (int i = before; i < devices.Count; i++) opened.Add((devices[i], warning, SelectDeviceLayout(devices[i], layout)));
         }
+        string? deviceMessage = deviceMessages.Count > 0 ? string.Join("；", deviceMessages) : null;
         string leaseWarning = string.Join("; ", opened.Select(o => o.LeaseWarning).Where(w => w.Length > 0).Distinct());
         var activeDevices = opened.Select(o => o.Device).ToList();
 
@@ -237,7 +239,7 @@ internal static class Program
         var deviceOptions = opened.Select(o => new RuntimeDeviceOptions
         {
             Device = o.Device,
-            Layout = layout,
+            Layout = o.Layout,
             Firmware = o.Device.Firmware,
             LeaseWarning = o.LeaseWarning,
         }).ToList();
@@ -456,6 +458,21 @@ internal static class Program
 
     private static void OpenBrowser(string url, bool openInAppWindow) =>
         ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => Console.Error.WriteLine(msg));
+
+    private static KeyboardLayout SelectDeviceLayout(ILightingDevice device, KeyboardLayout keyboardLayout)
+    {
+        DeviceCapabilities caps = device.Capabilities;
+        if (caps.ZoneCount <= 0) return keyboardLayout;
+        if (caps.Role == DeviceRole.LampArray)
+            return KeyboardLayout.CreateLinearZones($"lamp-array-{caps.ZoneCount}", $"LampArray ({caps.ZoneCount})", caps.ZoneCount);
+        if (caps.Role is DeviceRole.Logo or DeviceRole.LightBar)
+        {
+            string kind = caps.Role == DeviceRole.Logo ? "logo" : "lightbar";
+            string label = caps.Role == DeviceRole.Logo ? "Logo" : $"LightBar ({caps.ZoneCount})";
+            return KeyboardLayout.CreateLinearZones($"ec-{kind}-{caps.ZoneCount}", label, caps.ZoneCount);
+        }
+        return keyboardLayout;
+    }
 
     private static string FindLayoutFile(string[] args, IDeviceDriverEntry[] drivers)
     {

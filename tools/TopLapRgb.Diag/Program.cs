@@ -127,6 +127,7 @@ internal static class Program
         IDiagDriverHook hook = DiagDriverHooks.Resolve(descriptors);
         var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices.json"));
         var ec = hook.ReadEc(ecReader, ecCapabilityAddress);
+        var ecLogo = hook.ReadEcLogo(ecReader);
         var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error, dmiInfo.BiosVersion);
 
         var devices = new List<DiagDevice>(descriptors.Count);
@@ -211,7 +212,8 @@ internal static class Program
             dmi,
             layout,
             whitelist,
-            physical);
+            physical,
+            ecLogo);
     }
 
     private static string ResolveLayoutName(string repositoryRoot, string requestedLayout, bool layoutSpecified,
@@ -429,6 +431,10 @@ internal static class Program
         else
         {
             Console.WriteLine($"  EC {ec.Address} 能力字节: 读取失败（需要管理员权限或 ACPI 驱动不可用）");
+        }
+        if (report.EcLogo is { } logo)
+        {
+            Console.WriteLine($"  EC Logo: 工程 {logo.ProjectId} · 支持={logo.Supported} · 亮度档={logo.Brightness} · 效果={logo.Effect} · 呼吸色={logo.BreathingColor} · RGB raw={logo.RgbRaw}");
         }
         if (dmi.DmiBoard != null || dmi.BoardManufacturer != null || dmi.BoardProduct != null)
         {

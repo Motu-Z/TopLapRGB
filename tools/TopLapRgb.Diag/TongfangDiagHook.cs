@@ -18,6 +18,7 @@ internal interface IDiagDriverHook
     string? DeviceNote(HidDeviceDescriptor descriptor, string group);
     string? ProtocolName(HidDeviceDescriptor descriptor);
     EcReport ReadEc(IEcByteReader? ecReader, int address);
+    EcLogoReport? ReadEcLogo(IEcByteReader? ecReader);
     ProbeReport RunProbe(IEcByteReader? ecReader);
     int? KeyOffset(string keyId);
 }
@@ -43,6 +44,8 @@ internal sealed class EmptyDiagDriverHook : IDiagDriverHook
     public string? ProtocolName(HidDeviceDescriptor descriptor) => null;
 
     public EcReport ReadEc(IEcByteReader? ecReader, int address) => new($"0x{address:X}", false, null, null);
+
+    public EcLogoReport? ReadEcLogo(IEcByteReader? ecReader) => null;
 
     public ProbeReport RunProbe(IEcByteReader? ecReader) =>
         new(null, false, null, null, null, null, "未检测到匹配的设备驱动", null, null);
@@ -108,6 +111,14 @@ internal sealed class TongfangDiagHook : IDiagDriverHook
         var reader = ecReader ?? new AcpiDriverEcReader();
         bool readable = reader.TryReadByte(address, out byte value);
         return new EcReport($"0x{address:X}", readable, readable ? $"0x{value:X2}" : null, readable ? (value & 0x04) != 0 : null);
+    }
+
+    public EcLogoReport? ReadEcLogo(IEcByteReader? ecReader)
+    {
+        var reader = ecReader ?? new AcpiDriverEcReader();
+        if (!EcLogoDevice.TryReadStatus(reader, out EcLogoStatus status)) return null;
+        return new EcLogoReport($"0x{status.ProjectId:X2}", status.Supported, status.Brightness, status.Effect,
+            status.BreathingColor, $"0x{status.Red:X2}/0x{status.Green:X2}/0x{status.Blue:X2}");
     }
 
     public ProbeReport RunProbe(IEcByteReader? ecReader) =>

@@ -13,7 +13,8 @@ internal sealed record DiagReport(
     [property: JsonPropertyName("dmi")] DmiReport Dmi,
     [property: JsonPropertyName("layout")] LayoutReport Layout,
     [property: JsonPropertyName("whitelist")] WhitelistReport Whitelist,
-    [property: JsonPropertyName("physical_params")] PhysicalParamsReport PhysicalParams);
+    [property: JsonPropertyName("physical_params")] PhysicalParamsReport PhysicalParams,
+    [property: JsonPropertyName("ec_logo")] EcLogoReport? EcLogo = null);
 
 internal sealed record DiagDevice(
     [property: JsonPropertyName("vid")] string Vid,
@@ -121,6 +122,14 @@ internal sealed record EcReport(
     [property: JsonPropertyName("readable")] bool Readable,
     [property: JsonPropertyName("capability_byte")] string? CapabilityByte,
     [property: JsonPropertyName("support_bit2")] bool? SupportBit2);
+
+internal sealed record EcLogoReport(
+    [property: JsonPropertyName("project_id")] string ProjectId,
+    [property: JsonPropertyName("supported")] bool Supported,
+    [property: JsonPropertyName("brightness")] int Brightness,
+    [property: JsonPropertyName("effect")] string Effect,
+    [property: JsonPropertyName("breathing_color")] int BreathingColor,
+    [property: JsonPropertyName("rgb_raw")] string RgbRaw);
 
 internal sealed record DmiReport(
     [property: JsonPropertyName("board_manufacturer")] string? BoardManufacturer,

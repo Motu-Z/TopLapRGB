@@ -12,12 +12,22 @@ public interface IEcByteReader
     bool TryReadByte(int address, out byte value);
 }
 
-public sealed class AcpiDriverEcReader : IEcByteReader
+public interface IEcByteWriter
+{
+    bool TryWriteByte(int address, byte value);
+}
+
+public interface IEcByteAccess : IEcByteReader, IEcByteWriter
+{
+}
+
+public sealed class AcpiDriverEcReader : IEcByteAccess
 {
     private const uint GenericReadWrite = 0xC0000000;
     private const uint FileShareReadWrite = 3;
     private const uint OpenExisting = 3;
     private const uint IoctlEcRead = 0x9C40A488;
+    private const uint IoctlEcWrite = 0x9C40A48C;
 
     public bool TryReadByte(int address, out byte value)
     {
@@ -32,6 +42,25 @@ public sealed class AcpiDriverEcReader : IEcByteReader
             if (!DeviceIoControl(handle, IoctlEcRead, input, 4, output, 4, out _, IntPtr.Zero)) return false;
             value = (byte)BitConverter.ToUInt32(output, 0);
             return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public bool TryWriteByte(int address, byte value)
+    {
+        if (address < 0 || address > ushort.MaxValue) return false;
+        try
+        {
+            using var handle = CreateFileW("\\\\.\\ACPIDriver", GenericReadWrite, FileShareReadWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            if (handle.IsInvalid) return false;
+            byte[] input = new byte[8];
+            BitConverter.GetBytes((uint)address).CopyTo(input, 0);
+            BitConverter.GetBytes((uint)value).CopyTo(input, 4);
+            byte[] output = new byte[4];
+            return DeviceIoControl(handle, IoctlEcWrite, input, 8, output, 4, out _, IntPtr.Zero);
         }
         catch
         {

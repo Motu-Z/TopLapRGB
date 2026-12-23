@@ -24,7 +24,7 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     {
         if (!TryMapToLeaseName(key, out string? leaseName))
             return new DeviceLeaseAcquireResult(false, null,
-                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘规范键 hid:048D:<PID>:FF03:<Interface>）");
+                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘或 MRO57 EC Logo 规范键）");
         if (!TongfangDeviceLease.TryAcquire(leaseName!, wait, out var inner, out string message) || inner == null)
             return new DeviceLeaseAcquireResult(false, null, string.IsNullOrEmpty(message) ? "设备租约获取失败" : message);
         return new DeviceLeaseAcquireResult(true, new TongfangLease(key, inner), "");
@@ -33,16 +33,23 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     private bool TryMapToLeaseName(DeviceKey key, out string? leaseName)
     {
         leaseName = null;
+        if (string.Equals(key.Value, EcLogoDevice.KeyValue, StringComparison.Ordinal))
+        {
+            leaseName = _leasePrefix + "." + LeaseHash(key.Value);
+            return true;
+        }
         if (!TongfangDeviceKeyFormat.TryParse(key.Value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
             return false;
         if (vendorId != TongfangIds.VendorId) return false;
         if (!HidKeyboardScoring.IsPerKeyKeyboard(productId)) return false;
         if (usagePage != TongfangIds.PerKeyUsagePage) return false;
         // 租约名按规范 DeviceKey 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名。
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.Value)))[..16].ToLowerInvariant();
-        leaseName = _leasePrefix + "." + hash;
+        leaseName = _leasePrefix + "." + LeaseHash(key.Value);
         return true;
     }
+
+    private static string LeaseHash(string key) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
 
     private sealed class TongfangLease : IDeviceLease
     {
