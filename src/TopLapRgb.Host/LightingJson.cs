@@ -35,7 +35,10 @@ internal sealed record ShutdownEventPayload(string Type);
 internal sealed record CalibrationStartRequest(string Mode);
 internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null);
 internal sealed record CalibrationExportRequest(string? Note = null);
-internal sealed record CalibrationExportResponse(string FileName, string Markdown, CalibrationDiff Diff);
+internal sealed record CalibrationExportResponse(string FileName, string Markdown, CalibrationDiff Diff, string LayoutPatch);
+internal sealed record CalibrationLayoutSummaryPayload(string Id, string Name);
+internal sealed record CalibrationLayoutRequest(string? LayoutId = null, string? LayoutJson = null);
+internal sealed record CalibrationLayoutResponse(LayoutPayload Layout, CalibrationEventPayload Event);
 internal sealed record CalibrationEventPayload(
     string Type,
     string Phase,
@@ -51,7 +54,15 @@ internal sealed record CalibrationEventPayload(
     int? VerifyOffset = null,
     string? VerifyExpectedKeyId = null,
     string? VerifyError = null,
-    IReadOnlyList<CalibrationVerifyEntry>? VerifyResults = null);
+    IReadOnlyList<CalibrationVerifyEntry>? VerifyResults = null,
+    string? LayoutId = null,
+    string? LayoutName = null,
+    string? CurrentKeyId = null,
+    string? CurrentKeyLabel = null,
+    Dictionary<string, int>? KeyOverrides = null,
+    IReadOnlyList<CalibrationConflict>? Conflicts = null,
+    IReadOnlyList<CalibrationUnlitKey>? UnlitLayoutKeys = null,
+    Dictionary<string, int>? LocalOverrides = null);
 
 /// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、4 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
 [JsonSourceGenerationOptions(
@@ -71,6 +82,8 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(List<LayerState>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 [JsonSerializable(typeof(Dictionary<int, string>))]
+[JsonSerializable(typeof(Dictionary<string, int>))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, int>))]
 [JsonSerializable(typeof(int[]))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(HotkeyConfig))]
@@ -97,7 +110,15 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(CalibrationStepRequest))]
 [JsonSerializable(typeof(CalibrationExportRequest))]
 [JsonSerializable(typeof(CalibrationExportResponse))]
+[JsonSerializable(typeof(CalibrationLayoutSummaryPayload))]
+[JsonSerializable(typeof(List<CalibrationLayoutSummaryPayload>))]
+[JsonSerializable(typeof(CalibrationLayoutRequest))]
+[JsonSerializable(typeof(CalibrationLayoutResponse))]
 [JsonSerializable(typeof(CalibrationEventPayload))]
+[JsonSerializable(typeof(CalibrationConflict))]
+[JsonSerializable(typeof(CalibrationUnlitKey))]
+[JsonSerializable(typeof(IReadOnlyList<CalibrationConflict>))]
+[JsonSerializable(typeof(IReadOnlyList<CalibrationUnlitKey>))]
 [JsonSerializable(typeof(CalibrationDiff))]
 [JsonSerializable(typeof(CalibrationDiffAdded))]
 [JsonSerializable(typeof(CalibrationDiffRemapped))]

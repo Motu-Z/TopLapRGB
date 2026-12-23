@@ -1,4 +1,5 @@
 using KeySlotFinder;
+using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
@@ -95,6 +96,59 @@ public class KeySlotFinderTests
         Assert.Contains(issues, i => i.Kind == "multi_offset_key");
         Assert.Contains(issues, i => i.Kind == "multi_key_offset");
         Assert.Contains(issues, i => i.Kind == "ref_conflict");
+    }
+
+    [Fact]
+    public void ParseArgs_AcceptsOptionalLayoutAndLayoutOnlyMode()
+    {
+        var layoutOnly = Program.ParseArgs(["--layout", "layouts/tongfang-ansi-101.json"]);
+        Assert.Null(layoutOnly.Error);
+        Assert.Equal("layouts/tongfang-ansi-101.json", layoutOnly.LayoutPath);
+        Assert.False(layoutOnly.ScanAll);
+        Assert.Empty(layoutOnly.VerifyTokens);
+
+        var withVerify = Program.ParseArgs(["--layout=my.json", "--verify", "Enter"]);
+        Assert.Null(withVerify.Error);
+        Assert.Equal("my.json", withVerify.LayoutPath);
+        Assert.Single(withVerify.VerifyTokens);
+
+        Assert.NotNull(Program.ParseArgs(["--layout"]).Error);
+        Assert.NotNull(Program.ParseArgs(["--layout="]).Error);
+    }
+
+    [Fact]
+    public void BuildLayoutTargets_OrdersByYXAndFlagsUnmappedKeys()
+    {
+        var layout = KeyboardLayout.FromJson("""
+        {
+          "id": "mini", "name": "Mini", "width": 2, "height": 2,
+          "zones": [{ "id": 0, "name": "main" }],
+          "leds": [
+            { "index": 0, "id": "Space", "label": "Space", "x": 0.5, "y": 0.8, "width": 0.5, "height": 0.1, "zone": 0 },
+            { "index": 1, "id": "Enter", "label": "Enter", "x": 0.9, "y": 0.2, "width": 0.1, "height": 0.1, "zone": 0 },
+            { "index": 2, "id": "Q", "label": "Q", "x": 0.1, "y": 0.2, "width": 0.1, "height": 0.1, "zone": 0 },
+            { "index": 3, "id": "Insert", "label": "Insert", "x": 0.1, "y": 0.5, "width": 0.1, "height": 0.1, "zone": 0 }
+          ]
+        }
+        """);
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Q"] = 61,
+            ["Enter"] = 345,
+            ["Space"] = 169,
+        };
+
+        var targets = Program.BuildLayoutTargets(layout, map);
+        Assert.Equal(["Q", "Enter", "Insert", "Space"], targets.Select(t => t.RawToken).ToArray());
+        Assert.Equal(61, targets[0].Offset);
+        Assert.Null(targets[2].Offset);
+        Assert.NotNull(targets[2].Error);
+        Assert.Equal(169, targets[3].Offset);
+
+        var labels = Program.BuildLayoutOffsetLabels(layout);
+        Assert.Equal("Q", labels[61]);
+        Assert.Equal("Enter", labels[345]);
+        Assert.Contains("ShiftL", labels[29]);
     }
 
     [Fact]

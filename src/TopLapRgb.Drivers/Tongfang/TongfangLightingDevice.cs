@@ -6,17 +6,23 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
 {
     public const string Id = "tongfang";
 
+    private readonly KeyboardLayout _layout;
     private readonly TongfangKeyboard _keyboard;
     private readonly TongfangOutputPipeline _pipeline;
-    private readonly TongfangSlotProfile _profile;
+    private readonly KeyOverrideStore _overrideStore;
+    private TongfangSlotProfile _profile;
+    private IReadOnlyDictionary<string, int> _keyOverrides;
 
     public TongfangLightingDevice(KeyboardLayout layout, TongfangKeyboard keyboard, DeviceKey key,
-        HwCapability capability = HwCapability.PerKey)
+        HwCapability capability = HwCapability.PerKey, KeyOverrideStore? overrideStore = null)
     {
+        _layout = layout;
         _keyboard = keyboard;
         Key = key;
-        _pipeline = new TongfangOutputPipeline(layout, capability, keyboard);
-        _profile = TongfangKeyMap.ForLayout(layout);
+        _overrideStore = overrideStore ?? KeyOverrideStore.Default;
+        _keyOverrides = _overrideStore.Load(key);
+        _pipeline = new TongfangOutputPipeline(layout, capability, keyboard, keyOverrides: _keyOverrides);
+        _profile = TongfangKeyMap.ForLayout(layout, _keyOverrides);
         Capabilities = LightingDeviceCapabilities.For(capability);
     }
 
@@ -80,6 +86,19 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
     }
 
     public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>(_profile.Mirrors.Values);
+
+    public IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout) =>
+        TongfangKeyMap.BuildKeyMap(layout, _keyOverrides);
+
+    public IReadOnlySet<int> GetMirrorOffsetsForLayout(KeyboardLayout layout) =>
+        new HashSet<int>(TongfangKeyMap.ForLayout(layout, _keyOverrides).Mirrors.Values);
+
+    public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
+    {
+        _keyOverrides = new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+        _profile = TongfangKeyMap.ForLayout(_layout, _keyOverrides);
+        _pipeline.ReloadKeyOverrides(_keyOverrides);
+    }
 
     public bool HandBackBestEffort() => _keyboard.HandBackBestEffort();
 

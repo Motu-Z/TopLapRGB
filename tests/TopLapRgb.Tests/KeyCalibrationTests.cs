@@ -1,4 +1,4 @@
-using TopLapRgb.Core;
+﻿using TopLapRgb.Core;
 using Xunit;
 
 namespace TopLapRgb.Tests;
@@ -284,6 +284,117 @@ public class KeyCalibrationTests
         Assert.Equal(5, root.GetProperty("mirrors").GetProperty("1").GetInt32());
         Assert.Equal([13], root.GetProperty("unmapped_slots").EnumerateArray().Select(e => e.GetInt32()).ToArray());
         Assert.Equal(["C"], root.GetProperty("unlit_keys").EnumerateArray().Select(e => e.GetString() ?? string.Empty).ToArray());
+    }
+
+    private static KeyboardLayout MiniLayout() => KeyboardLayout.FromJson("""
+        {
+          "id": "mini", "name": "Mini", "width": 1, "height": 1,
+          "zones": [{ "id": 0, "name": "main" }],
+          "leds": [
+            { "index": 0, "id": "Space", "label": "Space", "x": 0.5, "y": 0.8, "width": 0.2, "height": 0.1, "zone": 0 },
+            { "index": 1, "id": "W", "label": "W", "x": 0.5, "y": 0.2, "width": 0.1, "height": 0.1, "zone": 0 },
+            { "index": 2, "id": "Q", "label": "Q", "x": 0.1, "y": 0.2, "width": 0.1, "height": 0.1, "zone": 0 },
+            { "index": 3, "id": "Insert", "label": "Insert", "x": 0.1, "y": 0.5, "width": 0.1, "height": 0.1, "zone": 0 }
+          ]
+        }
+        """);
+
+    [Fact]
+    public void LayoutMode_SweepsInYXOrder_AndRecordsOverridesConflictsAndUnlit()
+    {
+        var layout = MiniLayout();
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Q"] = 61,
+            ["W"] = 65,
+            ["Space"] = 169,
+        };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        var snap = session.TransitionToSweep(KeyCalibrationMode.Layout);
+        Assert.Equal(KeyCalibrationPhase.Sweep, snap.Phase);
+        Assert.Equal(4, snap.Total);
+        Assert.Equal("Q", snap.CurrentKeyId);
+        Assert.Equal(61, snap.CurrentOffset);
+
+        snap = session.ConfirmLayoutKey();
+        Assert.Equal("W", snap.CurrentKeyId);
+
+        snap = session.RecordLayoutWrong("E");
+        Assert.Equal("Insert", snap.CurrentKeyId);
+        Assert.Null(snap.CurrentOffset);
+        Assert.Contains(snap.Conflicts!, c => c.Kind == "slot_conflict" && c.Offset == 65 && c.ActualKeyId == "E");
+        Assert.Contains(snap.Conflicts!, c => c.Kind == "duplicate_binding" && c.Offset == 65);
+
+        snap = session.RecordLayoutUnlit();
+        Assert.Equal("Space", snap.CurrentKeyId);
+
+        snap = session.ConfirmLayoutKey();
+        Assert.Equal(KeyCalibrationPhase.Result, snap.Phase);
+        Assert.Equal(61, snap.KeyOverrides!["Q"]);
+        Assert.Equal(65, snap.KeyOverrides!["E"]);
+        Assert.Equal(169, snap.KeyOverrides!["Space"]);
+        Assert.Contains(snap.UnlitLayoutKeys!, u => u.KeyId == "Insert");
+
+        snap = session.Back();
+        Assert.Equal(KeyCalibrationPhase.Sweep, snap.Phase);
+        Assert.Equal("Space", snap.CurrentKeyId);
+    }
+
+    [Fact]
+    public void VerifyFlow_SupportsCandidateInputAndSlotStepping()
+    {
+        var layout = MiniLayout();
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Q"] = 61,
+            ["W"] = 65,
+            ["Space"] = 169,
+        };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.TransitionToVerify();
+        var snap = session.ResolveVerifyTarget("Q");
+        Assert.Equal(61, snap.VerifyOffset);
+        Assert.Equal("Q", snap.VerifyExpectedKeyId);
+
+        snap = session.StepVerifyTarget(1);
+        Assert.Equal(65, snap.VerifyOffset);
+        Assert.Equal("Q", snap.VerifyExpectedKeyId);
+
+        snap = session.ResolveVerifyCandidate("69");
+        Assert.Equal(69, snap.VerifyOffset);
+        Assert.Equal("Q", snap.VerifyExpectedKeyId);
+        Assert.Null(snap.VerifyError);
+
+        snap = session.ResolveVerifyCandidate("2");
+        Assert.Contains("步长", snap.VerifyError);
+
+        snap = session.RecordVerify("ok", null);
+        Assert.Equal(69, snap.KeyOverrides!["Q"]);
+    }
+
+    [Fact]
+    public void ExportReportDetailed_EmitsLayoutPatchJson()
+    {
+        var layout = MiniLayout();
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Q"] = 61, ["W"] = 65 };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.TransitionToSweep(KeyCalibrationMode.Layout);
+        session.ConfirmLayoutKey();
+        session.RecordLayoutWrong("E");
+        session.Skip();
+
+        var ctx = new CalibrationDeviceContext("Board", "Model", "BIOS", "048D:600B", "FF03", "0x22");
+        CalibrationExportResult result = session.ExportReportDetailed(ctx, "note");
+        using var doc = System.Text.Json.JsonDocument.Parse(result.LayoutPatchJson);
+        var root = doc.RootElement;
+        Assert.Equal("mini", root.GetProperty("layout_id").GetString());
+        Assert.Equal("Mini", root.GetProperty("layout_name").GetString());
+        Assert.Equal(61, root.GetProperty("slot_overrides").GetProperty("Q").GetInt32());
+        Assert.Equal(65, root.GetProperty("slot_overrides").GetProperty("E").GetInt32());
+        Assert.Contains("布局校准结果", result.Markdown);
     }
 
     [Fact]

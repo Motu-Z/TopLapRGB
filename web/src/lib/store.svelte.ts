@@ -217,6 +217,14 @@ class AppStore {
     verifyExpectedKeyId: null,
     verifyError: null,
     verifyResults: [],
+    layoutId: null,
+    layoutName: null,
+    currentKeyId: null,
+    currentKeyLabel: null,
+    keyOverrides: null,
+    conflicts: null,
+    unlitLayoutKeys: null,
+    localOverrides: null,
   });
   capabilities = $state<Capabilities>({
     audioAvailable: false,
@@ -646,6 +654,14 @@ class AppStore {
       verifyExpectedKeyId: typeof ev.verifyExpectedKeyId === 'string' ? ev.verifyExpectedKeyId : null,
       verifyError: typeof ev.verifyError === 'string' ? ev.verifyError : null,
       verifyResults: Array.isArray(ev.verifyResults) ? ev.verifyResults : [],
+      layoutId: typeof ev.layoutId === 'string' ? ev.layoutId : null,
+      layoutName: typeof ev.layoutName === 'string' ? ev.layoutName : null,
+      currentKeyId: typeof ev.currentKeyId === 'string' ? ev.currentKeyId : null,
+      currentKeyLabel: typeof ev.currentKeyLabel === 'string' ? ev.currentKeyLabel : null,
+      keyOverrides: ev.keyOverrides && typeof ev.keyOverrides === 'object' ? ev.keyOverrides : null,
+      conflicts: Array.isArray(ev.conflicts) ? ev.conflicts : null,
+      unlitLayoutKeys: Array.isArray(ev.unlitLayoutKeys) ? ev.unlitLayoutKeys : null,
+      localOverrides: ev.localOverrides && typeof ev.localOverrides === 'object' ? ev.localOverrides : null,
     };
   }
 
@@ -665,6 +681,14 @@ class AppStore {
       verifyExpectedKeyId: null,
       verifyError: null,
       verifyResults: [],
+      layoutId: null,
+      layoutName: null,
+      currentKeyId: null,
+      currentKeyLabel: null,
+      keyOverrides: null,
+      conflicts: null,
+      unlitLayoutKeys: null,
+      localOverrides: null,
     };
   }
 
@@ -1346,6 +1370,7 @@ class AppStore {
   diagSnapshot(): string {
     return JSON.stringify({
       app: 'TopLapRGB',
+      appVersion: this.appVersion || null,
       timestamp: new Date().toISOString(),
       hwCap: this.hwCap,
       powerEnv: this.powerEnv,
@@ -1360,12 +1385,22 @@ class AppStore {
       useGlobalInput: this.useGlobalInput,
       layout: this.layout?.id ?? null,
       keyCount: this.keys.length,
-      layerCount: this.layers.length,
+      device: {
+        driverId: this.device.driverId,
+        key: this.device.key,
+        layoutId: this.device.layoutId,
+        layoutName: this.device.layoutName,
+      },
+      server: {
+        preferredPort: this.serverInfo.preferredPort,
+        actualPort: this.serverInfo.actualPort,
+        portFallback: this.serverInfo.portFallback,
+      },
+      layers: this.layers.map((l) => ({ fxId: l.fxId, enabled: l.enabled })),
       firmwareSupported: !!this.firmware?.supported,
       firmwarePreset: this.firmware?.activePreset ?? null,
       capabilities: this.capabilities,
       online: this.online,
-      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
     }, null, 2);
   }
 

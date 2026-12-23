@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -571,6 +571,57 @@ public class HostRuntimeTests
         Assert.True(device.SoftwareStreaming);
         Assert.Contains(Snapshot(logs), l => l.Contains("输入监听不可用"));
         await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_Calibration_ApplyOverridesPersistsAndRestoreClears()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-runtime-overrides-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = TestLayouts.Generic();
+            var state = StaticLayerState(30, 1);
+            var device = new FakeRecoveryLightingDevice();
+            var store = new KeyOverrideStore(dir);
+            await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+            {
+                Layout = layout,
+                State = state,
+                Device = device,
+                Audio = new StubAudio(),
+                Screen = new StubScreen(),
+                Telemetry = new StubTelemetry(),
+                FrameDemand = () => true,
+                KeyOverrideStore = store,
+            });
+            runtime.Start();
+            Assert.True(runtime.StartCalibration(KeyCalibrationMode.Check, out _, out string? error), error);
+            Assert.True(runtime.StepCalibration("to_sweep", "layout", null, null, out var snap, out error), error);
+            Assert.Equal(KeyCalibrationMode.Layout, snap.Mode);
+            Assert.Equal("Esc", snap.CurrentKeyId);
+
+            Assert.True(runtime.StepCalibration("layout_ok", null, null, null, out snap, out error), error);
+            Assert.True(runtime.StepCalibration("apply_overrides", null, null, null, out snap, out error), error);
+            Assert.NotNull(snap.LocalOverrides);
+            Assert.Equal(21, snap.LocalOverrides!["Esc"]);
+            Assert.Equal(21, device.LastOverrides["Esc"]);
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+            Assert.True(File.Exists(store.GetPath(device.Key)));
+
+            Assert.True(runtime.StepCalibration("restore_defaults", null, null, null, out snap, out error), error);
+            Assert.NotNull(snap.LocalOverrides);
+            Assert.Empty(snap.LocalOverrides!);
+            Assert.Empty(snap.KeyOverrides!);
+            Assert.Empty(device.LastOverrides);
+            Assert.False(File.Exists(store.GetPath(device.Key)));
+
+            runtime.StopCalibration();
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
     }
 
     [Fact]

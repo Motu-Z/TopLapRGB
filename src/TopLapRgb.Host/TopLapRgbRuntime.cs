@@ -35,6 +35,7 @@ public sealed class TopLapRgbRuntimeOptions
     public Func<bool>? FrameDemand { get; init; }
     public Func<ILightingDevice?, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Func<LightingState, CancellationToken, Task>? StatePersistAsync { get; init; }
+    public KeyOverrideStore? KeyOverrideStore { get; init; }
 }
 
 /// <summary>无头运行时：管理引擎、帧循环、硬件与信号源安全交接，不依赖 ASP.NET Core。</summary>
@@ -57,6 +58,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private const int InputReleaseAll = -2;
 
     private readonly KeyboardLayout _layout;
+    private KeyboardLayout _calibrationLayout;
+    private readonly KeyOverrideStore _keyOverrideStore;
     private readonly LightingEngine _engine;
     private readonly IFirmwareController _firmware;
     private readonly SystemPowerStatusMonitor? _power;
@@ -132,6 +135,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
         _layout = options.Layout;
+        _calibrationLayout = options.Layout;
+        _keyOverrideStore = options.KeyOverrideStore ?? KeyOverrideStore.Default;
         _state = options.State;
         _firmware = options.Firmware ?? options.Device?.Firmware ?? NullFirmwareController.Instance;
         _device = options.Device;

@@ -503,12 +503,26 @@
               <p class="set-note">{store.t('setSecBackupDesc')}</p>
             </div>
             <div class="set-inline-actions">
-              <button type="button" class="set-btn" onclick={handleExport}>{store.t('exportCfg')}</button>
               <button type="button" class="set-btn" onclick={() => fileInput?.click()}>{store.t('importCfg')}</button>
+              <button type="button" class="set-btn" onclick={handleExport}>{store.t('exportCfg')}</button>
               <input type="file" bind:this={fileInput} accept="application/json,.json" hidden onchange={handleImport} />
             </div>
           </div>
         </div>
+
+        {#if store.capabilities.supportsCalibration}
+          <div class="card set-section">
+            <div class="set-row-head">
+              <div class="set-label-col">
+                <h2>{store.t('setSecCalibration')}</h2>
+                <p class="set-note">{store.t('setSecCalibrationDesc')}</p>
+              </div>
+              <div class="set-inline-actions">
+                <button type="button" class="set-btn" onclick={() => calOpen = true}>{store.t('calOpenBtn')}</button>
+              </div>
+            </div>
+          </div>
+        {/if}
 
         <div class="card set-section">
           <div class="set-row-head">
@@ -517,13 +531,7 @@
               <p class="set-note">{store.t('setSecDiagnosticsDesc')}</p>
             </div>
             <div class="set-inline-actions">
-              <button type="button" class="set-btn" onclick={() => diagOpen = !diagOpen}>
-                {diagOpen ? store.t('setDiagHide') : store.t('setDiagPreview')}
-              </button>
               <button type="button" class="set-btn" onclick={copyDiag}>{store.t('setDiagCopy')}</button>
-              {#if store.capabilities.supportsCalibration}
-                <button type="button" class="set-btn" onclick={() => calOpen = true}>{store.t('calOpenBtn')}</button>
-              {/if}
               <a
                 class="set-btn"
                 href="https://github.com/Motu-Z/TopLapRGB/issues/new?template=app_report.yml"
@@ -536,6 +544,10 @@
               </a>
             </div>
           </div>
+          <button type="button" class="diag-toggle" aria-expanded={diagOpen} onclick={() => diagOpen = !diagOpen}>
+            <span>{diagOpen ? store.t('setDiagHide') : store.t('setDiagToggle')}</span>
+            <svg class="diag-toggle-arrow" class:is-open={diagOpen} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          </button>
           {#if diagOpen}
             <pre class="diag-preview">{diagJson}</pre>
           {/if}

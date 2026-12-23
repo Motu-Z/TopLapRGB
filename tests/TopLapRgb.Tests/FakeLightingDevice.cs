@@ -1,4 +1,4 @@
-using TopLapRgb.Core;
+﻿using TopLapRgb.Core;
 
 namespace TopLapRgb.Tests;
 
@@ -142,6 +142,8 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     private int _exitIdleCalls;
     private int _enterIdleCalls;
     private int _rawWrites;
+    private int _applyOverrideCalls;
+    private IReadOnlyDictionary<string, int> _overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
     public DeviceKey Key { get; } = new("hid:FAKE:0002:0:0");
     public string DriverId => "fake-recovery";
@@ -152,6 +154,8 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     public int ExitIdleCalls => Volatile.Read(ref _exitIdleCalls);
     public int EnterIdleCalls => Volatile.Read(ref _enterIdleCalls);
     public int RawWrites => Volatile.Read(ref _rawWrites);
+    public int ApplyOverrideCalls => Volatile.Read(ref _applyOverrideCalls);
+    public IReadOnlyDictionary<string, int> LastOverrides => _overrides;
     public int RawFrameSize => 512;
     public int RawSlotStride => 4;
     public int RawFirstSlotOffset => 1;
@@ -198,6 +202,15 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Esc"] = 21 };
 
     public IReadOnlySet<int> GetReferenceMirrorOffsets() => new HashSet<int>();
+
+    public IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout) =>
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Esc"] = 21 };
+
+    public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
+    {
+        Interlocked.Increment(ref _applyOverrideCalls);
+        _overrides = new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+    }
 
     public DeviceMaintenanceResult Maintain(out int brightnessPercent)
     {

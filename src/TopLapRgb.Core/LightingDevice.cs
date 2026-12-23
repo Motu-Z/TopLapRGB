@@ -43,6 +43,7 @@ public interface ILightingDevice : IDisposable
     bool SubmitFrame(ReadOnlySpan<LinearRgba> frame);
     IFirmwareController? Firmware => null;
     bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist) => false;
+    void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides) { }
 }
 
 /// <summary>可选原始槽位写入接口（用于键位校准 / 未知槽位盲测）。严禁经过硬编码镜像逻辑。</summary>
@@ -55,6 +56,8 @@ public interface IRawSlotTestable
     bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame);
     IReadOnlyDictionary<string, int> GetReferenceKeyMap();
     IReadOnlySet<int> GetReferenceMirrorOffsets();
+    IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout) => GetReferenceKeyMap();
+    IReadOnlySet<int> GetMirrorOffsetsForLayout(KeyboardLayout layout) => GetReferenceMirrorOffsets();
 }
 
 public sealed record HardwareRecoveryResult(ILightingDevice Device);

@@ -2836,6 +2836,29 @@ a.set-btn.primary:hover {
 }
 .set-row-head h2 { margin: 0; }
 .set-row-head .set-inline-actions { flex: 0 1 auto; min-width: 0; }
+.diag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out);
+}
+.diag-toggle:hover {
+  color: var(--ink);
+}
+.diag-toggle-arrow {
+  transition: transform 160ms var(--ease-out);
+}
+.diag-toggle-arrow.is-open {
+  transform: rotate(180deg);
+}
 .diag-preview {
   margin: 14px 0 0;
   padding: 14px 16px;

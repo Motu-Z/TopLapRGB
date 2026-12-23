@@ -30,29 +30,48 @@ public static class TongfangKeyMap
 
     private static readonly string[] BaselineIds = BuildIds();
     private static readonly Dictionary<string, int> BaselineOffsets = BuildOffsets();
+    private static readonly Dictionary<int, int> EmptyMirrors = new();
     private static readonly TongfangSlotProfile BaselineProfile =
-        new(BaselineOffsets, BaselineIds, new Dictionary<int, int>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        new(BaselineOffsets, BaselineIds, EmptyMirrors, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
 
     public static IReadOnlyList<string> KeyIds => BaselineIds;
 
     public static int Count => Entries.Length;
 
-    public static TongfangSlotProfile ForLayout(KeyboardLayout? layout)
+    public static TongfangSlotProfile ForLayout(KeyboardLayout? layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
-        if (layout == null) return BaselineProfile;
+        if (layout == null && (keyOverrides == null || keyOverrides.Count == 0)) return BaselineProfile;
         var offsets = new Dictionary<string, int>(BaselineOffsets, StringComparer.OrdinalIgnoreCase);
-        foreach (var (rawId, offset) in layout.SlotOverrides)
+        if (layout != null)
         {
-            string id = rawId.Trim();
-            if (id.Length > 0) offsets[id] = offset;
+            foreach (var (rawId, offset) in layout.SlotOverrides)
+            {
+                string id = rawId.Trim();
+                if (id.Length > 0) offsets[id] = offset;
+            }
+            foreach (string rawId in layout.Unlit)
+            {
+                string id = rawId.Trim();
+                if (id.Length == 0) continue;
+                offsets.Remove(id);
+            }
+        }
+        if (keyOverrides != null)
+        {
+            foreach (var (rawId, offset) in keyOverrides)
+            {
+                string id = rawId?.Trim() ?? string.Empty;
+                if (id.Length > 0 && offset >= 0) offsets[id] = offset;
+            }
         }
         var unlit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string rawId in layout.Unlit)
+        if (layout != null)
         {
-            string id = rawId.Trim();
-            if (id.Length == 0) continue;
-            unlit.Add(id);
-            offsets.Remove(id);
+            foreach (string rawId in layout.Unlit)
+            {
+                string id = rawId.Trim();
+                if (id.Length > 0) unlit.Add(id);
+            }
         }
         var ids = new List<string>(offsets.Count);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -60,13 +79,35 @@ public static class TongfangKeyMap
         {
             if (offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
         }
-        foreach (string rawId in layout.SlotOverrides.Keys)
+        if (layout != null)
         {
-            string id = rawId.Trim();
-            if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
+            foreach (string rawId in layout.SlotOverrides.Keys)
+            {
+                string id = rawId.Trim();
+                if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
+            }
         }
-        var mirrors = new Dictionary<int, int>(layout.Mirrors);
+        if (keyOverrides != null)
+        {
+            foreach (string rawId in keyOverrides.Keys)
+            {
+                string id = rawId.Trim();
+                if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
+            }
+        }
+        var mirrors = new Dictionary<int, int>(layout?.Mirrors ?? EmptyMirrors);
         return new TongfangSlotProfile(offsets, ids.ToArray(), mirrors, unlit);
+    }
+
+    public static IReadOnlyDictionary<string, int> BuildKeyMap(KeyboardLayout? layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
+    {
+        var profile = ForLayout(layout, keyOverrides);
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (string keyId in profile.KeyIds)
+        {
+            if (profile.TryGetOffset(keyId, out int offset)) map.TryAdd(keyId, offset);
+        }
+        return map;
     }
 
     public static bool TryGetOffset(string? keyId, out int offset)

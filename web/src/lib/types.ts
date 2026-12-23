@@ -89,8 +89,37 @@ export interface Capabilities {
   supportsCalibration?: boolean;
 }
 
-export type CalibrationMode = 'check' | 'unknown' | 'all';
-export type CalibrationPhase = 'Idle' | 'ColorCheck' | 'Verify' | 'Sweep' | 'UnlitCapture';
+export type CalibrationMode = 'check' | 'unknown' | 'all' | 'layout';
+export type CalibrationPhase = 'Idle' | 'ColorCheck' | 'Verify' | 'Sweep' | 'UnlitCapture' | 'Result';
+
+export interface CalibrationConflict {
+  kind: string;
+  offset?: number | null;
+  expectedKeyId?: string | null;
+  actualKeyId?: string | null;
+  detail: string;
+}
+
+export interface CalibrationUnlitKey {
+  keyId: string;
+  label: string;
+  offset?: number | null;
+}
+
+export interface CalibrationLayoutSummary {
+  id: string;
+  name: string;
+}
+
+export interface CalibrationLayoutRequest {
+  layoutId?: string;
+  layoutJson?: string;
+}
+
+export interface CalibrationLayoutResponse {
+  layout: Layout;
+  event: CalibrationEvent;
+}
 
 export interface CalibrationVerifyEntry {
   input: string;
@@ -130,11 +159,41 @@ export interface CalibrationEvent {
   verifyExpectedKeyId?: string | null;
   verifyError?: string | null;
   verifyResults?: CalibrationVerifyEntry[];
+  layoutId?: string | null;
+  layoutName?: string | null;
+  currentKeyId?: string | null;
+  currentKeyLabel?: string | null;
+  keyOverrides?: Record<string, number> | null;
+  conflicts?: CalibrationConflict[] | null;
+  unlitLayoutKeys?: CalibrationUnlitKey[] | null;
+  localOverrides?: Record<string, number> | null;
 }
 
 export interface CalibrationStepPayload {
-  action: 'skip' | 'back' | 'flash' | 'label' | 'pause_capture' | 'resume_capture' | 'to_sweep' | 'to_verify' | 'verify_light' | 'verify_ok' | 'verify_wrong' | 'verify_skip' | 'clear_verify' | 'to_unlit' | 'remove_unlit';
-  mode?: 'unknown' | 'all';
+  action:
+    | 'skip'
+    | 'back'
+    | 'flash'
+    | 'label'
+    | 'pause_capture'
+    | 'resume_capture'
+    | 'to_sweep'
+    | 'to_verify'
+    | 'verify_light'
+    | 'verify_candidate'
+    | 'verify_step'
+    | 'verify_ok'
+    | 'verify_wrong'
+    | 'verify_skip'
+    | 'clear_verify'
+    | 'layout_ok'
+    | 'layout_wrong'
+    | 'layout_unlit'
+    | 'apply_overrides'
+    | 'restore_defaults'
+    | 'to_unlit'
+    | 'remove_unlit';
+  mode?: 'unknown' | 'all' | 'layout';
   label?: string;
   index?: number;
 }
@@ -148,6 +207,7 @@ export interface CalibrationExportResponse {
     unlitRef: { offset: number; expectedKeyId: string }[];
     unlitKeys: CalibrationCapturedKey[];
   };
+  layoutPatch: string;
 }
 
 export type HotkeyAction = 'brightnessDown' | 'brightnessUp';

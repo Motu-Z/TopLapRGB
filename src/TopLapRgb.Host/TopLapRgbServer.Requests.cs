@@ -83,6 +83,19 @@ public sealed partial class TopLapRgbServer
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
+            case "/api/calibration/layouts":
+            {
+                var list = new List<CalibrationLayoutSummaryPayload>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in LayoutLibrary.LoadBuiltIn())
+                {
+                    if (seen.Add(item.Id)) list.Add(new CalibrationLayoutSummaryPayload(item.Id, item.Name));
+                }
+                var current = _runtime.Layout;
+                if (seen.Add(current.Id)) list.Add(new CalibrationLayoutSummaryPayload(current.Id, current.Name));
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(list, HostJsonContext.Default.ListCalibrationLayoutSummaryPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             default:
             {
                 if (!_serveUi)
@@ -141,6 +154,9 @@ public sealed partial class TopLapRgbServer
                 return;
             case "/api/calibration/export":
                 await HandlePostCalibrationExportAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/layout":
+                await HandlePostCalibrationLayoutAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             case "/api/calibration/stop":
                 await HandlePostCalibrationStopAsync(stream, req, cancellationToken).ConfigureAwait(false);
@@ -512,10 +528,68 @@ public sealed partial class TopLapRgbServer
             try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationExportRequest); }
             catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
         }
-        var (fileName, markdown, diff) = _runtime.ExportCalibration(request?.Note);
-        var resp = new CalibrationExportResponse(fileName, markdown, diff);
+        var result = _runtime.ExportCalibrationDetailed(request?.Note);
+        var resp = new CalibrationExportResponse(result.FileName, result.Markdown, result.Diff, result.LayoutPatchJson);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationExportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
+
+    private async Task HandlePostCalibrationLayoutAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
+        CalibrationLayoutRequest? request;
+        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationLayoutRequest); }
+        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        if (request == null)
+        {
+            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不能为空", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        KeyboardLayout? layout = null;
+        if (!string.IsNullOrWhiteSpace(request.LayoutJson))
+        {
+            try { layout = KeyboardLayout.FromJson(request.LayoutJson); }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            {
+                await WriteControlErrorAsync(stream, 400, "invalid_layout", "自定义布局 JSON 无效：" + ex.Message, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(request.LayoutId))
+        {
+            string id = request.LayoutId.Trim();
+            if (!LayoutLibrary.TryLoadBuiltIn(id, out layout))
+            {
+                if (string.Equals(id, _runtime.Layout.Id, StringComparison.OrdinalIgnoreCase))
+                    layout = _runtime.Layout;
+                else if (string.Equals(id, _runtime.CalibrationLayout.Id, StringComparison.OrdinalIgnoreCase))
+                    layout = _runtime.CalibrationLayout;
+            }
+        }
+        if (layout == null)
+        {
+            await WriteControlErrorAsync(stream, 404, "layout_not_found", "未找到指定布局", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_runtime.SelectCalibrationLayout(layout, out var snapshot, out string? error) || snapshot == null)
+        {
+            await WriteControlErrorAsync(stream, 409, "layout_unavailable", error ?? "无法切换校准布局", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var resp = new CalibrationLayoutResponse(ToLayoutPayload(layout), ToCalibrationEventPayload(snapshot));
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationLayoutResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static LayoutPayload ToLayoutPayload(KeyboardLayout layout) =>
+        new(
+            layout.Id,
+            layout.Name,
+            layout.Width,
+            layout.Height,
+            layout.Zones.Select(z => new ZonePayload(z.Id, z.Name)).ToArray(),
+            layout.Leds.Select(l => new LedPayload(l.Index, l.Id, l.Label, l.X, l.Y, l.Width, l.Height, l.Zone)).ToArray());
 
     private async Task HandlePostCalibrationStopAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
@@ -541,7 +615,15 @@ public sealed partial class TopLapRgbServer
             VerifyOffset: snapshot.VerifyOffset,
             VerifyExpectedKeyId: snapshot.VerifyExpectedKeyId,
             VerifyError: snapshot.VerifyError,
-            VerifyResults: snapshot.VerifyResults);
+            VerifyResults: snapshot.VerifyResults,
+            LayoutId: snapshot.LayoutId,
+            LayoutName: snapshot.LayoutName,
+            CurrentKeyId: snapshot.CurrentKeyId,
+            CurrentKeyLabel: snapshot.CurrentKeyLabel,
+            KeyOverrides: snapshot.KeyOverrides == null ? null : new Dictionary<string, int>(snapshot.KeyOverrides, StringComparer.OrdinalIgnoreCase),
+            Conflicts: snapshot.Conflicts,
+            UnlitLayoutKeys: snapshot.UnlitLayoutKeys,
+            LocalOverrides: snapshot.LocalOverrides == null ? null : new Dictionary<string, int>(snapshot.LocalOverrides, StringComparer.OrdinalIgnoreCase));
 
     private void OnRuntimeLog(string line)
     {

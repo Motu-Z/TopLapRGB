@@ -2,6 +2,9 @@ import type {
   Bootstrap,
   CalibrationEvent,
   CalibrationExportResponse,
+  CalibrationLayoutRequest,
+  CalibrationLayoutResponse,
+  CalibrationLayoutSummary,
   CalibrationMode,
   CalibrationStepPayload,
   HotkeyConfig,
@@ -133,6 +136,22 @@ export async function exportCalibration(note?: string): Promise<CalibrationExpor
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationExportResponse>;
+}
+
+export async function fetchCalibrationLayouts(): Promise<CalibrationLayoutSummary[]> {
+  const res = await fetch('/api/calibration/layouts', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationLayoutSummary[]>;
+}
+
+export async function selectCalibrationLayout(payload: CalibrationLayoutRequest): Promise<CalibrationLayoutResponse> {
+  const res = await fetch('/api/calibration/layout', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationLayoutResponse>;
 }
 
 export async function stopCalibration(): Promise<CalibrationEvent> {

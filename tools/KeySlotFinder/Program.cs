@@ -1,10 +1,11 @@
-using System.Reflection;
+﻿using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.Win32;
+using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows.Hid;
 
@@ -56,7 +57,7 @@ internal static class Program
 
     internal sealed record ConsistencyIssue(string Kind, string Detail);
 
-    internal sealed record CliOptions(bool ScanAll, bool Help, List<string> VerifyTokens, string? Error);
+    internal sealed record CliOptions(bool ScanAll, bool Help, List<string> VerifyTokens, string? Error, string? LayoutPath = null);
 
     private static int Main(string[] args)
     {
@@ -75,15 +76,24 @@ internal static class Program
             return 0;
         }
 
-        string scanMode = cli.VerifyTokens.Count > 0 ? "verify" : "all";
+        string scanMode = cli.VerifyTokens.Count > 0
+            ? "verify"
+            : cli.LayoutPath is not null && !cli.ScanAll
+                ? "layout"
+                : "all";
 
         Console.WriteLine("==========================================");
         Console.WriteLine($" TopLapRGB 键位槽位探测工具 KeySlotFinder v{GetToolVersion()}");
         Console.WriteLine("==========================================");
         Console.WriteLine($"[安全边界] {SafetyNotice}");
-        Console.WriteLine(scanMode == "verify"
-            ? $"当前模式：verify（按指令验证：{string.Join(", ", cli.VerifyTokens)}）"
-            : "当前模式：all（扫描全部 128 个 HID 槽位，纯红点亮）");
+        Console.WriteLine(scanMode switch
+        {
+            "verify" => $"当前模式：verify（按指令验证：{string.Join(", ", cli.VerifyTokens)}）",
+            "layout" => "当前模式：layout（按布局 (y, x) 顺序逐键探测原始槽位，纯红点亮）",
+            _ => "当前模式：all（扫描全部 128 个 HID 槽位，纯红点亮）",
+        });
+        if (cli.LayoutPath is not null)
+            Console.WriteLine($"布局文件：{cli.LayoutPath}");
         Console.WriteLine();
         Console.Write("请先退出 TopLapRGB 及官方控灯软件，按回车开始…");
         Console.ReadLine();
@@ -104,15 +114,17 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.WriteLine("用法: KeySlotFinder --all | --verify <键名|offset>[,<键名|offset>...]");
+        Console.WriteLine("用法: KeySlotFinder --all | --verify <键名|offset>[,<键名|offset>...] | --layout <布局.json> [--verify ...]");
         Console.WriteLine("  --all                 扫描全部 128 个槽位（offset = 1, 5, 9, ..., 509）");
         Console.WriteLine("  --verify <清单>       反向点亮验证指定键名或 offset（支持逗号分隔批量清单）");
+        Console.WriteLine("  --layout <path>       可选：加载布局 JSON；单独使用时按布局 (y, x) 顺序逐键探测，配合 --verify 时按布局解析键名");
     }
 
     internal static CliOptions ParseArgs(string[] args)
     {
         bool scanAll = false;
         bool help = false;
+        string? layoutPath = null;
         var verifyTokens = new List<string>();
 
         for (int i = 0; i < args.Length; i++)
@@ -129,28 +141,41 @@ internal static class Program
             else if (string.Equals(arg, "--verify", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
-                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset");
+                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset", layoutPath);
                 AddVerifyTokens(verifyTokens, args[++i]);
             }
             else if (arg.StartsWith("--verify=", StringComparison.OrdinalIgnoreCase))
             {
                 string val = arg["--verify=".Length..];
                 if (string.IsNullOrWhiteSpace(val))
-                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset");
+                    return new CliOptions(false, false, verifyTokens, "--verify 需要指定键名或 offset", layoutPath);
                 AddVerifyTokens(verifyTokens, val);
+            }
+            else if (string.Equals(arg, "--layout", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                    return new CliOptions(false, false, verifyTokens, "--layout 需要指定布局 JSON 路径", layoutPath);
+                layoutPath = args[++i].Trim();
+            }
+            else if (arg.StartsWith("--layout=", StringComparison.OrdinalIgnoreCase))
+            {
+                string val = arg["--layout=".Length..].Trim();
+                if (val.Length == 0)
+                    return new CliOptions(false, false, verifyTokens, "--layout 需要指定布局 JSON 路径", layoutPath);
+                layoutPath = val;
             }
             else
             {
-                return new CliOptions(false, false, verifyTokens, $"未知参数：{arg}");
+                return new CliOptions(false, false, verifyTokens, $"未知参数：{arg}", layoutPath);
             }
         }
 
-        if (help) return new CliOptions(scanAll, true, verifyTokens, null);
+        if (help) return new CliOptions(scanAll, true, verifyTokens, null, layoutPath);
         if (scanAll && verifyTokens.Count > 0)
-            return new CliOptions(scanAll, false, verifyTokens, "--all 与 --verify 不能同时使用");
-        if (!scanAll && verifyTokens.Count == 0)
-            return new CliOptions(false, false, verifyTokens, "请指定 --all 或 --verify");
-        return new CliOptions(scanAll, false, verifyTokens, null);
+            return new CliOptions(scanAll, false, verifyTokens, "--all 与 --verify 不能同时使用", layoutPath);
+        if (!scanAll && verifyTokens.Count == 0 && layoutPath is null)
+            return new CliOptions(false, false, verifyTokens, "请指定 --all、--verify 或 --layout", layoutPath);
+        return new CliOptions(scanAll, false, verifyTokens, null, layoutPath);
     }
 
     private static void AddVerifyTokens(List<string> dest, string raw)
@@ -167,10 +192,27 @@ internal static class Program
         RepoEnvironmentInfo env = ReadRepoEnvironment();
         var failureCodes = new List<string>();
 
+        KeyboardLayout? layout = null;
+        if (cli.LayoutPath is not null)
+        {
+            try
+            {
+                layout = KeyboardLayout.LoadFile(cli.LayoutPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+            {
+                Console.WriteLine($"[错误][layout_invalid] 无法加载布局文件 {cli.LayoutPath}：{ex.Message}");
+                WaitForExit();
+                return 2;
+            }
+        }
+        string? layoutSummary = layout is null ? null : $"{layout.Id}（{layout.Name}，{layout.Leds.Length} 键，{cli.LayoutPath}）";
+
         Console.WriteLine($"[环境] DMI 主板：{context.DmiBoard ?? "unknown"}");
         Console.WriteLine($"[环境] 系统型号：{context.SystemModel ?? "unknown"}");
         Console.WriteLine($"[环境] BIOS 版本：{context.BiosVersion ?? "unknown"}");
         Console.WriteLine($"[环境] 工具版本：{env.ToolVersion} | devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount} 条）" : "未找到")}");
+        if (layoutSummary is not null) Console.WriteLine($"[布局] {layoutSummary}");
         Console.WriteLine();
 
         IReadOnlyList<HidDeviceDescriptor> allTongfang = HidEnumerator.Enumerate(TongfangIds.VendorId);
@@ -258,15 +300,27 @@ internal static class Program
 
         try
         {
+            IReadOnlyDictionary<string, int> referenceMap = layout is null
+                ? BuildReferenceKeyMap()
+                : TongfangKeyMap.BuildKeyMap(layout);
+
             if (scanMode == "verify")
             {
-                List<VerifyTarget> targets = ParseVerifyTargets(cli.VerifyTokens, BuildReferenceKeyMap());
+                List<VerifyTarget> targets = ParseVerifyTargets(cli.VerifyTokens, referenceMap);
+                totalSlots = targets.Count;
+                RunVerifyLoop(keyboard, frame512, targets, verifyResults, failureCodes, ref streamHealthy);
+            }
+            else if (scanMode == "layout")
+            {
+                List<VerifyTarget> targets = BuildLayoutTargets(layout!, referenceMap);
                 totalSlots = targets.Count;
                 RunVerifyLoop(keyboard, frame512, targets, verifyResults, failureCodes, ref streamHealthy);
             }
             else
             {
-                Dictionary<int, string> offsetLabels = BuildKnownOffsetLabels();
+                Dictionary<int, string> offsetLabels = layout is null
+                    ? BuildKnownOffsetLabels()
+                    : BuildLayoutOffsetLabels(layout);
                 List<int> slotsToScan = EnumerateAllSlots();
                 totalSlots = slotsToScan.Count;
                 RunSweepLoop(keyboard, frame512, scanMode, offsetLabels, slotsToScan, results, rawHistory, failureCodes, ref streamHealthy);
@@ -308,7 +362,9 @@ internal static class Program
         Console.Write("可选备注（机型俗称 / 哪些键仍不亮，直接回车跳过）：");
         string? note = Console.ReadLine()?.Trim();
 
-        IReadOnlyList<ConsistencyIssue> consistency = BuildConsistencySummary(rawHistory, BuildReferenceKeyMap());
+        IReadOnlyList<ConsistencyIssue> consistency = BuildConsistencySummary(
+            rawHistory,
+            layout is null ? BuildReferenceKeyMap() : TongfangKeyMap.BuildKeyMap(layout));
         string reportText = BuildReport(
             selectedDevice,
             context,
@@ -322,7 +378,8 @@ internal static class Program
             restored,
             exitBlackoutStatus,
             failureCodes,
-            note);
+            note,
+            layoutSummary);
 
         Console.WriteLine();
         Console.WriteLine(reportText);
@@ -795,6 +852,50 @@ internal static class Program
         return map;
     }
 
+    /// <summary>按布局 (y, x) 顺序生成逐键探测目标；未映射槽位的键保留为 unresolved。</summary>
+    internal static List<VerifyTarget> BuildLayoutTargets(
+        KeyboardLayout layout,
+        IReadOnlyDictionary<string, int> referenceKeyMap)
+    {
+        var targets = new List<VerifyTarget>();
+        foreach (LedPoint led in KeyCalibrationSession.OrderLayoutKeys(layout))
+        {
+            if (referenceKeyMap.TryGetValue(led.Id, out int offset))
+                targets.Add(new VerifyTarget(led.Id, offset, led.Id, null));
+            else
+                targets.Add(new VerifyTarget(led.Id, null, led.Id, "布局键未映射槽位"));
+        }
+        return targets;
+    }
+
+    /// <summary>扫描提示标签：布局键名优先，叠加内置参考表与已知镜像。</summary>
+    internal static Dictionary<int, string> BuildLayoutOffsetLabels(KeyboardLayout layout)
+    {
+        var labels = new Dictionary<int, List<string>>();
+        void Add(int offset, string label)
+        {
+            if (!labels.TryGetValue(offset, out List<string>? list))
+            {
+                list = new List<string>();
+                labels[offset] = list;
+            }
+            if (!list.Contains(label, StringComparer.OrdinalIgnoreCase)) list.Add(label);
+        }
+
+        var map = TongfangKeyMap.BuildKeyMap(layout);
+        foreach (LedPoint led in KeyCalibrationSession.OrderLayoutKeys(layout))
+        {
+            if (map.TryGetValue(led.Id, out int offset))
+                Add(offset, led.Id);
+        }
+        foreach (var (offset, label) in BuildKnownOffsetLabels())
+        {
+            if (labels.ContainsKey(offset)) continue;
+            labels[offset] = new List<string> { label };
+        }
+        return labels.ToDictionary(kv => kv.Key, kv => string.Join("/", kv.Value));
+    }
+
     private static Dictionary<int, string> BuildKnownOffsetLabels()
     {
         var map = new Dictionary<int, List<string>>();
@@ -873,7 +974,8 @@ internal static class Program
         bool handBackSucceeded,
         string exitBlackoutStatus,
         IReadOnlyList<string> failureCodes,
-        string? note)
+        string? note,
+        string? layoutSummary = null)
     {
         var ordered = results
             .OrderBy(kv => kv.Value)
@@ -895,6 +997,8 @@ internal static class Program
         sb.AppendLine($"- FW 版本：`0x{firmwareVersion:X2}`");
         sb.AppendLine($"- devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount?.ToString() ?? "?"} 条）" : "未找到")}");
         sb.AppendLine($"- 布局文件：{(env.LayoutSummaries.Count == 0 ? "（未检测到）" : string.Join("、", env.LayoutSummaries))}");
+        if (!string.IsNullOrWhiteSpace(layoutSummary))
+            sb.AppendLine($"- 探测布局：`{layoutSummary}`");
         sb.AppendLine($"- 退场全黑帧状态：`{exitBlackoutStatus}`");
         sb.AppendLine($"- 交还固件状态：`{(handBackSucceeded ? "ok" : "handback_fail")}`");
         sb.AppendLine($"- 失败码：`{(failureCodes.Count == 0 ? "none" : string.Join(", ", failureCodes.Distinct(StringComparer.OrdinalIgnoreCase)))}`");

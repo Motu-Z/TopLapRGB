@@ -9,19 +9,32 @@ public interface ITongfangZoneSink
 
 public sealed class TongfangFrameEncoder
 {
-    private readonly int[] _ledOffsets;
-    private readonly int _ledCount;
-    private readonly TongfangSlotProfile _profile;
+    private readonly KeyboardLayout _layout;
+    private int[] _ledOffsets;
+    private int _ledCount;
+    private TongfangSlotProfile _profile;
 
-    public TongfangFrameEncoder(KeyboardLayout layout)
+    public TongfangFrameEncoder(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
+        _layout = layout;
         _ledCount = layout.Leds.Length;
         _ledOffsets = new int[_ledCount];
-        _profile = TongfangKeyMap.ForLayout(layout);
+        _profile = TongfangKeyMap.ForLayout(layout, keyOverrides);
+        ApplyProfile(keyOverrides);
+    }
+
+    public void ReloadKeyOverrides(IReadOnlyDictionary<string, int>? keyOverrides)
+    {
+        _profile = TongfangKeyMap.ForLayout(_layout, keyOverrides);
+        ApplyProfile(keyOverrides);
+    }
+
+    private void ApplyProfile(IReadOnlyDictionary<string, int>? keyOverrides)
+    {
         int mapped = 0;
         for (int i = 0; i < _ledCount; i++)
         {
-            if (_profile.TryGetOffset(layout.Leds[i].Id, out int offset))
+            if (_profile.TryGetOffset(_layout.Leds[i].Id, out int offset))
             {
                 _ledOffsets[i] = offset;
                 mapped++;
@@ -35,8 +48,8 @@ public sealed class TongfangFrameEncoder
         Profile = _profile;
     }
 
-    public int MappedKeyCount { get; }
-    public TongfangSlotProfile Profile { get; }
+    public int MappedKeyCount { get; private set; }
+    public TongfangSlotProfile Profile { get; private set; } = null!;
     public int LedCount => _ledCount;
 
     /// <summary>线性光帧出口：每键做一次 Linear → PWM（γ≈2.2）查表量化。</summary>
@@ -77,18 +90,19 @@ public sealed class TongfangOutputPipeline
     private readonly HwCapability _capability;
     private readonly TongfangKeyboard? _keyboard;
     private readonly ITongfangZoneSink? _zoneSink;
-    private readonly TongfangFrameEncoder _encoder;
+    private TongfangFrameEncoder _encoder;
     private readonly byte[] _frame = new byte[TongfangIds.FrameSize];
     private readonly LinearRgba[] _zones = new LinearRgba[4];
     private readonly int _zoneCount;
 
-    public TongfangOutputPipeline(KeyboardLayout layout, HwCapability capability, TongfangKeyboard? keyboard = null, ITongfangZoneSink? zoneSink = null)
+    public TongfangOutputPipeline(KeyboardLayout layout, HwCapability capability, TongfangKeyboard? keyboard = null, ITongfangZoneSink? zoneSink = null,
+        IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
         _layout = layout;
         _capability = capability;
         _keyboard = keyboard;
         _zoneSink = zoneSink;
-        _encoder = new TongfangFrameEncoder(layout);
+        _encoder = new TongfangFrameEncoder(layout, keyOverrides);
         _zoneCount = capability switch
         {
             HwCapability.FourZone => 4,
@@ -98,6 +112,9 @@ public sealed class TongfangOutputPipeline
     }
 
     public TongfangFrameEncoder Encoder => _encoder;
+
+    public void ReloadKeyOverrides(IReadOnlyDictionary<string, int>? keyOverrides) =>
+        _encoder.ReloadKeyOverrides(keyOverrides);
 
     public bool SupportsSoftwareOutput => _capability == HwCapability.PerKey ? _keyboard != null : _zoneSink != null;
 

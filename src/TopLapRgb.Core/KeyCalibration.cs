@@ -12,6 +12,7 @@ public enum KeyCalibrationPhase
     Verify,
     Sweep,
     UnlitCapture,
+    Result,
 }
 
 public enum KeyCalibrationMode
@@ -19,6 +20,7 @@ public enum KeyCalibrationMode
     Check,
     Unknown,
     All,
+    Layout,
 }
 
 public sealed record CalibrationCapturedKey(
@@ -47,6 +49,21 @@ public sealed record CalibrationDiffAdded(int Offset, string Label, string? KeyI
 public sealed record CalibrationDiffRemapped(int Offset, string ExpectedKeyId, string ActualLabel, string? ActualKeyId);
 public sealed record CalibrationDiffUnlitRef(int Offset, string ExpectedKeyId);
 
+public sealed record CalibrationConflict(
+    string Kind,
+    int? Offset,
+    string? ExpectedKeyId,
+    string? ActualKeyId,
+    string Detail);
+
+public sealed record CalibrationUnlitKey(string KeyId, string Label, int? Offset);
+
+public sealed record CalibrationExportResult(
+    string FileName,
+    string Markdown,
+    CalibrationDiff Diff,
+    string LayoutPatchJson);
+
 public sealed record CalibrationDiff(
     IReadOnlyList<CalibrationDiffAdded> Added,
     IReadOnlyList<CalibrationDiffRemapped> Remapped,
@@ -67,7 +84,15 @@ public sealed record CalibrationEventSnapshot(
     int? VerifyOffset = null,
     string? VerifyExpectedKeyId = null,
     string? VerifyError = null,
-    IReadOnlyList<CalibrationVerifyEntry> VerifyResults = null!);
+    IReadOnlyList<CalibrationVerifyEntry> VerifyResults = null!,
+    string? LayoutId = null,
+    string? LayoutName = null,
+    string? CurrentKeyId = null,
+    string? CurrentKeyLabel = null,
+    IReadOnlyDictionary<string, int>? KeyOverrides = null,
+    IReadOnlyList<CalibrationConflict>? Conflicts = null,
+    IReadOnlyList<CalibrationUnlitKey>? UnlitLayoutKeys = null,
+    IReadOnlyDictionary<string, int>? LocalOverrides = null);
 
 public sealed record CalibrationDeviceContext(
     string? DmiBoard,
@@ -253,6 +278,15 @@ public sealed class KeyCalibrationSession
     private int? _verifyOffset;
     private string? _verifyExpectedKeyId;
     private string? _verifyError;
+    private string? _verifyTargetKeyId;
+
+    private KeyboardLayout? _layout;
+    private List<LedPoint> _layoutKeys = new();
+    private readonly Dictionary<string, int> _keyOverrides = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<CalibrationConflict> _conflicts = new();
+    private readonly Dictionary<string, CalibrationUnlitKey> _unlitLayoutKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<int>> _confirmedByKey = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, int> _localOverrides = new(StringComparer.OrdinalIgnoreCase);
 
     public KeyCalibrationSession(
         Func<DateTimeOffset>? utcNow = null,
@@ -279,9 +313,17 @@ public sealed class KeyCalibrationSession
         get { lock (_gate) return _phase; }
     }
 
+    public static IReadOnlyList<LedPoint> OrderLayoutKeys(KeyboardLayout layout) =>
+        layout.Leds
+            .OrderBy(l => l.Y)
+            .ThenBy(l => l.X)
+            .ThenBy(l => l.Index)
+            .ToArray();
+
     public CalibrationEventSnapshot Start(
         KeyCalibrationMode mode,
-        IRawSlotTestable rawTarget)
+        IRawSlotTestable rawTarget,
+        KeyboardLayout? layout = null)
     {
         ArgumentNullException.ThrowIfNull(rawTarget);
         lock (_gate)
@@ -289,9 +331,15 @@ public sealed class KeyCalibrationSession
             _rawFrameSize = rawTarget.RawFrameSize;
             _rawSlotStride = rawTarget.RawSlotStride;
             _rawFirstSlotOffset = rawTarget.RawFirstSlotOffset;
-            _refKeyMap = new Dictionary<string, int>(rawTarget.GetReferenceKeyMap(), StringComparer.OrdinalIgnoreCase);
+            _layout = layout;
+            _layoutKeys = layout == null ? new List<LedPoint>() : OrderLayoutKeys(layout).ToList();
+            _refKeyMap = layout != null
+                ? new Dictionary<string, int>(rawTarget.GetKeyMapForLayout(layout), StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, int>(rawTarget.GetReferenceKeyMap(), StringComparer.OrdinalIgnoreCase);
             _refOffsetToKey = BuildOffsetToKeyMap(_refKeyMap);
-            _refMirrorOffsets = new HashSet<int>(rawTarget.GetReferenceMirrorOffsets());
+            _refMirrorOffsets = layout != null
+                ? new HashSet<int>(rawTarget.GetMirrorOffsetsForLayout(layout))
+                : new HashSet<int>(rawTarget.GetReferenceMirrorOffsets());
 
             ResetProgressLocked();
             _mode = mode;
@@ -319,13 +367,16 @@ public sealed class KeyCalibrationSession
         IReadOnlySet<int> refMirrorOffsets,
         int rawFrameSize = 512,
         int rawSlotStride = 4,
-        int rawFirstSlotOffset = 1)
+        int rawFirstSlotOffset = 1,
+        KeyboardLayout? layout = null)
     {
         lock (_gate)
         {
             _rawFrameSize = rawFrameSize;
             _rawSlotStride = rawSlotStride;
             _rawFirstSlotOffset = rawFirstSlotOffset;
+            _layout = layout;
+            _layoutKeys = layout == null ? new List<LedPoint>() : OrderLayoutKeys(layout).ToList();
             _refKeyMap = new Dictionary<string, int>(refKeyMap, StringComparer.OrdinalIgnoreCase);
             _refOffsetToKey = BuildOffsetToKeyMap(_refKeyMap);
             _refMirrorOffsets = new HashSet<int>(refMirrorOffsets);
@@ -347,6 +398,70 @@ public sealed class KeyCalibrationSession
             }
 
             return BuildSnapshotLocked();
+        }
+    }
+
+    public CalibrationEventSnapshot SelectLayout(
+        KeyboardLayout layout,
+        IReadOnlyDictionary<string, int> refKeyMap,
+        IReadOnlySet<int> mirrorOffsets)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        lock (_gate)
+        {
+            _layout = layout;
+            _layoutKeys = OrderLayoutKeys(layout).ToList();
+            _refKeyMap = new Dictionary<string, int>(refKeyMap, StringComparer.OrdinalIgnoreCase);
+            _refOffsetToKey = BuildOffsetToKeyMap(_refKeyMap);
+            _refMirrorOffsets = new HashSet<int>(mirrorOffsets);
+            ResetProgressLocked();
+            if (_phase != KeyCalibrationPhase.Idle)
+            {
+                _phase = KeyCalibrationPhase.ColorCheck;
+                _mode = KeyCalibrationMode.Check;
+                _slots.Clear();
+            }
+            _lastActivityUtc = _utcNow();
+            _lastAdvanceUtc = DateTimeOffset.MinValue;
+            return BuildSnapshotLocked();
+        }
+    }
+
+    public void UpdateReferenceMap(
+        IReadOnlyDictionary<string, int> refKeyMap,
+        IReadOnlySet<int> mirrorOffsets)
+    {
+        lock (_gate)
+        {
+            _refKeyMap = new Dictionary<string, int>(refKeyMap, StringComparer.OrdinalIgnoreCase);
+            _refOffsetToKey = BuildOffsetToKeyMap(_refKeyMap);
+            _refMirrorOffsets = new HashSet<int>(mirrorOffsets);
+        }
+    }
+
+    public void SetLocalOverrides(IReadOnlyDictionary<string, int>? overrides)
+    {
+        lock (_gate)
+        {
+            _localOverrides = overrides == null
+                ? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public IReadOnlyDictionary<string, int> BuildKeyOverrides()
+    {
+        lock (_gate) return new Dictionary<string, int>(_keyOverrides, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>清空本次会话确认的键位覆盖与槽位冲突，恢复默认映射时调用。</summary>
+    public void ClearKeyOverrides()
+    {
+        lock (_gate)
+        {
+            _keyOverrides.Clear();
+            _confirmedByKey.Clear();
+            _conflicts.RemoveAll(c => c.Kind == "slot_conflict");
         }
     }
 
@@ -424,8 +539,83 @@ public sealed class KeyCalibrationSession
                 _verifyError = error;
                 return BuildSnapshotLocked();
             }
+            bool numeric = int.TryParse((input ?? string.Empty).Trim(), out _);
             _verifyOffset = offset;
             _verifyExpectedKeyId = expected;
+            _verifyTargetKeyId = numeric ? null : expected;
+            _lastActivityUtc = _utcNow();
+            return BuildSnapshotLocked();
+        }
+    }
+
+    /// <summary>按槽位步长移动候选槽位；已选中键名时保留该键作为预期目标。</summary>
+    public CalibrationEventSnapshot StepVerifyTarget(int delta)
+    {
+        lock (_gate)
+        {
+            if (_phase != KeyCalibrationPhase.Verify)
+            {
+                _verifyError = "当前未处于验证模式";
+                return BuildSnapshotLocked();
+            }
+            int baseOffset = _verifyOffset ?? -1;
+            if (baseOffset < 0 && _verifyTargetKeyId != null && _refKeyMap.TryGetValue(_verifyTargetKeyId, out int mapped))
+                baseOffset = mapped;
+            if (baseOffset < 0)
+            {
+                _verifyError = "请先选择按键或输入槽位";
+                return BuildSnapshotLocked();
+            }
+            if (delta == 0) delta = 1;
+            int next = baseOffset + delta * _rawSlotStride;
+            if (!IsAlignedOffset(next))
+            {
+                _verifyError = "候选槽位已超出有效范围";
+                return BuildSnapshotLocked();
+            }
+            _verifyOffset = next;
+            _verifyError = null;
+            if (_verifyTargetKeyId != null)
+            {
+                _verifyExpectedKeyId = _verifyTargetKeyId;
+            }
+            else
+            {
+                _verifyExpectedKeyId = _refOffsetToKey.TryGetValue(next, out string? key) ? key : null;
+            }
+            _lastActivityUtc = _utcNow();
+            return BuildSnapshotLocked();
+        }
+    }
+
+    /// <summary>为当前选中的按键输入候选槽位；未选中按键时按槽位直接解析。</summary>
+    public CalibrationEventSnapshot ResolveVerifyCandidate(string slotInput)
+    {
+        lock (_gate)
+        {
+            if (_phase != KeyCalibrationPhase.Verify)
+            {
+                _verifyError = "当前未处于验证模式";
+                return BuildSnapshotLocked();
+            }
+            string? targetKey = _verifyTargetKeyId;
+            string trimmed = (slotInput ?? string.Empty).Trim();
+            if (!int.TryParse(trimmed, out int offset) || !IsAlignedOffset(offset))
+            {
+                _verifyError = $"候选槽位须为 {_rawFirstSlotOffset} 起、步长 {_rawSlotStride} 的槽位（最大 {_rawFrameSize - 3}）";
+                return BuildSnapshotLocked();
+            }
+            _verifyOffset = offset;
+            _verifyError = null;
+            _verifyInput = targetKey ?? trimmed;
+            if (targetKey != null)
+            {
+                _verifyExpectedKeyId = targetKey;
+            }
+            else
+            {
+                _verifyExpectedKeyId = _refOffsetToKey.TryGetValue(offset, out string? key) ? key : null;
+            }
             _lastActivityUtc = _utcNow();
             return BuildSnapshotLocked();
         }
@@ -451,12 +641,37 @@ public sealed class KeyCalibrationSession
                 string v = (verdict ?? string.Empty).Trim().ToLowerInvariant();
                 if (v is "ok" or "wrong" or "skip")
                 {
+                    string? targetKey = _verifyTargetKeyId ?? _verifyExpectedKeyId;
+                    string? actual = string.IsNullOrWhiteSpace(actualLabel) ? null : actualLabel.Trim();
                     _verifyResults.Add(new CalibrationVerifyEntry(
                         _verifyInput ?? string.Empty,
                         offset,
                         v,
                         _verifyExpectedKeyId,
-                        string.IsNullOrWhiteSpace(actualLabel) ? null : actualLabel.Trim()));
+                        actual));
+                    if (v == "ok")
+                    {
+                        if (!string.IsNullOrWhiteSpace(targetKey)) RecordOverrideLocked(targetKey, offset);
+                        if (!string.IsNullOrWhiteSpace(targetKey)) _unlitLayoutKeys.Remove(targetKey);
+                    }
+                    else if (v == "wrong")
+                    {
+                        if (!string.IsNullOrWhiteSpace(targetKey) && !string.IsNullOrWhiteSpace(actual)
+                            && !string.Equals(targetKey, actual, StringComparison.OrdinalIgnoreCase))
+                        {
+                            AddConflictLocked("slot_conflict", offset, targetKey, actual,
+                                $"槽位 {offset} 期望 {targetKey}，实际亮起 {actual}");
+                        }
+                        if (!string.IsNullOrWhiteSpace(actual))
+                        {
+                            RecordOverrideLocked(actual, offset);
+                            _unlitLayoutKeys.Remove(actual);
+                        }
+                    }
+                    else if (v == "skip" && !string.IsNullOrWhiteSpace(targetKey))
+                    {
+                        AddUnlitLayoutKeyLocked(targetKey, targetKey, offset);
+                    }
                     ClearVerifyTargetLocked();
                 }
             }
@@ -473,9 +688,94 @@ public sealed class KeyCalibrationSession
             ResetProgressLocked();
             _mode = mode == KeyCalibrationMode.Check ? KeyCalibrationMode.Unknown : mode;
             _slots = BuildSlotsLocked(_mode);
-            _phase = _slots.Count > 0 ? KeyCalibrationPhase.Sweep : KeyCalibrationPhase.UnlitCapture;
+            if (_slots.Count > 0) _phase = KeyCalibrationPhase.Sweep;
+            else _phase = _mode == KeyCalibrationMode.Layout ? KeyCalibrationPhase.Result : KeyCalibrationPhase.UnlitCapture;
             _lastActivityUtc = _utcNow();
             _lastAdvanceUtc = _lastActivityUtc;
+            return BuildSnapshotLocked();
+        }
+    }
+
+    /// <summary>逐键校准：确认当前按键在其槽位正常点亮。</summary>
+    public CalibrationEventSnapshot ConfirmLayoutKey()
+    {
+        lock (_gate)
+        {
+            if (_phase != KeyCalibrationPhase.Sweep || _mode != KeyCalibrationMode.Layout || _index >= _slots.Count)
+                return BuildSnapshotLocked();
+            int offset = _slots[_index];
+            string? keyId = CurrentLayoutKeyIdLocked();
+            string? label = CurrentLayoutKeyLabelLocked();
+            if (offset >= 0 && !string.IsNullOrWhiteSpace(keyId))
+            {
+                RecordOverrideLocked(keyId, offset);
+                _unlitLayoutKeys.Remove(keyId);
+                RecordEntryLocked(new CalibrationRecentEntry(offset, label ?? keyId, keyId));
+            }
+            else if (!string.IsNullOrWhiteSpace(keyId))
+            {
+                AddUnlitLayoutKeyLocked(keyId, label ?? keyId, null);
+            }
+            ClearLastKeyLocked();
+            _lastActivityUtc = _utcNow();
+            _lastAdvanceUtc = _lastActivityUtc;
+            AdvanceLocked();
+            return BuildSnapshotLocked();
+        }
+    }
+
+    /// <summary>逐键校准：当前槽位亮起了其他按键，记录冲突并绑定实际按键。</summary>
+    public CalibrationEventSnapshot RecordLayoutWrong(string actualKeyId)
+    {
+        lock (_gate)
+        {
+            if (_phase != KeyCalibrationPhase.Sweep || _mode != KeyCalibrationMode.Layout || _index >= _slots.Count)
+                return BuildSnapshotLocked();
+            string actual = (actualKeyId ?? string.Empty).Trim();
+            if (actual.Length == 0) return BuildSnapshotLocked();
+            int offset = _slots[_index];
+            string? expectedKey = CurrentLayoutKeyIdLocked();
+            if (offset >= 0)
+            {
+                if (!string.IsNullOrWhiteSpace(expectedKey)
+                    && !string.Equals(expectedKey, actual, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddConflictLocked("slot_conflict", offset, expectedKey, actual,
+                        $"槽位 {offset} 期望 {expectedKey}，实际亮起 {actual}");
+                }
+                RecordOverrideLocked(actual, offset);
+                _unlitLayoutKeys.Remove(actual);
+                RecordEntryLocked(new CalibrationRecentEntry(offset, actual, actual));
+            }
+            else if (!string.IsNullOrWhiteSpace(expectedKey))
+            {
+                AddUnlitLayoutKeyLocked(expectedKey, CurrentLayoutKeyLabelLocked() ?? expectedKey, null);
+            }
+            ClearLastKeyLocked();
+            _lastActivityUtc = _utcNow();
+            _lastAdvanceUtc = _lastActivityUtc;
+            AdvanceLocked();
+            return BuildSnapshotLocked();
+        }
+    }
+
+    /// <summary>逐键校准：当前按键未亮，记为未亮键并前进。</summary>
+    public CalibrationEventSnapshot RecordLayoutUnlit()
+    {
+        lock (_gate)
+        {
+            if (_phase != KeyCalibrationPhase.Sweep || _mode != KeyCalibrationMode.Layout || _index >= _slots.Count)
+                return BuildSnapshotLocked();
+            int offset = _slots[_index];
+            string? keyId = CurrentLayoutKeyIdLocked();
+            string? label = CurrentLayoutKeyLabelLocked();
+            if (!string.IsNullOrWhiteSpace(keyId))
+                AddUnlitLayoutKeyLocked(keyId, label ?? keyId, offset >= 0 ? offset : null);
+            if (offset >= 0) _skippedOffsets.Add(offset);
+            ClearLastKeyLocked();
+            _lastActivityUtc = _utcNow();
+            _lastAdvanceUtc = _lastActivityUtc;
+            AdvanceLocked();
             return BuildSnapshotLocked();
         }
     }
@@ -498,8 +798,17 @@ public sealed class KeyCalibrationSession
         {
             if (_phase != KeyCalibrationPhase.Sweep || _index >= _slots.Count) return BuildSnapshotLocked();
             int offset = _slots[_index];
-            _recordedByOffset.Remove(offset);
-            _skippedOffsets.Add(offset);
+            if (_mode == KeyCalibrationMode.Layout)
+            {
+                string? keyId = CurrentLayoutKeyIdLocked();
+                if (!string.IsNullOrWhiteSpace(keyId))
+                    AddUnlitLayoutKeyLocked(keyId, CurrentLayoutKeyLabelLocked() ?? keyId, offset >= 0 ? offset : null);
+            }
+            if (offset >= 0)
+            {
+                _recordedByOffset.Remove(offset);
+                _skippedOffsets.Add(offset);
+            }
             ClearLastKeyLocked();
             _lastActivityUtc = _utcNow();
             _lastAdvanceUtc = _lastActivityUtc;
@@ -512,7 +821,12 @@ public sealed class KeyCalibrationSession
     {
         lock (_gate)
         {
-            if (_phase == KeyCalibrationPhase.UnlitCapture && _slots.Count > 0)
+            if (_phase == KeyCalibrationPhase.Result && _mode == KeyCalibrationMode.Layout && _slots.Count > 0)
+            {
+                _phase = KeyCalibrationPhase.Sweep;
+                _index = Math.Max(0, _slots.Count - 1);
+            }
+            else if (_phase == KeyCalibrationPhase.UnlitCapture && _slots.Count > 0)
             {
                 _phase = KeyCalibrationPhase.Sweep;
                 _index = Math.Max(0, _slots.Count - 1);
@@ -592,6 +906,46 @@ public sealed class KeyCalibrationSession
                 if (now - _lastAdvanceUtc < _advanceCooldown) return false;
 
                 int offset = _slots[_index];
+                if (_mode == KeyCalibrationMode.Layout)
+                {
+                    string? expectedKey = CurrentLayoutKeyIdLocked();
+                    if (offset >= 0)
+                    {
+                        if (!string.IsNullOrWhiteSpace(expectedKey) && !string.IsNullOrWhiteSpace(keyId)
+                            && string.Equals(expectedKey, keyId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            RecordOverrideLocked(expectedKey, offset);
+                            _unlitLayoutKeys.Remove(expectedKey);
+                            RecordEntryLocked(new CalibrationRecentEntry(offset, label, keyId, vk, extended, makeCode));
+                        }
+                        else
+                        {
+                            string actual = string.IsNullOrWhiteSpace(keyId) ? label : keyId;
+                            if (!string.IsNullOrWhiteSpace(expectedKey))
+                            {
+                                AddConflictLocked("slot_conflict", offset, expectedKey, actual,
+                                    $"槽位 {offset} 期望 {expectedKey}，实际亮起 {actual}");
+                            }
+                            if (!string.IsNullOrWhiteSpace(keyId))
+                            {
+                                RecordOverrideLocked(keyId, offset);
+                                _unlitLayoutKeys.Remove(keyId);
+                            }
+                            RecordEntryLocked(new CalibrationRecentEntry(offset, label, keyId, vk, extended, makeCode));
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(expectedKey))
+                    {
+                        AddUnlitLayoutKeyLocked(expectedKey, CurrentLayoutKeyLabelLocked() ?? expectedKey, null);
+                    }
+                    _lastKeyMakeCode = makeCode;
+                    _lastKeyExtended = extended;
+                    _lastKeyOffset = offset;
+                    _lastAdvanceUtc = now;
+                    AdvanceLocked();
+                    snapshot = BuildSnapshotLocked();
+                    return true;
+                }
                 if (_lastKeyOffset >= 0 && _lastKeyMakeCode == makeCode
                     && _lastKeyExtended == extended && _lastKeyOffset != offset)
                 {
@@ -739,6 +1093,14 @@ public sealed class KeyCalibrationSession
         CalibrationDeviceContext context,
         string? note)
     {
+        CalibrationExportResult result = ExportReportDetailed(context, note);
+        return (result.FileName, result.Markdown, result.Diff);
+    }
+
+    public CalibrationExportResult ExportReportDetailed(
+        CalibrationDeviceContext context,
+        string? note)
+    {
         CalibrationDiff diff = BuildDiff();
         string fileName = KeyCalibrationFileNaming.BuildFileName(context.DmiBoard, context.SystemModel, context.VidPid);
 
@@ -747,12 +1109,22 @@ public sealed class KeyCalibrationSession
         CalibrationVerifyEntry[] verifyResults;
         KeyValuePair<int, int>[] detectedMirrors;
         int[] unmappedSlots;
+        string? layoutId;
+        string? layoutName;
+        Dictionary<string, int> keyOverrides;
+        IReadOnlyList<CalibrationConflict> conflicts;
+        CalibrationUnlitKey[] unlitLayoutKeys;
         lock (_gate)
         {
             mode = _mode;
             verifyResults = _verifyResults.ToArray();
             detectedMirrors = _detectedMirrors.OrderBy(p => p.Key).ToArray();
             unmappedSlots = _skippedOffsets.OrderBy(x => x).ToArray();
+            layoutId = _layout?.Id;
+            layoutName = _layout?.Name;
+            keyOverrides = new Dictionary<string, int>(_keyOverrides, StringComparer.OrdinalIgnoreCase);
+            conflicts = BuildConflictsLocked();
+            unlitLayoutKeys = _unlitLayoutKeys.Values.OrderBy(k => k.KeyId, StringComparer.OrdinalIgnoreCase).ToArray();
             kvMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in _recordedByOffset.OrderBy(p => p.Key))
@@ -775,6 +1147,8 @@ public sealed class KeyCalibrationSession
         sb.AppendLine();
         sb.AppendLine($"- 时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"- 模式：`{mode.ToString().ToLowerInvariant()}`");
+        if (!string.IsNullOrWhiteSpace(layoutId))
+            sb.AppendLine($"- 布局：`{layoutId}`（{layoutName ?? layoutId}）");
         sb.AppendLine($"- DMI 主板：`{context.DmiBoard ?? "unknown"}`");
         sb.AppendLine($"- 系统型号：`{context.SystemModel ?? "unknown"}`");
         sb.AppendLine($"- BIOS 版本：`{context.BiosVersion ?? "unknown"}`");
@@ -790,6 +1164,9 @@ public sealed class KeyCalibrationSession
         sb.AppendLine($"- 重映射（remapped）：{diff.Remapped.Count}");
         sb.AppendLine($"- 参考存在但未亮（unlitRef）：{diff.UnlitRef.Count}");
         sb.AppendLine($"- 补报未亮物理键（unlitKeys）：{diff.UnlitKeys.Count}");
+        if (keyOverrides.Count > 0) sb.AppendLine($"- 确认键位修正：{keyOverrides.Count}");
+        if (conflicts.Count > 0) sb.AppendLine($"- 冲突 / 重复绑定：{conflicts.Count}");
+        if (unlitLayoutKeys.Length > 0) sb.AppendLine($"- 布局未亮键：{unlitLayoutKeys.Length}");
         if (verifyResults.Length > 0)
             sb.AppendLine($"- 指定键验证：{verifyResults.Length} 项（正确 {verifyResults.Count(v => v.Verdict == "ok")} / 错误 {verifyResults.Count(v => v.Verdict == "wrong")} / 跳过 {verifyResults.Count(v => v.Verdict == "skip")}）");
         sb.AppendLine();
@@ -839,6 +1216,19 @@ public sealed class KeyCalibrationSession
             sb.AppendLine();
         }
 
+        if (keyOverrides.Count > 0 || conflicts.Count > 0 || unlitLayoutKeys.Length > 0)
+        {
+            sb.AppendLine("## 布局校准结果");
+            sb.AppendLine();
+            foreach (var (key, offset) in keyOverrides.OrderBy(p => p.Value))
+                sb.AppendLine($"- 确认修正：`{key}` → `{offset}`");
+            foreach (var item in conflicts)
+                sb.AppendLine($"- 冲突（`{item.Kind}`）：{item.Detail}");
+            foreach (var item in unlitLayoutKeys)
+                sb.AppendLine($"- 未亮键：`{item.KeyId}`（{item.Label}）");
+            sb.AppendLine();
+        }
+
         sb.AppendLine("## 实测键值对");
         sb.AppendLine();
         sb.AppendLine("```text");
@@ -865,11 +1255,17 @@ public sealed class KeyCalibrationSession
             string key = string.IsNullOrWhiteSpace(item.ActualKeyId) ? item.ActualLabel : item.ActualKeyId!;
             slotOverrides[key] = item.Offset;
         }
+        foreach (var (key, offset) in keyOverrides)
+            slotOverrides[key] = offset;
         var mirrors = new Dictionary<string, int>();
         foreach (var (source, target) in detectedMirrors)
             mirrors[source.ToString(CultureInfo.InvariantCulture)] = target;
-        string[] unlitKeys = diff.UnlitKeys
-            .Select(k => string.IsNullOrWhiteSpace(k.KeyId) ? k.Label : k.KeyId!)
+        var unlitList = new List<string>();
+        foreach (var item in diff.UnlitKeys)
+            unlitList.Add(string.IsNullOrWhiteSpace(item.KeyId) ? item.Label : item.KeyId!);
+        foreach (var item in unlitLayoutKeys)
+            unlitList.Add(item.KeyId);
+        string[] unlitKeys = unlitList
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var patch = new CalibrationPatch
@@ -877,18 +1273,21 @@ public sealed class KeyCalibrationSession
             DmiBoard = context.DmiBoard,
             BiosVersion = context.BiosVersion,
             VidPid = context.VidPid,
+            LayoutId = layoutId,
+            LayoutName = layoutName,
             SlotOverrides = slotOverrides,
             Mirrors = mirrors,
             UnmappedSlots = unmappedSlots,
             UnlitKeys = unlitKeys,
         };
+        string patchJson = JsonSerializer.Serialize(patch, CalibrationPatchJsonContext.Default.CalibrationPatch).TrimEnd();
         sb.AppendLine("## JSON Patch");
         sb.AppendLine();
         sb.AppendLine("```json");
-        sb.AppendLine(JsonSerializer.Serialize(patch, CalibrationPatchJsonContext.Default.CalibrationPatch).TrimEnd());
+        sb.AppendLine(patchJson);
         sb.AppendLine("```");
 
-        return (fileName, sb.ToString().Replace("\r\n", "\n"), diff);
+        return new CalibrationExportResult(fileName, sb.ToString().Replace("\r\n", "\n"), diff, patchJson);
     }
 
     private void ResetProgressLocked()
@@ -903,6 +1302,10 @@ public sealed class KeyCalibrationSession
         _unlitKeys.Clear();
         _unlitSet.Clear();
         _detectedMirrors.Clear();
+        _keyOverrides.Clear();
+        _conflicts.Clear();
+        _unlitLayoutKeys.Clear();
+        _confirmedByKey.Clear();
         ClearLastKeyLocked();
     }
 
@@ -919,12 +1322,131 @@ public sealed class KeyCalibrationSession
         _verifyOffset = null;
         _verifyExpectedKeyId = null;
         _verifyError = null;
+        _verifyTargetKeyId = null;
+    }
+
+    private bool IsAlignedOffset(int offset)
+    {
+        if (_rawSlotStride <= 0 || _rawFrameSize <= 0) return false;
+        return offset >= _rawFirstSlotOffset
+            && offset + 2 < _rawFrameSize
+            && (offset - _rawFirstSlotOffset) % _rawSlotStride == 0;
+    }
+
+    private string? CurrentLayoutKeyIdLocked() =>
+        _phase == KeyCalibrationPhase.Sweep && _mode == KeyCalibrationMode.Layout && _index < _layoutKeys.Count
+            ? _layoutKeys[_index].Id
+            : null;
+
+    private string? CurrentLayoutKeyLabelLocked() =>
+        _phase == KeyCalibrationPhase.Sweep && _mode == KeyCalibrationMode.Layout && _index < _layoutKeys.Count
+            ? _layoutKeys[_index].Label
+            : null;
+
+    private void RecordOverrideLocked(string keyId, int offset)
+    {
+        string clean = keyId.Trim();
+        if (clean.Length == 0 || offset < 0) return;
+        _keyOverrides[clean] = offset;
+        if (!_confirmedByKey.TryGetValue(clean, out var offsets))
+        {
+            offsets = new HashSet<int>();
+            _confirmedByKey[clean] = offsets;
+        }
+        offsets.Add(offset);
+        if (offsets.Count > 1)
+        {
+            string detail = $"按键 {clean} 被确认到多个槽位：{string.Join(", ", offsets.OrderBy(x => x))}";
+            AddConflictLocked("duplicate_binding", null, clean, null, detail);
+        }
+    }
+
+    private void AddUnlitLayoutKeyLocked(string keyId, string label, int? offset)
+    {
+        string clean = keyId.Trim();
+        if (clean.Length == 0) return;
+        if (_unlitLayoutKeys.TryGetValue(clean, out var existing))
+        {
+            if (existing.Offset != null || offset == null) return;
+            offset = offset ?? existing.Offset;
+            label = string.IsNullOrWhiteSpace(label) ? existing.Label : label;
+        }
+        _unlitLayoutKeys[clean] = new CalibrationUnlitKey(clean, string.IsNullOrWhiteSpace(label) ? clean : label, offset);
+    }
+
+    private void AddConflictLocked(string kind, int? offset, string? expectedKeyId, string? actualKeyId, string detail)
+    {
+        foreach (var existing in _conflicts)
+        {
+            if (existing.Kind == kind && existing.Offset == offset
+                && string.Equals(existing.ExpectedKeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.ActualKeyId, actualKeyId, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        _conflicts.Add(new CalibrationConflict(kind, offset, expectedKeyId, actualKeyId, detail));
+    }
+
+    private IReadOnlyList<CalibrationConflict> BuildConflictsLocked()
+    {
+        var list = new List<CalibrationConflict>(_conflicts);
+        var effective = new Dictionary<string, int>(_refKeyMap, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, offset) in _keyOverrides) effective[key] = offset;
+
+        var byOffset = new Dictionary<int, List<string>>();
+        foreach (var (key, offset) in effective)
+        {
+            if (!byOffset.TryGetValue(offset, out var keys))
+            {
+                keys = new List<string>();
+                byOffset[offset] = keys;
+            }
+            keys.Add(key);
+        }
+        foreach (var (offset, keys) in byOffset.OrderBy(p => p.Key))
+        {
+            if (keys.Count <= 1) continue;
+            bool involvesOverride = keys.Any(k => _keyOverrides.ContainsKey(k))
+                || keys.Any(k => _confirmedByKey.ContainsKey(k));
+            if (!involvesOverride) continue;
+            string detail = $"槽位 {offset} 被多个按键重复绑定：{string.Join(" / ", keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}";
+            AddConflictToList(list, "duplicate_binding", offset, keys[0], keys[1], detail);
+        }
+        foreach (var (key, offsets) in _confirmedByKey.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            if (offsets.Count <= 1) continue;
+            string detail = $"按键 {key} 被确认到多个槽位：{string.Join(", ", offsets.OrderBy(x => x))}";
+            AddConflictToList(list, "duplicate_binding", null, key, null, detail);
+        }
+        return list;
+    }
+
+    private static void AddConflictToList(List<CalibrationConflict> list, string kind, int? offset,
+        string? expectedKeyId, string? actualKeyId, string detail)
+    {
+        foreach (var existing in list)
+        {
+            if (existing.Kind == kind && existing.Offset == offset
+                && string.Equals(existing.ExpectedKeyId, expectedKeyId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(existing.ActualKeyId, actualKeyId, StringComparison.OrdinalIgnoreCase))
+                return;
+        }
+        list.Add(new CalibrationConflict(kind, offset, expectedKeyId, actualKeyId, detail));
     }
 
     private List<int> BuildSlotsLocked(KeyCalibrationMode mode)
     {
         var slots = new List<int>();
         if (_rawSlotStride <= 0 || _rawFrameSize <= 0) return slots;
+        if (mode == KeyCalibrationMode.Layout)
+        {
+            if (_layout == null) return slots;
+            if (_layoutKeys.Count == 0) _layoutKeys = OrderLayoutKeys(_layout).ToList();
+            foreach (var key in _layoutKeys)
+            {
+                slots.Add(_refKeyMap.TryGetValue(key.Id, out int offset) ? offset : -1);
+            }
+            return slots;
+        }
         for (int offset = _rawFirstSlotOffset; offset + 2 < _rawFrameSize; offset += _rawSlotStride)
         {
             if (mode == KeyCalibrationMode.Unknown)
@@ -954,17 +1476,23 @@ public sealed class KeyCalibrationSession
         else
         {
             _index = _slots.Count;
-            _phase = KeyCalibrationPhase.UnlitCapture;
+            _phase = _mode == KeyCalibrationMode.Layout
+                ? KeyCalibrationPhase.Result
+                : KeyCalibrationPhase.UnlitCapture;
         }
     }
 
-    private CalibrationEventSnapshot BuildSnapshotLocked() =>
-        new(
+    private CalibrationEventSnapshot BuildSnapshotLocked()
+    {
+        int? currentOffset = null;
+        if (_phase == KeyCalibrationPhase.Sweep && _index < _slots.Count && _slots[_index] >= 0)
+            currentOffset = _slots[_index];
+        return new(
             Phase: _phase,
             Mode: _mode,
             Index: _index,
             Total: _slots.Count,
-            CurrentOffset: _phase == KeyCalibrationPhase.Sweep && _index < _slots.Count ? _slots[_index] : null,
+            CurrentOffset: currentOffset,
             CapturePaused: _capturePaused,
             CapturedCount: _recordedByOffset.Count,
             Recent: _recent.ToArray(),
@@ -973,7 +1501,16 @@ public sealed class KeyCalibrationSession
             VerifyOffset: _verifyOffset,
             VerifyExpectedKeyId: _verifyExpectedKeyId,
             VerifyError: _verifyError,
-            VerifyResults: _verifyResults.ToArray());
+            VerifyResults: _verifyResults.ToArray(),
+            LayoutId: _layout?.Id,
+            LayoutName: _layout?.Name,
+            CurrentKeyId: CurrentLayoutKeyIdLocked(),
+            CurrentKeyLabel: CurrentLayoutKeyLabelLocked(),
+            KeyOverrides: new Dictionary<string, int>(_keyOverrides, StringComparer.OrdinalIgnoreCase),
+            Conflicts: BuildConflictsLocked(),
+            UnlitLayoutKeys: _unlitLayoutKeys.Values.OrderBy(k => k.KeyId, StringComparer.OrdinalIgnoreCase).ToArray(),
+            LocalOverrides: new Dictionary<string, int>(_localOverrides, StringComparer.OrdinalIgnoreCase));
+    }
 
     private static Dictionary<int, string> BuildOffsetToKeyMap(IReadOnlyDictionary<string, int> keyMap)
     {
@@ -991,6 +1528,8 @@ internal sealed class CalibrationPatch
     [JsonPropertyName("dmi_board")] public string? DmiBoard { get; set; }
     [JsonPropertyName("bios_version")] public string? BiosVersion { get; set; }
     [JsonPropertyName("vid_pid")] public string? VidPid { get; set; }
+    [JsonPropertyName("layout_id")] public string? LayoutId { get; set; }
+    [JsonPropertyName("layout_name")] public string? LayoutName { get; set; }
     [JsonPropertyName("slot_overrides")] public Dictionary<string, int> SlotOverrides { get; set; } = new();
     [JsonPropertyName("mirrors")] public Dictionary<string, int> Mirrors { get; set; } = new();
     [JsonPropertyName("unmapped_slots")] public int[] UnmappedSlots { get; set; } = Array.Empty<int>();
