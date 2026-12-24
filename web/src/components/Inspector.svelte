@@ -15,16 +15,52 @@
   } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
-  import type { LayerState, ParamDef } from '../lib/types';
+  import type { EffectParamSupport, LayerState, ParamDef } from '../lib/types';
+
+  const PRESET_COLOR_SWATCHES = ['#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#8800ff', '#00ffff'];
+  const DEFAULT_EFFECT_PARAM_SUPPORT: EffectParamSupport = { color: 'rgb', speed: true, brightness: true, direction: false };
+  const PRESET_SWATCH_RGB = PRESET_COLOR_SWATCHES.map((hex) => ({
+    hex,
+    rgb: [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)] as const,
+  }));
+
+  // 驱动按最近预设色匹配，高亮也按最近色而非精确相等。
+  function nearestPresetColor(value: string): string {
+    const m = /^#?([0-9a-f]{6})/i.exec((value || '').trim());
+    if (!m) return '';
+    const r = parseInt(m[1].slice(0, 2), 16);
+    const g = parseInt(m[1].slice(2, 4), 16);
+    const b = parseInt(m[1].slice(4, 6), 16);
+    let best = '';
+    let bestDist = Infinity;
+    for (const s of PRESET_SWATCH_RGB)
+    {
+      const dr = r - s.rgb[0], dg = g - s.rgb[1], db = b - s.rgb[2];
+      const dist = dr * dr + dg * dg + db * db;
+      if (dist < bestDist) { bestDist = dist; best = s.hex; }
+    }
+    return best;
+  }
 
   let newZoneName = $state('');
 
   const layer = $derived(store.selectedLayer);
   const fx = $derived(store.effectOf(layer?.fxId));
   const schema = $derived(fx?.schema || []);
-  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && store.paramVisible(p, layer)));
-  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && store.paramVisible(p, layer)));
-  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && store.paramVisible(p, layer)));
+  const deviceCaps = $derived(store.active?.capabilities);
+  const nativeAux = $derived(!!deviceCaps?.effectParams);
+  const fxSupport = $derived(nativeAux ? (deviceCaps?.effectParams?.[fx?.id ?? ''] ?? DEFAULT_EFFECT_PARAM_SUPPORT) : null);
+  function showParam(p: ParamDef): boolean {
+    if (!store.paramVisible(p, layer)) return false;
+    const sup = fxSupport;
+    if (!sup) return true;
+    if (p.key === 'color') return sup.color !== 'none';
+    if (p.key === 'speed') return sup.speed;
+    return false;
+  }
+  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && showParam(p)));
+  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && showParam(p)));
+  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && showParam(p)));
   const showPaintTools = $derived(isPerKeyStyle(layer) && store.supports('PerKey'));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
@@ -137,7 +173,24 @@
     <div class="insp-row">
       <span class="insp-label">{label}</span>
       <div class="insp-control">
-        <ColorField value={val} alpha={def.key === 'bgColor'} label={label} onchange={(hex) => setParam(def.key, hex)} />
+        {#if fxSupport?.color === 'preset' && def.key === 'color'}
+          {@const currentPreset = nearestPresetColor(val)}
+          <div class="preset-color-row" role="group" aria-label={store.t('presetColors')}>
+            {#each PRESET_COLOR_SWATCHES as c}
+              <button
+                type="button"
+                class="preset-color-dot"
+                class:is-current={currentPreset === c}
+                style={`--sw:${c}`}
+                aria-label={c}
+                aria-pressed={currentPreset === c}
+                onclick={() => setParam(def.key, c)}
+              ></button>
+            {/each}
+          </div>
+        {:else}
+          <ColorField value={val} alpha={def.key === 'bgColor'} label={label} onchange={(hex) => setParam(def.key, hex)} />
+        {/if}
       </div>
     </div>
   {:else if def.kind === 'palette'}
@@ -208,6 +261,10 @@
         <span>{store.t('reset')}</span>
       </button>
     </div>
+
+    {#if nativeAux}
+      <p class="insp-native-note">{store.t('inspNativeNotice')}</p>
+    {/if}
 
     {#if motionDefs.length}
       <section class="insp-sec">
@@ -283,6 +340,7 @@
       </section>
     {/if}
 
+    {#if !nativeAux}
     <details class="insp-fold">
       <summary>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>
@@ -358,6 +416,7 @@
         </div>
       </div>
     </details>
+    {/if}
   {:else}
     <div class="insp-empty">{store.t('loading')}</div>
   {/if}

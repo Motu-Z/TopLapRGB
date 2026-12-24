@@ -358,6 +358,33 @@ public class EffectBehaviorTests
         Assert.All(bars, b => Assert.InRange(Math.Abs(b - expectedBar), 0, 1));
     }
 
+    [Fact]
+    public void StaticEffect_ExposesCapabilitiesAndReceivesKeyColors()
+    {
+        var effect = new StaticEffect();
+        Assert.True(effect.IsStatic);
+        Assert.True(effect.SupportsKeyColors);
+        Assert.False(new WaveEffect().IsStatic);
+        Assert.False(new WaveEffect().SupportsKeyColors);
+
+        var state = new LightingState
+        {
+            Brightness = 1,
+            Layers =
+            [
+                new LayerState
+                {
+                    Id = "s",
+                    Effect = StaticEffect.EffectId,
+                    Params = new() { ["style"] = "perKey" },
+                    KeyColors = new() { [3] = "#ff0000" },
+                },
+            ],
+        };
+        var frame = RenderHarness.Create(state, TestLayouts.Generic()).FrameAt(0.1);
+        Assert.Equal(new RgbColor(255, 0, 0, 255), frame[3]);
+    }
+
     private sealed class SingleBandAudio : IAudioSpectrumSource
     {
         public int BandCount => 16;

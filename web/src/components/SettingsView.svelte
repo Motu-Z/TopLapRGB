@@ -70,6 +70,8 @@
     return active?.name || fw.activePreset;
   });
 
+  const brightnessSteps = $derived(Math.max(0, Math.round(store.active?.capabilities.brightnessSteps ?? 0)));
+  const brightnessStepIndex = $derived(brightnessSteps > 0 ? Math.round(store.brightness * brightnessSteps) : 0);
   const diagJson = $derived(store.diagSnapshot());
   const deviceText = $derived.by(() => {
     const parts = [store.device.key, store.device.layoutId].filter(Boolean);
@@ -239,6 +241,8 @@
     </aside>
 
     <div class="settings-body">
+      {#key store.settingsTab}
+      <div class="settings-tab-pane tab-enter">
       {#if store.settingsTab === 'general'}
         <div class="card set-section">
           <h2>{store.t('setSecAppearance')}</h2>
@@ -303,6 +307,41 @@
         </div>
 
         <div class="card set-section">
+          <h2>{store.t('setSecQuickMenu')}</h2>
+          <div class="set-row">
+            <span class="set-label">{store.t('quickMenuMode')}</span>
+            <div class="segmented" data-cols="3">
+              <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'simple'} onclick={() => store.setQuickMenuMode('simple')}>{store.t('quickModeSimple')}</button>
+              <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'detailed'} onclick={() => store.setQuickMenuMode('detailed')}>{store.t('quickModeDetailed')}</button>
+              <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'custom'} onclick={() => store.setQuickMenuMode('custom')}>{store.t('quickModeCustom')}</button>
+            </div>
+          </div>
+          {#each ([
+            ['outputMode', 'qmOutputMode'],
+            ['brightness', 'qmBrightness'],
+            ['speed', 'qmSpeed'],
+            ['targetFps', 'qmTargetFps'],
+            ['idle', 'qmIdle'],
+            ['idleFade', 'qmIdleFade'],
+            ['wakeFade', 'qmWakeFade'],
+            ['batMode', 'qmBatMode'],
+            ['batLimits', 'qmBatLimits'],
+          ] as const) as [id, labelKey]}
+            <div class="set-row">
+              <span class="set-label">{store.t(labelKey)}</span>
+              <button
+                type="button"
+                class="md-switch"
+                role="switch"
+                aria-checked={store.showQuickItem(id)}
+                aria-label={store.t(labelKey)}
+                onclick={() => store.toggleQuickMenuItem(id)}
+              ></button>
+            </div>
+          {/each}
+        </div>
+
+        <div class="card set-section">
           <h2>{store.t('setSecOutputPolicy')}</h2>
           <div class="set-row">
             <span class="set-label">{store.t('gOutputMode')}</span>
@@ -359,6 +398,7 @@
               <button type="button" class="seg-pill" class:is-current={store.global.idleCustom} onclick={() => store.global.idleCustom = true}>{store.t('custom')}</button>
             </div>
           </div>
+          {#if store.global.idleCustom || store.global.idle > 0}
           <div class="set-row">
             <span class="set-label">{store.t('gIdleFade')}</span>
             <div class="segmented" data-cols="4">
@@ -395,6 +435,7 @@
               </span>
             </div>
           </div>
+          {/if}
         </div>
 
       {:else if store.settingsTab === 'input'}
@@ -497,11 +538,24 @@
               </div>
               <div class="settings-kv-row">
                 <span class="k">{store.t('deviceBrightness')}</span>
-                <div class="settings-kv-control" style="width:220px">
-                  <div class="slider-wrap">
-                    <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.deviceBrightnessPercent} style={pctStyle(store.deviceBrightnessPercent, 0, 100)} />
-                    <span class="slider-val">{store.deviceBrightnessPercent}%</span>
-                  </div>
+                <div class="settings-kv-control" style={`width:${brightnessSteps > 0 ? 280 : 220}px`}>
+                  {#if brightnessSteps > 0}
+                    <div class="segmented" data-cols={brightnessSteps + 1}>
+                      {#each Array.from({ length: brightnessSteps + 1 }, (_, i) => i) as step}
+                        <button
+                          type="button"
+                          class="seg-pill"
+                          class:is-current={brightnessStepIndex === step}
+                          onclick={() => (store.brightness = step / brightnessSteps)}
+                        >{Math.round((step / brightnessSteps) * 100)}%</button>
+                      {/each}
+                    </div>
+                  {:else}
+                    <div class="slider-wrap">
+                      <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.deviceBrightnessPercent} style={pctStyle(store.deviceBrightnessPercent, 0, 100)} />
+                      <span class="slider-val">{store.deviceBrightnessPercent}%</span>
+                    </div>
+                  {/if}
                 </div>
               </div>
             {/if}
@@ -695,6 +749,8 @@
           <ReferenceProjects />
         </div>
       {/if}
+      </div>
+      {/key}
     </div>
   </div>
 </section>

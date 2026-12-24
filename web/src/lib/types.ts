@@ -88,6 +88,7 @@ export interface SystemCapabilities {
   screenAvailable: boolean;
   telemetryAvailable: boolean;
   screenBackend?: string;
+  acpiKeys?: number[];
 }
 
 export interface EffectParamSupport {
@@ -123,6 +124,7 @@ export interface Capabilities {
   firmwarePersist: boolean;
   supportsCalibration?: boolean;
   screenBackend?: string;
+  acpiKeys: number[];
 }
 
 export interface CoordRect {
@@ -137,6 +139,10 @@ export interface ScreenSettings {
   roi?: unknown;
 }
 
+export type IdleAction = 'off' | 'eco';
+export type ScreenBackendPref = 'Auto' | 'DXGI' | 'GDI';
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
 export interface GlobalLightingState {
   runMode: RunMode;
   idleBehavior: IdleBehavior;
@@ -146,6 +152,12 @@ export interface GlobalLightingState {
   idleTimeoutSeconds: number;
   idleFadeSeconds: number;
   wakeFadeSeconds: number;
+  idleAction: IdleAction;
+  idleEcoMaxFps: number;
+  idleEcoBrightnessCap: number;
+  idleEcoSpeedScale: number;
+  screenBackendPref: ScreenBackendPref;
+  logLevel: LogLevel;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -366,6 +378,12 @@ export interface LightingState {
   idleTimeoutSeconds: number;
   idleFadeSeconds: number;
   wakeFadeSeconds: number;
+  idleAction?: IdleAction;
+  idleEcoMaxFps?: number;
+  idleEcoBrightnessCap?: number;
+  idleEcoSpeedScale?: number;
+  screenBackendPref?: ScreenBackendPref;
+  logLevel?: LogLevel;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -449,3 +467,15 @@ export interface KeyGeom {
   heat: number;
   sparkPhase: number;
 }
+
+export type QuickMenuMode = 'simple' | 'detailed' | 'custom';
+export type QuickMenuItemId =
+  | 'outputMode'
+  | 'brightness'
+  | 'speed'
+  | 'targetFps'
+  | 'idle'
+  | 'idleFade'
+  | 'wakeFade'
+  | 'batMode'
+  | 'batLimits';

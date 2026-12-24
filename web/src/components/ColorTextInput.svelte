@@ -86,18 +86,16 @@
       <input aria-label={texts.label.v} value={v} type="number" min="0" max="100" oninput={updateHsv('v')} />
     {/if}
     {#if isAlpha}
-      <span class="cp-inline-num">
-        <input
-          aria-label={texts.label.a}
-          value={a}
-          type="number"
-          min="0"
-          max="1"
-          step="0.01"
-          oninput={mode === 'hsv' ? updateHsv('a') : updateRgb('a')}
-        />
-        <span class="cp-inline-unit" aria-hidden="true">A</span>
-      </span>
+      <input
+        class="cp-alpha"
+        aria-label={texts.label.a}
+        value={a}
+        type="number"
+        min="0"
+        max="1"
+        step="0.01"
+        oninput={mode === 'hsv' ? updateHsv('a') : updateRgb('a')}
+      />
     {/if}
   </div>
 

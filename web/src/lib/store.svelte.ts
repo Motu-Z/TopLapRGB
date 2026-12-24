@@ -9,7 +9,10 @@ import type {
   DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
   HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, ParamDef, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
   IdleBehavior, SyncMode, ThemePref, UIRunMode, ViewId, WireLayerState,
-} from './types';
+  QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
+
+const QUICK_MENU_ALL: QuickMenuItemId[] = ['outputMode', 'brightness', 'speed', 'targetFps', 'idle', 'idleFade', 'wakeFade', 'batMode', 'batLimits'];
+const QUICK_MENU_SIMPLE: QuickMenuItemId[] = ['outputMode', 'brightness', 'speed', 'targetFps', 'idle', 'batMode'];
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
 const BLEND_FROM_WIRE: Record<string, BlendMode> = { Normal: 'normal', Add: 'add', Screen: 'screen', Multiply: 'multiply' };
@@ -204,6 +207,22 @@ class AppStore {
   skipHome = $state(false);
   view = $state<ViewId>('console');
   settingsTab = $state<SettingsTab>('general');
+  quickMenuMode = $state<QuickMenuMode>((() => {
+    try {
+      const m = localStorage.getItem('tlr.quickMenuMode');
+      return m === 'detailed' || m === 'custom' ? m : 'simple';
+    } catch { return 'simple'; }
+  })());
+  quickMenuItems = $state<QuickMenuItemId[]>((() => {
+    try {
+      const raw = localStorage.getItem('tlr.quickMenuItems');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((k): k is QuickMenuItemId => QUICK_MENU_ALL.includes(k as QuickMenuItemId));
+      }
+    } catch { /* ignore */ }
+    return [...QUICK_MENU_SIMPLE];
+  })());
   customZones = $state<CustomZone[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
@@ -227,7 +246,7 @@ class AppStore {
   topologyEpoch = $state(0);
   devices = $state<DeviceUi[]>([]);
   activeKey = $state('');
-  systemCaps = $state<SystemCapabilities>({ audioAvailable: false, screenAvailable: false, telemetryAvailable: false, screenBackend: 'None' });
+  systemCaps = $state<SystemCapabilities>({ audioAvailable: false, screenAvailable: false, telemetryAvailable: false, screenBackend: 'None', acpiKeys: [] });
   screen = $state<ScreenSettings>({ displayId: null, roi: null });
   lastUsedPort = $state(0);
   appVersion = $state('');
@@ -279,6 +298,12 @@ class AppStore {
   idleTimeoutSeconds = $state(0);
   idleFadeSeconds = $state(2);
   wakeFadeSeconds = $state(2);
+  idleAction = $state<IdleAction>('off');
+  idleEcoMaxFps = $state(10);
+  idleEcoBrightnessCap = $state(0.35);
+  idleEcoSpeedScale = $state(0.5);
+  screenBackendPref = $state<ScreenBackendPref>('Auto');
+  logLevel = $state<LogLevel>('info');
   dcPolicy = $state<DcPolicy>('Normal');
   dcMaxFps = $state(15);
   dcBrightnessCap = $state(0.5);
@@ -351,6 +376,7 @@ class AppStore {
       firmwarePersist: ac?.supportsFirmwarePersist ?? false,
       supportsCalibration: ac?.supportsCalibration ?? false,
       screenBackend: sc.screenBackend || 'None',
+      acpiKeys: sc.acpiKeys ?? [],
     };
   }
 
@@ -566,6 +592,12 @@ class AppStore {
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
       wakeFadeSeconds: clamp(Math.round(this.wakeFadeSeconds), 0, 60),
+      idleAction: this.idleAction === 'eco' ? 'eco' : 'off',
+      idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 10, 1, 30),
+      idleEcoBrightnessCap: clamp(this.idleEcoBrightnessCap, 0.05, 1),
+      idleEcoSpeedScale: clamp(this.idleEcoSpeedScale, 0.2, 1.5),
+      screenBackendPref: this.screenBackendPref === 'DXGI' || this.screenBackendPref === 'GDI' ? this.screenBackendPref : 'Auto',
+      logLevel: this.logLevel === 'debug' || this.logLevel === 'warn' || this.logLevel === 'error' ? this.logLevel : 'info',
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps) || 15, 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
@@ -610,6 +642,12 @@ class AppStore {
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     this.idleFadeSeconds = clamp(Math.round(num(st.idleFadeSeconds, 2)), 0, 60);
     this.wakeFadeSeconds = clamp(Math.round(num(st.wakeFadeSeconds, 2)), 0, 60);
+    this.idleAction = st.idleAction === 'eco' ? 'eco' : 'off';
+    this.idleEcoMaxFps = clamp(Math.round(num(st.idleEcoMaxFps, 10)) || 10, 1, 30);
+    this.idleEcoBrightnessCap = clamp(num(st.idleEcoBrightnessCap, 0.35), 0.05, 1);
+    this.idleEcoSpeedScale = clamp(num(st.idleEcoSpeedScale, 0.5), 0.2, 1.5);
+    this.screenBackendPref = st.screenBackendPref === 'DXGI' || st.screenBackendPref === 'GDI' ? st.screenBackendPref : 'Auto';
+    this.logLevel = st.logLevel === 'debug' || st.logLevel === 'warn' || st.logLevel === 'error' ? st.logLevel : 'info';
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
     this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
     this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
@@ -647,6 +685,12 @@ class AppStore {
     if (typeof g.idleTimeoutSeconds === 'number') this.idleTimeoutSeconds = clamp(Math.round(g.idleTimeoutSeconds), 0, 86400);
     if (typeof g.idleFadeSeconds === 'number') this.idleFadeSeconds = clamp(Math.round(g.idleFadeSeconds), 0, 60);
     if (typeof g.wakeFadeSeconds === 'number') this.wakeFadeSeconds = clamp(Math.round(g.wakeFadeSeconds), 0, 60);
+    if (g.idleAction === 'off' || g.idleAction === 'eco') this.idleAction = g.idleAction;
+    if (typeof g.idleEcoMaxFps === 'number') this.idleEcoMaxFps = clamp(Math.round(g.idleEcoMaxFps) || 10, 1, 30);
+    if (typeof g.idleEcoBrightnessCap === 'number') this.idleEcoBrightnessCap = clamp(g.idleEcoBrightnessCap, 0.05, 1);
+    if (typeof g.idleEcoSpeedScale === 'number') this.idleEcoSpeedScale = clamp(g.idleEcoSpeedScale, 0.2, 1.5);
+    if (g.screenBackendPref === 'Auto' || g.screenBackendPref === 'DXGI' || g.screenBackendPref === 'GDI') this.screenBackendPref = g.screenBackendPref;
+    if (g.logLevel === 'debug' || g.logLevel === 'info' || g.logLevel === 'warn' || g.logLevel === 'error') this.logLevel = g.logLevel;
     if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
     if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 15, 1, MAX_DC_FPS);
     if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
@@ -768,6 +812,7 @@ class AppStore {
         screenAvailable: !!sc.screenAvailable,
         telemetryAvailable: !!sc.telemetryAvailable,
         screenBackend: sc.screenBackend || 'None',
+        acpiKeys: Array.isArray(sc.acpiKeys) ? sc.acpiKeys.filter((k: unknown) => typeof k === 'number' && Number.isFinite(k)) : [],
       };
     }
 
@@ -1182,6 +1227,33 @@ class AppStore {
     try { localStorage.setItem(SKIP_KEY, v ? '1' : '0'); } catch { /* ignore */ }
   }
 
+  setQuickMenuMode(mode: QuickMenuMode) {
+    this.quickMenuMode = mode;
+    if (mode === 'simple') this.quickMenuItems = [...QUICK_MENU_SIMPLE];
+    else if (mode === 'detailed') this.quickMenuItems = [...QUICK_MENU_ALL];
+    try {
+      localStorage.setItem('tlr.quickMenuMode', this.quickMenuMode);
+      localStorage.setItem('tlr.quickMenuItems', JSON.stringify(this.quickMenuItems));
+    } catch { /* ignore */ }
+  }
+
+  toggleQuickMenuItem(id: QuickMenuItemId) {
+    const visible = QUICK_MENU_ALL.filter((k) => this.showQuickItem(k));
+    const next = visible.includes(id) ? visible.filter((k) => k !== id) : [...visible, id];
+    this.quickMenuMode = 'custom';
+    this.quickMenuItems = next;
+    try {
+      localStorage.setItem('tlr.quickMenuMode', 'custom');
+      localStorage.setItem('tlr.quickMenuItems', JSON.stringify(this.quickMenuItems));
+    } catch { /* ignore */ }
+  }
+
+  showQuickItem(id: QuickMenuItemId): boolean {
+    if (this.quickMenuMode === 'detailed') return true;
+    if (this.quickMenuMode === 'simple') return QUICK_MENU_SIMPLE.includes(id);
+    return this.quickMenuItems.includes(id);
+  }
+
   canPaint(): boolean {
     return this.supports('PerKey') && !!this.active?.capabilities.supportsMask && isPerKeyStyle(this.selectedLayer);
   }
@@ -1226,6 +1298,7 @@ class AppStore {
   }
 
   addOverlayLayer(fxId: string): void {
+    if (this.active?.capabilities.effectParams) return;
     const fx = this.effectOf(fxId);
     if (!fx || !this.isEffectSupported(fx)) return;
     const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParams(fx) });
@@ -1682,7 +1755,18 @@ class AppStore {
   }
 
   private applySeeds(seeds: PresetSeed[]): void {
-    const layers = seeds.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
+    let chosen = seeds;
+    if (this.active?.capabilities.effectParams) {
+      // 原厂效果直控仅消费首个可见层：只取主层；主层灯效不受支持时回退到最后一个受支持层。
+      const main = seeds[seeds.length - 1];
+      if (main && this.isEffectSupported(this.effectOf(main.effect))) {
+        chosen = [main];
+      } else {
+        const fallback = [...seeds].reverse().find((s) => this.isEffectSupported(this.effectOf(s.effect)));
+        chosen = fallback ? [fallback] : [];
+      }
+    }
+    const layers = chosen.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
     if (!layers.length) {
       this.toast(this.t('noPreset'));
       return;

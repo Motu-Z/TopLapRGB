@@ -134,6 +134,7 @@ internal static class ConsoleBrowserLauncher
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
+                psi.ArgumentList.Add("--start-maximized");
                 Process.Start(psi);
                 return true;
             }

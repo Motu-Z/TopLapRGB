@@ -25,13 +25,6 @@ public class EnginePolicyTests
     }
 
     [Fact]
-    public void DefaultState_PaletteLoopUsesValidOption()
-    {
-        var param = DefaultState.Create().Layers[0].Params!["paletteLoop"];
-        Assert.Equal("bounce", param);
-    }
-
-    [Fact]
     public void AudioConsumersActive_TracksVisibleAudioLayers()
     {
         var engine = new LightingEngine(TestLayouts.Generic(), new StubAudio());

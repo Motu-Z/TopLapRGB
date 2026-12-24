@@ -2,7 +2,9 @@
   import TrLogo from './TrLogo.svelte';
   import CustomSelect from './CustomSelect.svelte';
   import { store } from '../lib/store.svelte';
-  import type { BatteryMode, ThemePref, UIRunMode, ViewId } from '../lib/types';
+  import type { BatteryMode, QuickMenuItemId, ThemePref, UIRunMode, ViewId } from '../lib/types';
+
+  const QUICK_MENU_IDS: QuickMenuItemId[] = ['outputMode', 'brightness', 'speed', 'targetFps', 'idle', 'idleFade', 'wakeFade', 'batMode', 'batLimits'];
 
   let drawerEl = $state<HTMLDialogElement>();
   let globalEl = $state<HTMLDetailsElement>();
@@ -22,6 +24,7 @@
     label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));
 
+  const showQuickPanel = $derived(store.devices.length > 1 || QUICK_MENU_IDS.some((id) => store.showQuickItem(id)));
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
       : store.hardwareFaulted ? store.t('connHwFault')
@@ -54,10 +57,6 @@
   function pickLang(l: 'zh' | 'en') {
     store.setLang(l);
     if (langEl) langEl.open = false;
-  }
-  function openSettingsFromPopover() {
-    if (globalEl) globalEl.open = false;
-    store.setView('settings', 'general');
   }
   function pctStyle(val: number, min: number, max: number) {
     return `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
@@ -113,6 +112,7 @@
     {/if}
 
     <div class="header-actions">
+      {#if showQuickPanel}
       <details class="header-menu console-global" bind:this={globalEl}>
         <summary class="header-action-trigger" title={store.t('quickControls')} aria-label={store.t('quickControls')}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -132,6 +132,7 @@
               />
             </div>
           {/if}
+          {#if store.showQuickItem('outputMode')}
           <div class="console-gsec">
             <h4>{store.t('gOutputMode')}</h4>
             <div class="segmented" data-cols="3">
@@ -143,8 +144,12 @@
             </div>
           </div>
 
+          {/if}
+
+          {#if store.showQuickItem('brightness') || store.showQuickItem('speed') || store.showQuickItem('targetFps') || store.showQuickItem('idle') || ((store.global.idleCustom || store.global.idle > 0) && (store.showQuickItem('idleFade') || store.showQuickItem('wakeFade')))}
           <div class="console-gsec">
             <h4>{store.t('gOutput')}</h4>
+            {#if store.showQuickItem('brightness')}
             <div class="g-row">
               <span class="insp-label">{store.t('brightness')}</span>
               <div class="slider-wrap">
@@ -152,6 +157,8 @@
                 <span class="slider-val">{store.masterBrightness}%</span>
               </div>
             </div>
+            {/if}
+            {#if store.showQuickItem('speed')}
             <div class="g-row">
               <span class="insp-label">{store.t('gSpeed')}</span>
               <div class="slider-wrap">
@@ -159,6 +166,8 @@
                 <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
               </div>
             </div>
+            {/if}
+            {#if store.showQuickItem('targetFps')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gTargetFps')}</span>
               <div class="segmented" data-cols="4">
@@ -175,6 +184,8 @@
                 <span class="slider-val">{store.global.fps}</span>
               </div>
             </div>
+            {/if}
+            {#if store.showQuickItem('idle')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gIdle')}</span>
               <div class="segmented" data-cols="4">
@@ -191,6 +202,8 @@
                 <span class="num-unit">{store.t('secondsUnit')}</span>
               </span>
             </div>
+            {/if}
+            {#if (store.global.idleCustom || store.global.idle > 0) && store.showQuickItem('idleFade')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gIdleFade')}</span>
               <div class="segmented" data-cols="4">
@@ -207,6 +220,8 @@
                 <span class="num-unit">{store.t('secondsUnit')}</span>
               </span>
             </div>
+            {/if}
+            {#if (store.global.idleCustom || store.global.idle > 0) && store.showQuickItem('wakeFade')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gWakeFade')}</span>
               <div class="segmented" data-cols="4">
@@ -223,11 +238,14 @@
                 <span class="num-unit">{store.t('secondsUnit')}</span>
               </span>
             </div>
+            {/if}
           </div>
+          {/if}
 
-          {#if store.detected.hasBattery}
+          {#if store.detected.hasBattery && (store.showQuickItem('batMode') || store.showQuickItem('batLimits'))}
             <div class="console-gsec">
               <h4>{store.t('gBattery')}</h4>
+              {#if store.showQuickItem('batMode')}
               <div class="g-row stack">
                 <span class="insp-label">{store.t('gBatMode')}</span>
                 <div class="segmented" data-cols="3">
@@ -238,6 +256,8 @@
                   {/each}
                 </div>
               </div>
+              {/if}
+              {#if store.showQuickItem('batLimits')}
               <div class="dc-policy-detail" hidden={store.global.batMode !== 'powersave'}>
                 <div class="g-row">
                   <span class="insp-label">{store.t('gBatFps')}</span>
@@ -261,15 +281,12 @@
                   </div>
                 </div>
               </div>
+              {/if}
             </div>
           {/if}
-
-          <button type="button" class="popover-more-btn" onclick={openSettingsFromPopover}>
-            <span>{store.t('moreSettings')}</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
         </div>
       </details>
+      {/if}
 
       <details class="header-menu theme-menu" bind:this={themeEl}>
         <summary class="header-action-trigger" title={store.t('themeLabel')} aria-label={store.t('themeLabel')}>

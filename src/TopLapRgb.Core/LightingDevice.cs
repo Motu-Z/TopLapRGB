@@ -16,7 +16,7 @@ public sealed record CoordRect(float X = 0f, float Y = 0f, float W = 1f, float H
 /// <summary>单个效果的参数能力；未在 effectParams 中列出的效果按默认 rgb/true/true/false 处理。</summary>
 public sealed record EffectParamSupport(
     string Color = "rgb",
-    bool Speed = false,
+    bool Speed = true,
     bool Brightness = true,
     bool Direction = false);
 
