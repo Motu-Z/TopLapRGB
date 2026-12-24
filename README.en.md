@@ -21,27 +21,14 @@ The project is still under active construction—thank you for your patience and
 
 If it helps you or you simply like it, a free Star is always appreciated!
 
-## Download & Usage
+## Getting Started
 
-TopLapRGB currently supports **Windows x64** only and is in an early stage of development. Verified hardware covers select Tongfang-based laptops (e.g. MECHREVO). Standard HID LampArray, Tongfang ITE USB auxiliary lights (light bar / logo), and the LANGTU T98 external keyboard are supported experimentally; see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md).
+TopLapRGB currently supports **Windows x64** only and is in an early stage of development. Verified hardware covers select Tongfang-based laptops, with support gradually expanding; everything else is experimental—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md).
 
-Download from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
+Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`: Main lighting control app (NativeAOT single file, ready to run). Recommended.
-- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`: Read-only diagnostic tool, only needed when reporting an unsupported device.
-
-The main app requires Windows 10 or later (x64) and no .NET runtime installation.
-
-Communication stays on local `127.0.0.1` only—no account, no cloud, no telemetry.
-
-## Features
-
-- Multi-device & hot-plug: built-in keyboard, auxiliary lights (logo / light bar) and external keyboards can be attached together and re-enumerated on plug/unplug
-- Effects & layers: multi-layer blending, opacity, luma key, selection mask, per-key painting, and direct native effect control on auxiliary devices
-- Realtime effects: screen sync (DXGI preferred, GDI fallback), audio visualizer, system telemetry
-- Output control: safe hand-back to firmware native effects, global & per-device brightness, idle blackout / eco standby, wake fade-in and idle fade-out
-- Key calibration: layout selection, per-key calibration, local overrides, and JSON patch / Markdown export
-- Desktop experience: global hotkeys, tray residency, settings backup, and a read-only diagnostic tool
+- `TopLapRGB-vX.Y.Z-win-x64.zip`: Lighting control app, the main program.
+- `TopLapRgb.Diag-vx.y.z-win-x64.zip`: Read-only diagnostic tool.
 
 ## Documentation
 
@@ -55,12 +42,12 @@ Communication stays on local `127.0.0.1` only—no account, no cloud, no telemet
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
-## Feedback & Device Support
+## Feedback
 
 - For questions and feature discussions, visit [Discussions](https://github.com/Motu-Z/TopLapRGB/discussions). For bug reports or feature requests, open an issue in [Issues](https://github.com/Motu-Z/TopLapRGB/issues) using the appropriate template. For security vulnerabilities, please use [private security advisories](https://github.com/Motu-Z/TopLapRGB/security/advisories/new).
 - To request support for an unsupported laptop or external keyboard, download `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`, run `TopLapRgb.Diag --json`, and submit a "New Device Adapter" issue.
 
-## Building from Source
+## Building
 
 ```bash
 cd web && corepack pnpm install --frozen-lockfile && corepack pnpm check && corepack pnpm build
@@ -69,6 +56,6 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 ## License
 
-This project is released under the unmodified [`LICENSE`](LICENSE) (Apache License 2.0). Attribution for adapted third-party code is listed in [`NOTICE`](NOTICE).
+This project is released under the [`Apache-2.0`](LICENSE) license. Attribution for adapted third-party code is listed in [`NOTICE`](NOTICE).
 
 Our voluntary stance is documented separately in the non-binding [Community Commitment](COMMITMENT.md), which does not modify or restrict the Apache License 2.0.
