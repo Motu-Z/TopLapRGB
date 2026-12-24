@@ -261,7 +261,7 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     public DeviceKey Key { get; } = new("hid:FAKE:0002:0:0");
     public string DriverId => "fake-recovery";
     public DeviceCapabilities Capabilities { get; } = new(
-        HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true, SupportsIdleControl: true);
+        HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true, SupportsIdleControl: true);
     public bool Faulted => false;
     public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
     public bool IsIdleSleeping { get { lock (_gate) return _idleSleeping; } }

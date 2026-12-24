@@ -58,8 +58,12 @@ public sealed class EcLogoDriverTests
         var caps = device.Capabilities;
         Assert.Equal(HwCapability.None, caps.Primary);
         Assert.Equal(1, caps.ZoneCount);
-        Assert.Equal(DeviceRole.Logo, caps.Role);
-        Assert.Equal("laptop-internal", caps.GroupId);
+        Assert.Equal(DeviceFormFactor.Logo, caps.FormFactor);
+        Assert.True(caps.IsBuiltIn);
+        Assert.False(caps.SupportsMask);
+        Assert.Equal("EC Logo（X6 主板）", caps.DefaultName);
+        Assert.NotNull(caps.SupportedEffects);
+        Assert.Equal(["static", "breathing", "color-cycle"], caps.SupportedEffects);
         Assert.False(caps.SupportsCalibration);
         Assert.False(caps.SupportsFirmwareRead);
         Assert.False(caps.SupportsFirmwarePersist);

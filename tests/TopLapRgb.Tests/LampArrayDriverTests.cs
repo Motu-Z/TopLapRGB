@@ -75,7 +75,10 @@ public sealed class LampArrayDriverTests
         Assert.Equal(HidLampArrayDevice.Id, device.DriverId);
         Assert.Equal(HwCapability.None, device.Capabilities.Primary);
         Assert.Equal(10, device.Capabilities.ZoneCount);
-        Assert.Equal(DeviceRole.LampArray, device.Capabilities.Role);
+        Assert.Equal(DeviceFormFactor.LampArray, device.Capabilities.FormFactor);
+        Assert.False(device.Capabilities.IsBuiltIn);
+        Assert.False(device.Capabilities.SupportsMask);
+        Assert.Equal("LampArray (10)", device.Capabilities.DefaultName);
         Assert.False(device.Capabilities.SupportsCalibration);
         Assert.False(device.Capabilities.SupportsFirmwareRead);
         Assert.False(device.Capabilities.SupportsFirmwarePersist);

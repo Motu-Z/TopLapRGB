@@ -66,7 +66,7 @@ public class HostRuntimeTests
             Capabilities = new DeviceCapabilities(
                 HwCapability.PerKey,
                 0,
-                DeviceRole.PrimaryKeyboard,
+                DeviceFormFactor.Keyboard,
                 SupportsCalibration: true,
                 SupportsFirmwareRead: firmware.State.CanRead,
                 SupportsFirmwarePersist: firmware.State.CanWritePersist,
@@ -4353,7 +4353,7 @@ public class HostRuntimeTests
     public async Task Server_Calibration_DeviceKeyRoutingBusyAndCalEvent()
     {
         var layout = TestLayouts.Generic();
-        var caps = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true);
+        var caps = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true);
         var a = new FakeRawDevice("hid:FAKE:0001:0:0", caps);
         var b = new FakeRawDevice("hid:FAKE:0002:0:0", caps);
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
@@ -4570,7 +4570,7 @@ public class HostRuntimeTests
         var layout = TestLayouts.WithLeds(20);
         var aux = new FakeLightingDevice(key: "ec:FAKE:lightbar:0")
         {
-            Capabilities = new DeviceCapabilities(HwCapability.None, 20, DeviceRole.LightBar),
+            Capabilities = new DeviceCapabilities(HwCapability.None, 20, DeviceFormFactor.LightBar),
         };
         var doc = DocumentForDevices((aux, layout));
         doc.Devices[aux.Key.Value].Layers =
@@ -4596,7 +4596,10 @@ public class HostRuntimeTests
             var caps = device.GetProperty("capabilities");
             Assert.Equal("None", caps.GetProperty("primary").GetString());
             Assert.Equal(20, caps.GetProperty("zoneCount").GetInt32());
-            Assert.Equal("LightBar", caps.GetProperty("role").GetString());
+            Assert.Equal("LightBar", caps.GetProperty("formFactor").GetString());
+            Assert.Equal(1f, caps.GetProperty("defaultCoordRect").GetProperty("w").GetSingle());
+            Assert.Equal(aux.Key.Value, caps.GetProperty("defaultName").GetString());
+            Assert.Contains("static", caps.GetProperty("supportedEffects").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.False(caps.GetProperty("supportsFirmwareRead").GetBoolean());
             Assert.False(caps.GetProperty("supportsCalibration").GetBoolean());
         }
@@ -4709,9 +4712,9 @@ public class HostRuntimeTests
             var layoutA = TestLayouts.Generic();
             var layoutB = TestLayouts.WithLeds(8);
             var a = new FakeRawDevice("hid:FAKE:0001:0:0",
-                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard, SupportsCalibration: true));
+                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true));
             var b = new FakeRawDevice("hid:FAKE:0002:0:0",
-                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceRole.SecondaryKeyboard, SupportsCalibration: true));
+                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true));
             var store = new KeyOverrideStore(dir);
             store.Save(a.Key, new Dictionary<string, int> { ["Esc"] = 111 });
             store.Save(b.Key, new Dictionary<string, int> { ["Esc"] = 222 });
