@@ -9,7 +9,6 @@
 
   const FACTORY_GROUP = { id: 'factory', zh: '原厂', en: 'Factory' };
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
-  const nativeAux = $derived(!!store.active?.capabilities.effectParams);
   const fwPresets = $derived(store.firmware?.presets ?? []);
   const supported = $derived(store.effects.filter((fx) => store.isEffectSupported(fx)));
   const softwareGroups = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((f) => groupOf(f) === g.id)));
@@ -112,7 +111,6 @@
             <p class="entry-meta">{effectDesc(fx, store.lang)}</p>
           </div>
           <div class="entry-trailing">
-            {#if !nativeAux}
             <button
               type="button"
               class="icon-btn"
@@ -122,7 +120,6 @@
             >
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
-            {/if}
           </div>
         </div>
       {/each}

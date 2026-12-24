@@ -1298,7 +1298,6 @@ class AppStore {
   }
 
   addOverlayLayer(fxId: string): void {
-    if (this.active?.capabilities.effectParams) return;
     const fx = this.effectOf(fxId);
     if (!fx || !this.isEffectSupported(fx)) return;
     const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParams(fx) });
@@ -1755,18 +1754,7 @@ class AppStore {
   }
 
   private applySeeds(seeds: PresetSeed[]): void {
-    let chosen = seeds;
-    if (this.active?.capabilities.effectParams) {
-      // 原厂效果直控仅消费首个可见层：只取主层；主层灯效不受支持时回退到最后一个受支持层。
-      const main = seeds[seeds.length - 1];
-      if (main && this.isEffectSupported(this.effectOf(main.effect))) {
-        chosen = [main];
-      } else {
-        const fallback = [...seeds].reverse().find((s) => this.isEffectSupported(this.effectOf(s.effect)));
-        chosen = fallback ? [fallback] : [];
-      }
-    }
-    const layers = chosen.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
+    const layers = seeds.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
     if (!layers.length) {
       this.toast(this.t('noPreset'));
       return;

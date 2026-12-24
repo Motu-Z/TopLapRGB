@@ -15,10 +15,9 @@
   } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
-  import type { EffectParamSupport, LayerState, ParamDef } from '../lib/types';
+  import type { LayerState, ParamDef } from '../lib/types';
 
   const PRESET_COLOR_SWATCHES = ['#ffffff', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#8800ff', '#00ffff'];
-  const DEFAULT_EFFECT_PARAM_SUPPORT: EffectParamSupport = { color: 'rgb', speed: true, brightness: true, direction: false };
   const PRESET_SWATCH_RGB = PRESET_COLOR_SWATCHES.map((hex) => ({
     hex,
     rgb: [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)] as const,
@@ -45,22 +44,28 @@
   let newZoneName = $state('');
 
   const layer = $derived(store.selectedLayer);
+  const activeDev = $derived(store.active);
+  const activeCaps = $derived(activeDev?.capabilities ?? null);
+  const activeFxSupport = $derived(layer ? activeCaps?.effectParams?.[layer.fxId] : undefined);
+  const briSteps = $derived(activeCaps?.brightnessSteps ?? null);
+  const isAuxDevice = $derived(activeCaps ? !activeCaps.supportsLayers : false);
+  const briStepPercents = $derived.by(() => {
+    const n = briSteps;
+    if (n == null || n <= 0) return [];
+    return Array.from({ length: n + 1 }, (_, i) => Math.round((i / n) * 100));
+  });
   const fx = $derived(store.effectOf(layer?.fxId));
   const schema = $derived(fx?.schema || []);
-  const deviceCaps = $derived(store.active?.capabilities);
-  const nativeAux = $derived(!!deviceCaps?.effectParams);
-  const fxSupport = $derived(nativeAux ? (deviceCaps?.effectParams?.[fx?.id ?? ''] ?? DEFAULT_EFFECT_PARAM_SUPPORT) : null);
-  function showParam(p: ParamDef): boolean {
-    if (!store.paramVisible(p, layer)) return false;
-    const sup = fxSupport;
-    if (!sup) return true;
-    if (p.key === 'color') return sup.color !== 'none';
-    if (p.key === 'speed') return sup.speed;
-    return false;
+  function allowedByCaps(p: ParamDef): boolean {
+    if (!activeFxSupport) return true;
+    if ((p.kind === 'color' || p.kind === 'palette') && activeFxSupport.color === 'none') return false;
+    if (p.key === 'speed' && activeFxSupport.speed === false) return false;
+    if (p.key === 'direction' && activeFxSupport.direction === false) return false;
+    return true;
   }
-  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && showParam(p)));
-  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && showParam(p)));
-  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && showParam(p)));
+  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && store.paramVisible(p, layer) && allowedByCaps(p)));
+  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && store.paramVisible(p, layer) && allowedByCaps(p)));
+  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && store.paramVisible(p, layer) && allowedByCaps(p)));
   const showPaintTools = $derived(isPerKeyStyle(layer) && store.supports('PerKey'));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
@@ -173,7 +178,7 @@
     <div class="insp-row">
       <span class="insp-label">{label}</span>
       <div class="insp-control">
-        {#if fxSupport?.color === 'preset' && def.key === 'color'}
+        {#if activeFxSupport?.color === 'preset' && def.key === 'color'}
           {@const currentPreset = nearestPresetColor(val)}
           <div class="preset-color-row" role="group" aria-label={store.t('presetColors')}>
             {#each PRESET_COLOR_SWATCHES as c}
@@ -262,8 +267,23 @@
       </button>
     </div>
 
-    {#if nativeAux}
-      <p class="insp-native-note">{store.t('inspNativeNotice')}</p>
+    {#if activeDev && briStepPercents.length > 0 && (!activeFxSupport || activeFxSupport.brightness !== false)}
+      <section class="insp-sec">
+        <h4>{store.t('brightness')}</h4>
+        <div class="segmented step-bri-seg" data-cols={briStepPercents.length}>
+          {#each briStepPercents as pct}
+            <button
+              type="button"
+              class="seg-pill"
+              class:is-current={Math.round(activeDev.brightness) === pct}
+              onclick={() => { activeDev.brightness = pct; }}
+            >{pct}%</button>
+          {/each}
+        </div>
+        {#if isAuxDevice}
+          <p class="aux-note">{store.t('inspNativeNotice')}</p>
+        {/if}
+      </section>
     {/if}
 
     {#if motionDefs.length}
@@ -340,7 +360,6 @@
       </section>
     {/if}
 
-    {#if !nativeAux}
     <details class="insp-fold">
       <summary>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>
@@ -416,7 +435,6 @@
         </div>
       </div>
     </details>
-    {/if}
   {:else}
     <div class="insp-empty">{store.t('loading')}</div>
   {/if}

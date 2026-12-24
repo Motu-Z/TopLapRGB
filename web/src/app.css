@@ -30,6 +30,25 @@
 }
 
 /* ===== Settings view & popover link ===== */
+.popover-more-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 34px;
+  margin-top: 8px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.popover-more-btn:hover { background: var(--accent-container); color: var(--on-accent-container); }
 
 .settings-kv {
   display: flex;
@@ -1247,43 +1266,6 @@ main {
   padding: 10px;
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08);
 }
-.aux-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.aux-preview-strip {
-  height: 64px;
-  border-radius: 14px;
-  background-color: var(--board-frame);
-  background-size: cover;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 1px 3px rgba(0, 0, 0, 0.18);
-}
-.aux-preview-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.aux-preview-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ink);
-}
-.aux-preview-tags {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.aux-tag {
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--surface-subtle);
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
 #board {
   width: 100%;
   height: auto;
@@ -1385,15 +1367,18 @@ main {
   font-size: 12.5px;
   color: var(--subtle);
 }
-.insp-native-note {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  color: var(--muted);
+.aux-note {
+  margin: 8px 0 0;
   font-size: 12.5px;
   line-height: 1.5;
+  color: var(--muted);
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 }
+.step-bri-seg { width: 100%; display: grid; }
+.step-bri-seg .seg-pill { font-size: 12px; font-variant-numeric: tabular-nums; padding: 0 4px; }
 .preset-color-row {
   display: flex;
   flex-wrap: wrap;
