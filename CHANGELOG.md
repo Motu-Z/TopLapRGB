@@ -2,25 +2,28 @@
 
 ## [未发布]
 
-### 变更
+### 新增
 
-- 同方设备租约名改为按规范 `DeviceKey` 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名
-- 设备能力模型改为扁平 `DeviceCapabilities`：`Primary` / `ZoneCount` / `FormFactor`（取代 `Role`）/ `IsBuiltIn` / `SupportsLayers` / `SupportsMask` / `DefaultCoordRect` / `DefaultName` / `SupportedEffects` 及校准、固件、空闲控制能力，`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
 - 新增设备可用灯效列表 `supportedEffects`：由服务端按驱动白名单或 `Primary`、`ZoneCount` 折算，再与音频 / 屏幕 / 遥测可用性取交集；前端灯效面板按此过滤，`defaultCoordRect` 缺省回退 `{0,0,1,1}`、`defaultName` 缺省回退设备键
 - 全局状态新增主亮度 `masterBrightness`（0–100，默认 100；设备实际亮度 = 设备亮度 × 主亮度）、主设备 `primaryDeviceKey`（缺省取首个键盘设备）与画布纵横比 `syncCanvasAspect`（默认 16:9）；全局热键亮度键与控制台亮度滑块统一调节主亮度
 - 设备状态新增 `alias`、`enabled`（默认 `true`）与 `zIndex`；`enabled: false` 保持软件接管并写入全黑帧，不交还固件、不丢弃设备配置；设置页新增「启用设备」开关与「设备亮度」滑块
 - 多设备联动落地 `linked`：从设备共享主设备的灯效、参数、混合、不透明度、可见性与亮度键，不共享蒙版与亮度键颜色；主设备离线或未设置时回落自身图层，修改主设备图层或切换主设备即时重应用。`syncMode` 支持 `canvas`，本版按独立设备渲染
-- 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
-- 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
-- 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置
-- 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
-- 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 新增标准 HID LampArray（Usage Page `0x0059`）设备支持：启动时自动枚举并按灯写入颜色，报告 ID / 长度与多灯槽位由设备报告描述符解析
 - 新增机械革命苍龙/耀世（X6 主板）Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：软件流固定为单色模式与满亮度档、颜色按 0..50 raw 量化，休眠/交还/退出时恢复进入前的效果、颜色与亮度；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
 - 运行期热插拔：HID 到达后自动重枚举并挂载新设备（含标准 HID LampArray 与同方键盘），无需重启；新设备槽位递增 `topologyEpoch` 并广播 `devices-changed`，重复打开的健康设备直接释放，未连接槽位重新挂载不改变拓扑，首个真实设备接管虚拟画布占位槽
 - 新增无操作熄灯渐暗过渡：全局状态新增 `idleFadeSeconds`（0–60 秒，默认 2 秒，`0` 为立即熄灯）；无操作达到熄灯时长后先按该时长线性渐暗至全黑，再进入空闲休眠/熄灯；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 新增开灯渐亮过渡：全局状态新增 `wakeFadeSeconds`（0–60 秒，默认 2 秒，`0` 为关闭）；应用启动、空闲唤醒、切回软件输出、睡眠恢复与设备接管/重新启用时从暗线性渐亮至当前亮度（熄灯渐暗中途唤醒从当前亮度接续）；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 运行模式「空闲」新增可配置行为：全局状态新增 `idleBehavior`（默认 `Blackout`，保持软件接管并写入全黑帧禁用灯效；可选 `HandBack` 交还固件）；设置页新增空闲模式切换，运行中切换立即生效，全局热键灯效开关遵循同一行为
+
+### 变更
+
+- 同方设备租约名改为按规范 `DeviceKey` 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名
+- 设备能力模型改为扁平 `DeviceCapabilities`：`Primary` / `ZoneCount` / `FormFactor`（取代 `Role`）/ `IsBuiltIn` / `SupportsLayers` / `SupportsMask` / `DefaultCoordRect` / `DefaultName` / `SupportedEffects` 及校准、固件、空闲控制能力，`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
+- 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
+- 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
+- 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置
+- 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
+- 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`
 
 ### 修复
