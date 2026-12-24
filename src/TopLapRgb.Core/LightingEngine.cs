@@ -38,6 +38,8 @@ public sealed class LightingEngine
     private float _ecoSpeed = 0.5f;
     private double _wakeStartTime = double.NaN;
     private double _wakeFrom;
+    private double _ecoFadeStart = double.NaN;
+    private float _ecoFrom = 1f;
     private double _lastIdleLevel = 1.0;
     private HwCapability _hwCap = HwCapability.PerKey;
     private RunMode _runMode = RunMode.ActiveSoftware;
@@ -119,7 +121,7 @@ public sealed class LightingEngine
         _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         _dcCap = (float)Math.Clamp(state.DcBrightnessCap, 0, 1);
         _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
-        _lastActivity = _lastTime;
+        MarkUserActivity(_lastTime);
 
         var existing = new Dictionary<string, CompiledLayer>(_layers.Count);
         foreach (var layer in _layers) existing[layer.Id] = layer;
@@ -156,7 +158,42 @@ public sealed class LightingEngine
         ScreenConsumersActive = screenConsumers;
     }
 
-    public void NotifyUserActivity(double time) => _lastActivity = time;
+    public void NotifyUserActivity(double time) => MarkUserActivity(time);
+
+    private void MarkUserActivity(double time)
+    {
+        if (IsEcoIdleAt(time))
+        {
+            _ecoFrom = EcoDimLevelAt(time);
+            _ecoFadeStart = _wakeFadeSeconds <= 0 || _ecoFrom >= 1f ? double.NaN : time;
+        }
+        _lastActivity = time;
+    }
+
+    private float EcoDimRatio()
+    {
+        float baseBrightness = EffectiveBrightness;
+        return baseBrightness > 0f ? MathF.Min(1f, _ecoCap / baseBrightness) : 1f;
+    }
+
+    private float EcoDimLevelAt(double time)
+    {
+        float target = EcoDimRatio();
+        if (_idleFadeSeconds <= 0) return target;
+        double elapsed = time - _lastActivity - _idleTimeout;
+        if (elapsed <= 0) return 1f;
+        if (elapsed >= _idleFadeSeconds) return target;
+        return 1f + (target - 1f) * (float)(elapsed / _idleFadeSeconds);
+    }
+
+    private float EcoFadeLevelAt(double time)
+    {
+        if (_wakeFadeSeconds <= 0) return 1f;
+        double elapsed = time - _ecoFadeStart;
+        if (elapsed <= 0) return _ecoFrom;
+        if (elapsed >= _wakeFadeSeconds) return 1f;
+        return _ecoFrom + (1f - _ecoFrom) * (float)(elapsed / _wakeFadeSeconds);
+    }
 
     public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
 
@@ -204,7 +241,7 @@ public sealed class LightingEngine
 
     public void Trigger(int ledIndex, double time)
     {
-        _lastActivity = time;
+        MarkUserActivity(time);
         if ((uint)ledIndex >= (uint)_count) return;
         double w = WorldTimeAt(time);
         var point = _leds[ledIndex];
@@ -215,7 +252,7 @@ public sealed class LightingEngine
 
     public void Release(int ledIndex, double time)
     {
-        _lastActivity = time;
+        MarkUserActivity(time);
         if ((uint)ledIndex >= (uint)_count) return;
         double w = WorldTimeAt(time);
         foreach (var layer in _layers)
@@ -225,7 +262,7 @@ public sealed class LightingEngine
 
     public void ReleaseAll()
     {
-        _lastActivity = _lastTime;
+        MarkUserActivity(_lastTime);
         foreach (var layer in _layers) layer.Effect.ReleaseAll();
     }
 
@@ -313,8 +350,18 @@ public sealed class LightingEngine
             }
         }
 
-        float brightness = EffectiveBrightness * idleLevel * wakeLevel;
-        if (ecoIdle) brightness = MathF.Min(brightness, _ecoCap);
+        float ecoLevel = 1f;
+        if (ecoIdle)
+        {
+            ecoLevel = EcoDimLevelAt(time);
+            _ecoFadeStart = double.NaN;
+        }
+        else if (!double.IsNaN(_ecoFadeStart))
+        {
+            ecoLevel = EcoFadeLevelAt(time);
+            if (ecoLevel >= 1f) _ecoFadeStart = double.NaN;
+        }
+        float brightness = EffectiveBrightness * idleLevel * wakeLevel * ecoLevel;
         for (int i = 0; i < _count; i++)
         {
             var c = _accum[i];

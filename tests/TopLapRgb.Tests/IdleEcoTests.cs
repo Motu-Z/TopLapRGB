@@ -34,6 +34,8 @@ public class IdleEcoTests
         {
             TargetFps = 60,
             IdleTimeoutSeconds = 1,
+            IdleFadeSeconds = 2,
+            WakeFadeSeconds = 2,
             IdleAction = "eco",
             IdleEcoMaxFps = 10,
             IdleEcoBrightnessCap = 0.35,
@@ -42,22 +44,47 @@ public class IdleEcoTests
         };
         var harness = RenderHarness.Create(state);
 
-        var normal = harness.FrameAt(0)[0];
-        Assert.Equal(255, normal.R);
+        Assert.Equal(255, harness.FrameAt(0)[0].R);
         Assert.Equal(60, harness.Engine.EffectiveFpsAt(0.5));
 
         Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2), 6);
-        Assert.Equal(10, harness.Engine.EffectiveFpsAt(2));
-        var eco = harness.FrameAt(0.5);
+        harness.FrameAt(0.5);
+        Assert.Equal(10, harness.Engine.EffectiveFpsAt(1.5));
         Assert.Equal(0.5, harness.Engine.WorldTime, 6);
-        var dim = harness.FrameAt(2.0)[0];
+        int midDim = new LinearRgba(0.8375f, 0f, 0f, 1f).ToOpaqueSrgb().R;
+        Assert.Equal(midDim, harness.FrameAt(1.5)[0].R);
+        Assert.Equal(10, harness.Engine.EffectiveFpsAt(3.0));
+        var dim = harness.FrameAt(3.0)[0];
         Assert.Equal(new LinearRgba(0.35f, 0f, 0f, 1f).ToOpaqueSrgb().R, dim.R);
-        Assert.True(dim.R > 0 && dim.R < 255);
-        Assert.Equal(1.25, harness.Engine.WorldTime, 6);
+        Assert.True(dim.R > 0 && dim.R < midDim);
+        Assert.Equal(1.75, harness.Engine.WorldTime, 6);
 
+        harness.Engine.NotifyUserActivity(3.1);
+        Assert.Equal(60, harness.Engine.EffectiveFpsAt(3.2));
+        Assert.Equal(dim.R, harness.FrameAt(3.1)[0].R);
+        int mid = new LinearRgba(0.5125f, 0f, 0f, 1f).ToOpaqueSrgb().R;
+        Assert.Equal(mid, harness.FrameAt(3.6)[0].R);
+        Assert.True(mid > dim.R && mid < 255);
+    }
+
+    [Fact]
+    public void Engine_EcoIdle_WithoutWakeFade_RestoresImmediately()
+    {
+        var state = new LightingState
+        {
+            TargetFps = 60,
+            IdleTimeoutSeconds = 1,
+            IdleFadeSeconds = 0,
+            IdleAction = "eco",
+            IdleEcoBrightnessCap = 0.35,
+            WakeFadeSeconds = 0,
+            Layers = [StaticLayer("#ff0000")],
+        };
+        var harness = RenderHarness.Create(state);
+        var dim = harness.FrameAt(2.0)[0];
+        Assert.True(dim.R is > 0 and < 255);
         harness.Engine.NotifyUserActivity(2.1);
-        Assert.Equal(60, harness.Engine.EffectiveFpsAt(2.2));
-        Assert.Equal(255, harness.FrameAt(2.2)[0].R);
+        Assert.Equal(255, harness.FrameAt(2.1)[0].R);
     }
 
     [Fact]
@@ -71,6 +98,7 @@ public class IdleEcoTests
             {
                 TargetFps = 60,
                 IdleTimeoutSeconds = 1,
+                IdleFadeSeconds = 0,
                 IdleAction = "eco",
                 IdleEcoMaxFps = 10,
                 IdleEcoBrightnessCap = 0.35,

@@ -14,7 +14,7 @@
 - 新增无操作熄灯渐暗过渡：全局状态新增 `idleFadeSeconds`（0–60 秒，默认 2 秒，`0` 为立即熄灯）；无操作达到熄灯时长后先按该时长线性渐暗至全黑，再进入空闲休眠/熄灯；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 新增开灯渐亮过渡：全局状态新增 `wakeFadeSeconds`（0–60 秒，默认 2 秒，`0` 为关闭）；应用启动、空闲唤醒、切回软件输出、睡眠恢复与设备接管/重新启用时从暗线性渐亮至当前亮度（熄灯渐暗中途唤醒从当前亮度接续）；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 运行模式「空闲」新增可配置行为：全局状态新增 `idleBehavior`（默认 `Blackout`，保持软件接管并写入全黑帧禁用灯效；可选 `HandBack` 交还固件）；设置页新增空闲模式切换，运行中切换立即生效，全局热键灯效开关遵循同一行为
-- 无操作待机新增省电模式：全局状态新增 `idleAction`（`off` / `eco`）、`idleEcoMaxFps`（1–30，默认 10）、`idleEcoBrightnessCap`（0.05–1.0，默认 0.35）与 `idleEcoSpeedScale`（0.2–1.5，默认 0.5）；`eco` 时超时后保持画面并降低亮度、帧率与动画速率，有输入立即恢复
+- 无操作待机新增省电模式：全局状态新增 `idleAction`（`off` / `eco`）、`idleEcoMaxFps`（1–30，默认 10）、`idleEcoBrightnessCap`（0.05–1.0，默认 0.35）与 `idleEcoSpeedScale`（0.2–1.5，默认 0.5）；`eco` 时超时后保持画面，亮度在 `idleFadeSeconds` 内降至上限、帧率与动画速率立即降低，有输入后帧率与动画速率立即恢复、亮度按 `wakeFadeSeconds` 渐亮恢复
 - 屏幕采样新增通道偏好 `screenBackendPref`（`Auto` / `DXGI` / `GDI`，默认 `Auto`）：支持运行时切换，`DXGI` 初始化失败自动回退 `GDI`，`/api/state` 的 `capabilities.screenBackend` 动态反映实际通道
 - 新增运行时日志级别 `logLevel`（`debug` / `info` / `warn` / `error`，默认 `info`），覆盖运行时、服务端、托盘与状态落盘日志，修改即时生效
 - `/api/state` 的 `capabilities` 新增 `acpiKeys`（平台/驱动已知的 ACPI 亮度键码，升序去重，未知时为空数组）；非空且热键配置无绑定时自动生成默认亮度绑定（第 1 个→亮度降低、第 2 个→亮度升高）
