@@ -7,7 +7,11 @@ namespace TopLapRgb.App;
 
 internal static class ConsoleBrowserLauncher
 {
+    private const string ConsoleWindowTitle = "TopLapRGB";
+    private const int SwShowMaximized = 3;
+    private const int SwShow = 5;
     private const int SwRestore = 9;
+    private const int MaximizeWaitMs = 8000;
     private static readonly (string ExeName, string[] FallbackRelativePaths)[] AppWindowBrowsers =
     [
         ("msedge.exe", [@"Microsoft\Edge\Application\msedge.exe"]),
@@ -51,7 +55,8 @@ internal static class ConsoleBrowserLauncher
             return false;
         }
         if (found == IntPtr.Zero) return false;
-        ShowWindow(found, SwRestore);
+        // SW_RESTORE 会把已最大化的窗口还原，这里只还原最小化窗口。
+        ShowWindow(found, IsIconic(found) ? SwRestore : SwShow);
         SetForegroundWindow(found);
         return true;
     }
@@ -116,6 +121,18 @@ internal static class ConsoleBrowserLauncher
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ShowWindow(IntPtr hwnd, int command);
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsZoomed(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(IntPtr hwnd);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -129,13 +146,15 @@ internal static class ConsoleBrowserLauncher
 
             try
             {
+                var existing = FindConsoleWindows();
                 var psi = new ProcessStartInfo(exePath)
                 {
                     UseShellExecute = false,
                 };
                 psi.ArgumentList.Add($"--app={url}");
-                psi.ArgumentList.Add("--start-maximized");
+                // 浏览器已有进程时会忽略 --start-maximized，改为窗口出现后主动最大化。
                 Process.Start(psi);
+                _ = Task.Run(() => MaximizeNewConsoleWindow(existing, log));
                 return true;
             }
             catch (Exception ex)
@@ -144,6 +163,81 @@ internal static class ConsoleBrowserLauncher
             }
         }
         return false;
+    }
+
+    private static HashSet<IntPtr> FindConsoleWindows()
+    {
+        var windows = new HashSet<IntPtr>();
+        try
+        {
+            EnumWindows((hwnd, _) =>
+            {
+                if (IsAppConsoleWindow(hwnd)) windows.Add(hwnd);
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+            // 枚举失败时按无历史窗口处理，仅影响新窗口识别。
+        }
+        return windows;
+    }
+
+    private static IntPtr FindNewConsoleWindow(HashSet<IntPtr> existing)
+    {
+        IntPtr found = IntPtr.Zero;
+        try
+        {
+            EnumWindows((hwnd, _) =>
+            {
+                if (existing.Contains(hwnd) || !IsAppConsoleWindow(hwnd)) return true;
+                found = hwnd;
+                return false;
+            }, IntPtr.Zero);
+        }
+        catch
+        {
+        }
+        return found;
+    }
+
+    private static bool IsAppConsoleWindow(IntPtr hwnd)
+    {
+        if (!IsWindowVisible(hwnd)) return false;
+        int length = GetWindowTextLengthW(hwnd);
+        if (length <= 0) return false;
+        var title = new StringBuilder(length + 1);
+        GetWindowTextW(hwnd, title, title.Capacity);
+        return StripZeroWidth(title.ToString()).Equals(ConsoleWindowTitle, StringComparison.OrdinalIgnoreCase)
+            && IsBrowserWindow(hwnd);
+    }
+
+    private static void MaximizeNewConsoleWindow(HashSet<IntPtr> existing, Action<string>? log)
+    {
+        try
+        {
+            IntPtr window = IntPtr.Zero;
+            long deadline = Environment.TickCount64 + MaximizeWaitMs;
+            while (Environment.TickCount64 < deadline)
+            {
+                window = FindNewConsoleWindow(existing);
+                if (window != IntPtr.Zero) break;
+                Thread.Sleep(150);
+            }
+            if (window == IntPtr.Zero) return;
+            for (int i = 0; i < 8 && IsWindow(window); i++)
+            {
+                if (IsZoomed(window)) return;
+                ShowWindow(window, SwShowMaximized);
+                Thread.Sleep(150);
+            }
+            if (IsWindow(window) && !IsZoomed(window))
+                log?.Invoke("控制台独立窗口未能最大化，将保持浏览器记忆的尺寸");
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke("控制台窗口最大化失败：" + ex.Message);
+        }
     }
 
     private static void OpenDefaultBrowser(string url, Action<string>? log)
