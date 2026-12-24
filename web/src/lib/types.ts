@@ -136,7 +136,6 @@ export interface GlobalLightingState {
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
   idleFadeSeconds: number;
-  wakeFadeSeconds: number;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -356,7 +355,6 @@ export interface LightingState {
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
   idleFadeSeconds: number;
-  wakeFadeSeconds: number;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -409,9 +407,6 @@ export interface GlobalState {
   idleCustom: boolean;
   idleCustomSec: number;
   idleFade: number;
-  idleFadeCustom: boolean;
-  wakeFade: number;
-  wakeFadeCustom: boolean;
   batMode: BatteryMode;
   batFps: number;
   batBri: number;

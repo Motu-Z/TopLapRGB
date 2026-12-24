@@ -31,10 +31,6 @@ public sealed class LightingEngine
     private float _globalSpeed = 1f;
     private int _idleTimeout;
     private int _idleFadeSeconds;
-    private int _wakeFadeSeconds;
-    private double _wakeStartTime = double.NaN;
-    private double _wakeFrom;
-    private double _lastIdleLevel = 1.0;
     private HwCapability _hwCap = HwCapability.PerKey;
     private RunMode _runMode = RunMode.ActiveSoftware;
     private PowerEnv _powerEnv = PowerEnv.AC;
@@ -100,8 +96,6 @@ public sealed class LightingEngine
         _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
         _idleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
-        _wakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
-        if (_wakeFadeSeconds <= 0) _wakeStartTime = double.NaN;
         _hwCap = state.HwCap;
         _runMode = state.RunMode;
         _powerEnv = state.PowerEnv;
@@ -158,28 +152,6 @@ public sealed class LightingEngine
         double elapsed = time - _lastActivity - _idleTimeout;
         if (elapsed >= _idleFadeSeconds) return 0.0;
         return Math.Clamp(1.0 - elapsed / _idleFadeSeconds, 0.0, 1.0);
-    }
-
-    /// <summary>最近一次软件帧提交时的熄灯渐暗系数，用于唤醒时从当前亮度继续渐亮。</summary>
-    public double LastIdleLevel => _lastIdleLevel;
-
-    /// <summary>开始由 fromLevel 线性渐亮至正常亮度；时长为 0 时立即恢复。</summary>
-    public void BeginWakeFade(double time, double fromLevel = 0.0)
-    {
-        _wakeFrom = Math.Clamp(fromLevel, 0.0, 1.0);
-        _wakeStartTime = _wakeFadeSeconds <= 0 || _wakeFrom >= 1.0 ? double.NaN : time;
-    }
-
-    /// <summary>开灯渐亮系数：从起始亮度按固定斜率线性升到 1。</summary>
-    public double WakeFadeLevelAt(double time)
-    {
-        if (double.IsNaN(_wakeStartTime) || _wakeFadeSeconds <= 0) return 1.0;
-        double span = _wakeFadeSeconds * (1.0 - _wakeFrom);
-        if (span <= 0) return 1.0;
-        double elapsed = time - _wakeStartTime;
-        if (elapsed <= 0) return _wakeFrom;
-        if (elapsed >= span) return 1.0;
-        return Math.Clamp(_wakeFrom + elapsed / _wakeFadeSeconds, _wakeFrom, 1.0);
     }
 
     public void Trigger(int ledIndex, double time)
@@ -241,22 +213,11 @@ public sealed class LightingEngine
         if (idle)
         {
             idleLevel = (float)IdleFadeLevelAt(time);
-            if (!forceOutput) _lastIdleLevel = idleLevel;
             if (idleLevel <= 0f)
             {
                 FillBlack(output, linearOut, wantSrgb, wantLinear);
                 return;
             }
-        }
-        else if (!forceOutput)
-        {
-            _lastIdleLevel = 1.0;
-        }
-        float wakeLevel = 1f;
-        if (!forceOutput)
-        {
-            wakeLevel = (float)WakeFadeLevelAt(time);
-            if (!double.IsNaN(_wakeStartTime) && wakeLevel >= 1f) _wakeStartTime = double.NaN;
         }
         if (!forceOutput && _runMode != RunMode.ActiveSoftware)
         {
@@ -292,7 +253,7 @@ public sealed class LightingEngine
             }
         }
 
-        float brightness = EffectiveBrightness * idleLevel * wakeLevel;
+        float brightness = EffectiveBrightness * idleLevel;
         for (int i = 0; i < _count; i++)
         {
             var c = _accum[i];

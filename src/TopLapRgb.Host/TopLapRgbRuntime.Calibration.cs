@@ -691,7 +691,6 @@ public sealed partial class TopLapRgbRuntime
             _forceFrameAll = true;
             foreach (var s in _slots) s.HasLastFrame = false;
             mode = _document.Global.RunMode;
-            if (mode == RunMode.ActiveSoftware) BeginWakeFadeAllLocked();
         }
         // 校准可能从固件/待机模式启动并直接打开软件流；退出时必须按原运行模式交还或恢复。
         ApplyHardwareMode(mode);

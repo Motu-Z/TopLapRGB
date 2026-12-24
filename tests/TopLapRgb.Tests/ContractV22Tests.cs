@@ -100,7 +100,6 @@ public class ContractV22Tests
                     MasterBrightness = 35,
                     PrimaryDeviceKey = "hid:FAKE:1",
                     SyncCanvasAspect = 2.0,
-                    WakeFadeSeconds = 7,
                 },
             };
             doc.Devices["hid:FAKE:1"] = new DeviceLightingState
@@ -116,7 +115,6 @@ public class ContractV22Tests
             Assert.Equal(35, loaded.Global.MasterBrightness);
             Assert.Equal("hid:FAKE:1", loaded.Global.PrimaryDeviceKey);
             Assert.Equal(2.0, loaded.Global.SyncCanvasAspect, 6);
-            Assert.Equal(7, loaded.Global.WakeFadeSeconds);
             var device = loaded.Devices["hid:FAKE:1"];
             Assert.Equal("My Keyboard", device.Alias);
             Assert.False(device.Enabled);
@@ -127,8 +125,6 @@ public class ContractV22Tests
             File.WriteAllText(legacy, "{\"version\":2,\"global\":{\"targetFps\":30},\"devices\":{\"k\":{\"layoutId\":\"generic-ansi-104\"}}}");
             var old = HotkeyConfigJson.ReadStateDocument(legacy);
             Assert.Equal(100, old.Global.MasterBrightness);
-            Assert.Equal(2, old.Global.IdleFadeSeconds);
-            Assert.Equal(2, old.Global.WakeFadeSeconds);
             Assert.Equal(16.0 / 9.0, old.Global.SyncCanvasAspect, 6);
             Assert.Null(old.Global.PrimaryDeviceKey);
             var oldDevice = old.Devices["k"];
@@ -152,7 +148,7 @@ public class ContractV22Tests
         var b = new FakeLightingDevice(key: "hid:FAKE:1002:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, PrimaryDeviceKey = a.Key.Value, WakeFadeSeconds = 0 },
+            Global = new GlobalLightingState { TargetFps = 60, PrimaryDeviceKey = a.Key.Value },
         };
         doc.Devices[a.Key.Value] = DeviceState(layoutA, StaticLayer("#ff0000", mask: [0], keyColors: new Dictionary<int, string> { [0] = "#00ff00" }));
         doc.Devices[b.Key.Value] = DeviceState(layoutB, StaticLayer("#0000ff"));
@@ -196,7 +192,7 @@ public class ContractV22Tests
         var dev = new FakeLightingDevice(key: "hid:FAKE:2001:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, MasterBrightness = 50, WakeFadeSeconds = 0 },
+            Global = new GlobalLightingState { TargetFps = 60, MasterBrightness = 50 },
         };
         doc.Devices[dev.Key.Value] = DeviceState(layout, StaticLayer("#ff0000"));
 
@@ -253,7 +249,7 @@ public class ContractV22Tests
         {
             Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsMask: true),
         };
-        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0 } };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState() };
         doc.Devices[logo.Key.Value] = DeviceState(layoutA, StaticLayer("#ffffff"));
         doc.Devices[keyboard.Key.Value] = DeviceState(layoutB, StaticLayer("#ffffff"));
 

@@ -23,7 +23,6 @@ const FPS_PRESETS = [15, 30, 60];
 const MAX_TARGET_FPS = 60;
 const MAX_DC_FPS = 30;
 const IDLE_PRESETS = [0, 10, 180];
-const FADE_PRESETS = [0, 2, 5];
 
 interface DeviceUi {
   devIdx: number;
@@ -277,8 +276,7 @@ class AppStore {
   openInAppWindow = $state(true);
   preferredPort = $state(0);
   idleTimeoutSeconds = $state(0);
-  idleFadeSeconds = $state(2);
-  wakeFadeSeconds = $state(2);
+  idleFadeSeconds = $state(1);
   dcPolicy = $state<DcPolicy>('Normal');
   dcMaxFps = $state(15);
   dcBrightnessCap = $state(0.5);
@@ -286,8 +284,6 @@ class AppStore {
 
   _fpsCustom = $state(false);
   _idleCustom = $state(false);
-  _idleFadeCustom = $state(false);
-  _wakeFadeCustom = $state(false);
 
   global!: GlobalState;
   detected!: DetectedInfo;
@@ -392,10 +388,7 @@ class AppStore {
       }
     });
     prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 86400); });
-    prop(g, 'idleFade', () => s.idleFadeSeconds, (v) => { const n = clamp(Math.round(Number(v) || 0), 0, 60); s.idleFadeSeconds = n; s._idleFadeCustom = !FADE_PRESETS.includes(n); });
-    prop(g, 'idleFadeCustom', () => s._idleFadeCustom, (v) => { if (v) { s._idleFadeCustom = true; if (FADE_PRESETS.includes(s.idleFadeSeconds)) s.idleFadeSeconds = 3; } else { s._idleFadeCustom = false; } });
-    prop(g, 'wakeFade', () => s.wakeFadeSeconds, (v) => { const n = clamp(Math.round(Number(v) || 0), 0, 60); s.wakeFadeSeconds = n; s._wakeFadeCustom = !FADE_PRESETS.includes(n); });
-    prop(g, 'wakeFadeCustom', () => s._wakeFadeCustom, (v) => { if (v) { s._wakeFadeCustom = true; if (FADE_PRESETS.includes(s.wakeFadeSeconds)) s.wakeFadeSeconds = 3; } else { s._wakeFadeCustom = false; } });
+    prop(g, 'idleFade', () => s.idleFadeSeconds, (v) => { s.idleFadeSeconds = clamp(Math.round(Number(v) || 0), 0, 60); });
     prop(g, 'batMode', () => BAT_FROM_WIRE[s.dcPolicy] || 'normal', (v) => { s.dcPolicy = BAT_TO_WIRE[v as BatteryMode] || 'Normal'; });
     prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, MAX_DC_FPS); });
     prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 0, 100) / 100; });
@@ -547,7 +540,6 @@ class AppStore {
       preferredPort: this.preferredPort,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
-      wakeFadeSeconds: clamp(Math.round(this.wakeFadeSeconds), 0, 60),
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
@@ -565,7 +557,6 @@ class AppStore {
       useGlobalInput: this.useGlobalInput,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
-      wakeFadeSeconds: clamp(Math.round(this.wakeFadeSeconds), 0, 60),
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps) || 15, 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
@@ -608,16 +599,13 @@ class AppStore {
     const pp = Math.round(num(st.preferredPort, 0));
     this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
-    this.idleFadeSeconds = clamp(Math.round(num(st.idleFadeSeconds, 2)), 0, 60);
-    this.wakeFadeSeconds = clamp(Math.round(num(st.wakeFadeSeconds, 2)), 0, 60);
+    this.idleFadeSeconds = clamp(Math.round(num(st.idleFadeSeconds, 1)), 0, 60);
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
     this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
     this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
     this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
     this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
-    this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
-    this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
     const a = this.active;
     if (a) {
       const prevBid = keepSelection ? a.layers.find((l) => l.id === a.selectedId)?.bid : undefined;
@@ -646,7 +634,6 @@ class AppStore {
     }
     if (typeof g.idleTimeoutSeconds === 'number') this.idleTimeoutSeconds = clamp(Math.round(g.idleTimeoutSeconds), 0, 86400);
     if (typeof g.idleFadeSeconds === 'number') this.idleFadeSeconds = clamp(Math.round(g.idleFadeSeconds), 0, 60);
-    if (typeof g.wakeFadeSeconds === 'number') this.wakeFadeSeconds = clamp(Math.round(g.wakeFadeSeconds), 0, 60);
     if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
     if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 15, 1, MAX_DC_FPS);
     if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
@@ -661,8 +648,6 @@ class AppStore {
       : { displayId: null, roi: null };
     this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
-    this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
-    this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
   }
 
   private chooseDefaultLayer(device: DeviceUi): LayerState {
@@ -1075,7 +1060,7 @@ class AppStore {
   private trackAll(): void {
     void [
       this.runMode, this.idleBehavior, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
-      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
       this.masterBrightness, this.screen.displayId, this.screen.roi,
     ];
     const a = this.active;
@@ -1549,8 +1534,6 @@ class AppStore {
       leaseWarning: this.leaseWarning || null,
       targetFps: this.targetFps,
       effectiveFps: this.effectiveFps,
-      idleFadeSeconds: this.idleFadeSeconds,
-      wakeFadeSeconds: this.wakeFadeSeconds,
       globalSpeedScale: this.globalSpeedScale,
       useGlobalInput: this.useGlobalInput,
       server: {
@@ -1647,8 +1630,7 @@ class AppStore {
       openInAppWindow: this.openInAppWindow,
       preferredPort: this.preferredPort,
       idleTimeoutSeconds: 0,
-      idleFadeSeconds: 2,
-      wakeFadeSeconds: 2,
+      idleFadeSeconds: 1,
       dcPolicy: 'Normal',
       dcMaxFps: 15,
       dcBrightnessCap: 0.5,
