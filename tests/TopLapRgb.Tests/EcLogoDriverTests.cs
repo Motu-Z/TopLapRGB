@@ -222,7 +222,7 @@ public sealed class EcLogoDriverTests
         Assert.Equal("", noSupport);
 
         ec.Registers[Control] = 0x81;
-        ec.Registers[ProjectId] = 0x19; // 非 MRO57
+        ec.Registers[ProjectId] = 0x19; // 非 X6 主板工程 ID
         Assert.False(entry.TryOpen(Layout(), devices, out string wrongProject));
         Assert.Empty(devices);
         Assert.Equal("", wrongProject);
@@ -231,7 +231,7 @@ public sealed class EcLogoDriverTests
         Assert.True(entry.TryOpen(Layout(), devices, out string detail));
         Assert.Single(devices);
         Assert.Equal(EcLogoDevice.KeyValue, devices[0].Key.Value);
-        Assert.Contains("MRO57", detail);
+        Assert.Contains("X6", detail);
     }
 
     [Fact]

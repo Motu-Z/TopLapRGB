@@ -8,7 +8,7 @@ import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
   DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
   HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, ParamDef, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
-  ThemePref, UIRunMode, ViewId, WireLayerState,
+  IdleBehavior, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
@@ -260,6 +260,7 @@ class AppStore {
   paintVersion = $state(0);
 
   runMode = $state<RunMode>('ActiveSoftware');
+  idleBehavior = $state<IdleBehavior>('Blackout');
   powerEnv = $state<PowerEnv>('AC');
   targetFps = $state(15);
   globalSpeedScale = $state(1);
@@ -267,6 +268,7 @@ class AppStore {
   openInAppWindow = $state(true);
   preferredPort = $state(0);
   idleTimeoutSeconds = $state(0);
+  idleFadeSeconds = $state(1);
   dcPolicy = $state<DcPolicy>('Normal');
   dcMaxFps = $state(15);
   dcBrightnessCap = $state(0.5);
@@ -345,6 +347,7 @@ class AppStore {
     };
 
     prop(g, 'outputMode', () => RUN_FROM_WIRE[s.runMode] || 'software', (v) => { s.runMode = RUN_TO_WIRE[v as UIRunMode] || 'ActiveSoftware'; });
+    prop(g, 'idleBehavior', () => s.idleBehavior, (v) => { s.idleBehavior = v === 'HandBack' ? 'HandBack' : 'Blackout'; });
     prop(g, 'fps', () => s.targetFps, (v) => {
       const n = clamp(Math.round(Number(v) || 0), 1, MAX_TARGET_FPS);
       if (!FPS_PRESETS.includes(n)) s._fpsCustom = true;
@@ -370,6 +373,7 @@ class AppStore {
       }
     });
     prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 86400); });
+    prop(g, 'idleFade', () => s.idleFadeSeconds, (v) => { s.idleFadeSeconds = clamp(Math.round(Number(v) || 0), 0, 60); });
     prop(g, 'batMode', () => BAT_FROM_WIRE[s.dcPolicy] || 'normal', (v) => { s.dcPolicy = BAT_TO_WIRE[v as BatteryMode] || 'Normal'; });
     prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, MAX_DC_FPS); });
     prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 0, 100) / 100; });
@@ -525,6 +529,7 @@ class AppStore {
     return {
       hwCap: this.hwCap,
       runMode: this.runMode,
+      idleBehavior: this.idleBehavior,
       powerEnv: this.powerEnv,
       brightness: a?.brightness ?? 1,
       targetFps: clamp(Math.round(this.targetFps), 1, MAX_TARGET_FPS),
@@ -533,6 +538,7 @@ class AppStore {
       openInAppWindow: this.openInAppWindow,
       preferredPort: this.preferredPort,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
+      idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
@@ -544,10 +550,12 @@ class AppStore {
   private serializeGlobal(): GlobalLightingState {
     return {
       runMode: this.runMode,
+      idleBehavior: this.idleBehavior,
       targetFps: clamp(Math.round(this.targetFps) || 15, 1, MAX_TARGET_FPS),
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
+      idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps) || 15, 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
@@ -575,6 +583,7 @@ class AppStore {
       return Number.isFinite(n) ? n : def;
     };
     if (st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware') this.runMode = st.runMode;
+    this.idleBehavior = st.idleBehavior === 'HandBack' ? 'HandBack' : 'Blackout';
     if (st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC') this.powerEnv = st.powerEnv;
     this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
     this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
@@ -583,6 +592,7 @@ class AppStore {
     const pp = Math.round(num(st.preferredPort, 0));
     this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
+    this.idleFadeSeconds = clamp(Math.round(num(st.idleFadeSeconds, 1)), 0, 60);
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
     this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
     this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
@@ -606,6 +616,7 @@ class AppStore {
 
   private applyGlobalWire(g: Partial<GlobalLightingState>): void {
     if (g.runMode === 'FirmwareNative' || g.runMode === 'Idle' || g.runMode === 'ActiveSoftware') this.runMode = g.runMode;
+    if (g.idleBehavior === 'Blackout' || g.idleBehavior === 'HandBack') this.idleBehavior = g.idleBehavior;
     if (typeof g.targetFps === 'number') this.targetFps = clamp(Math.round(g.targetFps) || 15, 1, MAX_TARGET_FPS);
     if (typeof g.globalSpeedScale === 'number') this.globalSpeedScale = clamp(g.globalSpeedScale, 0.25, 2);
     if (typeof g.useGlobalInput === 'boolean') this.useGlobalInput = g.useGlobalInput;
@@ -615,6 +626,7 @@ class AppStore {
       this.preferredPort = (pp === 0 || (pp >= 1024 && pp <= 65535)) ? pp : 0;
     }
     if (typeof g.idleTimeoutSeconds === 'number') this.idleTimeoutSeconds = clamp(Math.round(g.idleTimeoutSeconds), 0, 86400);
+    if (typeof g.idleFadeSeconds === 'number') this.idleFadeSeconds = clamp(Math.round(g.idleFadeSeconds), 0, 60);
     if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
     if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 15, 1, MAX_DC_FPS);
     if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
@@ -1031,8 +1043,8 @@ class AppStore {
 
   private trackAll(): void {
     void [
-      this.runMode, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
-      this.preferredPort, this.idleTimeoutSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+      this.runMode, this.idleBehavior, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
+      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
       this.screen.displayId, this.screen.roi,
     ];
     const a = this.active;
@@ -1587,6 +1599,7 @@ class AppStore {
     this.applyWire({
       hwCap: this.hwCap,
       runMode: 'ActiveSoftware',
+      idleBehavior: 'Blackout',
       powerEnv: this.powerEnv,
       brightness: 1,
       targetFps: 15,
@@ -1595,6 +1608,7 @@ class AppStore {
       openInAppWindow: this.openInAppWindow,
       preferredPort: this.preferredPort,
       idleTimeoutSeconds: 0,
+      idleFadeSeconds: 1,
       dcPolicy: 'Normal',
       dcMaxFps: 15,
       dcBrightnessCap: 0.5,

@@ -44,7 +44,7 @@ public sealed partial class TopLapRgbRuntime
     {
         if (slot.Device == null) return true;
         if (_calibration.IsActive) return true;
-        if (_runModeSnapshotValue != (int)RunMode.ActiveSoftware || _hardwareSuspended || slot.Faulted) return true;
+        if (!_hardwareOutputEnabled || _hardwareSuspended || slot.Faulted) return true;
         try
         {
             if (slot.Device.Faulted)
@@ -404,6 +404,8 @@ public sealed partial class TopLapRgbRuntime
 
     private bool ApplyHardwareMode(RunMode mode)
     {
+        bool keepSoftware;
+        lock (_gate) keepSoftware = HardwareOutputEnabled(mode, _document.Global.IdleBehavior);
         List<string>? reports = null;
         bool frameNow = false;
         bool ok = true;
@@ -415,7 +417,7 @@ public sealed partial class TopLapRgbRuntime
                 slot.StartFailLogged = false;
                 if (slot.Device != null)
                 {
-                    if (mode == RunMode.ActiveSoftware)
+                    if (keepSoftware)
                     {
                         if (!_hardwareSuspended) frameNow = true;
                     }

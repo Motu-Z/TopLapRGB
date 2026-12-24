@@ -24,7 +24,7 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     {
         if (!TryMapToLeaseName(key, out string? leaseName))
             return new DeviceLeaseAcquireResult(false, null,
-                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘或 MRO57 EC Logo 规范键）");
+                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘或 X6 主板 EC Logo 规范键）");
         if (!TongfangDeviceLease.TryAcquire(leaseName!, wait, out var inner, out string message) || inner == null)
             return new DeviceLeaseAcquireResult(false, null, string.IsNullOrEmpty(message) ? "设备租约获取失败" : message);
         return new DeviceLeaseAcquireResult(true, new TongfangLease(key, inner), "");

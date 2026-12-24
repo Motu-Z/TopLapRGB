@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>MRO57 EC Logo 驱动入口：工程 ID 0x1A 且 Logo 支持位为 1 时挂载，独立持有设备租约。</summary>
+/// <summary>机械革命苍龙/耀世（X6 主板）EC Logo 驱动入口：工程 ID 0x1A 且 Logo 支持位为 1 时挂载，独立持有设备租约。</summary>
 public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
 {
     private readonly IEcByteAccess _ec;
@@ -49,7 +49,7 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
         }
         LeaseWarning = null;
         devices.Add(new EcLogoDevice(_ec, new DeviceKey(EcLogoDevice.KeyValue)));
-        detail = $"EC Logo（MRO57 · 亮度档 {(control & EcLogoProtocol.BrightnessMask) >> 5}）";
+        detail = $"EC Logo（X6 主板 · 亮度档 {(control & EcLogoProtocol.BrightnessMask) >> 5}）";
         return true;
     }
 

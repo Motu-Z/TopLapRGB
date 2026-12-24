@@ -1,6 +1,6 @@
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>苍龙 MRO57 EC Logo 协议（参考 Mechrevo-control-center-linux 内核模块）。</summary>
+/// <summary>机械革命苍龙/耀世（X6 主板）EC Logo 协议（参考 Mechrevo-control-center-linux 内核模块）。</summary>
 internal static class EcLogoProtocol
 {
     public const int ProjectIdAddress = 0x740;

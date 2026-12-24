@@ -74,6 +74,13 @@ public enum RunMode
     Idle,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<IdleBehavior>))]
+public enum IdleBehavior
+{
+    Blackout,
+    HandBack,
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<PowerEnv>))]
 public enum PowerEnv
 {

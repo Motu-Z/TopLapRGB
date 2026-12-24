@@ -314,7 +314,7 @@ public sealed partial class TopLapRgbRuntime
         {
             lock (slot.HwGate)
             {
-                if (_runModeSnapshot && slot.Device != null && slot.Device.SoftwareStreaming
+                if (_hardwareOutputEnabled && slot.Device != null && slot.Device.SoftwareStreaming
                     && !_hardwareSuspended && !slot.Faulted)
                 {
                     if (!slot.Device.ReenterSoftwareStreaming())
@@ -476,7 +476,7 @@ public sealed partial class TopLapRgbRuntime
         bool inputDisabled = _document.Global.UseGlobalInput && !next.Global.UseGlobalInput;
         _document = next;
         _runModeSnapshot = next.Global.RunMode == RunMode.ActiveSoftware;
-        _runModeSnapshotValue = (int)next.Global.RunMode;
+        _hardwareOutputEnabled = HardwareOutputEnabled(next.Global.RunMode, next.Global.IdleBehavior);
         _useGlobalInputSnapshot = next.Global.UseGlobalInput;
         _idleActive = false;
         _idleSnapshot = null;
@@ -526,12 +526,14 @@ public sealed partial class TopLapRgbRuntime
     {
         HwCap = s.HwCap,
         RunMode = s.RunMode,
+        IdleBehavior = s.IdleBehavior,
         PowerEnv = s.PowerEnv,
         Brightness = s.Brightness,
         TargetFps = s.TargetFps,
         GlobalSpeedScale = s.GlobalSpeedScale,
         UseGlobalInput = s.UseGlobalInput,
         IdleTimeoutSeconds = s.IdleTimeoutSeconds,
+        IdleFadeSeconds = s.IdleFadeSeconds,
         DcPolicy = s.DcPolicy,
         DcMaxFps = s.DcMaxFps,
         DcBrightnessCap = s.DcBrightnessCap,
@@ -555,10 +557,12 @@ public sealed partial class TopLapRgbRuntime
 
     private static void NormalizeState(LightingState state)
     {
+        state.IdleBehavior = state.IdleBehavior is IdleBehavior.Blackout or IdleBehavior.HandBack ? state.IdleBehavior : IdleBehavior.Blackout;
         state.Brightness = Math.Clamp(state.Brightness, 0, 1);
         state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
+        state.IdleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
         state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);

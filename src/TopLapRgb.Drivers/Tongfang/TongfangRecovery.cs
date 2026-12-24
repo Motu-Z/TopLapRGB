@@ -27,7 +27,7 @@ internal readonly record struct EffectReadback(byte EffectId, byte Speed, byte B
 {
     public const byte SoftwareEffectId = 0x33;
     public const byte SoftwareMarker = 0x00;
-    // 0xF0 在 MRO57 上的全部触发条件待真机验证，目前仅按软件熄灯/活跃态标记识别。
+    // 0xF0 在 X6 主板固件上的全部触发条件待真机验证，目前仅按软件熄灯/活跃态标记识别。
     public const byte IdleOffMarker = 0xF0;
 
     public static readonly EffectReadback Off = default;

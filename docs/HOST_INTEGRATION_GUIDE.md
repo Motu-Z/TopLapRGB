@@ -53,7 +53,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配 MRO57 Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。两者的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（Logo 恒返回 `false`）。
+- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。两者的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（Logo 恒返回 `false`）。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控

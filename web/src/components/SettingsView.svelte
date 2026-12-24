@@ -315,6 +315,13 @@
             </div>
           </div>
           <div class="set-row">
+            <span class="set-label">{store.t('gIdleBehavior')}</span>
+            <div class="segmented" data-cols="2">
+              <button type="button" class="seg-pill" class:is-current={store.global.idleBehavior === 'Blackout'} onclick={() => store.global.idleBehavior = 'Blackout'}>{store.t('idleBlackout')}</button>
+              <button type="button" class="seg-pill" class:is-current={store.global.idleBehavior === 'HandBack'} onclick={() => store.global.idleBehavior = 'HandBack'}>{store.t('idleHandBack')}</button>
+            </div>
+          </div>
+          <div class="set-row">
             <span class="set-label">{store.t('gTargetFps')}</span>
             <div class="segmented" data-cols="4">
               {#each [15, 30, 60] as f}
@@ -350,6 +357,15 @@
               <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 10} onclick={() => { store.global.idleCustom = false; store.global.idle = 10; }}>10s</button>
               <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 180} onclick={() => { store.global.idleCustom = false; store.global.idle = 180; }}>3m</button>
               <button type="button" class="seg-pill" class:is-current={store.global.idleCustom} onclick={() => store.global.idleCustom = true}>{store.t('custom')}</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-label">{store.t('gIdleFade')}</span>
+            <div class="segmented" data-cols="4">
+              <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 0} onclick={() => store.global.idleFade = 0}>{store.t('fadeOff')}</button>
+              <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 1} onclick={() => store.global.idleFade = 1}>1s</button>
+              <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 2} onclick={() => store.global.idleFade = 2}>2s</button>
+              <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 5} onclick={() => store.global.idleFade = 5}>5s</button>
             </div>
           </div>
         </div>

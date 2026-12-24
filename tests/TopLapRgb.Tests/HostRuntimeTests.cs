@@ -21,10 +21,12 @@ public class HostRuntimeTests
             Global = new GlobalLightingState
             {
                 RunMode = state.RunMode,
+                IdleBehavior = state.IdleBehavior,
                 TargetFps = state.TargetFps,
                 GlobalSpeedScale = state.GlobalSpeedScale,
                 UseGlobalInput = state.UseGlobalInput,
                 IdleTimeoutSeconds = state.IdleTimeoutSeconds,
+                IdleFadeSeconds = state.IdleFadeSeconds,
                 DcPolicy = state.DcPolicy,
                 DcMaxFps = state.DcMaxFps,
                 DcBrightnessCap = state.DcBrightnessCap,
@@ -281,6 +283,7 @@ public class HostRuntimeTests
         state.RunMode = RunMode.ActiveSoftware;
         state.TargetFps = targetFps;
         state.IdleTimeoutSeconds = idleTimeoutSeconds;
+        state.IdleFadeSeconds = 0;
         state.Layers =
         [
             new LayerState
@@ -299,6 +302,7 @@ public class HostRuntimeTests
         state.RunMode = RunMode.ActiveSoftware;
         state.TargetFps = targetFps;
         state.IdleTimeoutSeconds = idleTimeoutSeconds;
+        state.IdleFadeSeconds = 0;
         return state;
     }
 
@@ -435,6 +439,7 @@ public class HostRuntimeTests
         int handBacksBefore = keyboard.HandBackCalls;
         var next = runtime.GetStateSnapshot();
         next.RunMode = RunMode.Idle;
+        next.IdleBehavior = IdleBehavior.HandBack;
         runtime.ApplyState(next);
 
         Assert.False(keyboard.SoftwareStreaming);
@@ -442,6 +447,77 @@ public class HostRuntimeTests
         Assert.Equal(handBacksBefore + 1, keyboard.HandBackCalls);
         Assert.Equal(savesBefore, keyboard.SaveCalls);
         Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_IdleMode_Blackout_KeepsSoftwareStreamingAndWritesBlack()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => keyboard.SubmitCalls > 0, 2000));
+
+        int handBacksBefore = keyboard.HandBackCalls;
+        var next = runtime.GetStateSnapshot();
+        next.RunMode = RunMode.Idle;
+        runtime.ApplyState(next);
+
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming
+            && keyboard.LastSubmittedFrame is { Length: > 0 } frame
+            && frame.All(p => p.R == 0f && p.G == 0f && p.B == 0f), 2000));
+        Assert.Equal(handBacksBefore, keyboard.HandBackCalls);
+
+        int submitsIdle = keyboard.SubmitCalls;
+        await Task.Delay(150);
+        Assert.Equal(submitsIdle, keyboard.SubmitCalls);
+
+        next = runtime.GetStateSnapshot();
+        next.RunMode = RunMode.ActiveSoftware;
+        runtime.ApplyState(next);
+        Assert.True(await WaitUntil(() => keyboard.SubmitCalls > submitsIdle, 2000));
+        Assert.Equal(handBacksBefore, keyboard.HandBackCalls);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_IdleBehaviorChange_AppliesImmediatelyWhileIdle()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+
+        var idle = runtime.GetStateSnapshot();
+        idle.RunMode = RunMode.Idle;
+        runtime.ApplyState(idle);
+        Assert.True(await WaitUntil(() => keyboard.LastSubmittedFrame is { Length: > 0 } frame
+            && frame.All(p => p.R == 0f && p.G == 0f && p.B == 0f), 2000));
+        Assert.True(keyboard.SoftwareStreaming);
+        int handBacksBefore = keyboard.HandBackCalls;
+
+        var global = runtime.GetGlobalStateSnapshot();
+        global.IdleBehavior = IdleBehavior.HandBack;
+        runtime.ApplyGlobalState(global);
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Equal(handBacksBefore + 1, keyboard.HandBackCalls);
+
+        global = runtime.GetGlobalStateSnapshot();
+        global.IdleBehavior = IdleBehavior.Blackout;
+        runtime.ApplyGlobalState(global);
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming
+            && keyboard.LastSubmittedFrame is { Length: > 0 } frame2
+            && frame2.All(p => p.R == 0f && p.G == 0f && p.B == 0f), 2000));
+        Assert.Equal(handBacksBefore + 1, keyboard.HandBackCalls);
         await runtime.StopAsync();
     }
 
@@ -507,6 +583,7 @@ public class HostRuntimeTests
         var state = new LightingState
         {
             IdleTimeoutSeconds = 1,
+            IdleFadeSeconds = 0,
             TargetFps = 30,
             Layers =
             [
@@ -562,6 +639,71 @@ public class HostRuntimeTests
         Assert.True(await WaitUntil(() =>
         {
             lock (frames) return frames.Count > frameCountIdle && frames[^1].Any(c => c.R > 0);
+        }, 2000));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_IdleTimeout_FadesOutBeforeIdleSleepAndRestoresOnWake()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var device = new FakeRecoveryLightingDevice();
+        var state = new LightingState
+        {
+            IdleTimeoutSeconds = 1,
+            IdleFadeSeconds = 1,
+            TargetFps = 30,
+            Layers =
+            [
+                new LayerState
+                {
+                    Id = "l1",
+                    Effect = "static",
+                    Params = new Dictionary<string, string> { ["color"] = "#ff0000" },
+                },
+            ],
+        };
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        var frames = new List<RgbColor[]>();
+        runtime.FrameRendered += (_, _, frame) =>
+        {
+            lock (frames) frames.Add(frame.ToArray());
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.SubmitCalls > 0, 2000));
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > 0 && frames[^1].Any(c => c.R > 0);
+        }, 2000));
+        int submitsBeforeIdle = device.SubmitCalls;
+
+        Assert.True(await WaitUntil(() =>
+        {
+            if (!device.IsIdleSleeping) return false;
+            lock (frames) return frames.Count > 0 && frames[^1][0].R == 0;
+        }, 5000));
+        Assert.True(device.SubmitCalls - submitsBeforeIdle > 2);
+        lock (frames)
+        {
+            Assert.Contains(frames, f => f[0].R > 0 && f[0].R < 255);
+            Assert.Equal(0, frames[^1][0].R);
+        }
+
+        runtime.Trigger(0, true);
+        Assert.True(await WaitUntil(() => !device.IsIdleSleeping && device.SoftwareStreaming, 2000));
+        Assert.Equal(1, device.ExitIdleCalls);
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames[^1][0].R == 255;
         }, 2000));
         await runtime.StopAsync();
     }
@@ -922,7 +1064,10 @@ public class HostRuntimeTests
         source.Raise(3, 120);
         var idle = runtime.GetStateSnapshot();
         Assert.Equal(RunMode.Idle, idle.RunMode);
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.True(await WaitUntil(() => keyboard.LastSubmittedFrame is { Length: > 0 } frame
+            && frame.All(p => p.R == 0f && p.G == 0f && p.B == 0f), 2000));
+        Assert.Equal(0, keyboard.HandBackCalls);
         Assert.Equal(before.Layers.Count, idle.Layers.Count);
         Assert.Equal(before.Layers[0].Effect, idle.Layers[0].Effect);
         Assert.Equal(before.Layers[0].Params!.Count, idle.Layers[0].Params!.Count);
@@ -1042,7 +1187,7 @@ public class HostRuntimeTests
         var idle = runtime.GetStateSnapshot();
         idle.RunMode = RunMode.Idle;
         runtime.ApplyState(idle);
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.SoftwareStreaming);
         source.Raise(6, 117);
         Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -1092,7 +1237,7 @@ public class HostRuntimeTests
         var idle = runtime.GetStateSnapshot();
         idle.RunMode = RunMode.Idle;
         runtime.ApplyState(idle);
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.SoftwareStreaming);
         source.Raise(6, 118);
         int currentIndex = (startIndex + 1) % ids.Length;
         Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
@@ -1165,7 +1310,7 @@ public class HostRuntimeTests
         var idle = runtime.GetStateSnapshot();
         idle.RunMode = RunMode.Idle;
         runtime.ApplyState(idle);
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.SoftwareStreaming);
         source.Raise(190);
         Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
@@ -1212,7 +1357,7 @@ public class HostRuntimeTests
         var idle = runtime.GetStateSnapshot();
         idle.RunMode = RunMode.Idle;
         runtime.ApplyState(idle);
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.SoftwareStreaming);
         source.Raise(191);
         int currentIndex = (startIndex + 1) % ids.Length;
         Assert.Equal(RunMode.ActiveSoftware, runtime.GetStateSnapshot().RunMode);
@@ -1667,6 +1812,7 @@ public class HostRuntimeTests
             var state = DefaultState.Create();
             state.Brightness = 0.5;
             state.RunMode = RunMode.Idle;
+            state.IdleBehavior = IdleBehavior.HandBack;
             state.TargetFps = 24;
             var hotkeys = new HotkeyConfig
             {
@@ -1679,6 +1825,7 @@ public class HostRuntimeTests
 
             var loaded = HotkeyConfigJson.ReadStateDocument(path);
             Assert.Equal(RunMode.Idle, loaded.Global.RunMode);
+            Assert.Equal(IdleBehavior.HandBack, loaded.Global.IdleBehavior);
             Assert.Equal(24, loaded.Global.TargetFps);
             var device = loaded.Devices["default"];
             Assert.Equal(0.5, device.Brightness, 6);

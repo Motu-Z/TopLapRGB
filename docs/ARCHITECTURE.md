@@ -28,22 +28,22 @@ flowchart TB
 
 - `TopLapRgb.Core`：纯渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`IFirmwareController`、`FirmwarePreset`），零厂商/平台/HTTP 依赖。
 - `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样（`OnDemandScreenSampleSource` 启动时只探测能力，实际采样时创建 DXGI，初始化失败回退 GDI）、WMI ACPI 监听、标准 HID LampArray（`0x0059/0x0001`）设备驱动（`LampArray/`：`HidLampArrayDevice`、`LampArrayDriverEntry`），以及厂商无关的 Win32 HID 共享层（`TopLapRgb.Platform.Windows.Hid`：`HidChannel`、`HidEnumerator`、`HidDeviceDescriptor`）。
-- `TopLapRgb.Drivers.*`（当前实现：`src/TopLapRgb.Drivers/Tongfang/`，命名空间 `TopLapRgb.Drivers.Tongfang`）：实现 `IDeviceDriverEntry` 与 `ILightingDevice`：`TongfangDriverEntry` / `TongfangLightingDevice` 独占 `048D`/`600B`/`6006`、协议帧长、路径过滤（`TongfangHidFilter`）、固件编解码与跨进程租约（`TongfangDeviceLease`）；`EcLogoDriverEntry` / `EcLogoDevice` 经 EC 通道挂载 MRO57 Logo（`ec:tongfang:mro57:logo`），同样持有独立租约。
+- `TopLapRgb.Drivers.*`（当前实现：`src/TopLapRgb.Drivers/Tongfang/`，命名空间 `TopLapRgb.Drivers.Tongfang`）：实现 `IDeviceDriverEntry` 与 `ILightingDevice`：`TongfangDriverEntry` / `TongfangLightingDevice` 独占 `048D`/`600B`/`6006`、协议帧长、路径过滤（`TongfangHidFilter`）、固件编解码与跨进程租约（`TongfangDeviceLease`）；`EcLogoDriverEntry` / `EcLogoDevice` 经 EC 通道挂载机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），同样持有独立租约。
 - `TopLapRgb.Host`：只编排 `ILightingDevice` 与 `Platform` 信号源，不引用任何 `Drivers.*`。基于 `TcpListener` + `WebSocket.CreateFromStream` 提供轻量 HTTP/1.1 与 WebSocket 宿主（不依赖 ASP.NET Core），并嵌入 `wwwroot/` 静态资源（资源前缀 `TopLapRgb.Host.wwwroot.`）。
 - `TopLapRgb.App`：独立托盘启动器，负责注册 `IDeviceDriverEntry[]`（同方键盘 + EC Logo + 标准 HID LampArray）、探测并装配 `TopLapRgbServerOptions`。产物名 `TopLapRGB.exe`，以 NativeAOT 单文件发布。
 
 ## 启动、退出与帧循环
 
 - **启动链**（`src/TopLapRgb.App/Program.cs`）：解析参数与布局（`--layout` 参数优先，其次按本机 DMI 主板标识从 `devices.json` 自动匹配，再回退驱动默认布局与 `generic-ansi-104.json`）→ 创建电源 / 空闲 / RawInput 与按需启停的音频 / 屏幕信号源 → 遍历 `IDeviceDriverEntry.TryOpen()` 探测并追加全部设备（可多设备；按灯寻址辅灯使用 `KeyboardLayout.CreateLinearZones` 合成单行布局）→ 读 v2 状态文件 → 组装 `TopLapRgbServerOptions` → `server.StartAsync()`（按 `preferredPort` > `lastUsedPort` > 随机探测选端口并记录 `lastUsedPort`）→ 打开浏览器与托盘（或 `--console` 阻塞）。
-- **退出链**：交还固件 → `server.StopAsync()` → 释放设备/租约/信号源，由锁保证幂等。电源事件：`SuspendResumeNotification` 通过 `PowerRegisterSuspendResumeNotification` 回调监听（不依赖窗口或消息循环，托盘与 `--console` 共用），`Suspend` 暂停输出并交还固件，`Resume` 延迟 1.5s 后恢复。
-- **帧循环**（`src/TopLapRgb.Host/TopLapRgbRuntime.cs`）：单循环每帧共享一次音频/屏幕采样后按设备槽位分发渲染；每设备独立 `_hwGate` 与故障退避，动态按帧间隔等待（默认 15 FPS）；`SequenceEqual` 脏检测跳过未变帧；状态落盘经 `Channel` 单消费者异步合并，帧循环不碰磁盘。HID 到达由监听线程置标志，帧循环按需启动恢复/发现任务；发现回调与恢复回调经同一设备访问门串行，新设备自动 `AttachDevice`（递增 `topologyEpoch` 并广播），虚拟画布占位槽由首个真实设备接管。
+- **退出链**：先 `server.StopAsync()`（停止帧循环并由运行时交还固件）→ 兜底交还未纳入运行时的设备 → 释放设备/租约/信号源，由锁保证幂等；交还先于停循环会被仍在运行的帧循环重新夺回。电源事件：`SuspendResumeNotification` 通过 `PowerRegisterSuspendResumeNotification` 回调监听（不依赖窗口或消息循环，托盘与 `--console` 共用），`Suspend` 暂停输出并交还固件，`Resume` 延迟 1.5s 后恢复。
+- **帧循环**（`src/TopLapRgb.Host/TopLapRgbRuntime.cs`）：单循环每帧共享一次音频/屏幕采样后按设备槽位分发渲染；每设备独立 `_hwGate` 与故障退避，动态按帧间隔等待（默认 15 FPS）；`SequenceEqual` 脏检测跳过未变帧；状态落盘经 `Channel` 单消费者异步合并，帧循环不碰磁盘。空闲超时后按 `idleFadeSeconds` 将当前帧线性渐暗至全黑，渐暗结束才进入设备空闲休眠/熄灯（`0` 为立即熄灯）。运行模式 `Idle` 按 `global.idleBehavior` 执行：`Blackout`（默认）保持软件接管并写入全黑帧，`HandBack` 交还固件；`Idle` 不参与无操作熄灯调度。HID 到达由监听线程置标志，帧循环按需启动恢复/发现任务；发现回调与恢复回调经同一设备访问门串行，新设备自动 `AttachDevice`（递增 `topologyEpoch` 并广播），虚拟画布占位槽由首个真实设备接管。
 - **硬件安全**：`HidChannel` 150ms Overlapped 超时 + `Unreclaimed` 防内核 UAF + `_abandoned` 永久墓碑（`Open()` 早退）；`TongfangModeMarker` 进入软件模式前快照原子落盘；`TongfangDeviceLease` 按 `DeviceKey` 哈希派生跨进程单写者锁。
 
 ## 数据所有权与前端契约
 
 - `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），落盘 `%LOCALAPPDATA%\TopLapRgb\toplaprgb-state.json`（v2，临时文件 + 原子替换；启动时从 v1 无损迁移）；每个设备槽位持有 `LightingState` 作为引擎视图。
 - 前端（`web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`）通过 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/version` 与 `/ws`（`0x01` 像素帧头含 `devIdx` + `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）交互；固件自定义槽位通过 `FirmwarePreset.IsCustom` 布尔能力标识，不再写死协议预设 ID。
-- `tools/TopLapRgb.Diag` 输出厂商无关字段（`matched_driver` / `candidates` / `driver`），仅在匹配同方设备时挂载 `TongfangDiagHook`；标准 HID LampArray 由 `LampArrayInspector` 只读采集，MRO57 EC Logo 由 `ec_logo` 只读输出。
+- `tools/TopLapRgb.Diag` 输出厂商无关字段（`matched_driver` / `candidates` / `driver`），仅在匹配同方设备时挂载 `TongfangDiagHook`；标准 HID LampArray 由 `LampArrayInspector` 只读采集，机械革命苍龙/耀世（X6 主板）EC Logo 由 `ec_logo` 只读输出。
 
 ## 测试边界
 

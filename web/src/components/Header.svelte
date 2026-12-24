@@ -191,6 +191,15 @@
                 <span class="num-unit">{store.t('secondsUnit')}</span>
               </span>
             </div>
+            <div class="g-row stack" style="margin-top:8px">
+              <span class="insp-label">{store.t('gIdleFade')}</span>
+              <div class="segmented" data-cols="4">
+                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 0} onclick={() => store.global.idleFade = 0}>{store.t('fadeOff')}</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 1} onclick={() => store.global.idleFade = 1}>1s</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 2} onclick={() => store.global.idleFade = 2}>2s</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 5} onclick={() => store.global.idleFade = 5}>5s</button>
+              </div>
+            </div>
           </div>
 
           {#if store.detected.hasBattery}

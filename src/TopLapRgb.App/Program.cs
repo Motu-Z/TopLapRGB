@@ -403,8 +403,15 @@ internal static class Program
         async Task CleanupAsync()
         {
             try { powerNotification?.Dispose(); } catch { }
-            HandBackNow();
-            await server.StopAsync().ConfigureAwait(false);
+            // 先停运行时（停帧循环并由 StopHardware 交还固件），再兜底交还未纳入运行时的设备；退出前交还可能被帧循环重新夺回。
+            try
+            {
+                await server.StopAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                HandBackNow();
+            }
             ILightingDevice[] remaining;
             lock (activeDevicesGate) remaining = activeDevices.ToArray();
             foreach (var current in remaining)

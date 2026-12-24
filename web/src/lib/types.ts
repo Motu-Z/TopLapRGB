@@ -14,6 +14,7 @@ export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply';
 export type HwCap = 'PerKey' | 'FourZone' | 'OneZone' | 'None';
 export type DeviceRole = 'PrimaryKeyboard' | 'SecondaryKeyboard' | 'LightBar' | 'Logo' | 'LampArray' | 'Other';
 export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
+export type IdleBehavior = 'Blackout' | 'HandBack';
 export type PowerEnv = 'AC' | 'DC' | 'None';
 export type DcPolicy = 'Normal' | 'PowerSave' | 'Off';
 
@@ -124,10 +125,12 @@ export interface ScreenSettings {
 
 export interface GlobalLightingState {
   runMode: RunMode;
+  idleBehavior: IdleBehavior;
   targetFps: number;
   globalSpeedScale: number;
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
+  idleFadeSeconds: number;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -333,12 +336,14 @@ export interface WireLayerState {
 export interface LightingState {
   hwCap: HwCap;
   runMode: RunMode;
+  idleBehavior: IdleBehavior;
   powerEnv: PowerEnv;
   brightness: number;
   targetFps: number;
   globalSpeedScale: number;
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
+  idleFadeSeconds: number;
   dcPolicy: DcPolicy;
   dcMaxFps: number;
   dcBrightnessCap: number;
@@ -382,6 +387,7 @@ export interface LayerState {
 
 export interface GlobalState {
   outputMode: UIRunMode;
+  idleBehavior: IdleBehavior;
   fps: number;
   fpsCustom: boolean;
   speed: number;
@@ -389,6 +395,7 @@ export interface GlobalState {
   idle: number;
   idleCustom: boolean;
   idleCustomSec: number;
+  idleFade: number;
   batMode: BatteryMode;
   batFps: number;
   batBri: number;

@@ -83,6 +83,7 @@ internal sealed record CalibrationEventPayload(
     [
         typeof(JsonStringEnumConverter<HwCapability>),
         typeof(JsonStringEnumConverter<RunMode>),
+        typeof(JsonStringEnumConverter<IdleBehavior>),
         typeof(JsonStringEnumConverter<PowerEnv>),
         typeof(JsonStringEnumConverter<DcPolicy>),
         typeof(CamelCaseParamKindConverter),

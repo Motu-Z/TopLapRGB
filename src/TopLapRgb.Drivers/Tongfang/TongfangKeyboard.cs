@@ -297,7 +297,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         if (!_software && _controlState != DeviceControlState.SoftwareActive) return DeviceProbeResult.Unchanged;
         if (readback.IsSoftwareMarker)
         {
-            // 0xF0 在 MRO57 上的全部触发条件待真机验证，目前仅按双标记之一采纳。
+            // 0xF0 在 X6 主板固件上的全部触发条件待真机验证，目前仅按双标记之一采纳。
             if (readback.Brightness > 100) return DeviceProbeResult.Unchanged;
             if (readback.Brightness == 0 && now < _powerWindow.SettlingUntil) return DeviceProbeResult.JitterIgnored;
             brightnessPercent = DecodeBrightness(readback.Brightness);

@@ -30,6 +30,7 @@ public sealed class LightingEngine
     private int _targetFps = 15;
     private float _globalSpeed = 1f;
     private int _idleTimeout;
+    private int _idleFadeSeconds;
     private HwCapability _hwCap = HwCapability.PerKey;
     private RunMode _runMode = RunMode.ActiveSoftware;
     private PowerEnv _powerEnv = PowerEnv.AC;
@@ -94,6 +95,7 @@ public sealed class LightingEngine
         _targetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
         _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
+        _idleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         _hwCap = state.HwCap;
         _runMode = state.RunMode;
         _powerEnv = state.PowerEnv;
@@ -141,6 +143,16 @@ public sealed class LightingEngine
     public void NotifyUserActivity(double time) => _lastActivity = time;
 
     public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
+
+    /// <summary>空闲熄灯渐暗系数：1 表示正常亮度，0 表示已完全熄灭。</summary>
+    public double IdleFadeLevelAt(double time)
+    {
+        if (!IsIdleAt(time)) return 1.0;
+        if (_idleFadeSeconds <= 0) return 0.0;
+        double elapsed = time - _lastActivity - _idleTimeout;
+        if (elapsed >= _idleFadeSeconds) return 0.0;
+        return Math.Clamp(1.0 - elapsed / _idleFadeSeconds, 0.0, 1.0);
+    }
 
     public void Trigger(int ledIndex, double time)
     {
@@ -196,8 +208,18 @@ public sealed class LightingEngine
         if (!(dt > 0) || double.IsInfinity(dt)) dt = 0;
         _lastTime = time;
 
-        bool idle = IsIdleAt(time);
-        if (!forceOutput && (_runMode != RunMode.ActiveSoftware || idle))
+        bool idle = !forceOutput && IsIdleAt(time);
+        float idleLevel = 1f;
+        if (idle)
+        {
+            idleLevel = (float)IdleFadeLevelAt(time);
+            if (idleLevel <= 0f)
+            {
+                FillBlack(output, linearOut, wantSrgb, wantLinear);
+                return;
+            }
+        }
+        if (!forceOutput && _runMode != RunMode.ActiveSoftware)
         {
             FillBlack(output, linearOut, wantSrgb, wantLinear);
             return;
@@ -231,7 +253,7 @@ public sealed class LightingEngine
             }
         }
 
-        float brightness = EffectiveBrightness;
+        float brightness = EffectiveBrightness * idleLevel;
         for (int i = 0; i < _count; i++)
         {
             var c = _accum[i];

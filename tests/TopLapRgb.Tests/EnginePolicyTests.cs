@@ -159,6 +159,7 @@ public class EnginePolicyTests
     {
         var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
+        state.IdleFadeSeconds = 0;
         var harness = RenderHarness.Create(state);
 
         Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(0)[0]);
@@ -170,6 +171,29 @@ public class EnginePolicyTests
 
         harness.Engine.Trigger(0, 5.1);
         Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(5.2)[0]);
+    }
+
+    [Fact]
+    public void IdleTimeout_FadeSecondsAttenuatesFrameBeforeBlack()
+    {
+        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        state.IdleTimeoutSeconds = 2;
+        state.IdleFadeSeconds = 1;
+        var harness = RenderHarness.Create(state);
+
+        Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2.0), 6);
+        Assert.Equal(0.75, harness.Engine.IdleFadeLevelAt(2.25), 6);
+        Assert.Equal(0.5, harness.Engine.IdleFadeLevelAt(2.5), 6);
+        Assert.Equal(0.0, harness.Engine.IdleFadeLevelAt(3.0), 6);
+        Assert.Equal(0.0, harness.Engine.IdleFadeLevelAt(3.5), 6);
+
+        var mid = harness.FrameAt(2.5)[0];
+        Assert.True(mid.R > 0 && mid.R < 255, $"expected attenuated red, got {mid.R}");
+
+        harness.Engine.NotifyUserActivity(2.6);
+        Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2.7), 6);
+        Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(2.7)[0]);
+        Assert.Equal(new RgbColor(0, 0, 0, 255), harness.FrameAt(5.7)[0]);
     }
 
     [Fact]

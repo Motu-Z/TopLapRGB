@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>MRO57 EC Logo：软件流固定单色模式与满亮度档，颜色按 0..50 raw 量化；交还时恢复进入前快照。</summary>
+/// <summary>机械革命苍龙/耀世（X6 主板）EC Logo：软件流固定单色模式与满亮度档，颜色按 0..50 raw 量化；交还时恢复进入前快照。</summary>
 public sealed class EcLogoDevice : ILightingDevice
 {
     public const string Id = "tongfang-ec-logo";

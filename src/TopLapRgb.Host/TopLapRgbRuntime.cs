@@ -178,10 +178,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private bool _forceFrameAll; // _gate
     private bool _demandActive; // _gate
     private volatile bool _runModeSnapshot;
-    private volatile int _runModeSnapshotValue;
+    private volatile bool _hardwareOutputEnabled;
     private volatile bool _useGlobalInputSnapshot;
     private volatile bool _stopping;
     private bool _idleActive; // _gate
+    private bool _idleSettled; // _gate，空闲渐暗完成帧已渲染
     private LightingStateDocument? _idleSnapshot; // _gate
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
@@ -213,8 +214,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         _audioControl = options.Audio as IAudioCaptureControl;
         _screenControl = options.Screen as IScreenCaptureControl;
         _powerEnv = _power?.Current ?? PowerEnv.AC;
-        _runModeSnapshotValue = (int)_document.Global.RunMode;
         _runModeSnapshot = _document.Global.RunMode == RunMode.ActiveSoftware;
+        _hardwareOutputEnabled = HardwareOutputEnabled(_document.Global.RunMode, _document.Global.IdleBehavior);
         _useGlobalInputSnapshot = _document.Global.UseGlobalInput;
         _audioDemand = new DemandGate("音频采集", () => _audioControl!.StartRecording(), () => _audioControl!.StopRecording(), Report, () => SignalSourceReleaseGrace);
         _screenDemand = new DemandGate("屏幕采样", () => _screenControl!.StartSampling(), () => _screenControl!.StopSampling(), Report, () => SignalSourceReleaseGrace);
@@ -455,12 +456,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             HwCap = slot.Capabilities.Primary,
             RunMode = g.RunMode,
+            IdleBehavior = g.IdleBehavior,
             PowerEnv = _powerEnv,
             Brightness = s.Brightness,
             TargetFps = g.TargetFps,
             GlobalSpeedScale = g.GlobalSpeedScale,
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
+            IdleFadeSeconds = g.IdleFadeSeconds,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -479,12 +482,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             HwCap = HwCapability.None,
             RunMode = g.RunMode,
+            IdleBehavior = g.IdleBehavior,
             PowerEnv = _powerEnv,
             Brightness = 1,
             TargetFps = g.TargetFps,
             GlobalSpeedScale = g.GlobalSpeedScale,
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
+            IdleFadeSeconds = g.IdleFadeSeconds,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -540,11 +545,16 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         return result;
     }
 
+    private static bool HardwareOutputEnabled(RunMode mode, IdleBehavior idleBehavior) =>
+        mode == RunMode.ActiveSoftware || (mode == RunMode.Idle && idleBehavior == IdleBehavior.Blackout);
+
     private static GlobalLightingState NormalizeGlobal(GlobalLightingState g)
     {
+        g.IdleBehavior = g.IdleBehavior is IdleBehavior.Blackout or IdleBehavior.HandBack ? g.IdleBehavior : IdleBehavior.Blackout;
         g.TargetFps = Math.Clamp(g.TargetFps <= 0 ? 15 : g.TargetFps, 1, 60);
         g.GlobalSpeedScale = Math.Clamp(g.GlobalSpeedScale, 0.25, 2.0);
         g.IdleTimeoutSeconds = Math.Max(0, g.IdleTimeoutSeconds);
+        g.IdleFadeSeconds = Math.Clamp(g.IdleFadeSeconds, 0, 60);
         g.DcMaxFps = Math.Clamp(g.DcMaxFps <= 0 ? 15 : g.DcMaxFps, 1, 30);
         g.DcBrightnessCap = Math.Clamp(g.DcBrightnessCap, 0, 1);
         g.DcSpeedScale = Math.Clamp(g.DcSpeedScale, 0.1, 2.0);
@@ -694,8 +704,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 _document.Global.RunMode = RunMode.FirmwareNative;
                 _runModeSnapshot = false;
-                _runModeSnapshotValue = (int)RunMode.FirmwareNative;
+                _hardwareOutputEnabled = false;
                 _idleActive = false;
+                _idleSettled = false;
                 _idleSnapshot = null;
                 foreach (var s in _slots) ApplyEngineToSlotLocked(s);
             }
@@ -740,7 +751,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             _document.Global.RunMode = previousMode;
             _runModeSnapshot = previousMode == RunMode.ActiveSoftware;
-            _runModeSnapshotValue = (int)previousMode;
+            _hardwareOutputEnabled = HardwareOutputEnabled(previousMode, _document.Global.IdleBehavior);
             foreach (var s in _slots) ApplyEngineToSlotLocked(s);
         }
         if (resumeSoftware) ApplyHardwareMode(RunMode.ActiveSoftware);
@@ -780,6 +791,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     {
         LightingStateDocument changed;
         bool modeChanged;
+        bool idleBehaviorChanged;
         RunMode mode;
         lock (_gate)
         {
@@ -787,10 +799,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             var prev = _document.Global;
             var g = CloneGlobal(prev);
             g.RunMode = next.RunMode;
+            g.IdleBehavior = next.IdleBehavior;
             g.TargetFps = next.TargetFps;
             g.GlobalSpeedScale = next.GlobalSpeedScale;
             g.UseGlobalInput = next.UseGlobalInput;
             g.IdleTimeoutSeconds = next.IdleTimeoutSeconds;
+            g.IdleFadeSeconds = next.IdleFadeSeconds;
             g.DcPolicy = next.DcPolicy;
             g.DcMaxFps = next.DcMaxFps;
             g.DcBrightnessCap = next.DcBrightnessCap;
@@ -800,12 +814,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             g.LastUsedPort = prev.LastUsedPort;
             NormalizeGlobal(g);
             modeChanged = prev.RunMode != g.RunMode;
+            idleBehaviorChanged = prev.IdleBehavior != g.IdleBehavior;
             bool inputDisabled = prev.UseGlobalInput && !g.UseGlobalInput;
             _document.Global = g;
             _runModeSnapshot = g.RunMode == RunMode.ActiveSoftware;
-            _runModeSnapshotValue = (int)g.RunMode;
+            _hardwareOutputEnabled = HardwareOutputEnabled(g.RunMode, g.IdleBehavior);
             _useGlobalInputSnapshot = g.UseGlobalInput;
             _idleActive = false;
+            _idleSettled = false;
             _idleSnapshot = null;
             var slot = _slots.Count > 0 ? _slots[0] : null;
             if (slot != null)
@@ -825,7 +841,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             mode = g.RunMode;
             changed = CloneDocumentLocked();
         }
-        if (modeChanged) ApplyHardwareMode(mode);
+        if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
@@ -836,6 +852,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     {
         LightingStateDocument changed;
         bool modeChanged;
+        bool idleBehaviorChanged;
         RunMode mode;
         lock (_gate)
         {
@@ -844,12 +861,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             var prev = _document.Global;
             next.LastUsedPort = prev.LastUsedPort;
             modeChanged = prev.RunMode != next.RunMode;
+            idleBehaviorChanged = prev.IdleBehavior != next.IdleBehavior;
             bool inputDisabled = prev.UseGlobalInput && !next.UseGlobalInput;
             _document.Global = next;
             _runModeSnapshot = next.RunMode == RunMode.ActiveSoftware;
-            _runModeSnapshotValue = (int)next.RunMode;
+            _hardwareOutputEnabled = HardwareOutputEnabled(next.RunMode, next.IdleBehavior);
             _useGlobalInputSnapshot = next.UseGlobalInput;
             _idleActive = false;
+            _idleSettled = false;
             _idleSnapshot = null;
             foreach (var s in _slots)
             {
@@ -860,7 +879,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             mode = next.RunMode;
             changed = CloneDocumentLocked();
         }
-        if (modeChanged) ApplyHardwareMode(mode);
+        if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
@@ -1469,7 +1488,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
         bool hasHardwareOutput = false;
         for (int i = 0; i < slots.Length; i++)
-            hasHardwareOutput |= hardwareReady[i] && _runModeSnapshot;
+            hasHardwareOutput |= hardwareReady[i] && _hardwareOutputEnabled;
 
         bool calibrationActive = _calibration.IsActive;
         bool[] submit = new bool[slots.Length];
@@ -1505,116 +1524,110 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                 return true;
             }
-            bool idleDue = !_inputBlocked && !calibrationActive && IsAnyIdleLocked(slots, now);
+            bool idleDue = activeSoftware && !_inputBlocked && !calibrationActive && IsAnyIdleLocked(slots, now);
             if (idleDue)
             {
-                if (_idleActive)
-                {
-                    bool anyPending = false;
-                    foreach (var slot in slots) anyPending |= slot.HwPending;
-                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
-                    if (!anyPending) return true;
-                }
-                else
+                if (!_idleActive)
                 {
                     _idleActive = true;
+                    _idleSettled = false;
                     idleToggled = true;
                     _idleSnapshot = CloneDocumentLocked();
                     _nextFrame = 0;
-                    BeginSignalFrameLocked();
-                    rendered = true;
-                    for (int i = 0; i < slots.Length; i++)
-                    {
-                        var slot = slots[i];
-                        bool hwOut = hardwareReady[i] && activeSoftware;
-                        slot.Engine.Render(now, slot.Frame, slot.LinearFrame);
-                        slot.LinearFrame.AsSpan().CopyTo(slot.LastLinearFrame);
-                        slot.HasLastFrame = true;
-                        slot.ForceFrame = false;
-                        if (hwOut)
-                        {
-                            slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
-                            slot.HwPending = true;
-                            slot.LastHardwareEpoch = slot.HardwareEpoch;
-                            bool enterSleep = slot.Device is IDeviceIdleControl;
-                            enterIdleSleep[i] = enterSleep;
-                            submit[i] = !enterSleep;
-                        }
-                        else
-                        {
-                            slot.HwPending = false;
-                        }
-                        emit[i] = hasSink;
-                    }
-                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
-                }
-            }
-            else
-            {
-                if (_idleActive)
-                {
-                    _idleActive = false;
-                    idleToggled = true;
-                    for (int i = 0; i < slots.Length; i++) wokeFromIdle[i] = true;
-                    var snapshot = _idleSnapshot;
-                    _idleSnapshot = null;
-                    if (snapshot != null)
-                    {
-                        _document = snapshot;
-                        RebindAndApplyEnginesLocked();
-                        foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
-                    }
-                    _nextFrame = 0;
-                }
-                if (_nextFrame > 0 && now < _nextFrame)
-                {
-                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
-                    return true;
-                }
-                double interval = 1.0 / Math.Max(1, fps);
-                if (_nextFrame > 0)
-                {
-                    _nextFrame += interval;
-                    if (_nextFrame < now - MaxScheduleLagIntervals * interval) _nextFrame = now + interval;
                 }
                 else
                 {
-                    _nextFrame = now + interval;
-                }
-                frameStartMs = _clock.Elapsed.TotalMilliseconds;
-                BeginSignalFrameLocked();
-                rendered = true;
-                recorded = true;
-                for (int i = 0; i < slots.Length; i++)
-                {
-                    var slot = slots[i];
-                    bool hwOut = hardwareReady[i] && activeSoftware;
-                    slot.Engine.Render(now, slot.Frame, slot.LinearFrame);
-                    bool changed = !slot.HasLastFrame || !slot.LinearFrame.AsSpan().SequenceEqual(slot.LastLinearFrame);
-                    if (changed)
+                    bool anyPending = false;
+                    foreach (var slot in slots) anyPending |= slot.HwPending;
+                    if (!anyPending && _idleSettled)
                     {
-                        slot.LinearFrame.AsSpan().CopyTo(slot.LastLinearFrame);
-                        slot.HasLastFrame = true;
-                    }
-                    bool hardwareForced = hwOut && (!slot.SoftwareOutput || slot.HardwareEpoch != slot.LastHardwareEpoch);
-                    bool forced = _forceFrameAll || slot.ForceFrame || hardwareForced;
-                    slot.ForceFrame = false;
-                    if (!hwOut) slot.HwPending = false;
-                    if (changed || forced)
-                    {
-                        if (hwOut)
-                        {
-                            slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
-                            slot.HwPending = true;
-                            slot.LastHardwareEpoch = slot.HardwareEpoch;
-                        }
-                        submit[i] = hwOut;
-                        emit[i] = hasSink;
+                        delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
+                        return true;
                     }
                 }
-                _forceFrameAll = false;
-                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
             }
+            else if (_idleActive)
+            {
+                _idleActive = false;
+                _idleSettled = false;
+                idleToggled = true;
+                for (int i = 0; i < slots.Length; i++) wokeFromIdle[i] = true;
+                var snapshot = _idleSnapshot;
+                _idleSnapshot = null;
+                if (snapshot != null)
+                {
+                    _document = snapshot;
+                    RebindAndApplyEnginesLocked();
+                    foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
+                }
+                _nextFrame = 0;
+            }
+            if (_nextFrame > 0 && now < _nextFrame)
+            {
+                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
+                return true;
+            }
+            double interval = 1.0 / Math.Max(1, fps);
+            if (_nextFrame > 0)
+            {
+                _nextFrame += interval;
+                if (_nextFrame < now - MaxScheduleLagIntervals * interval) _nextFrame = now + interval;
+            }
+            else
+            {
+                _nextFrame = now + interval;
+            }
+            frameStartMs = _clock.Elapsed.TotalMilliseconds;
+            BeginSignalFrameLocked();
+            rendered = true;
+            recorded = !idleDue;
+            bool idleFadeActive = false;
+            if (idleDue)
+            {
+                foreach (var slot in slots)
+                {
+                    if (slot.Engine.IdleFadeLevelAt(now) > 0.0)
+                    {
+                        idleFadeActive = true;
+                        break;
+                    }
+                }
+            }
+            for (int i = 0; i < slots.Length; i++)
+            {
+                var slot = slots[i];
+                bool hwOut = hardwareReady[i] && _hardwareOutputEnabled;
+                slot.Engine.Render(now, slot.Frame, slot.LinearFrame);
+                bool changed = !slot.HasLastFrame || !slot.LinearFrame.AsSpan().SequenceEqual(slot.LastLinearFrame);
+                if (changed)
+                {
+                    slot.LinearFrame.AsSpan().CopyTo(slot.LastLinearFrame);
+                    slot.HasLastFrame = true;
+                }
+                bool hardwareForced = hwOut && (!slot.SoftwareOutput || slot.HardwareEpoch != slot.LastHardwareEpoch);
+                bool forced = _forceFrameAll || slot.ForceFrame || hardwareForced;
+                slot.ForceFrame = false;
+                if (!hwOut) slot.HwPending = false;
+                if (changed || forced)
+                {
+                    if (hwOut)
+                    {
+                        slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
+                        slot.HwPending = true;
+                        slot.LastHardwareEpoch = slot.HardwareEpoch;
+                    }
+                    submit[i] = hwOut;
+                    emit[i] = hasSink;
+                }
+                if (idleDue && hwOut && slot.Device is IDeviceIdleControl && slot.Engine.IdleFadeLevelAt(now) <= 0.0)
+                {
+                    enterIdleSleep[i] = true;
+                    submit[i] = true;
+                }
+            }
+            if (idleDue && !idleFadeActive) _idleSettled = true;
+            _forceFrameAll = false;
+            delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
         }
 
         if (idleToggled) SyncSignalSources();

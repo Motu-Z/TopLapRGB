@@ -12,12 +12,15 @@
 - 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
 - 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 新增标准 HID LampArray（Usage Page `0x0059`）设备支持：启动时自动枚举并按灯写入颜色，报告 ID / 长度与多灯槽位由设备报告描述符解析
-- 新增 MRO57 EC Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：软件流固定为单色模式与满亮度档、颜色按 0..50 raw 量化，休眠/交还/退出时恢复进入前的效果、颜色与亮度；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
+- 新增机械革命苍龙/耀世（X6 主板）Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：软件流固定为单色模式与满亮度档、颜色按 0..50 raw 量化，休眠/交还/退出时恢复进入前的效果、颜色与亮度；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
 - 运行期热插拔：HID 到达后自动重枚举并挂载新设备（含标准 HID LampArray 与同方键盘），无需重启；新设备槽位递增 `topologyEpoch` 并广播 `devices-changed`，重复打开的健康设备直接释放，未连接槽位重新挂载不改变拓扑，首个真实设备接管虚拟画布占位槽
+- 新增无操作熄灯渐暗过渡：全局状态新增 `idleFadeSeconds`（0–60 秒，默认 1 秒，`0` 为立即熄灯）；无操作达到熄灯时长后先按该时长线性渐暗至全黑，再进入空闲休眠/熄灯；快速控制与设置新增 关闭 / 1s / 2s / 5s 档位
+- 运行模式「空闲」新增可配置行为：全局状态新增 `idleBehavior`（默认 `Blackout`，保持软件接管并写入全黑帧禁用灯效；可选 `HandBack` 交还固件）；设置页新增空闲模式切换，运行中切换立即生效，全局热键灯效开关遵循同一行为
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`
 
 ### 修复
 
+- 修复独立版退出时先交还固件、后停止帧循环导致退出灯效被重新夺回或恢复不正确的问题；退出清理改为先停服务（停帧循环并交还硬件）再兜底交还
 - `devices.json` 布局匹配中缺省 `interface_number` 改为通配（此前默认按 `0` 处理导致指定接口号时漏匹配）
 - 修正驱动出口 `LinearRgba.ToPwm()` 的 gamma 方向：此前误用 `Pow(c, 1/2.2)` 抵消了 sRGB→线性转换，把约等于原始 sRGB 的字节直接送给线性 PWM 背光，导致部分颜色泛白；改为直接线性光强量化（`c * 255`），前端预览与物理键盘颜色趋于一致
 - 屏幕同步的饱和度调节改为 HSV 空间按 `s^(1/saturation²)` 幂律放大（仅对 `s >= 0.05` 生效，避免放大纯白/灰背景噪点），保持明度 V 不变、低通道下降，替代原 luma 线性拉伸，减少低饱和浅色画面发白

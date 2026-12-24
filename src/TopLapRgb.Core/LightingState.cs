@@ -6,10 +6,12 @@ namespace TopLapRgb.Core;
 public sealed class GlobalLightingState
 {
     public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
+    public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
     public int TargetFps { get; set; } = 15;
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
+    public int IdleFadeSeconds { get; set; } = 1;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;
@@ -48,12 +50,14 @@ public sealed class LightingState
 {
     public HwCapability HwCap { get; set; } = HwCapability.PerKey;
     public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
+    public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
     public PowerEnv PowerEnv { get; set; } = PowerEnv.AC;
     public double Brightness { get; set; } = 1;
     public int TargetFps { get; set; } = 15;
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
+    public int IdleFadeSeconds { get; set; } = 1;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;

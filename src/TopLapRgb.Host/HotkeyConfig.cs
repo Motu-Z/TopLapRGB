@@ -299,10 +299,12 @@ public static class HotkeyConfigJson
     private static GlobalLightingState FromLegacy(LightingState s) => new()
     {
         RunMode = s.RunMode,
+        IdleBehavior = s.IdleBehavior,
         TargetFps = s.TargetFps,
         GlobalSpeedScale = s.GlobalSpeedScale,
         UseGlobalInput = s.UseGlobalInput,
         IdleTimeoutSeconds = s.IdleTimeoutSeconds,
+        IdleFadeSeconds = s.IdleFadeSeconds,
         DcPolicy = s.DcPolicy,
         DcMaxFps = s.DcMaxFps,
         DcBrightnessCap = s.DcBrightnessCap,
@@ -440,10 +442,12 @@ public static class HotkeyConfigJson
     internal static GlobalLightingState CloneGlobal(GlobalLightingState g) => new()
     {
         RunMode = g.RunMode,
+        IdleBehavior = g.IdleBehavior,
         TargetFps = g.TargetFps,
         GlobalSpeedScale = g.GlobalSpeedScale,
         UseGlobalInput = g.UseGlobalInput,
         IdleTimeoutSeconds = g.IdleTimeoutSeconds,
+        IdleFadeSeconds = g.IdleFadeSeconds,
         DcPolicy = g.DcPolicy,
         DcMaxFps = g.DcMaxFps,
         DcBrightnessCap = g.DcBrightnessCap,
@@ -477,10 +481,12 @@ public static class HotkeyConfigJson
     internal sealed class GlobalStateDocument
     {
         public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
+        public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
         public int TargetFps { get; set; } = 15;
         public double GlobalSpeedScale { get; set; } = 1;
         public bool UseGlobalInput { get; set; } = true;
         public int IdleTimeoutSeconds { get; set; }
+        public int IdleFadeSeconds { get; set; } = 1;
         public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
         public int DcMaxFps { get; set; } = 15;
         public double DcBrightnessCap { get; set; } = 0.5;
@@ -494,10 +500,12 @@ public static class HotkeyConfigJson
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
         {
             RunMode = g.RunMode,
+            IdleBehavior = g.IdleBehavior,
             TargetFps = g.TargetFps,
             GlobalSpeedScale = g.GlobalSpeedScale,
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
+            IdleFadeSeconds = g.IdleFadeSeconds,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -512,10 +520,12 @@ public static class HotkeyConfigJson
         public GlobalLightingState ToState() => new()
         {
             RunMode = RunMode,
+            IdleBehavior = IdleBehavior,
             TargetFps = TargetFps,
             GlobalSpeedScale = GlobalSpeedScale,
             UseGlobalInput = UseGlobalInput,
             IdleTimeoutSeconds = IdleTimeoutSeconds,
+            IdleFadeSeconds = IdleFadeSeconds,
             DcPolicy = DcPolicy,
             DcMaxFps = DcMaxFps,
             DcBrightnessCap = DcBrightnessCap,
