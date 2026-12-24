@@ -14,6 +14,19 @@ namespace TopLapRgb.Host;
 
 public sealed partial class TopLapRgbServer
 {
+    private static DeviceCapabilities ResolveCapabilities(
+        DeviceCapabilities raw,
+        string deviceKey,
+        IReadOnlyList<LightEffect> effects,
+        bool audioAvailable,
+        bool screenAvailable,
+        bool telemetryAvailable) => raw with
+        {
+            DefaultCoordRect = raw.DefaultCoordRect ?? new CoordRect(),
+            DefaultName = string.IsNullOrWhiteSpace(raw.DefaultName) ? deviceKey : raw.DefaultName,
+            SupportedEffects = EffectSupport.Resolve(effects, raw, audioAvailable, screenAvailable, telemetryAvailable),
+        };
+
     private async Task HandleGetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         switch (req.Path)
@@ -45,11 +58,15 @@ public sealed partial class TopLapRgbServer
             {
                 var views = _runtime.GetDeviceViews();
                 var global = _runtime.GetGlobalStateSnapshot();
+                bool audioAvailable = _options.Audio != null;
+                bool screenAvailable = _options.Screen != null;
+                bool telemetryAvailable = _options.Telemetry != null;
                 var capabilities = new CapabilitiesPayload(
-                    _options.Audio != null,
-                    _options.Screen != null,
-                    _options.Telemetry != null,
+                    audioAvailable,
+                    screenAvailable,
+                    telemetryAvailable,
                     _options.ScreenBackend ?? (_options.Screen is IScreenBackendInfo info ? info.Backend : _options.Screen != null ? "DXGI" : "None"));
+                var effects = _runtime.Effects;
                 var devices = views.Select(v => new DeviceStateResponsePayload(
                     v.DevIdx,
                     v.DeviceKey,
@@ -57,7 +74,7 @@ public sealed partial class TopLapRgbServer
                     v.Attached,
                     v.Faulted,
                     v.LeaseWarning,
-                    v.Capabilities,
+                    ResolveCapabilities(v.Capabilities, v.DeviceKey, effects, audioAvailable, screenAvailable, telemetryAvailable),
                     v.Firmware.State,
                     ToLayoutPayload(v.Layout),
                     v.State)).ToArray();

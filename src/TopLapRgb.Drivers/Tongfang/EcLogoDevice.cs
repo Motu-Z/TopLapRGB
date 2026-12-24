@@ -23,7 +23,15 @@ public sealed class EcLogoDevice : ILightingDevice
     {
         _ec = ec;
         Key = key;
-        Capabilities = new DeviceCapabilities(HwCapability.None, 1, DeviceRole.Logo, GroupId: "laptop-internal");
+        Capabilities = new DeviceCapabilities(
+            HwCapability.None,
+            1,
+            DeviceFormFactor.Logo,
+            IsBuiltIn: true,
+            SupportsLayers: true,
+            SupportsMask: false,
+            DefaultName: "EC Logo（X6 主板）",
+            SupportedEffects: ["static", "breathing", "color-cycle"]);
     }
 
     public DeviceKey Key { get; }

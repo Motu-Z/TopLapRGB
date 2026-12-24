@@ -1,10 +1,9 @@
 namespace TopLapRgb.Core;
 
-[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<DeviceRole>))]
-public enum DeviceRole
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<DeviceFormFactor>))]
+public enum DeviceFormFactor
 {
-    PrimaryKeyboard,
-    SecondaryKeyboard,
+    Keyboard,
     LightBar,
     Logo,
     LampArray,
@@ -14,25 +13,32 @@ public enum DeviceRole
 /// <summary>跨设备联动归一化矩形，范围 [0..1]。</summary>
 public sealed record CoordRect(float X = 0f, float Y = 0f, float W = 1f, float H = 1f);
 
-/// <summary>扁平设备能力：主能力/分区数/角色与校准、固件、空闲控制能力。</summary>
+/// <summary>
+/// 扁平设备能力：主能力/分区数/物理形态与校准、固件、空闲、图层能力。
+/// SupportedEffects 为驱动声明的效果白名单（null = 按 MinCap 计算），对外下发时由服务端替换为最终可用列表。
+/// </summary>
 public sealed record DeviceCapabilities(
     HwCapability Primary,
     int ZoneCount,
-    DeviceRole Role,
+    DeviceFormFactor FormFactor,
+    bool IsBuiltIn = false,
     bool SupportsCalibration = false,
     bool SupportsFirmwareRead = false,
     bool SupportsFirmwarePersist = false,
     bool SupportsIdleControl = false,
-    string? GroupId = null,
-    CoordRect? CoordRect = null)
+    bool SupportsLayers = true,
+    bool SupportsMask = false,
+    CoordRect? DefaultCoordRect = null,
+    string? DefaultName = null,
+    string[]? SupportedEffects = null)
 {
-    public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceRole.PrimaryKeyboard);
-    public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceRole.PrimaryKeyboard);
-    public static DeviceCapabilities OneZone { get; } = new(HwCapability.OneZone, 1, DeviceRole.PrimaryKeyboard);
+    public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsMask: true);
+    public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceFormFactor.Keyboard, SupportsMask: true);
+    public static DeviceCapabilities OneZone { get; } = new(HwCapability.OneZone, 1, DeviceFormFactor.Keyboard, SupportsMask: true);
 
     public static DeviceCapabilities For(HwCapability primary) => primary switch
     {
-        HwCapability.None => new(HwCapability.None, 0, DeviceRole.Other),
+        HwCapability.None => new(HwCapability.None, 0, DeviceFormFactor.Other),
         HwCapability.FourZone => FourZone,
         HwCapability.OneZone => OneZone,
         _ => PerKey,

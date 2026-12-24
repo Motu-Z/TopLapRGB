@@ -521,12 +521,12 @@ internal static class Program
     {
         DeviceCapabilities caps = device.Capabilities;
         if (caps.ZoneCount <= 0) return keyboardLayout;
-        if (caps.Role == DeviceRole.LampArray)
+        if (caps.FormFactor == DeviceFormFactor.LampArray)
             return KeyboardLayout.CreateLinearZones($"lamp-array-{caps.ZoneCount}", $"LampArray ({caps.ZoneCount})", caps.ZoneCount);
-        if (caps.Role is DeviceRole.Logo or DeviceRole.LightBar)
+        if (caps.FormFactor is DeviceFormFactor.Logo or DeviceFormFactor.LightBar)
         {
-            string kind = caps.Role == DeviceRole.Logo ? "logo" : "lightbar";
-            string label = caps.Role == DeviceRole.Logo ? "Logo" : $"LightBar ({caps.ZoneCount})";
+            string kind = caps.FormFactor == DeviceFormFactor.Logo ? "logo" : "lightbar";
+            string label = caps.FormFactor == DeviceFormFactor.Logo ? "Logo" : $"LightBar ({caps.ZoneCount})";
             return KeyboardLayout.CreateLinearZones($"ec-{kind}-{caps.ZoneCount}", label, caps.ZoneCount);
         }
         return keyboardLayout;

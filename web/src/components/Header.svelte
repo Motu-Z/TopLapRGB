@@ -19,7 +19,7 @@
   const linkLost = $derived(store.ready && !store.online);
   const deviceOptions = $derived(store.devices.map((d) => ({
     value: d.deviceKey,
-    label: d.attached ? d.deviceKey : `${d.deviceKey} · ${store.t('deviceVirtual')}`,
+    label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));
 
   const connLabel = $derived(
@@ -148,8 +148,8 @@
             <div class="g-row">
               <span class="insp-label">{store.t('brightness')}</span>
               <div class="slider-wrap">
-                <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.outputBrightness} style={pctStyle(store.outputBrightness, 0, 100)} />
-                <span class="slider-val">{store.outputBrightness}%</span>
+                <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.masterBrightness} style={pctStyle(store.masterBrightness, 0, 100)} />
+                <span class="slider-val">{store.masterBrightness}%</span>
               </div>
             </div>
             <div class="g-row">

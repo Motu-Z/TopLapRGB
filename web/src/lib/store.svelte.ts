@@ -8,7 +8,7 @@ import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
   DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
   HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, ParamDef, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
-  IdleBehavior, ThemePref, UIRunMode, ViewId, WireLayerState,
+  IdleBehavior, SyncMode, ThemePref, UIRunMode, ViewId, WireLayerState,
 } from './types';
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
@@ -37,16 +37,21 @@ interface DeviceUi {
   keys: KeyGeom[];
   canvasH: number;
   layoutId: string;
-  syncMode: string;
+  alias: string | null;
+  enabled: boolean;
+  syncMode: SyncMode;
   coordRect: CoordRect;
+  zIndex: number;
   brightness: number;
   layers: LayerState[];
   selectedId: number;
 }
 
 const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
-  primary: 'None', zoneCount: 0, role: 'Other', supportsCalibration: false,
-  supportsFirmwareRead: false, supportsFirmwarePersist: false, supportsIdleControl: false,
+  primary: 'None', zoneCount: 0, formFactor: 'Other', isBuiltIn: false,
+  supportsCalibration: false, supportsFirmwareRead: false, supportsFirmwarePersist: false,
+  supportsIdleControl: false, supportsLayers: true, supportsMask: false,
+  defaultCoordRect: { x: 0, y: 0, w: 1, h: 1 }, defaultName: '', supportedEffects: [],
 };
 const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
@@ -261,6 +266,9 @@ class AppStore {
 
   runMode = $state<RunMode>('ActiveSoftware');
   idleBehavior = $state<IdleBehavior>('Blackout');
+  _masterBrightness = $state(100);
+  primaryDeviceKey = $state<string | null>(null);
+  syncCanvasAspect = $state(16 / 9);
   powerEnv = $state<PowerEnv>('AC');
   targetFps = $state(15);
   globalSpeedScale = $state(1);
@@ -310,8 +318,15 @@ class AppStore {
   set selectedId(v: number) { const a = this.active; if (a) a.selectedId = v; }
   get brightness(): number { return this.active?.brightness ?? 1; }
   set brightness(v: number) { const a = this.active; if (a) a.brightness = clamp(Number(v) || 0, 0, 1); }
+  get deviceBrightnessPercent(): number { return Math.round(this.brightness * 100); }
+  set deviceBrightnessPercent(v: number) { this.brightness = clamp(Number(v) || 0, 0, 100) / 100; }
+  get masterBrightness(): number { return this._masterBrightness; }
+  set masterBrightness(v: number) { const n = Number(v); this._masterBrightness = clamp(Math.round(Number.isFinite(n) ? n : this._masterBrightness), 0, 100); }
+  get activeEnabled(): boolean { return this.active?.enabled !== false; }
+  set activeEnabled(v: boolean) { const a = this.active; if (a) a.enabled = !!v; }
+  deviceLabel(d: DeviceUi): string { return d.alias || d.capabilities.defaultName || d.deviceKey; }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
-  get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'PerKey'; }
+  get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
   get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }
   get hardwareFaulted(): boolean { return this.devices.some((d) => d.faulted); }
   get leaseWarning(): string { return this.active?.leaseWarning || this.devices.find((d) => d.leaseWarning)?.leaseWarning || ''; }
@@ -415,12 +430,6 @@ class AppStore {
     return m;
   }
 
-  get outputBrightness(): number {
-    return Math.round(this.brightness * 100);
-  }
-  set outputBrightness(v: number) {
-    this.brightness = clamp(Number(v) || 0, 0, 100) / 100;
-  }
 
   get effectiveSpeed(): number {
     return this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
@@ -432,7 +441,7 @@ class AppStore {
     if (this.global.outputMode === 'idle') return 0;
     const cap = this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
       ? this.global.batBri / 100 : 1;
-    return Math.min(this.brightness, cap);
+    return Math.min(this.brightness * (this.masterBrightness / 100), cap);
   }
 
   get effectiveFps(): number {
@@ -452,20 +461,12 @@ class AppStore {
 
   isEffectSupported(fx: EffectDef | null | undefined): boolean {
     if (!fx) return false;
-    if (!this.effectAvailable(fx)) return false;
-    return (CAP_RANK[fx.minCap] ?? 3) <= (CAP_RANK[this.hwCap] ?? 3);
-  }
-
-  effectAvailable(fx: EffectDef | null | undefined): boolean {
-    if (!fx) return false;
-    if (fx.id === 'screen-ambient') return this.capabilities.screenAvailable;
-    if (fx.id === 'audio-viz') return this.capabilities.audioAvailable;
-    if (fx.id === 'sys-telemetry') return this.capabilities.telemetryAvailable;
-    return true;
+    const supported = this.active?.capabilities.supportedEffects;
+    return Array.isArray(supported) && supported.includes(fx.id);
   }
 
   supports(minCap: string | null | undefined): boolean {
-    return (CAP_RANK[minCap || '1zone'] ?? 1) <= (CAP_RANK[this.hwCap] ?? 3);
+    return (CAP_RANK[minCap || '1zone'] ?? 1) <= (CAP_RANK[this.hwCap] ?? 0);
   }
 
   /* ---------- toast ---------- */
@@ -563,15 +564,21 @@ class AppStore {
       openInAppWindow: this.openInAppWindow,
       preferredPort: this.preferredPort,
       lastUsedPort: this.lastUsedPort,
+      masterBrightness: clamp(Math.round(this.masterBrightness), 0, 100),
+      primaryDeviceKey: this.primaryDeviceKey,
+      syncCanvasAspect: this.syncCanvasAspect > 0 ? this.syncCanvasAspect : 16 / 9,
       screen: { displayId: this.screen.displayId ?? null, roi: this.screen.roi ?? null },
     };
   }
 
   private serializeDevice(a: DeviceUi): DeviceLightingState {
     return {
+      alias: a.alias?.trim() || null,
+      enabled: a.enabled !== false,
       layoutId: a.layout.id,
-      syncMode: a.syncMode === 'linked' ? 'linked' : 'independent',
+      syncMode: a.syncMode === 'linked' || a.syncMode === 'canvas' ? a.syncMode : 'independent',
       coordRect: { x: clamp(a.coordRect.x, 0, 1), y: clamp(a.coordRect.y, 0, 1), w: clamp(a.coordRect.w, 0, 1), h: clamp(a.coordRect.h, 0, 1) },
+      zIndex: Math.round(Number(a.zIndex) || 0),
       brightness: clamp(a.brightness, 0, 1),
       layers: [...a.layers].reverse().map((l) => this.toWireLayer(l)),
     };
@@ -632,6 +639,9 @@ class AppStore {
     if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
     if (typeof g.dcSpeedScale === 'number') this.dcSpeedScale = clamp(g.dcSpeedScale, 0.1, 2);
     if (typeof g.lastUsedPort === 'number') this.lastUsedPort = g.lastUsedPort;
+    if (typeof g.masterBrightness === 'number') this.masterBrightness = g.masterBrightness;
+    this.primaryDeviceKey = typeof g.primaryDeviceKey === 'string' && g.primaryDeviceKey ? g.primaryDeviceKey : null;
+    if (typeof g.syncCanvasAspect === 'number' && Number.isFinite(g.syncCanvasAspect) && g.syncCanvasAspect > 0) this.syncCanvasAspect = g.syncCanvasAspect;
     const sc = g.screen;
     this.screen = sc && typeof sc === 'object'
       ? { displayId: sc.displayId ?? null, roi: sc.roi ?? null }
@@ -641,9 +651,8 @@ class AppStore {
   }
 
   private chooseDefaultLayer(device: DeviceUi): LayerState {
-    const rank = CAP_RANK[device.capabilities.primary] ?? 3;
-    const usable = this.effects.filter((e) => this.effectAvailable(e));
-    const fx = usable.find((e) => (CAP_RANK[e.minCap] ?? 3) <= rank) || usable[0] || this.effects[0];
+    const supported = new Set(device.capabilities.supportedEffects || []);
+    const fx = this.effects.find((e) => supported.has(e.id)) || this.effects[0];
     return makeLayer(fx?.id || 'static', { params: defaultParams(fx) });
   }
 
@@ -660,8 +669,12 @@ class AppStore {
       w: clamp(num(r?.w, 1), 0, 1),
       h: clamp(num(r?.h, 1), 0, 1),
     };
+    device.alias = typeof st?.alias === 'string' && st.alias.trim() ? st.alias.trim() : null;
+    device.enabled = st?.enabled !== false;
     device.brightness = clamp(num(st?.brightness, 1), 0, 1);
-    device.syncMode = st?.syncMode === 'linked' ? 'linked' : 'independent';
+    device.syncMode = st?.syncMode === 'linked' ? 'linked' : st?.syncMode === 'canvas' ? 'canvas' : 'independent';
+    device.coordRect = { x: clamp(num(r?.x, 0), 0, 1), y: clamp(num(r?.y, 0), 0, 1), w: clamp(num(r?.w, 1), 0, 1), h: clamp(num(r?.h, 1), 0, 1) };
+    device.zIndex = Number.isFinite(st?.zIndex) ? Math.round(Number(st!.zIndex)) : 0;
     device.layoutId = st?.layoutId || device.layout.id;
     const wireLayers = Array.isArray(st?.layers) ? st!.layers.filter((w) => w && typeof w === 'object') : [];
     const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
@@ -685,14 +698,17 @@ class AppStore {
       attached: !!e.attached,
       faulted: !!e.faulted,
       leaseWarning: e.leaseWarning ?? '',
-      capabilities: e.capabilities ? { ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS },
+      capabilities: e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS },
       firmware: e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] },
       layout: e.layout,
       keys: built.keys,
       canvasH: built.height,
       layoutId: e.state?.layoutId || e.layout.id,
+      alias: null,
+      enabled: true,
       syncMode: 'independent',
       coordRect: { ...DEFAULT_COORD },
+      zIndex: 0,
       brightness: 1,
       layers: [],
       selectedId: 0,
@@ -707,7 +723,7 @@ class AppStore {
     ui.attached = !!e.attached;
     ui.faulted = !!e.faulted;
     ui.leaseWarning = e.leaseWarning ?? '';
-    ui.capabilities = e.capabilities ? { ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS };
+    ui.capabilities = e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS };
     ui.firmware = e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] };
     ui.layout = e.layout;
     const built = buildKeys(e.layout);
@@ -1045,11 +1061,11 @@ class AppStore {
     void [
       this.runMode, this.idleBehavior, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
       this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
-      this.screen.displayId, this.screen.roi,
+      this.masterBrightness, this.screen.displayId, this.screen.roi,
     ];
     const a = this.active;
     if (!a) return;
-    void [a.brightness, a.syncMode, a.coordRect.x, a.coordRect.y, a.coordRect.w, a.coordRect.h];
+    void [a.alias, a.enabled, a.brightness, a.syncMode, a.coordRect.x, a.coordRect.y, a.coordRect.w, a.coordRect.h, a.zIndex];
     for (const l of a.layers) {
       void [l.id, l.bid, l.fxId, l.enabled, l.blend, l.opacity, l.lumaKey];
       for (const k in l.params) void l.params[k];
@@ -1152,11 +1168,11 @@ class AppStore {
   }
 
   canPaint(): boolean {
-    return isPerKeyStyle(this.selectedLayer) && this.supports('PerKey');
+    return this.supports('PerKey') && !!this.active?.capabilities.supportsMask && isPerKeyStyle(this.selectedLayer);
   }
 
   canMask(): boolean {
-    return this.supports('PerKey') && !!this.selectedLayer && this.keys.length > 0;
+    return this.supports('PerKey') && !!this.active?.capabilities.supportsMask && !!this.selectedLayer && this.keys.length > 0;
   }
 
   normalizeBoardMode(): void {
@@ -1535,7 +1551,12 @@ class AppStore {
         leaseWarning: d.leaseWarning || null,
         primary: d.capabilities.primary,
         zoneCount: d.capabilities.zoneCount,
-        role: d.capabilities.role,
+        formFactor: d.capabilities.formFactor,
+        isBuiltIn: d.capabilities.isBuiltIn,
+        alias: d.alias,
+        enabled: d.enabled,
+        syncMode: d.syncMode,
+        zIndex: d.zIndex,
         supportsCalibration: d.capabilities.supportsCalibration,
         supportsFirmwareRead: d.capabilities.supportsFirmwareRead,
         supportsFirmwarePersist: d.capabilities.supportsFirmwarePersist,
@@ -1596,6 +1617,7 @@ class AppStore {
       mask: null,
       keyColors: {},
     };
+    this._masterBrightness = 100;
     this.applyWire({
       hwCap: this.hwCap,
       runMode: 'ActiveSoftware',

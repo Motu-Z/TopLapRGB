@@ -36,6 +36,7 @@ public sealed class SysTelemetryEffect : LightEffect
     public override string Id => EffectId;
     public override string Name => "系统状态";
     public override string MinCap => "4zone";
+    public override bool RequiresTelemetry => true;
     public override IReadOnlyList<ParamDef> Schema => Defs;
 
     public override void Configure(ParamReader p)

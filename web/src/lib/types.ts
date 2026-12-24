@@ -12,7 +12,8 @@ export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply';
 /* Wire types (exact JSON shape of /api/state). */
 
 export type HwCap = 'PerKey' | 'FourZone' | 'OneZone' | 'None';
-export type DeviceRole = 'PrimaryKeyboard' | 'SecondaryKeyboard' | 'LightBar' | 'Logo' | 'LampArray' | 'Other';
+export type DeviceFormFactor = 'Keyboard' | 'LightBar' | 'Logo' | 'LampArray' | 'Other';
+export type SyncMode = 'independent' | 'linked' | 'canvas';
 export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
 export type IdleBehavior = 'Blackout' | 'HandBack';
 export type PowerEnv = 'AC' | 'DC' | 'None';
@@ -92,13 +93,17 @@ export interface SystemCapabilities {
 export interface DeviceCapabilities {
   primary: HwCap;
   zoneCount: number;
-  role: DeviceRole;
+  formFactor: DeviceFormFactor;
+  isBuiltIn: boolean;
   supportsCalibration: boolean;
   supportsFirmwareRead: boolean;
   supportsFirmwarePersist: boolean;
   supportsIdleControl: boolean;
-  groupId?: string | null;
-  coordRect?: CoordRect | null;
+  supportsLayers: boolean;
+  supportsMask: boolean;
+  defaultCoordRect: CoordRect;
+  defaultName: string;
+  supportedEffects: string[];
 }
 
 export interface Capabilities {
@@ -138,13 +143,19 @@ export interface GlobalLightingState {
   openInAppWindow: boolean;
   preferredPort: number;
   lastUsedPort: number;
+  masterBrightness: number;
+  primaryDeviceKey: string | null;
+  syncCanvasAspect: number;
   screen?: ScreenSettings | null;
 }
 
 export interface DeviceLightingState {
+  alias: string | null;
+  enabled: boolean;
   layoutId: string;
-  syncMode: string;
+  syncMode: SyncMode;
   coordRect: CoordRect;
+  zIndex: number;
   brightness: number;
   layers: WireLayerState[];
 }

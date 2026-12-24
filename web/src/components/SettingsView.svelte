@@ -40,7 +40,7 @@
 
   const deviceOptions = $derived(store.devices.map((d) => ({
     value: d.deviceKey,
-    label: d.attached ? d.deviceKey : `${d.deviceKey} · ${store.t('deviceVirtual')}`,
+    label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));
   const capLabel = $derived(
     store.detected.cap === 'perkey' ? store.t('capPerKey')
@@ -460,6 +460,21 @@
                     options={deviceOptions}
                     onchange={(v) => store.selectDevice(v)}
                   />
+                </div>
+              </div>
+            {/if}
+            {#if store.active}
+              <div class="settings-kv-row">
+                <span class="k">{store.t('deviceEnabled')}</span>
+                <button type="button" class="md-switch" role="switch" aria-checked={store.activeEnabled} aria-label={store.t('deviceEnabled')} onclick={() => (store.activeEnabled = !store.activeEnabled)}></button>
+              </div>
+              <div class="settings-kv-row">
+                <span class="k">{store.t('deviceBrightness')}</span>
+                <div class="settings-kv-control" style="width:220px">
+                  <div class="slider-wrap">
+                    <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.deviceBrightnessPercent} style={pctStyle(store.deviceBrightnessPercent, 0, 100)} />
+                    <span class="slider-val">{store.deviceBrightnessPercent}%</span>
+                  </div>
                 </div>
               </div>
             {/if}

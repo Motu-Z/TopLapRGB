@@ -222,10 +222,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         foreach (var deviceOption in options.Devices)
             _slots.Add(CreateSlotLocked(deviceOption, _slots.Count));
         foreach (var slot in _slots)
-        {
             slot.State = AssignStateLocked(slot);
+        bool primaryBackfilled = EnsurePrimaryDeviceKeyLocked();
+        foreach (var slot in _slots)
             ApplyEngineToSlotLocked(slot);
-        }
         if (options.StatePersistAsync is { } persist)
         {
             _statePersist = Channel.CreateUnbounded<LightingStateDocument>(new UnboundedChannelOptions
@@ -239,6 +239,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             var token = _persistCts.Token;
             _statePersistTask = Task.Run(() => PersistStateLoopAsync(reader, persist, token));
         }
+        if (primaryBackfilled && _statePersist != null) EnqueueStatePersist(CloneDocumentLocked());
         SyncSignalSources();
     }
 
@@ -399,7 +400,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             Layout = layout,
             CalibrationLayout = layout,
             Firmware = option.Firmware ?? device?.Firmware ?? NullFirmwareController.Instance,
-            Capabilities = device?.Capabilities ?? new DeviceCapabilities(HwCapability.None, 0, DeviceRole.Other),
+            Capabilities = device?.Capabilities ?? new DeviceCapabilities(HwCapability.None, 0, DeviceFormFactor.Other),
             DriverId = device?.DriverId ?? "",
             LeaseWarning = option.LeaseWarning ?? "",
             Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry),
@@ -435,9 +436,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 state = new DeviceLightingState
                 {
+                    Alias = null,
+                    Enabled = true,
                     LayoutId = layoutId,
                     SyncMode = "independent",
                     CoordRect = new CoordRect(),
+                    ZIndex = 0,
                     Brightness = 1,
                     Layers = HotkeyConfigJson.CloneLayers(DefaultState.Create().Layers),
                 };
@@ -458,7 +462,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             RunMode = g.RunMode,
             IdleBehavior = g.IdleBehavior,
             PowerEnv = _powerEnv,
-            Brightness = s.Brightness,
+            Brightness = s.Brightness * (g.MasterBrightness / 100.0),
             TargetFps = g.TargetFps,
             GlobalSpeedScale = g.GlobalSpeedScale,
             UseGlobalInput = g.UseGlobalInput,
@@ -471,8 +475,57 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             OpenInAppWindow = g.OpenInAppWindow,
             PreferredPort = g.PreferredPort,
             LastUsedPort = g.LastUsedPort,
-            Layers = s.Layers,
+            Layers = ResolveLayersLocked(slot),
         };
+    }
+
+    private List<LayerState> ResolveLayersLocked(DeviceSlot slot)
+    {
+        var own = slot.State;
+        if (string.Equals(own.SyncMode, "linked", StringComparison.Ordinal)
+            && !string.Equals(_document.Global.PrimaryDeviceKey, slot.Key, StringComparison.Ordinal))
+        {
+            var primary = FindSlotByKeyLocked(_document.Global.PrimaryDeviceKey);
+            if (primary != null && primary.Device != null)
+                return StripLayoutLayers(primary.State.Layers);
+        }
+        return own.Layers;
+    }
+
+    // 联动只共享效果与参数；mask/keyColors 绑定源设备 layout 索引，跨形态设备不携带。
+    private static List<LayerState> StripLayoutLayers(List<LayerState> layers) =>
+        layers.Select(l => new LayerState
+        {
+            Id = l.Id,
+            Effect = l.Effect,
+            Visible = l.Visible,
+            Blend = l.Blend,
+            Opacity = l.Opacity,
+            LumaKey = l.LumaKey,
+            Params = l.Params == null ? null : new Dictionary<string, string>(l.Params),
+            Mask = null,
+            KeyColors = null,
+        }).ToList();
+
+    private bool EnsurePrimaryDeviceKeyLocked()
+    {
+        if (!string.IsNullOrWhiteSpace(_document.Global.PrimaryDeviceKey)) return false;
+        foreach (var slot in _slots)
+        {
+            if (slot.Device != null && slot.Capabilities.Primary != HwCapability.None)
+            {
+                _document.Global.PrimaryDeviceKey = slot.Key;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void ReapplyLinkedLocked()
+    {
+        foreach (var slot in _slots)
+            if (string.Equals(slot.State.SyncMode, "linked", StringComparison.Ordinal))
+                ApplyEngineToSlotLocked(slot);
     }
 
     private LightingState ComposeEmptyStateLocked()
@@ -514,9 +567,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 state = new DeviceLightingState
                 {
+                    Alias = null,
+                    Enabled = true,
                     LayoutId = slot.Layout.Id,
                     SyncMode = "independent",
                     CoordRect = new CoordRect(),
+                    ZIndex = 0,
                     Brightness = 1,
                     Layers = HotkeyConfigJson.CloneLayers(DefaultState.Create().Layers),
                 };
@@ -560,12 +616,16 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.DcSpeedScale = Math.Clamp(g.DcSpeedScale, 0.1, 2.0);
         g.PreferredPort = IsValidPort(g.PreferredPort) ? g.PreferredPort : 0;
         g.LastUsedPort = IsValidPort(g.LastUsedPort) ? g.LastUsedPort : 0;
+        g.MasterBrightness = Math.Clamp(g.MasterBrightness, 0, 100);
+        g.PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : g.PrimaryDeviceKey.Trim();
+        if (!double.IsFinite(g.SyncCanvasAspect) || g.SyncCanvasAspect <= 0) g.SyncCanvasAspect = 16.0 / 9.0;
         g.Screen ??= new ScreenSettings();
         return g;
     }
 
     private static DeviceLightingState NormalizeDevice(DeviceLightingState s)
     {
+        s.Alias = string.IsNullOrWhiteSpace(s.Alias) ? null : s.Alias.Trim();
         s.Brightness = Math.Clamp(s.Brightness, 0, 1);
         s.SyncMode = HotkeyConfigJson.NormalizeSyncMode(s.SyncMode);
         var r = s.CoordRect ?? new CoordRect();
@@ -864,6 +924,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             idleBehaviorChanged = prev.IdleBehavior != next.IdleBehavior;
             bool inputDisabled = prev.UseGlobalInput && !next.UseGlobalInput;
             _document.Global = next;
+            EnsurePrimaryDeviceKeyLocked();
             _runModeSnapshot = next.RunMode == RunMode.ActiveSoftware;
             _hardwareOutputEnabled = HardwareOutputEnabled(next.RunMode, next.IdleBehavior);
             _useGlobalInputSnapshot = next.UseGlobalInput;
@@ -899,6 +960,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             slot.State = next;
             _document.Devices[slot.Key] = next;
             ApplyEngineToSlotLocked(slot);
+            if (string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal))
+                ReapplyLinkedLocked();
             slot.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             changed = CloneDocumentLocked();
         }
@@ -1171,6 +1234,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         if (stoppedCalibration != null) CalibrationChanged?.Invoke(stoppedCalibration);
         FlushReports(reports);
+        lock (_gate) ReapplyLinkedLocked();
         DrainDeviceStateEvents();
         SyncSignalSources();
         RequestWake();
@@ -1202,6 +1266,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 _calibration.Stop();
                 _calibrationSlot = null;
             }
+            ReapplyLinkedLocked();
             epoch = BumpTopologyLocked();
         }
         DevicesChanged?.Invoke(epoch);
@@ -1250,7 +1315,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 existing = CreateSlotForAttachLocked(device, layout, leaseWarning);
                 _slots.Add(existing);
                 existing.State = AssignStateLocked(existing);
+                EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(existing);
+                ReapplyLinkedLocked();
                 topologyChanged = true;
             }
         }
@@ -1281,7 +1348,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 old.Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry);
                 old.State = AssignStateLocked(old);
+                EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(old);
+                ReapplyLinkedLocked();
             }
         }
         FlushReports(reports);
@@ -1612,7 +1681,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 {
                     if (hwOut)
                     {
-                        slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
+                        if (slot.State.Enabled) slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
+                        else slot.HwFrame.AsSpan().Clear();
                         slot.HwPending = true;
                         slot.LastHardwareEpoch = slot.HardwareEpoch;
                     }

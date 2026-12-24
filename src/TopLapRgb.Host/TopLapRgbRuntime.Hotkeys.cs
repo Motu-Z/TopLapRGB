@@ -246,16 +246,9 @@ public sealed partial class TopLapRgbRuntime
         lock (_gate)
         {
             if (_stopping) return;
-            string? key = _slots.Count > 0 ? _slots[0].Key : null;
-            double brightness = key != null && _document.Devices.TryGetValue(key, out var st) ? st.Brightness : 1;
-            currentPercent = (int)Math.Round(Math.Clamp(brightness, 0, 1) * 100);
+            currentPercent = Math.Clamp(_document.Global.MasterBrightness, 0, 100);
             nextPercent = NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
-            result = ApplyHotkeyDocumentLocked(doc =>
-            {
-                if (key == null) return;
-                if (doc.Devices.TryGetValue(key, out var device) && device != null)
-                    device.Brightness = nextPercent / 100.0;
-            });
+            result = ApplyHotkeyDocumentLocked(doc => doc.Global.MasterBrightness = nextPercent);
         }
         if (result == null) return;
         FinishHotkeyChange(result.Value, "hotkey");

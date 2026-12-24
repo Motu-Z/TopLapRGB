@@ -14,6 +14,7 @@ export const BLEND_MAP = Object.fromEntries(BLEND_MODES.map((b) => [b.id, b])) a
 >;
 
 export const CAP_RANK: Record<string, number> = {
+  None: 0,
   OneZone: 1,
   FourZone: 2,
   PerKey: 3,
@@ -62,8 +63,6 @@ export const PALETTE_FALLBACK = [
 ];
 
 const COLOR_MODES = ['single', 'dual', 'multi'];
-const WAVEFORM_EFFECTS = new Set(['breathing', 'strobe', 'wave', 'color-cycle', 'scan']);
-const SHAPE_FALLOFF_EFFECTS = new Set(['reactive', 'ripple']);
 
 // 后端原始 schema 声明的参数键（注入展示参数之前），发送状态时据此裁剪 params。
 const DECLARED_PARAM_KEYS = new Map<string, ReadonlySet<string>>();
@@ -89,8 +88,7 @@ export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' 
  * - Color mode always offers 单色/双色/多彩 (backend ColorSet handles 单色 as single color).
  * - 主色 / 辅色 / 调色盘 / 调色循环 only appear for the color modes they actually affect.
  * - 调色循环 keeps the reference order (折返平滑 first, matching backend default).
- * - Ensures color-cycle.spread has visibleWhen, and keeps waveform/shape/falloff
- *   aligned without breaking backend contracts when the backend already supplies them.
+ * - Ensures color-cycle.spread has visibleWhen; effect params and visibility otherwise follow backend schema.
  */
 export function normalizeEffects(list: EffectDef[]): EffectDef[] {
   return (list || []).map((fx) => {
@@ -129,40 +127,6 @@ export function normalizeEffects(list: EffectDef[]): EffectDef[] {
       }
       return np;
     });
-
-    // Inject presentation params only if backend schema doesn't already declare them.
-    if (WAVEFORM_EFFECTS.has(fx.id) && !schema.some((p) => p.key === 'waveform')) {
-      schema.push({
-        key: 'waveform',
-        label: '波形曲线',
-        kind: 'enum',
-        group: '动态',
-        default: 'sine',
-        options: ['sine', 'triangle', 'square', 'saw', 'heartbeat'],
-      });
-    }
-    if (SHAPE_FALLOFF_EFFECTS.has(fx.id)) {
-      if (!schema.some((p) => p.key === 'shape')) {
-        schema.push({
-          key: 'shape',
-          label: '扩散形状',
-          kind: 'enum',
-          group: '动态',
-          default: 'circle',
-          options: ['circle', 'cross', 'row', 'column', 'diamond', 'square'],
-        });
-      }
-      if (!schema.some((p) => p.key === 'falloff')) {
-        schema.push({
-          key: 'falloff',
-          label: '衰减曲线',
-          kind: 'enum',
-          group: '动态',
-          default: 'smooth',
-          options: ['smooth', 'linear', 'exp', 'hold'],
-        });
-      }
-    }
 
     return { ...fx, schema };
   });

@@ -19,6 +19,9 @@ public sealed class GlobalLightingState
     public bool OpenInAppWindow { get; set; } = true;
     public int PreferredPort { get; set; }
     public int LastUsedPort { get; set; }
+    public int MasterBrightness { get; set; } = 100;
+    public string? PrimaryDeviceKey { get; set; }
+    public double SyncCanvasAspect { get; set; } = 16.0 / 9.0;
     public ScreenSettings Screen { get; set; } = new();
 }
 
@@ -32,9 +35,12 @@ public sealed class ScreenSettings
 /// <summary>单设备灯光状态（devices[key]）。</summary>
 public sealed class DeviceLightingState
 {
+    public string? Alias { get; set; }
+    public bool Enabled { get; set; } = true;
     public string LayoutId { get; set; } = "";
     public string SyncMode { get; set; } = "independent";
     public CoordRect CoordRect { get; set; } = new();
+    public int ZIndex { get; set; }
     public double Brightness { get; set; } = 1;
     public List<LayerState> Layers { get; set; } = new();
 }

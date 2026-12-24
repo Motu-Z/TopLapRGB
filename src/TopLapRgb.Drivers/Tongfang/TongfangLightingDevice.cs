@@ -32,12 +32,15 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
                 HwCapability.OneZone => 1,
                 _ => 0,
             },
-            DeviceRole.PrimaryKeyboard,
+            DeviceFormFactor.Keyboard,
+            IsBuiltIn: true,
             SupportsCalibration: true,
             SupportsFirmwareRead: keyboard.State.CanRead,
             SupportsFirmwarePersist: keyboard.State.CanWritePersist,
             SupportsIdleControl: true,
-            GroupId: "laptop-internal");
+            SupportsLayers: true,
+            SupportsMask: true,
+            DefaultName: "同方键盘");
     }
 
     public DeviceKey Key { get; }

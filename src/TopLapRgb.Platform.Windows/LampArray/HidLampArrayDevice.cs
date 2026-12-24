@@ -28,7 +28,7 @@ public sealed class HidLampArrayDevice : ILightingDevice
         _controlBuffer = new byte[map.ControlLength];
         _controlBuffer[0] = map.ControlId;
         _multiUpdateBuffer = new byte[map.MultiUpdateLength];
-        Capabilities = new DeviceCapabilities(HwCapability.None, _lampCount, DeviceRole.LampArray);
+        Capabilities = new DeviceCapabilities(HwCapability.None, _lampCount, DeviceFormFactor.LampArray, SupportsLayers: true, SupportsMask: false, DefaultName: $"LampArray ({_lampCount})");
     }
 
     public DeviceKey Key { get; }

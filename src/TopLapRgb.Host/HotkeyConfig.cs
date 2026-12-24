@@ -167,9 +167,12 @@ public static class HotkeyConfigJson
 
     private static DeviceLightingState CreateDefaultDevice() => new()
     {
+        Alias = null,
+        Enabled = true,
         LayoutId = "",
         SyncMode = "independent",
         CoordRect = new CoordRect(),
+        ZIndex = 0,
         Brightness = 1,
         Layers = CloneLayers(DefaultState.Create().Layers),
     };
@@ -208,6 +211,7 @@ public static class HotkeyConfigJson
                     state.Layers.RemoveAll(l => l == null);
                     state.CoordRect ??= new CoordRect();
                     state.SyncMode = NormalizeSyncMode(state.SyncMode);
+                    state.Alias = string.IsNullOrWhiteSpace(state.Alias) ? null : state.Alias.Trim();
                     state.Brightness = Math.Clamp(state.Brightness, 0, 1);
                     state.LayoutId ??= "";
                     doc.Devices[prop.Name] = state;
@@ -413,8 +417,13 @@ public static class HotkeyConfigJson
         && value.TryGetValue<int>(out int version)
         && version >= CurrentVersion;
 
-    internal static string NormalizeSyncMode(string? mode) =>
-        string.Equals(mode?.Trim(), "linked", StringComparison.OrdinalIgnoreCase) ? "linked" : "independent";
+    internal static string NormalizeSyncMode(string? mode)
+    {
+        string value = mode?.Trim() ?? "";
+        if (string.Equals(value, "linked", StringComparison.OrdinalIgnoreCase)) return "linked";
+        if (string.Equals(value, "canvas", StringComparison.OrdinalIgnoreCase)) return "canvas";
+        return "independent";
+    }
 
     internal static List<LayerState> CloneLayers(List<LayerState>? layers) =>
         (layers ?? []).Where(l => l != null).Select(l => new LayerState
@@ -432,9 +441,12 @@ public static class HotkeyConfigJson
 
     internal static DeviceLightingState CloneDevice(DeviceLightingState s) => new()
     {
+        Alias = string.IsNullOrWhiteSpace(s.Alias) ? null : s.Alias.Trim(),
+        Enabled = s.Enabled,
         LayoutId = s.LayoutId ?? "",
         SyncMode = NormalizeSyncMode(s.SyncMode),
         CoordRect = s.CoordRect is { } r ? new CoordRect(r.X, r.Y, r.W, r.H) : new CoordRect(),
+        ZIndex = s.ZIndex,
         Brightness = Math.Clamp(s.Brightness, 0, 1),
         Layers = CloneLayers(s.Layers),
     };
@@ -455,6 +467,9 @@ public static class HotkeyConfigJson
         OpenInAppWindow = g.OpenInAppWindow,
         PreferredPort = g.PreferredPort,
         LastUsedPort = g.LastUsedPort,
+        MasterBrightness = g.MasterBrightness,
+        PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : g.PrimaryDeviceKey,
+        SyncCanvasAspect = g.SyncCanvasAspect,
         Screen = new ScreenSettings
         {
             DisplayId = g.Screen?.DisplayId,
@@ -494,6 +509,9 @@ public static class HotkeyConfigJson
         public bool OpenInAppWindow { get; set; } = true;
         public int PreferredPort { get; set; }
         public int LastUsedPort { get; set; }
+        public int MasterBrightness { get; set; } = 100;
+        public string? PrimaryDeviceKey { get; set; }
+        public double SyncCanvasAspect { get; set; } = 16.0 / 9.0;
         public ScreenStateDocument Screen { get; set; } = new();
         public HotkeyConfig? Hotkeys { get; set; }
 
@@ -513,6 +531,9 @@ public static class HotkeyConfigJson
             OpenInAppWindow = g.OpenInAppWindow,
             PreferredPort = g.PreferredPort,
             LastUsedPort = g.LastUsedPort,
+            MasterBrightness = g.MasterBrightness,
+            PrimaryDeviceKey = g.PrimaryDeviceKey,
+            SyncCanvasAspect = g.SyncCanvasAspect,
             Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
             Hotkeys = hotkeys,
         };
@@ -533,6 +554,9 @@ public static class HotkeyConfigJson
             OpenInAppWindow = OpenInAppWindow,
             PreferredPort = PreferredPort,
             LastUsedPort = LastUsedPort,
+            MasterBrightness = MasterBrightness,
+            PrimaryDeviceKey = PrimaryDeviceKey,
+            SyncCanvasAspect = SyncCanvasAspect,
             Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
         };
     }
