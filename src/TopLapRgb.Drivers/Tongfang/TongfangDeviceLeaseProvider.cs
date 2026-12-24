@@ -24,7 +24,7 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     {
         if (!TryMapToLeaseName(key, out string? leaseName))
             return new DeviceLeaseAcquireResult(false, null,
-                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘或 X6 主板 EC Logo 规范键）");
+                $"不支持的设备键：{key.Value}（仅支持同方逐键键盘、ITE 辅助灯或 X6 主板 EC Logo 规范键）");
         if (!TongfangDeviceLease.TryAcquire(leaseName!, wait, out var inner, out string message) || inner == null)
             return new DeviceLeaseAcquireResult(false, null, string.IsNullOrEmpty(message) ? "设备租约获取失败" : message);
         return new DeviceLeaseAcquireResult(true, new TongfangLease(key, inner), "");
@@ -38,9 +38,21 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
             leaseName = _leasePrefix + "." + LeaseHash(key.Value);
             return true;
         }
-        if (!TongfangDeviceKeyFormat.TryParse(key.Value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
+        string value = key.Value;
+        int functionIndex = value.LastIndexOf(':');
+        if (functionIndex > 0)
+        {
+            string function = value[(functionIndex + 1)..];
+            if (function is "lightbar" or "logo") value = value[..functionIndex];
+        }
+        if (!TongfangDeviceKeyFormat.TryParse(value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
             return false;
         if (vendorId != TongfangIds.VendorId) return false;
+        if (productId is TongfangIds.LightbarProductId or TongfangIds.HingeProductId)
+        {
+            leaseName = _leasePrefix + "." + LeaseHash(key.Value);
+            return true;
+        }
         if (!HidKeyboardScoring.IsPerKeyKeyboard(productId)) return false;
         if (usagePage != TongfangIds.PerKeyUsagePage) return false;
         // 租约名按规范 DeviceKey 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名。

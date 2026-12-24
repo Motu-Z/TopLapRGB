@@ -276,7 +276,7 @@ public sealed class DeviceCompatibilityTests
         Assert.Null(wrongVendor.Lease);
         Assert.NotEmpty(wrongVendor.Detail);
 
-        var auxiliary = provider.TryAcquire(new DeviceKey("hid:048D:7001:FF03:1"), TimeSpan.FromMilliseconds(30));
+        var auxiliary = provider.TryAcquire(new DeviceKey("hid:048D:7002:FF03:1"), TimeSpan.FromMilliseconds(30));
         Assert.False(auxiliary.Succeeded);
         Assert.Null(auxiliary.Lease);
 

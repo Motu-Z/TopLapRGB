@@ -172,7 +172,7 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
@@ -268,6 +268,7 @@ internal static class Program
                 // EC Logo 不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
                 if (entry is EcLogoDriverEntry) continue;
                 if (entry is TongfangDriverEntry tongfang && !string.IsNullOrEmpty(path) && !tongfang.InterfacePathFilter(path)) continue;
+                if (entry is IteAuxDriverEntry aux && !string.IsNullOrEmpty(path) && !aux.InterfacePathFilter(path)) continue;
                 if (entry is LangtuDriverEntry && !string.IsNullOrEmpty(path) && !entry.InterfacePathFilter(path)) continue;
                 var candidates = new List<ILightingDevice>();
                 entry.TryOpen(layout, candidates, out _);
