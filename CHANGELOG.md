@@ -5,12 +5,16 @@
 ### 新增
 
 - 新增设备可用灯效列表 `supportedEffects`：由服务端按驱动白名单或 `Primary`、`ZoneCount` 折算，再与音频 / 屏幕 / 遥测可用性取交集；前端灯效面板按此过滤，`defaultCoordRect` 缺省回退 `{0,0,1,1}`、`defaultName` 缺省回退设备键
+- 设备能力新增 `effectParams`（按灯效声明是否接受颜色 `rgb` / `preset` / `none` 与速度、亮度、方向支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1；辅助设备 4 档对应 0/25/50/75/100，0 为关闭），`/api/state` 仅下发给 `supportedEffects` 内的灯效
+- 新增辅助设备原厂效果直控接口 `INativeEffectDevice`：运行时按设备首个可见层把灯效交给驱动以设备原厂效果执行（不逐帧渲染、不做多层/混合/蒙版），`enabled: false`、设备亮度或主亮度为 0 关闭，`linked` 继承主设备首层，空闲熄灯随主设备关闭，固件/交还模式不下发
+- 机械革命苍龙/耀世（X6 主板）EC Logo 改为原厂效果直控：支持静态任意 RGB、呼吸 7 种预置色（按最近色匹配）与硬件彩虹，亮度 4 档；进入软件流先快照原状态，交还/休眠/退出恢复
+- 新增同方 ITE 7001 / 7000 USB 辅助灯驱动（设备键 `hid:048D:7001:<UsagePage>:<Interface>:lightbar|:logo`、`hid:048D:7000:<UsagePage>:<Interface>:logo`）：灯带支持静态/呼吸/波浪/雨滴/七彩呼吸，字母形 Logo 另支持硬件彩虹，图标形 Logo 仅静态/呼吸，亮度 4 档；按 EC BIOS 项目码与能力字节识别灯带/Logo 形态，灯带与 Logo 共享通道串行写入；写入 `save=0`，交还/退出不写默认值；仅完成假 HID 单元测试，待真机验收
 - 全局状态新增主亮度 `masterBrightness`（0–100，默认 100；设备实际亮度 = 设备亮度 × 主亮度）、主设备 `primaryDeviceKey`（缺省取首个键盘设备）与画布纵横比 `syncCanvasAspect`（默认 16:9）；全局热键亮度键与控制台亮度滑块统一调节主亮度
 - 设备状态新增 `alias`、`enabled`（默认 `true`）与 `zIndex`；`enabled: false` 保持软件接管并写入全黑帧，不交还固件、不丢弃设备配置；设置页新增「启用设备」开关与「设备亮度」滑块
 - 多设备联动落地 `linked`：从设备共享主设备的灯效、参数、混合、不透明度、可见性与亮度键，不共享蒙版与亮度键颜色；主设备离线或未设置时回落自身图层，修改主设备图层或切换主设备即时重应用。`syncMode` 支持 `canvas`，本版按独立设备渲染
 - 新增标准 HID LampArray（Usage Page `0x0059`）设备支持：启动时自动枚举并按灯写入颜色，报告 ID / 长度与多灯槽位由设备报告描述符解析
 - 新增狼途 LANGTU T98 RGB 外接键盘驱动（`1A2C:8FFF` 2.4G 接收器 / `1A2C:A047` 有线，`usage_page 0xFF02 / usage 0x02`）：自定义模式逐键 RGB 上传（每帧 6 块 × 18 键），支持软件流进入/交还、写入失败隔离与热插拔；协议来自社区逆向资料包，仅完成假 HID 单元测试，待真机验收
-- 新增机械革命苍龙/耀世（X6 主板）Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：软件流固定为单色模式与满亮度档、颜色按 0..50 raw 量化，休眠/交还/退出时恢复进入前的效果、颜色与亮度；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
+- 新增机械革命苍龙/耀世（X6 主板）Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：支持静态任意 RGB、呼吸 7 种预置色（按最近色匹配）与硬件彩虹，亮度 4 档，进入软件流先快照原状态、休眠/交还/退出时恢复；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
 - 运行期热插拔：HID 到达后自动重枚举并挂载新设备（含标准 HID LampArray 与同方键盘），无需重启；新设备槽位递增 `topologyEpoch` 并广播 `devices-changed`，重复打开的健康设备直接释放，未连接槽位重新挂载不改变拓扑，首个真实设备接管虚拟画布占位槽
 - 新增无操作熄灯渐暗过渡：全局状态新增 `idleFadeSeconds`（0–60 秒，默认 2 秒，`0` 为立即熄灯）；无操作达到熄灯时长后先按该时长线性渐暗至全黑，再进入空闲休眠/熄灯；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 新增开灯渐亮过渡：全局状态新增 `wakeFadeSeconds`（0–60 秒，默认 2 秒，`0` 为关闭）；应用启动、空闲唤醒、切回软件输出、睡眠恢复与设备接管/重新启用时从暗线性渐亮至当前亮度（熄灯渐暗中途唤醒从当前亮度接续）；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
@@ -22,7 +26,8 @@
 
 ### 变更
 
-- 同方设备租约名改为按规范 `DeviceKey` 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名
+- 同方设备租约名改为按规范 `DeviceKey` 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名；租约同时支持 ITE 辅助灯规范键（`048D:7001` / `048D:7000`，可带 `:lightbar` / `:logo` 后缀）
+- EC Logo 不再软件逐帧渲染单色满亮度，改由驱动按设备首个可见层切换原厂效果（静态 / 呼吸 / 硬件彩虹）并按亮度档调节；辅助设备统一按 `enabled`、设备亮度、首个可见层 `effect` 与 `params` 解释状态
 - 设备能力模型改为扁平 `DeviceCapabilities`：`Primary` / `ZoneCount` / `FormFactor`（取代 `Role`）/ `IsBuiltIn` / `SupportsLayers` / `SupportsMask` / `DefaultCoordRect` / `DefaultName` / `SupportedEffects` 及校准、固件、空闲控制能力，`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
 - 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
 - 调色盘（多彩模式）最多支持颜色数由 8 下调为 7

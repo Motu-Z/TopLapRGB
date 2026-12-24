@@ -53,7 +53,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。两者的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（Logo 恒返回 `false`）。
+- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（`hid:048D:7001:<UsagePage>:<Interface>:lightbar|:logo`、`hid:048D:7000:<UsagePage>:<Interface>:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。它们的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控
@@ -76,7 +76,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 
 ## 6. 稳定边界
 
-当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 
