@@ -110,6 +110,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         public int HardwareGeneration;
         public int HardwareEpoch;
         public bool HasSubmittedFrame;
+        public NativeEffectRequest? LastNativeRequest;
         public double LastSubmitTime;
         public bool HwPending;
         public int LastHardwareEpoch;
@@ -919,6 +920,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         string layoutId = slots.Length > 0 ? slots[0].Layout.Id : "";
         Report($"runtime layout={layoutId} hardware={(hasHardware ? "user" : "none")}");
+        SyncNativeDevices();
         RequestWake();
     }
 
@@ -994,6 +996,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         if (logLevelChanged) _logLevelChanged?.Invoke(_document.Global.LogLevel);
         if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
+        SyncNativeDevices();
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
@@ -1047,6 +1050,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         if (logLevelChanged) _logLevelChanged?.Invoke(nextLogLevel);
         if (screenBackendChanged) _screenBackendPref?.SetBackendPreference(nextScreenBackend);
         if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
+        SyncNativeDevices();
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
@@ -1073,6 +1077,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             if (enabling) BeginWakeFadeLocked(slot);
             changed = CloneDocumentLocked();
         }
+        SyncNativeDevices();
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(changed);
@@ -1309,6 +1314,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 foreach (var slot in SnapshotSlots())
                     lock (slot.HwGate) { slot.RecoveryNeeded = true; }
             }
+            SyncNativeDevices();
             SyncSignalSources();
             RequestWake();
         }
@@ -1479,6 +1485,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         lock (_gate) mode = _document.Global.RunMode;
         if (mode == RunMode.ActiveSoftware) RequestFrameNow();
         else RequestWake();
+        SyncNativeDevices();
         SyncSignalSources();
         return true;
     }
@@ -1818,7 +1825,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
         }
 
-        if (idleToggled) SyncSignalSources();
+        if (idleToggled)
+        {
+            SyncSignalSources();
+            SyncNativeDevices();
+        }
 
         for (int i = 0; i < slots.Length; i++)
         {

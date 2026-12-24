@@ -487,6 +487,7 @@ public sealed partial class TopLapRgbRuntime
     private void FinishHotkeyChange((LightingStateDocument Changed, bool ModeChanged, RunMode Mode) result, string dirtyReason)
     {
         if (result.ModeChanged) ApplyHardwareMode(result.Mode);
+        SyncNativeDevices();
         SyncSignalSources();
         RequestFrameNow();
         StateChanged?.Invoke(result.Changed);

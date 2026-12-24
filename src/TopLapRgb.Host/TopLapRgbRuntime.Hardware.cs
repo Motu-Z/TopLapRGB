@@ -43,6 +43,7 @@ public sealed partial class TopLapRgbRuntime
     private bool SubmitHardwareLocked(DeviceSlot slot, double minInterval, ref List<string>? reports)
     {
         if (slot.Device == null) return true;
+        if (slot.Device is INativeEffectDevice) return true;
         if (_calibration.IsActive) return true;
         if (!_hardwareOutputEnabled || _hardwareSuspended || slot.Faulted) return true;
         try
@@ -381,6 +382,7 @@ public sealed partial class TopLapRgbRuntime
                     lock (_gate) activeSoftware = _document.Global.RunMode == RunMode.ActiveSoftware;
                     if (activeSoftware) RequestFrameNow();
                     else RequestWake();
+                    SyncNativeDevices();
                     return;
                 }
             }
@@ -429,6 +431,7 @@ public sealed partial class TopLapRgbRuntime
             }
         }
         FlushReports(reports);
+        SyncNativeDevices();
         if (frameNow) RequestFrameNow();
         return ok;
     }
@@ -476,6 +479,7 @@ public sealed partial class TopLapRgbRuntime
         }
         SetSoftwareOutputLocked(slot, false);
         InvalidateSubmittedFrameLocked(slot);
+        slot.LastNativeRequest = null;
         return ok;
     }
 
