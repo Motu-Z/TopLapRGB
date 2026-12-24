@@ -67,7 +67,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine("[启动失败] " + ex);
+            AppLog.Error("[启动失败] " + ex);
             return 1;
         }
         finally
@@ -183,6 +183,7 @@ internal static class Program
         var devices = new List<ILightingDevice>();
         var opened = new List<(ILightingDevice Device, string LeaseWarning, KeyboardLayout Layout)>();
         var deviceMessages = new List<string>();
+        var acpiKeys = new List<int>();
         foreach (var entry in drivers)
         {
             int before = devices.Count;
@@ -190,6 +191,7 @@ internal static class Program
             if (ok)
             {
                 if (devices.Count > before && !string.IsNullOrEmpty(detail)) deviceMessages.Add(detail);
+                if (devices.Count > before) acpiKeys.AddRange(entry.KnownAcpiBrightnessKeys);
             }
             else if (!string.IsNullOrEmpty(detail))
             {
@@ -212,16 +214,17 @@ internal static class Program
             .Select(o => o.Device.Key.Value)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => Console.WriteLine("[状态] " + msg), deviceKeys);
-        var hotkeys = HotkeyConfigJson.ReadFromStateFile(statePath, msg => Console.WriteLine("[热键] " + msg));
+        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => AppLog.Info("[状态] " + msg), deviceKeys);
+        var hotkeys = HotkeyConfigJson.ReadFromStateFile(statePath, msg => AppLog.Info("[热键] " + msg));
+        AppLog.SetLevel(document.Global.LogLevel);
 
-        if (!rawInput.Start()) Console.Error.WriteLine($"RawInput 不可用：{rawInput.LastError}");
-        if (audioSource == null) Console.Error.WriteLine($"音频频谱不可用：{audioError}");
-        if (screenSource == null) Console.Error.WriteLine($"屏幕采样不可用：{screenError}");
+        if (!rawInput.Start()) AppLog.Warn($"RawInput 不可用：{rawInput.LastError}");
+        if (audioSource == null) AppLog.Warn($"音频频谱不可用：{audioError}");
+        if (screenSource == null) AppLog.Warn($"屏幕采样不可用：{screenError}");
         if (opened.Count > 0)
-            Console.WriteLine($"硬件已挂载：{deviceMessage}");
+            AppLog.Info($"硬件已挂载：{deviceMessage}");
         else if (!string.IsNullOrEmpty(deviceMessage))
-            Console.WriteLine($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
+            AppLog.Info($"硬件未挂载（虚拟画布模式）：{deviceMessage}");
 
         var saveGate = new SemaphoreSlim(1, 1);
         async Task PersistStateAsync(LightingStateDocument snapshot, CancellationToken token)
@@ -303,7 +306,7 @@ internal static class Program
             },
             Audio = audioSource,
             Screen = screenSource,
-            ScreenBackend = screenSource is IScreenBackendInfo info ? info.Backend : screenSource != null ? "DXGI" : "None",
+            AcpiKeys = acpiKeys.Count > 0 ? acpiKeys.Distinct().OrderBy(k => k).ToArray() : null,
             Power = powerMonitor,
             Idle = idleMonitor,
             RawInput = rawInput,
@@ -314,7 +317,7 @@ internal static class Program
                 try
                 {
                     hotkeys = hk;
-                    HotkeyConfigJson.WriteHotkeysToStateFile(statePath, hk, msg => Console.WriteLine("[热键] " + msg));
+                    HotkeyConfigJson.WriteHotkeysToStateFile(statePath, hk, msg => AppLog.Info("[热键] " + msg));
                 }
                 finally
                 {
@@ -322,7 +325,8 @@ internal static class Program
                 }
             },
             PreferredPort = document.Global.PreferredPort,
-            Log = msg => Console.WriteLine(msg),
+            Log = msg => AppLog.Info(msg),
+            LogLevelChanged = level => AppLog.SetLevel(level),
             StatePersistAsync = PersistStateAsync,
             HardwareRecoverer = failed =>
             {
@@ -352,6 +356,7 @@ internal static class Program
             },
             DeviceDiscoverer = DiscoverDevices,
         });
+        hotkeys = server.Runtime.GetHotkeys();
 
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void HandBackNow()
@@ -385,7 +390,7 @@ internal static class Program
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
-            Console.Error.WriteLine("[未处理异常] " + e.ExceptionObject);
+            AppLog.Error("[未处理异常] " + e.ExceptionObject);
             HandBackNow();
         };
 
@@ -432,7 +437,7 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"休眠交还异常：{ex.Message}");
+                AppLog.Error($"休眠交还异常：{ex.Message}");
             }
         }
         void OnResume()
@@ -446,7 +451,7 @@ internal static class Program
                 }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine($"唤醒恢复异常：{ex.Message}");
+                    AppLog.Error($"唤醒恢复异常：{ex.Message}");
                 }
             });
         }
@@ -456,8 +461,8 @@ internal static class Program
             server.StartAsync().GetAwaiter().GetResult();
             powerNotification = new SuspendResumeNotification(OnSuspend, OnResume);
             if (!powerNotification.IsRegistered)
-                Console.Error.WriteLine($"电源事件订阅失败：Win32 {powerNotification.LastError}");
-            Console.WriteLine($"TopLapRGB: {server.Url}");
+                AppLog.Error($"电源事件订阅失败：Win32 {powerNotification.LastError}");
+            AppLog.Info($"TopLapRGB: {server.Url}");
             if (!args.Contains("--no-browser"))
             {
                 var openState = server.Runtime.GetGlobalStateSnapshot();
@@ -507,15 +512,15 @@ internal static class Program
 
     private static IScreenSampleSource? CreateScreenSampleSource(out string? error, int columns, int rows)
     {
-        if (OnDemandScreenSampleSource.TryCreate(out var source, out error, columns, rows, Console.WriteLine) && source != null)
+        if (OnDemandScreenSampleSource.TryCreate(out var source, out error, columns, rows, msg => AppLog.Warn(msg)) && source != null)
             return source;
         return null;
     }
 
-    private static void FirmwareLog(string message) => Console.WriteLine("[固件] " + message);
+    private static void FirmwareLog(string message) => AppLog.Info("[固件] " + message);
 
     private static void OpenBrowser(string url, bool openInAppWindow) =>
-        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => Console.Error.WriteLine(msg));
+        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => AppLog.Warn(msg));
 
     private static KeyboardLayout SelectDeviceLayout(ILightingDevice device, KeyboardLayout keyboardLayout)
     {
@@ -581,7 +586,7 @@ internal static class Program
             if (profile == null) return null;
             string fileName = profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json";
             string? path = FindLayoutByName(fileName);
-            if (path != null) Console.WriteLine($"[布局] DMI 主板 {board} 匹配 {profile}");
+            if (path != null) AppLog.Info($"[布局] DMI 主板 {board} 匹配 {profile}");
             return path;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

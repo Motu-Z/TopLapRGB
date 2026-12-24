@@ -14,6 +14,10 @@
 - 新增无操作熄灯渐暗过渡：全局状态新增 `idleFadeSeconds`（0–60 秒，默认 2 秒，`0` 为立即熄灯）；无操作达到熄灯时长后先按该时长线性渐暗至全黑，再进入空闲休眠/熄灯；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 新增开灯渐亮过渡：全局状态新增 `wakeFadeSeconds`（0–60 秒，默认 2 秒，`0` 为关闭）；应用启动、空闲唤醒、切回软件输出、睡眠恢复与设备接管/重新启用时从暗线性渐亮至当前亮度（熄灯渐暗中途唤醒从当前亮度接续）；快速控制与设置提供 关闭 / 2s / 5s / 自定义 档位
 - 运行模式「空闲」新增可配置行为：全局状态新增 `idleBehavior`（默认 `Blackout`，保持软件接管并写入全黑帧禁用灯效；可选 `HandBack` 交还固件）；设置页新增空闲模式切换，运行中切换立即生效，全局热键灯效开关遵循同一行为
+- 无操作待机新增省电模式：全局状态新增 `idleAction`（`off` / `eco`）、`idleEcoMaxFps`（1–30，默认 10）、`idleEcoBrightnessCap`（0.05–1.0，默认 0.35）与 `idleEcoSpeedScale`（0.2–1.5，默认 0.5）；`eco` 时超时后保持画面并降低亮度、帧率与动画速率，有输入立即恢复
+- 屏幕采样新增通道偏好 `screenBackendPref`（`Auto` / `DXGI` / `GDI`，默认 `Auto`）：支持运行时切换，`DXGI` 初始化失败自动回退 `GDI`，`/api/state` 的 `capabilities.screenBackend` 动态反映实际通道
+- 新增运行时日志级别 `logLevel`（`debug` / `info` / `warn` / `error`，默认 `info`），覆盖运行时、服务端、托盘与状态落盘日志，修改即时生效
+- `/api/state` 的 `capabilities` 新增 `acpiKeys`（平台/驱动已知的 ACPI 亮度键码，升序去重，未知时为空数组）；非空且热键配置无绑定时自动生成默认亮度绑定（第 1 个→亮度降低、第 2 个→亮度升高）
 
 ### 变更
 
@@ -21,7 +25,8 @@
 - 设备能力模型改为扁平 `DeviceCapabilities`：`Primary` / `ZoneCount` / `FormFactor`（取代 `Role`）/ `IsBuiltIn` / `SupportsLayers` / `SupportsMask` / `DefaultCoordRect` / `DefaultName` / `SupportedEffects` 及校准、固件、空闲控制能力，`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
 - 状态文件升级为 `version: 2`（`global` / `devices` 结构）：启动时自动迁移旧版 `layoutId` / `state` / `hotkeys` 文档，状态与热键保存统一走临时文件原子替换
 - 调色盘（多彩模式）最多支持颜色数由 8 下调为 7
-- 默认热键配置不再预置 `177/178` 两项亮度键，初始绑定为空，由用户按需配置
+- 热键默认配置不再写死 `177/178` 两项亮度键，改由能力上报的 ACPI 键码生成默认绑定；无能力上报时初始绑定为空
+- 托盘全局亮度档位改为调节 `global.masterBrightness`（不再写设备亮度），运行模式菜单改走全局状态更新
 - 多设备运行时：`GET /api/state` 改为返回全局与按设备状态（含 `topologyEpoch` 与设备列表），新增 `POST /api/state/global` 与 `POST /api/devices/{key}/state`（删除 `POST /api/state`）；`/api/firmware/*`、`/api/calibration/*` 接受 `deviceKey`；WebSocket 帧携带设备下标与拓扑 epoch，并新增 `devices-changed` / `device-state` 事件
 - 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`

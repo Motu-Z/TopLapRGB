@@ -462,6 +462,10 @@ public static class HotkeyConfigJson
         IdleTimeoutSeconds = g.IdleTimeoutSeconds,
         IdleFadeSeconds = g.IdleFadeSeconds,
         WakeFadeSeconds = g.WakeFadeSeconds,
+        IdleAction = g.IdleAction,
+        IdleEcoMaxFps = g.IdleEcoMaxFps,
+        IdleEcoBrightnessCap = g.IdleEcoBrightnessCap,
+        IdleEcoSpeedScale = g.IdleEcoSpeedScale,
         DcPolicy = g.DcPolicy,
         DcMaxFps = g.DcMaxFps,
         DcBrightnessCap = g.DcBrightnessCap,
@@ -472,6 +476,8 @@ public static class HotkeyConfigJson
         MasterBrightness = g.MasterBrightness,
         PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : g.PrimaryDeviceKey,
         SyncCanvasAspect = g.SyncCanvasAspect,
+        ScreenBackendPref = g.ScreenBackendPref,
+        LogLevel = g.LogLevel,
         Screen = new ScreenSettings
         {
             DisplayId = g.Screen?.DisplayId,
@@ -505,6 +511,10 @@ public static class HotkeyConfigJson
         public int IdleTimeoutSeconds { get; set; }
         public int IdleFadeSeconds { get; set; } = 2;
         public int WakeFadeSeconds { get; set; } = 2;
+        public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
+        public int IdleEcoMaxFps { get; set; } = 10;
+        public double IdleEcoBrightnessCap { get; set; } = 0.35;
+        public double IdleEcoSpeedScale { get; set; } = 0.5;
         public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
         public int DcMaxFps { get; set; } = 15;
         public double DcBrightnessCap { get; set; } = 0.5;
@@ -515,6 +525,8 @@ public static class HotkeyConfigJson
         public int MasterBrightness { get; set; } = 100;
         public string? PrimaryDeviceKey { get; set; }
         public double SyncCanvasAspect { get; set; } = 16.0 / 9.0;
+        public string ScreenBackendPref { get; set; } = LightingOptions.ScreenBackendAuto;
+        public string LogLevel { get; set; } = LightingOptions.LogLevelInfo;
         public ScreenStateDocument Screen { get; set; } = new();
         public HotkeyConfig? Hotkeys { get; set; }
 
@@ -528,6 +540,10 @@ public static class HotkeyConfigJson
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
             IdleFadeSeconds = g.IdleFadeSeconds,
             WakeFadeSeconds = g.WakeFadeSeconds,
+            IdleAction = g.IdleAction,
+            IdleEcoMaxFps = g.IdleEcoMaxFps,
+            IdleEcoBrightnessCap = g.IdleEcoBrightnessCap,
+            IdleEcoSpeedScale = g.IdleEcoSpeedScale,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -538,6 +554,8 @@ public static class HotkeyConfigJson
             MasterBrightness = g.MasterBrightness,
             PrimaryDeviceKey = g.PrimaryDeviceKey,
             SyncCanvasAspect = g.SyncCanvasAspect,
+            ScreenBackendPref = g.ScreenBackendPref,
+            LogLevel = g.LogLevel,
             Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
             Hotkeys = hotkeys,
         };
@@ -552,6 +570,10 @@ public static class HotkeyConfigJson
             IdleTimeoutSeconds = IdleTimeoutSeconds,
             IdleFadeSeconds = IdleFadeSeconds,
             WakeFadeSeconds = WakeFadeSeconds,
+            IdleAction = IdleAction,
+            IdleEcoMaxFps = IdleEcoMaxFps,
+            IdleEcoBrightnessCap = IdleEcoBrightnessCap,
+            IdleEcoSpeedScale = IdleEcoSpeedScale,
             DcPolicy = DcPolicy,
             DcMaxFps = DcMaxFps,
             DcBrightnessCap = DcBrightnessCap,
@@ -562,6 +584,8 @@ public static class HotkeyConfigJson
             MasterBrightness = MasterBrightness,
             PrimaryDeviceKey = PrimaryDeviceKey,
             SyncCanvasAspect = SyncCanvasAspect,
+            ScreenBackendPref = ScreenBackendPref,
+            LogLevel = LogLevel,
             Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
         };
     }

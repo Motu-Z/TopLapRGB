@@ -37,9 +37,12 @@ public sealed class TopLapRgbRuntimeOptions
     public RawInputKeyboard? RawInput { get; init; }
     public IInputDeviceStatus? InputStatus { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
+    public IReadOnlyList<int>? AcpiKeys { get; init; }
     public IGlobalHotkeySource? GlobalHotkeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<string>? Log { get; init; }
+    /// <summary>global.logLevel 变化时回调（构造时不触发）。</summary>
+    public Action<string>? LogLevelChanged { get; init; }
     public Func<bool>? FrameDemand { get; init; }
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     /// <summary>运行期新到达设备发现回调：返回当前可挂载的设备列表（已存在/已连接的由运行时过滤）。</summary>
@@ -125,6 +128,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly RawInputKeyboard? _rawInput;
     private readonly IInputDeviceStatus? _inputStatus;
     private readonly IAcpiKeyEventSource? _injectedKeySource;
+    private readonly Action<string>? _logLevelChanged;
+    private int _logThreshold = (int)LogSeverity.Info;
     private readonly IGlobalHotkeySource? _injectedGlobalHotkeySource;
     private volatile HotkeyConfig? _hotkeyConfig;
     private volatile Dictionary<int, HotkeyAction> _hotkeyActions = new();
@@ -141,6 +146,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly FrameCachedScreenSource? _screenCache;
     private readonly IAudioCaptureControl? _audioControl;
     private readonly IScreenCaptureControl? _screenControl;
+    private readonly IScreenBackendPreference? _screenBackendPref;
     private readonly ITelemetryProvider? _telemetry;
     private readonly DemandGate _audioDemand;
     private readonly DemandGate _screenDemand;
@@ -188,12 +194,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
         _document = NormalizeDocument(options.State ?? new LightingStateDocument());
+        KnownAcpiKeys = NormalizeAcpiKeys(options.AcpiKeys);
+        _logThreshold = LogLevels.Threshold(_document.Global.LogLevel);
+        _logLevelChanged = options.LogLevelChanged;
         _keyOverrideStore = options.KeyOverrideStore ?? KeyOverrideStore.Default;
         _rawInput = options.RawInput;
         _inputStatus = options.InputStatus ?? options.RawInput;
         _injectedKeySource = options.AcpiKeyEvents;
         _injectedGlobalHotkeySource = options.GlobalHotkeyEvents;
-        var hotkeyConfig = options.Hotkeys?.Normalize();
+        var hotkeyConfig = options.Hotkeys is null ? null : ApplyDefaultHotkeyBindings(options.Hotkeys.Normalize());
         _hotkeyConfig = hotkeyConfig;
         if (hotkeyConfig is { Enabled: true })
         {
@@ -213,6 +222,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         _screenCache = options.Screen != null ? new FrameCachedScreenSource(options.Screen) : null;
         _audioControl = options.Audio as IAudioCaptureControl;
         _screenControl = options.Screen as IScreenCaptureControl;
+        _screenBackendPref = options.Screen as IScreenBackendPreference;
         _powerEnv = _power?.Current ?? PowerEnv.AC;
         _runModeSnapshot = _document.Global.RunMode == RunMode.ActiveSoftware;
         _hardwareOutputEnabled = HardwareOutputEnabled(_document.Global.RunMode, _document.Global.IdleBehavior);
@@ -240,7 +250,33 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _statePersistTask = Task.Run(() => PersistStateLoopAsync(reader, persist, token));
         }
         if (primaryBackfilled && _statePersist != null) EnqueueStatePersist(CloneDocumentLocked());
+        _screenBackendPref?.SetBackendPreference(_document.Global.ScreenBackendPref);
         SyncSignalSources();
+    }
+
+    public IReadOnlyList<int> KnownAcpiKeys { get; }
+
+    private static int[] NormalizeAcpiKeys(IReadOnlyList<int>? keys) =>
+        keys is null or { Count: 0 }
+            ? []
+            : keys.Where(k => k is >= 0 and <= ushort.MaxValue).Distinct().OrderBy(k => k).ToArray();
+
+    private HotkeyConfig ApplyDefaultHotkeyBindings(HotkeyConfig config)
+    {
+        if (config.Bindings is { Count: > 0 } || KnownAcpiKeys.Count == 0) return config;
+        var bindings = new List<HotkeyBinding>
+        {
+            new() { Code = KnownAcpiKeys[0], Action = HotkeyAction.BrightnessDown },
+        };
+        if (KnownAcpiKeys.Count > 1)
+            bindings.Add(new HotkeyBinding { Code = KnownAcpiKeys[1], Action = HotkeyAction.BrightnessUp });
+        return new HotkeyConfig
+        {
+            Enabled = config.Enabled,
+            BrightnessStepPercent = config.BrightnessStepPercent,
+            Bindings = bindings,
+            GlobalBindings = config.GlobalBindings,
+        };
     }
 
     public KeyboardLayout Layout => SnapshotFirstSlot()?.Layout!;
@@ -469,6 +505,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
             IdleFadeSeconds = g.IdleFadeSeconds,
             WakeFadeSeconds = g.WakeFadeSeconds,
+            IdleAction = g.IdleAction,
+            IdleEcoMaxFps = g.IdleEcoMaxFps,
+            IdleEcoBrightnessCap = g.IdleEcoBrightnessCap,
+            IdleEcoSpeedScale = g.IdleEcoSpeedScale,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -566,6 +606,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
             IdleFadeSeconds = g.IdleFadeSeconds,
             WakeFadeSeconds = g.WakeFadeSeconds,
+            IdleAction = g.IdleAction,
+            IdleEcoMaxFps = g.IdleEcoMaxFps,
+            IdleEcoBrightnessCap = g.IdleEcoBrightnessCap,
+            IdleEcoSpeedScale = g.IdleEcoSpeedScale,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -635,6 +679,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.IdleTimeoutSeconds = Math.Max(0, g.IdleTimeoutSeconds);
         g.IdleFadeSeconds = Math.Clamp(g.IdleFadeSeconds, 0, 60);
         g.WakeFadeSeconds = Math.Clamp(g.WakeFadeSeconds, 0, 60);
+        g.IdleAction = LightingOptions.NormalizeIdleAction(g.IdleAction);
+        g.IdleEcoMaxFps = Math.Clamp(g.IdleEcoMaxFps <= 0 ? 10 : g.IdleEcoMaxFps, 1, 30);
+        g.IdleEcoBrightnessCap = Math.Clamp(g.IdleEcoBrightnessCap, 0.05, 1.0);
+        g.IdleEcoSpeedScale = Math.Clamp(g.IdleEcoSpeedScale, 0.2, 1.5);
         g.DcMaxFps = Math.Clamp(g.DcMaxFps <= 0 ? 15 : g.DcMaxFps, 1, 30);
         g.DcBrightnessCap = Math.Clamp(g.DcBrightnessCap, 0, 1);
         g.DcSpeedScale = Math.Clamp(g.DcSpeedScale, 0.1, 2.0);
@@ -643,6 +691,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.MasterBrightness = Math.Clamp(g.MasterBrightness, 0, 100);
         g.PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : g.PrimaryDeviceKey.Trim();
         if (!double.IsFinite(g.SyncCanvasAspect) || g.SyncCanvasAspect <= 0) g.SyncCanvasAspect = 16.0 / 9.0;
+        g.ScreenBackendPref = LightingOptions.NormalizeScreenBackendPref(g.ScreenBackendPref);
+        g.LogLevel = LightingOptions.NormalizeLogLevel(g.LogLevel);
         g.Screen ??= new ScreenSettings();
         return g;
     }
@@ -868,7 +918,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
         }
         string layoutId = slots.Length > 0 ? slots[0].Layout.Id : "";
-        Log?.Invoke($"runtime layout={layoutId} hardware={(hasHardware ? "user" : "none")}");
+        Report($"runtime layout={layoutId} hardware={(hasHardware ? "user" : "none")}");
         RequestWake();
     }
 
@@ -881,11 +931,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         LightingStateDocument changed;
         bool modeChanged;
         bool idleBehaviorChanged;
+        bool logLevelChanged;
         RunMode mode;
         lock (_gate)
         {
             NormalizeState(next);
             var prev = _document.Global;
+            string prevLogLevel = prev.LogLevel;
             var g = CloneGlobal(prev);
             g.RunMode = next.RunMode;
             g.IdleBehavior = next.IdleBehavior;
@@ -895,6 +947,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             g.IdleTimeoutSeconds = next.IdleTimeoutSeconds;
             g.IdleFadeSeconds = next.IdleFadeSeconds;
             g.WakeFadeSeconds = next.WakeFadeSeconds;
+            g.IdleAction = next.IdleAction;
+            g.IdleEcoMaxFps = next.IdleEcoMaxFps;
+            g.IdleEcoBrightnessCap = next.IdleEcoBrightnessCap;
+            g.IdleEcoSpeedScale = next.IdleEcoSpeedScale;
             g.DcPolicy = next.DcPolicy;
             g.DcMaxFps = next.DcMaxFps;
             g.DcBrightnessCap = next.DcBrightnessCap;
@@ -909,6 +965,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             bool wasIdle = _idleActive;
             bool inputDisabled = prev.UseGlobalInput && !g.UseGlobalInput;
             _document.Global = g;
+            _logThreshold = LogLevels.Threshold(g.LogLevel);
+            logLevelChanged = !string.Equals(prevLogLevel, g.LogLevel, StringComparison.Ordinal);
             _runModeSnapshot = g.RunMode == RunMode.ActiveSoftware;
             _hardwareOutputEnabled = HardwareOutputEnabled(g.RunMode, g.IdleBehavior);
             _useGlobalInputSnapshot = g.UseGlobalInput;
@@ -934,6 +992,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             mode = g.RunMode;
             changed = CloneDocumentLocked();
         }
+        if (logLevelChanged) _logLevelChanged?.Invoke(_document.Global.LogLevel);
         if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
         SyncSignalSources();
         RequestFrameNow();
@@ -946,6 +1005,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         LightingStateDocument changed;
         bool modeChanged;
         bool idleBehaviorChanged;
+        bool logLevelChanged;
+        bool screenBackendChanged;
+        string nextLogLevel;
+        string nextScreenBackend;
         RunMode mode;
         lock (_gate)
         {
@@ -953,12 +1016,17 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             NormalizeGlobal(next);
             var prev = _document.Global;
             next.LastUsedPort = prev.LastUsedPort;
+            logLevelChanged = !string.Equals(prev.LogLevel, next.LogLevel, StringComparison.Ordinal);
+            nextLogLevel = next.LogLevel;
+            screenBackendChanged = !string.Equals(prev.ScreenBackendPref, next.ScreenBackendPref, StringComparison.Ordinal);
+            nextScreenBackend = next.ScreenBackendPref;
             modeChanged = prev.RunMode != next.RunMode;
             idleBehaviorChanged = prev.IdleBehavior != next.IdleBehavior;
             bool enteringSoftware = prev.RunMode != RunMode.ActiveSoftware && next.RunMode == RunMode.ActiveSoftware;
             bool wasIdle = _idleActive;
             bool inputDisabled = prev.UseGlobalInput && !next.UseGlobalInput;
             _document.Global = next;
+            _logThreshold = LogLevels.Threshold(next.LogLevel);
             EnsurePrimaryDeviceKeyLocked();
             _runModeSnapshot = next.RunMode == RunMode.ActiveSoftware;
             _hardwareOutputEnabled = HardwareOutputEnabled(next.RunMode, next.IdleBehavior);
@@ -976,6 +1044,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             mode = next.RunMode;
             changed = CloneDocumentLocked();
         }
+        if (logLevelChanged) _logLevelChanged?.Invoke(nextLogLevel);
+        if (screenBackendChanged) _screenBackendPref?.SetBackendPreference(nextScreenBackend);
         if (modeChanged || (idleBehaviorChanged && mode == RunMode.Idle)) ApplyHardwareMode(mode);
         SyncSignalSources();
         RequestFrameNow();
@@ -1626,7 +1696,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _demandActive = demand;
             if (demandEdge) _forceFrameAll = true;
             bool activeSoftware = _document.Global.RunMode == RunMode.ActiveSoftware;
-            int fps = slots.Length > 0 ? slots[0].Engine.EffectiveFps : 15;
+            int fps = slots.Length > 0 ? slots[0].Engine.EffectiveFpsAt(now) : 15;
             minSubmitInterval = 1.0 / Math.Max(1, fps);
             if (!hasSink && !hasHardwareOutput)
             {
@@ -1636,7 +1706,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 return true;
             }
             bool idleDue = activeSoftware && !_inputBlocked && !calibrationActive && IsAnyIdleLocked(slots, now);
-            if (idleDue)
+            bool idleOff = idleDue && !string.Equals(_document.Global.IdleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal);
+            if (idleOff)
             {
                 if (!_idleActive)
                 {
@@ -1696,9 +1767,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             frameStartMs = _clock.Elapsed.TotalMilliseconds;
             BeginSignalFrameLocked();
             rendered = true;
-            recorded = !idleDue;
+            recorded = !idleOff;
             bool idleFadeActive = false;
-            if (idleDue)
+            if (idleOff)
             {
                 foreach (var slot in slots)
                 {
@@ -1736,13 +1807,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     submit[i] = hwOut;
                     emit[i] = hasSink;
                 }
-                if (idleDue && hwOut && slot.Device is IDeviceIdleControl && slot.Engine.IdleFadeLevelAt(now) <= 0.0)
+                if (idleOff && hwOut && slot.Device is IDeviceIdleControl && slot.Engine.IdleFadeLevelAt(now) <= 0.0)
                 {
                     enterIdleSleep[i] = true;
                     submit[i] = true;
                 }
             }
-            if (idleDue && !idleFadeActive) _idleSettled = true;
+            if (idleOff && !idleFadeActive) _idleSettled = true;
             _forceFrameAll = false;
             delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
         }
@@ -1772,7 +1843,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             WaitCalibrationFlash();
             RestoreAfterCalibration();
             CalibrationChanged?.Invoke(expiredCal);
-            Log?.Invoke("键位校准已超过 5 分钟无操作，已自动退出并恢复灯效");
+            Report("键位校准已超过 5 分钟无操作，已自动退出并恢复灯效");
             lock (_gate) _calibrationSlot = null;
         }
 

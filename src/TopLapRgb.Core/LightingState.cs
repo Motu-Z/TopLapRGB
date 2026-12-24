@@ -13,6 +13,10 @@ public sealed class GlobalLightingState
     public int IdleTimeoutSeconds { get; set; }
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
+    public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
+    public int IdleEcoMaxFps { get; set; } = 10;
+    public double IdleEcoBrightnessCap { get; set; } = 0.35;
+    public double IdleEcoSpeedScale { get; set; } = 0.5;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;
@@ -23,7 +27,43 @@ public sealed class GlobalLightingState
     public int MasterBrightness { get; set; } = 100;
     public string? PrimaryDeviceKey { get; set; }
     public double SyncCanvasAspect { get; set; } = 16.0 / 9.0;
+    public string ScreenBackendPref { get; set; } = LightingOptions.ScreenBackendAuto;
+    public string LogLevel { get; set; } = LightingOptions.LogLevelInfo;
     public ScreenSettings Screen { get; set; } = new();
+}
+
+/// <summary>全局字符串枚举值与归一化（契约大小写与前端一致）。</summary>
+public static class LightingOptions
+{
+    public const string IdleActionOff = "off";
+    public const string IdleActionEco = "eco";
+    public const string ScreenBackendAuto = "Auto";
+    public const string ScreenBackendDxgi = "DXGI";
+    public const string ScreenBackendGdi = "GDI";
+    public const string LogLevelDebug = "debug";
+    public const string LogLevelInfo = "info";
+    public const string LogLevelWarn = "warn";
+    public const string LogLevelError = "error";
+
+    public static string NormalizeIdleAction(string? value) =>
+        string.Equals(value?.Trim(), IdleActionEco, StringComparison.OrdinalIgnoreCase) ? IdleActionEco : IdleActionOff;
+
+    public static string NormalizeScreenBackendPref(string? value)
+    {
+        string v = value?.Trim() ?? "";
+        if (string.Equals(v, ScreenBackendDxgi, StringComparison.OrdinalIgnoreCase)) return ScreenBackendDxgi;
+        if (string.Equals(v, ScreenBackendGdi, StringComparison.OrdinalIgnoreCase)) return ScreenBackendGdi;
+        return ScreenBackendAuto;
+    }
+
+    public static string NormalizeLogLevel(string? value)
+    {
+        string v = value?.Trim() ?? "";
+        if (string.Equals(v, LogLevelDebug, StringComparison.OrdinalIgnoreCase)) return LogLevelDebug;
+        if (string.Equals(v, LogLevelWarn, StringComparison.OrdinalIgnoreCase)) return LogLevelWarn;
+        if (string.Equals(v, LogLevelError, StringComparison.OrdinalIgnoreCase)) return LogLevelError;
+        return LogLevelInfo;
+    }
 }
 
 /// <summary>屏幕采样占位设置；0.3.0 仅持久化与透传，不参与校验。</summary>
@@ -66,6 +106,10 @@ public sealed class LightingState
     public int IdleTimeoutSeconds { get; set; }
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
+    public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
+    public int IdleEcoMaxFps { get; set; } = 10;
+    public double IdleEcoBrightnessCap { get; set; } = 0.35;
+    public double IdleEcoSpeedScale { get; set; } = 0.5;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;

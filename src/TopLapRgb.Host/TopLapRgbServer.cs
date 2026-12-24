@@ -24,6 +24,7 @@ public sealed class TopLapRgbServerOptions
     public GlobalIdleMonitor? Idle { get; init; }
     public RawInputKeyboard? RawInput { get; init; }
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
+    public IReadOnlyList<int>? AcpiKeys { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<HotkeyConfig>? HotkeysChanged { get; init; }
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
@@ -32,6 +33,7 @@ public sealed class TopLapRgbServerOptions
     public Action<LightingStateDocument>? StateChanged { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
+    public Action<string>? LogLevelChanged { get; init; }
     public string? Token { get; init; }
     public int PreferredPort { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
@@ -104,8 +106,10 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             Idle = options.Idle,
             RawInput = options.RawInput,
             AcpiKeyEvents = options.AcpiKeyEvents,
+            AcpiKeys = options.AcpiKeys,
             Hotkeys = options.Hotkeys,
             Log = Report,
+            LogLevelChanged = options.LogLevelChanged,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
             HardwareRecoverer = options.HardwareRecoverer,
             DeviceDiscoverer = options.DeviceDiscoverer,
@@ -144,7 +148,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         int preferredPort = _options.PreferredPort;
         if (preferredPort != 0 && !IsValidPreferredPort(preferredPort))
         {
-            Report($"warning: invalid preferred port {preferredPort}, using automatic port");
+            Report($"warning: invalid preferred port {preferredPort}, using automatic port", LogSeverity.Warn);
             preferredPort = 0;
         }
         int lastUsedPort = _runtime.GetGlobalStateSnapshot().LastUsedPort;
@@ -152,13 +156,13 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
 
         if (preferredPort > 0 && !TryBindLoopback(preferredPort, out listener))
         {
-            Report($"warning: preferred port {preferredPort} unavailable, falling back");
+            Report($"warning: preferred port {preferredPort} unavailable, falling back", LogSeverity.Warn);
             _portFallback = true;
         }
         if (listener == null && lastUsedPort > 0 && lastUsedPort != preferredPort
             && !TryBindLoopback(lastUsedPort, out listener))
         {
-            Report($"warning: last used port {lastUsedPort} unavailable, picking a new port");
+            Report($"warning: last used port {lastUsedPort} unavailable, picking a new port", LogSeverity.Warn);
         }
         if (listener == null)
         {
@@ -216,7 +220,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             _deviceChanges = monitor;
             return;
         }
-        Report("设备热插拔监听不可用：" + monitor.LastError);
+        Report("设备热插拔监听不可用：" + monitor.LastError, LogSeverity.Warn);
         monitor.Dispose();
     }
 
@@ -382,7 +386,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Report($"http error: {ex.GetType().Name} {ex.Message}");
+            Report($"http error: {ex.GetType().Name} {ex.Message}", LogSeverity.Error);
             if (stream != null)
             {
                 try { await WriteStatusAsync(stream, 500, CancellationToken.None).ConfigureAwait(false); }

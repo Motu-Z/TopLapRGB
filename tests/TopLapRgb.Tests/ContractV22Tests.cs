@@ -101,6 +101,12 @@ public class ContractV22Tests
                     PrimaryDeviceKey = "hid:FAKE:1",
                     SyncCanvasAspect = 2.0,
                     WakeFadeSeconds = 7,
+                    IdleAction = "eco",
+                    IdleEcoMaxFps = 12,
+                    IdleEcoBrightnessCap = 0.4,
+                    IdleEcoSpeedScale = 0.6,
+                    ScreenBackendPref = "GDI",
+                    LogLevel = "warn",
                 },
             };
             doc.Devices["hid:FAKE:1"] = new DeviceLightingState
@@ -117,6 +123,12 @@ public class ContractV22Tests
             Assert.Equal("hid:FAKE:1", loaded.Global.PrimaryDeviceKey);
             Assert.Equal(2.0, loaded.Global.SyncCanvasAspect, 6);
             Assert.Equal(7, loaded.Global.WakeFadeSeconds);
+            Assert.Equal("eco", loaded.Global.IdleAction);
+            Assert.Equal(12, loaded.Global.IdleEcoMaxFps);
+            Assert.Equal(0.4, loaded.Global.IdleEcoBrightnessCap, 6);
+            Assert.Equal(0.6, loaded.Global.IdleEcoSpeedScale, 6);
+            Assert.Equal("GDI", loaded.Global.ScreenBackendPref);
+            Assert.Equal("warn", loaded.Global.LogLevel);
             var device = loaded.Devices["hid:FAKE:1"];
             Assert.Equal("My Keyboard", device.Alias);
             Assert.False(device.Enabled);
@@ -128,6 +140,12 @@ public class ContractV22Tests
             var old = HotkeyConfigJson.ReadStateDocument(legacy);
             Assert.Equal(100, old.Global.MasterBrightness);
             Assert.Equal(2, old.Global.IdleFadeSeconds);
+            Assert.Equal("off", old.Global.IdleAction);
+            Assert.Equal(10, old.Global.IdleEcoMaxFps);
+            Assert.Equal(0.35, old.Global.IdleEcoBrightnessCap, 6);
+            Assert.Equal(0.5, old.Global.IdleEcoSpeedScale, 6);
+            Assert.Equal("Auto", old.Global.ScreenBackendPref);
+            Assert.Equal("info", old.Global.LogLevel);
             Assert.Equal(2, old.Global.WakeFadeSeconds);
             Assert.Equal(16.0 / 9.0, old.Global.SyncCanvasAspect, 6);
             Assert.Null(old.Global.PrimaryDeviceKey);

@@ -3428,6 +3428,7 @@ public class HostRuntimeTests
         Assert.True(caps.GetProperty("audioAvailable").GetBoolean());
         Assert.True(caps.GetProperty("screenAvailable").GetBoolean());
         Assert.False(caps.GetProperty("telemetryAvailable").GetBoolean());
+        Assert.Empty(caps.GetProperty("acpiKeys").EnumerateArray());
         var devices = root.GetProperty("devices");
         Assert.Equal(1, devices.GetArrayLength());
         var device = devices[0];
@@ -3442,6 +3443,84 @@ public class HostRuntimeTests
         Assert.True(device.TryGetProperty("layout", out _));
         Assert.True(device.TryGetProperty("firmware", out _));
         Assert.True(device.TryGetProperty("state", out _));
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_State_TracksScreenBackendPreferenceAndActualBackend()
+    {
+        var layout = TestLayouts.Generic();
+        var screen = new SwitchableScreen { ActiveBackend = "GDI" };
+        var document = DeviceDocument(DefaultState.Create(), layout);
+        document.Global.ScreenBackendPref = LightingOptions.ScreenBackendGdi;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = document,
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Screen = screen,
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+        });
+        Assert.Equal("GDI", screen.Preference);
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        using (var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("GDI", doc.RootElement.GetProperty("capabilities").GetProperty("screenBackend").GetString());
+        }
+
+        screen.ActiveBackend = "DXGI";
+        var global = server.Runtime.GetGlobalStateSnapshot();
+        global.ScreenBackendPref = LightingOptions.ScreenBackendDxgi;
+        server.Runtime.ApplyGlobalState(global);
+        Assert.Equal("DXGI", screen.Preference);
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        using (var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("DXGI", doc.RootElement.GetProperty("capabilities").GetProperty("screenBackend").GetString());
+        }
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_State_ReportsAcpiKeysAndGeneratesDefaultBindings()
+    {
+        var layout = TestLayouts.Generic();
+        var acpi = new FakeAcpiKeyEventSource();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            AcpiKeyEvents = acpi,
+            AcpiKeys = [178, 177, 177],
+            Hotkeys = HotkeyConfig.CreateDefault(),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+        });
+        var hotkeys = server.Runtime.GetHotkeys();
+        var bindings = hotkeys.Bindings!;
+        Assert.Equal([177, 178], bindings.Select(b => b.Code).ToArray());
+        Assert.Equal(HotkeyAction.BrightnessDown, bindings[0].Action);
+        Assert.Equal(HotkeyAction.BrightnessUp, bindings[1].Action);
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using (var resp = await http.GetAsync(server.Url + "/api/state"))
+        using (var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync()))
+        {
+            int[] keys = doc.RootElement.GetProperty("capabilities").GetProperty("acpiKeys").EnumerateArray().Select(e => e.GetInt32()).ToArray();
+            Assert.Equal([177, 178], keys);
+        }
+
+        var applied = await server.Runtime.ApplyHotkeysAsync(new HotkeyConfig
+        {
+            Enabled = true,
+            BrightnessStepPercent = 10,
+            Bindings = [new HotkeyBinding { Code = 190, Action = HotkeyAction.RestoreSoftware }],
+        });
+        Assert.Equal([190], applied.Bindings!.Select(b => b.Code).ToArray());
+        var regenerated = await server.Runtime.ApplyHotkeysAsync(new HotkeyConfig { Enabled = true, Bindings = [] });
+        Assert.Equal([177, 178], regenerated.Bindings!.Select(b => b.Code).ToArray());
         await server.StopAsync();
     }
 
@@ -4818,13 +4897,18 @@ public class HostRuntimeTests
         public void ReadSpectrum(Span<float> bands) => bands.Clear();
     }
 
-    private sealed class SwitchableScreen : IScreenSampleSource, IScreenCaptureControl
+    private sealed class SwitchableScreen : IScreenSampleSource, IScreenCaptureControl, IScreenBackendInfo, IScreenBackendPreference
     {
         public int Columns => 9;
         public int Rows => 4;
         public bool IsSampling { get; private set; }
         public int StartCalls { get; private set; }
         public int StopCalls { get; private set; }
+        public string ActiveBackend { get; set; } = "DXGI";
+        public string Preference { get; private set; } = LightingOptions.ScreenBackendAuto;
+        public string Backend => ActiveBackend;
+
+        public void SetBackendPreference(string preference) => Preference = LightingOptions.NormalizeScreenBackendPref(preference);
 
         public void StartSampling()
         {

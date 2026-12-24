@@ -32,6 +32,10 @@ public sealed class LightingEngine
     private int _idleTimeout;
     private int _idleFadeSeconds;
     private int _wakeFadeSeconds;
+    private string _idleAction = LightingOptions.IdleActionOff;
+    private int _ecoMaxFps = 10;
+    private float _ecoCap = 0.35f;
+    private float _ecoSpeed = 0.5f;
     private double _wakeStartTime = double.NaN;
     private double _wakeFrom;
     private double _lastIdleLevel = 1.0;
@@ -66,13 +70,15 @@ public sealed class LightingEngine
     public bool AudioConsumersActive { get; private set; }
     public bool ScreenConsumersActive { get; private set; }
 
-    public int EffectiveFps
+    public int EffectiveFps => EffectiveFpsAt(_lastTime);
+
+    /// <summary>含空闲省电帧率上限的当前有效帧率。</summary>
+    public int EffectiveFpsAt(double time)
     {
-        get
-        {
-            bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
-            return save ? Math.Min(_targetFps, _dcMaxFps) : _targetFps;
-        }
+        bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
+        int fps = save ? Math.Min(_targetFps, _dcMaxFps) : _targetFps;
+        if (IsEcoIdleAt(time)) fps = Math.Min(fps, _ecoMaxFps);
+        return Math.Max(1, fps);
     }
 
     public float EffectiveBrightness
@@ -101,6 +107,10 @@ public sealed class LightingEngine
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
         _idleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         _wakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
+        _idleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
+        _ecoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 10 : state.IdleEcoMaxFps, 1, 30);
+        _ecoCap = (float)Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
+        _ecoSpeed = (float)Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
         if (_wakeFadeSeconds <= 0) _wakeStartTime = double.NaN;
         _hwCap = state.HwCap;
         _runMode = state.RunMode;
@@ -150,10 +160,20 @@ public sealed class LightingEngine
 
     public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
 
-    /// <summary>空闲熄灯渐暗系数：1 表示正常亮度，0 表示已完全熄灭。</summary>
+    private bool IsEcoIdleAt(double time) =>
+        string.Equals(_idleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal) && IsIdleAt(time);
+
+    private float SpeedScaleAt(double time)
+    {
+        float scale = EffectiveSpeedScale;
+        return IsEcoIdleAt(time) ? scale * _ecoSpeed : scale;
+    }
+
+    /// <summary>空闲熄灯渐暗系数：1 表示正常亮度，0 表示已完全熄灭；省电动作下不渐暗。</summary>
     public double IdleFadeLevelAt(double time)
     {
         if (!IsIdleAt(time)) return 1.0;
+        if (string.Equals(_idleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal)) return 1.0;
         if (_idleFadeSeconds <= 0) return 0.0;
         double elapsed = time - _lastActivity - _idleTimeout;
         if (elapsed >= _idleFadeSeconds) return 0.0;
@@ -236,7 +256,8 @@ public sealed class LightingEngine
         if (!(dt > 0) || double.IsInfinity(dt)) dt = 0;
         _lastTime = time;
 
-        bool idle = !forceOutput && IsIdleAt(time);
+        bool ecoIdle = !forceOutput && IsEcoIdleAt(time);
+        bool idle = !forceOutput && !ecoIdle && IsIdleAt(time);
         float idleLevel = 1f;
         if (idle)
         {
@@ -264,7 +285,7 @@ public sealed class LightingEngine
             return;
         }
 
-        float scale = EffectiveSpeedScale;
+        float scale = SpeedScaleAt(time);
         _worldTime += dt * scale;
         float scaledDt = (float)(dt * scale);
         var ctx = new EffectContext(_worldTime, scaledDt, _leds, _audio, _screen, _telemetry, _layout.AspectRatio);
@@ -293,6 +314,7 @@ public sealed class LightingEngine
         }
 
         float brightness = EffectiveBrightness * idleLevel * wakeLevel;
+        if (ecoIdle) brightness = MathF.Min(brightness, _ecoCap);
         for (int i = 0; i < _count; i++)
         {
             var c = _accum[i];
@@ -306,7 +328,7 @@ public sealed class LightingEngine
         }
     }
 
-    private double WorldTimeAt(double time) => _worldTime + Math.Max(0, time - _lastTime) * EffectiveSpeedScale;
+    private double WorldTimeAt(double time) => _worldTime + Math.Max(0, time - _lastTime) * SpeedScaleAt(time);
 
     private static void FillBlack(Span<RgbColor> output, Span<LinearRgba> linearOut, bool wantSrgb, bool wantLinear)
     {

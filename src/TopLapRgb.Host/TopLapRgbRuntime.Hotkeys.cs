@@ -24,6 +24,7 @@ public sealed partial class TopLapRgbRuntime
                 try
                 {
                     await persist(state, token).ConfigureAwait(false);
+                    Report(LogSeverity.Debug, "状态已落盘");
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
@@ -155,7 +156,7 @@ public sealed partial class TopLapRgbRuntime
 
     public async Task<HotkeyConfig> ApplyHotkeysAsync(HotkeyConfig? config)
     {
-        var normalized = (config ?? HotkeyConfig.CreateDefault()).Normalize();
+        var normalized = ApplyDefaultHotkeyBindings((config ?? HotkeyConfig.CreateDefault()).Normalize());
         await _hotkeyGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -531,6 +532,10 @@ public sealed partial class TopLapRgbRuntime
         IdleTimeoutSeconds = s.IdleTimeoutSeconds,
         IdleFadeSeconds = s.IdleFadeSeconds,
         WakeFadeSeconds = s.WakeFadeSeconds,
+        IdleAction = s.IdleAction,
+        IdleEcoMaxFps = s.IdleEcoMaxFps,
+        IdleEcoBrightnessCap = s.IdleEcoBrightnessCap,
+        IdleEcoSpeedScale = s.IdleEcoSpeedScale,
         DcPolicy = s.DcPolicy,
         DcMaxFps = s.DcMaxFps,
         DcBrightnessCap = s.DcBrightnessCap,
@@ -561,6 +566,10 @@ public sealed partial class TopLapRgbRuntime
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
         state.IdleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         state.WakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
+        state.IdleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
+        state.IdleEcoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 10 : state.IdleEcoMaxFps, 1, 30);
+        state.IdleEcoBrightnessCap = Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
+        state.IdleEcoSpeedScale = Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
         state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
         state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);

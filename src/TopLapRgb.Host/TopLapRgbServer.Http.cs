@@ -315,7 +315,13 @@ public sealed partial class TopLapRgbServer
             && uri.Port == _port;
     }
 
-    private void Report(string message) => _log?.Invoke(message.StartsWith("[toplaprgb]", StringComparison.Ordinal) ? message : "[toplaprgb] " + message);
+    private void Report(string message) => Report(message, LogSeverity.Info);
+
+    private void Report(string message, LogSeverity severity)
+    {
+        if (!_runtime.AllowsLog(severity)) return;
+        _log?.Invoke(message.StartsWith("[toplaprgb]", StringComparison.Ordinal) ? message : "[toplaprgb] " + message);
+    }
 
     private static Dictionary<string, string> BuildResourceMap()
     {

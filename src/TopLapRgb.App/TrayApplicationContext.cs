@@ -265,9 +265,9 @@ internal sealed class TrayApplicationContext : IDisposable
         {
             IntPtr hwnd = _hwnd;
             bool darkTaskbar = !IsTaskbarLight();
-            var state = _server.Runtime.GetStateSnapshot();
-            int activeTier = NearestBrightnessTier(state.Brightness);
-            int command = NativeTrayMenu.Show(hwnd, darkTaskbar, activeTier, state.RunMode);
+            var global = _server.Runtime.GetGlobalStateSnapshot();
+            int activeTier = NearestBrightnessTier(global.MasterBrightness / 100.0);
+            int command = NativeTrayMenu.Show(hwnd, darkTaskbar, activeTier, global.RunMode);
             switch (command)
             {
                 case NativeTrayMenu.CommandOpenConsole:
@@ -297,7 +297,7 @@ internal sealed class TrayApplicationContext : IDisposable
         }
         catch (Exception ex)
         {
-            Log("托盘菜单失败：" + ex.GetType().Name + " " + ex.Message);
+            Log("托盘菜单失败：" + ex.GetType().Name + " " + ex.Message, LogSeverity.Error);
         }
     }
 
@@ -381,18 +381,18 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private void SetBrightness(int percent)
     {
-        var state = _server.Runtime.GetStateSnapshot();
-        state.Brightness = percent / 100.0;
-        _server.ApplyState(state);
+        var global = _server.Runtime.GetGlobalStateSnapshot();
+        global.MasterBrightness = Math.Clamp(percent, 0, 100);
+        _server.Runtime.ApplyGlobalState(global);
         RefreshStatus();
     }
 
     private void SetRunMode(RunMode mode)
     {
-        var state = _server.Runtime.GetStateSnapshot();
-        if (state.RunMode == mode) return;
-        state.RunMode = mode;
-        _server.ApplyState(state);
+        var global = _server.Runtime.GetGlobalStateSnapshot();
+        if (global.RunMode == mode) return;
+        global.RunMode = mode;
+        _server.Runtime.ApplyGlobalState(global);
         RefreshStatus();
     }
 
@@ -405,7 +405,7 @@ internal sealed class TrayApplicationContext : IDisposable
         }
         catch (Exception ex)
         {
-            Log("退出清理失败：" + ex.GetType().Name + " " + ex.Message);
+            Log("退出清理失败：" + ex.GetType().Name + " " + ex.Message, LogSeverity.Error);
         }
         if (hwnd != IntPtr.Zero) PostMessageW(hwnd, WmExitTray, IntPtr.Zero, IntPtr.Zero);
     }
@@ -424,14 +424,14 @@ internal sealed class TrayApplicationContext : IDisposable
         }
         catch (Exception ex)
         {
-            Log("托盘操作失败：" + ex.GetType().Name + " " + ex.Message);
+            Log("托盘操作失败：" + ex.GetType().Name + " " + ex.Message, LogSeverity.Error);
         }
     }
 
     private static string Truncate(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..(maxLength - 1)] + "…";
 
-    private static void Log(string message) => Console.Error.WriteLine("[托盘] " + message);
+    private static void Log(string message, LogSeverity severity = LogSeverity.Info) => AppLog.Write(severity, "[托盘] " + message);
 
     private delegate IntPtr WndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 

@@ -418,6 +418,43 @@ public class WindowsPlatformTests
     }
 
     [Fact]
+    public void OnDemandScreenSampleSource_GdiPreferenceAndRuntimeSwitch()
+    {
+        if (OnDemandScreenSampleSource.TryCreate(out var source, out string? error, 9, 4, preference: LightingOptions.ScreenBackendGdi))
+        {
+            using (var sampler = source!)
+            {
+                Assert.Equal("GDI", sampler.Backend);
+                sampler.StartSampling();
+                Assert.True(sampler.IsSampling);
+                Assert.Equal("GDI", sampler.Backend);
+
+                sampler.SetBackendPreference(LightingOptions.ScreenBackendAuto);
+                Assert.True(sampler.IsSampling);
+                Assert.Equal(DxgiScreenSampleSource.Probe(out _) ? "DXGI" : "GDI", sampler.Backend);
+
+                sampler.SetBackendPreference(LightingOptions.ScreenBackendDxgi);
+                Assert.True(sampler.IsSampling);
+                Assert.Contains(sampler.Backend, new[] { "DXGI", "GDI" });
+
+                var grid = new RgbColor[36];
+                sampler.Sample(grid);
+                sampler.SetBackendPreference(LightingOptions.ScreenBackendGdi);
+                Assert.Equal("GDI", sampler.Backend);
+                Assert.True(sampler.IsSampling);
+                sampler.Sample(grid);
+
+                sampler.StopSampling();
+                Assert.False(sampler.IsSampling);
+            }
+        }
+        else
+        {
+            Assert.False(string.IsNullOrEmpty(error));
+        }
+    }
+
+    [Fact]
     public void WasapiAudioSource_DefaultDeviceChange_RebuildsCapture()
     {
         var oldCapture = new FakeLoopbackCapture("device-a");

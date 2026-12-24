@@ -65,7 +65,8 @@ public sealed partial class TopLapRgbServer
                     audioAvailable,
                     screenAvailable,
                     telemetryAvailable,
-                    _options.ScreenBackend ?? (_options.Screen is IScreenBackendInfo info ? info.Backend : _options.Screen != null ? "DXGI" : "None"));
+                    _options.Screen is IScreenBackendInfo info ? info.Backend : _options.ScreenBackend ?? (_options.Screen != null ? "DXGI" : "None"),
+                    _runtime.KnownAcpiKeys.ToArray());
                 var effects = _runtime.Effects;
                 var devices = views.Select(v => new DeviceStateResponsePayload(
                     v.DevIdx,

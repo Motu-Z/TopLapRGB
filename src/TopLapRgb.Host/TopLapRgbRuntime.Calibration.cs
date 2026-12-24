@@ -721,7 +721,29 @@ public sealed partial class TopLapRgbRuntime
         RequestWake();
     }
 
-    private void Report(string message) => Log?.Invoke("[toplaprgb] " + message);
+    private void Report(string message) => Report(ClassifySeverity(message), message);
+
+    private void Report(LogSeverity severity, string message)
+    {
+        if (!LogLevels.Allows(Volatile.Read(ref _logThreshold), severity)) return;
+        Log?.Invoke("[toplaprgb] " + message);
+    }
+
+    internal bool AllowsLog(LogSeverity severity) => LogLevels.Allows(Volatile.Read(ref _logThreshold), severity);
+
+    private static LogSeverity ClassifySeverity(string message)
+    {
+        if (message.Contains("写入失败", StringComparison.Ordinal) || message.Contains("写入异常", StringComparison.Ordinal)
+            || message.Contains("自动恢复失败", StringComparison.Ordinal) || message.Contains("交还固件失败", StringComparison.Ordinal)
+            || message.Contains("交还固件异常", StringComparison.Ordinal) || message.Contains("落盘失败", StringComparison.Ordinal)
+            || message.Contains("落盘任务异常", StringComparison.Ordinal))
+            return LogSeverity.Error;
+        if (message.Contains("失败", StringComparison.Ordinal) || message.Contains("异常", StringComparison.Ordinal)
+            || message.Contains("故障", StringComparison.Ordinal) || message.Contains("已失效", StringComparison.Ordinal)
+            || message.Contains("不可用", StringComparison.Ordinal))
+            return LogSeverity.Warn;
+        return LogSeverity.Info;
+    }
 
     private static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
 }

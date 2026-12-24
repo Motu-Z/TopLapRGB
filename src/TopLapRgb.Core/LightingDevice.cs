@@ -87,6 +87,8 @@ public interface IDeviceDriverEntry
     string DefaultLayoutId { get; }
     Func<string, bool> InterfacePathFilter { get; }
     string? LeaseWarning => null;
+    /// <summary>本驱动已知的 ACPI 亮度键码（未知时为空；宿主负责升序去重）。</summary>
+    IReadOnlyList<int> KnownAcpiBrightnessKeys => [];
     /// <summary>打开本驱动可提供的全部设备并追加到 devices；返回是否至少追加了一个设备。</summary>
     bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail);
 }

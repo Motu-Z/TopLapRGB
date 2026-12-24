@@ -41,6 +41,12 @@ public interface IScreenBackendInfo
     string Backend { get; }
 }
 
+/// <summary>屏幕采样通道偏好控制（"Auto" / "DXGI" / "GDI"）。</summary>
+public interface IScreenBackendPreference
+{
+    void SetBackendPreference(string preference);
+}
+
 public readonly record struct TelemetrySnapshot(PowerMode PowerMode, float CpuTemperatureC, int BatteryPercent, PowerEnv PowerEnv, bool CapsLock);
 
 public interface ITelemetryProvider
