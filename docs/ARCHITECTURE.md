@@ -36,7 +36,7 @@ flowchart TB
 
 - **启动链**（`src/TopLapRgb.App/Program.cs`）：解析参数与布局（`--layout` 参数优先，其次按本机 DMI 主板标识从 `devices.json` 自动匹配，再回退驱动默认布局与 `generic-ansi-104.json`）→ 创建电源 / 空闲 / RawInput 与按需启停的音频 / 屏幕信号源 → 遍历 `IDeviceDriverEntry.TryOpen()` 探测并追加全部设备（可多设备；按灯寻址辅灯使用 `KeyboardLayout.CreateLinearZones` 合成单行布局）→ 读 v2 状态文件 → 组装 `TopLapRgbServerOptions` → `server.StartAsync()`（按 `preferredPort` > `lastUsedPort` > 随机探测选端口并记录 `lastUsedPort`）→ 打开浏览器与托盘（或 `--console` 阻塞）。
 - **退出链**：交还固件 → `server.StopAsync()` → 释放设备/租约/信号源，由锁保证幂等。电源事件：`SuspendResumeNotification` 通过 `PowerRegisterSuspendResumeNotification` 回调监听（不依赖窗口或消息循环，托盘与 `--console` 共用），`Suspend` 暂停输出并交还固件，`Resume` 延迟 1.5s 后恢复。
-- **帧循环**（`src/TopLapRgb.Host/TopLapRgbRuntime.cs`）：单循环每帧共享一次音频/屏幕采样后按设备槽位分发渲染；每设备独立 `_hwGate` 与故障退避，动态按帧间隔等待（默认 15 FPS）；`SequenceEqual` 脏检测跳过未变帧；状态落盘经 `Channel` 单消费者异步合并，帧循环不碰磁盘。
+- **帧循环**（`src/TopLapRgb.Host/TopLapRgbRuntime.cs`）：单循环每帧共享一次音频/屏幕采样后按设备槽位分发渲染；每设备独立 `_hwGate` 与故障退避，动态按帧间隔等待（默认 15 FPS）；`SequenceEqual` 脏检测跳过未变帧；状态落盘经 `Channel` 单消费者异步合并，帧循环不碰磁盘。HID 到达由监听线程置标志，帧循环按需启动恢复/发现任务；发现回调与恢复回调经同一设备访问门串行，新设备自动 `AttachDevice`（递增 `topologyEpoch` 并广播），虚拟画布占位槽由首个真实设备接管。
 - **硬件安全**：`HidChannel` 150ms Overlapped 超时 + `Unreclaimed` 防内核 UAF + `_abandoned` 永久墓碑（`Open()` 早退）；`TongfangModeMarker` 进入软件模式前快照原子落盘；`TongfangDeviceLease` 按 `DeviceKey` 哈希派生跨进程单写者锁。
 
 ## 数据所有权与前端契约
@@ -47,7 +47,7 @@ flowchart TB
 
 ## 测试边界
 
-- `tests/TopLapRgb.Tests/FakeLightingDevice.cs` 用于在不依赖真实厂商驱动的情况下验证 `Host` 运行时行为；`LampArrayDriverTests` 以假 HID 通道验证报告解析与分块写入，`EcLogoDriverTests` 以假 EC 寄存器验证 EC Logo 协议、失败关闭与租约。
+- `tests/TopLapRgb.Tests/FakeLightingDevice.cs` 用于在不依赖真实厂商驱动的情况下验证 `Host` 运行时行为；`LampArrayDriverTests` 以假 HID 通道验证报告解析与分块写入，`EcLogoDriverTests` 以假 EC 寄存器验证 EC Logo 协议、失败关闭与租约；`HostRuntimeTests` 以假设备覆盖运行期发现新增、重复过滤、Detach 重挂、Remove 拓扑变化与恢复不增 `topologyEpoch`，`PlatformWindowsTests` 覆盖过滤与任意 HID 到达通知。
 - 依赖隔离由 `.csproj` 引用图、编译器与 `ArchitectureGuardTests` 静态护栏共同保证。
 
 ## 证据索引

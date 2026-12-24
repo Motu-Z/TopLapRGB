@@ -19,7 +19,8 @@
 | `Hotkeys` | `HotkeyConfig` | 否 | 热键配置（`bindings` 默认空） |
 | `HotkeysChanged` | `Action<HotkeyConfig>` | 否 | 热键配置变更回调 |
 | `HardwareRecoverer` | `Func<ILightingDevice, HardwareRecoveryResult?>?` | 否 | 按设备重建回调，入参为当前故障设备；返回新设备或 `null` 表示本次失败 |
-| `InterfacePathFilter` | `Func<string, bool>` | 否 | 设备到达热插拔过滤（入参为 HID 路径）；`null` 接受全部，通常传驱动条目 `IDeviceDriverEntry.InterfacePathFilter` |
+| `DeviceDiscoverer` | `Func<string?, IReadOnlyList<RuntimeDeviceOptions>>?` | 否 | 运行期新设备发现回调（入参为 HID 到达接口路径，可能为 `null`）；返回可追加的设备列表（`Device`/`Layout`/`Firmware`/`LeaseWarning`）。已连接的健康槽位由运行时忽略并释放重复实例；未连接槽位复用原槽位（布局不变时不改 `topologyEpoch`），新槽位递增 `topologyEpoch` 并广播 `devices-changed` |
+| `InterfacePathFilter` | `Func<string, bool>` | 否 | 设备到达热插拔过滤（入参为 HID 路径）；`null` 接受全部，通常传驱动条目 `IDeviceDriverEntry.InterfacePathFilter`。只影响 `DeviceArrived` 恢复通知，不影响 `InterfaceArrived` 新设备发现 |
 | `StateChanged` | `Action<LightingStateDocument>` | 否 | 状态文档变更回调（克隆快照，锁外触发） |
 | `StatePersistAsync` | `Func<LightingStateDocument, CancellationToken, Task>?` | 否 | 状态持久化回调（经单消费者通道合并落盘） |
 | `Log` | `Action<string>` | 否 | 运行日志回调 |
@@ -70,7 +71,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 
 - 写失败后按 `2s → 4s → 8s → 16s → 30s` 退避重试，最多 5 次；调用期间不持内部锁。
 - 宿主应在持租约时执行重探测，成功后由运行时替换并释放旧设备；未注入时保持故障态。
-- 注入 `HardwareRecoverer` 后运行时才启动 HID 设备到达监听（`InterfacePathFilter` 过滤路径），到达通知触发对应设备恢复。
+- 注入 `HardwareRecoverer` 或 `DeviceDiscoverer` 后运行时才启动 HID 热插拔监听：通过 `InterfacePathFilter` 的到达通知触发对应设备恢复；任意 HID 到达通知触发 `DeviceDiscoverer` 发现（两者串行访问驱动，不并发 `TryOpen`）。发现任务在运行期帧循环中按需启动，不轮询。
 - `DetachHardware` / `AttachHardware` 及设备增删会使进行中的恢复尝试失效。
 
 ## 6. 稳定边界

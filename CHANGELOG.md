@@ -13,6 +13,7 @@
 - 布局 JSON 的 `mirrors` 支持一对多（`"5": 29` 或 `"5": [29, 53]`），`tongfang-gm5-ansi-85` 补齐 `ShiftL` 第 3 颗灯珠（槽位 `53`）
 - 新增标准 HID LampArray（Usage Page `0x0059`）设备支持：启动时自动枚举并按灯写入颜色，报告 ID / 长度与多灯槽位由设备报告描述符解析
 - 新增 MRO57 EC Logo 灯支持（设备键 `ec:tongfang:mro57:logo`，独立设备与租约）：软件流固定为单色模式与满亮度档、颜色按 0..50 raw 量化，休眠/交还/退出时恢复进入前的效果、颜色与亮度；`TopLapRgb.Diag` 同步输出 `ec_logo` 只读状态
+- 运行期热插拔：HID 到达后自动重枚举并挂载新设备（含标准 HID LampArray 与同方键盘），无需重启；新设备槽位递增 `topologyEpoch` 并广播 `devices-changed`，重复打开的健康设备直接释放，未连接槽位重新挂载不改变拓扑，首个真实设备接管虚拟画布占位槽
 - 「设置 → 常规」的采样源显示改为读取后端实际后端（`DXGI` / `GDI` / `None`），不再固定显示 `DXGI / GDI`
 
 ### 修复
