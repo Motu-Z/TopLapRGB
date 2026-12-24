@@ -20,12 +20,26 @@ public sealed partial class TopLapRgbServer
         IReadOnlyList<LightEffect> effects,
         bool audioAvailable,
         bool screenAvailable,
-        bool telemetryAvailable) => raw with
+        bool telemetryAvailable)
+    {
+        string[] supported = EffectSupport.Resolve(effects, raw, audioAvailable, screenAvailable, telemetryAvailable);
+        Dictionary<string, EffectParamSupport>? effectParams = null;
+        if (raw.EffectParams is { Count: > 0 })
+        {
+            var allowed = new HashSet<string>(supported, StringComparer.Ordinal);
+            effectParams = new Dictionary<string, EffectParamSupport>(StringComparer.Ordinal);
+            foreach (var (key, value) in raw.EffectParams)
+                if (allowed.Contains(key)) effectParams[key] = value;
+            if (effectParams.Count == 0) effectParams = null;
+        }
+        return raw with
         {
             DefaultCoordRect = raw.DefaultCoordRect ?? new CoordRect(),
             DefaultName = string.IsNullOrWhiteSpace(raw.DefaultName) ? deviceKey : raw.DefaultName,
-            SupportedEffects = EffectSupport.Resolve(effects, raw, audioAvailable, screenAvailable, telemetryAvailable),
+            SupportedEffects = supported,
+            EffectParams = effectParams,
         };
+    }
 
     private async Task HandleGetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {

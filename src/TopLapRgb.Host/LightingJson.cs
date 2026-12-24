@@ -97,6 +97,8 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(CoordRect))]
 [JsonSerializable(typeof(ScreenSettings))]
 [JsonSerializable(typeof(DeviceCapabilities))]
+[JsonSerializable(typeof(EffectParamSupport))]
+[JsonSerializable(typeof(Dictionary<string, EffectParamSupport>))]
 [JsonSerializable(typeof(LayerState))]
 [JsonSerializable(typeof(List<LayerState>))]
 [JsonSerializable(typeof(Dictionary<string, string>))]

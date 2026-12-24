@@ -90,6 +90,13 @@ export interface SystemCapabilities {
   screenBackend?: string;
 }
 
+export interface EffectParamSupport {
+  color: 'rgb' | 'preset' | 'none';
+  speed: boolean;
+  brightness: boolean;
+  direction: boolean;
+}
+
 export interface DeviceCapabilities {
   primary: HwCap;
   zoneCount: number;
@@ -104,6 +111,8 @@ export interface DeviceCapabilities {
   defaultCoordRect: CoordRect;
   defaultName: string;
   supportedEffects: string[];
+  effectParams?: Record<string, EffectParamSupport>;
+  brightnessSteps?: number | null;
 }
 
 export interface Capabilities {

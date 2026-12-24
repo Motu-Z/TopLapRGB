@@ -13,6 +13,25 @@ public enum DeviceFormFactor
 /// <summary>跨设备联动归一化矩形，范围 [0..1]。</summary>
 public sealed record CoordRect(float X = 0f, float Y = 0f, float W = 1f, float H = 1f);
 
+/// <summary>单个效果的参数能力；未在 effectParams 中列出的效果按默认 rgb/true/true/false 处理。</summary>
+public sealed record EffectParamSupport(
+    string Color = "rgb",
+    bool Speed = false,
+    bool Brightness = true,
+    bool Direction = false);
+
+/// <summary>原厂辅助效果请求：Effect 为稳定英文效果 id，Color 为 #rrggbb（Color=none 时忽略），Speed/Brightness 为 0..1。</summary>
+public sealed record NativeEffectRequest(string Effect, string Color, float Speed, float Brightness, bool Enabled)
+{
+    public static NativeEffectRequest Off { get; } = new("static", "#000000", 0f, 0f, false);
+}
+
+/// <summary>可选：辅助设备原厂效果直控。实现后 Host 不走逐帧 SubmitFrame，只在状态变化时下发参数。</summary>
+public interface INativeEffectDevice
+{
+    bool ApplyNativeEffect(NativeEffectRequest request);
+}
+
 /// <summary>
 /// 扁平设备能力：主能力/分区数/物理形态与校准、固件、空闲、图层能力。
 /// SupportedEffects 为驱动声明的效果白名单（null = 按 MinCap 计算），对外下发时由服务端替换为最终可用列表。
@@ -30,7 +49,9 @@ public sealed record DeviceCapabilities(
     bool SupportsMask = false,
     CoordRect? DefaultCoordRect = null,
     string? DefaultName = null,
-    string[]? SupportedEffects = null)
+    string[]? SupportedEffects = null,
+    Dictionary<string, EffectParamSupport>? EffectParams = null,
+    int? BrightnessSteps = null)
 {
     public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsMask: true);
     public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceFormFactor.Keyboard, SupportsMask: true);
