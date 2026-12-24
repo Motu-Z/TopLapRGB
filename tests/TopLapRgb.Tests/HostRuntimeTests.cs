@@ -2266,12 +2266,13 @@ public class HostRuntimeTests
     [Fact]
     public void LightingJson_SharedOptions_PreserveConverterContract()
     {
-        Assert.Equal(6, LightingJson.Options.Converters.Count);
+        Assert.Equal(7, LightingJson.Options.Converters.Count);
         Assert.Equal(JsonNamingPolicy.CamelCase, LightingJson.Options.PropertyNamingPolicy);
         Assert.True(LightingJson.Options.PropertyNameCaseInsensitive);
-        var state = new LightingState { RunMode = RunMode.Idle, DcPolicy = DcPolicy.PowerSave };
+        var state = new LightingState { RunMode = RunMode.Idle, IdleBehavior = IdleBehavior.HandBack, DcPolicy = DcPolicy.PowerSave };
         string json = JsonSerializer.Serialize(state, LightingJson.Options);
         Assert.Contains("\"runMode\":\"Idle\"", json);
+        Assert.Contains("\"idleBehavior\":\"HandBack\"", json);
         Assert.Contains("\"dcPolicy\":\"PowerSave\"", json);
         var hotkeys = new HotkeyConfig { Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }] };
         string doc = HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), hotkeys);

@@ -75,7 +75,7 @@ internal sealed record CalibrationEventPayload(
     Dictionary<string, int>? LocalOverrides = null,
     string? DeviceKey = null);
 
-/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、4 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
+/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、5 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
