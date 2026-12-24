@@ -468,6 +468,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
             IdleFadeSeconds = g.IdleFadeSeconds,
+            WakeFadeSeconds = g.WakeFadeSeconds,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -528,6 +529,27 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 ApplyEngineToSlotLocked(slot);
     }
 
+    private void BeginWakeFadeLocked(DeviceSlot slot, double fromLevel = 0.0) =>
+        slot.Engine.BeginWakeFade(_clock.Elapsed.TotalSeconds, fromLevel);
+
+    private void BeginWakeFadeAllLocked(double fromLevel = 0.0)
+    {
+        double now = _clock.Elapsed.TotalSeconds;
+        foreach (var slot in _slots) slot.Engine.BeginWakeFade(now, fromLevel);
+    }
+
+    private void BeginWakeFadeAfterStateApplyLocked(bool wasIdle, bool enteringSoftware)
+    {
+        if (enteringSoftware)
+        {
+            BeginWakeFadeAllLocked();
+            return;
+        }
+        if (!wasIdle) return;
+        double now = _clock.Elapsed.TotalSeconds;
+        foreach (var slot in _slots) slot.Engine.BeginWakeFade(now, slot.Engine.LastIdleLevel);
+    }
+
     private LightingState ComposeEmptyStateLocked()
     {
         var g = _document.Global;
@@ -543,6 +565,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
             IdleFadeSeconds = g.IdleFadeSeconds,
+            WakeFadeSeconds = g.WakeFadeSeconds,
             DcPolicy = g.DcPolicy,
             DcMaxFps = g.DcMaxFps,
             DcBrightnessCap = g.DcBrightnessCap,
@@ -611,6 +634,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.GlobalSpeedScale = Math.Clamp(g.GlobalSpeedScale, 0.25, 2.0);
         g.IdleTimeoutSeconds = Math.Max(0, g.IdleTimeoutSeconds);
         g.IdleFadeSeconds = Math.Clamp(g.IdleFadeSeconds, 0, 60);
+        g.WakeFadeSeconds = Math.Clamp(g.WakeFadeSeconds, 0, 60);
         g.DcMaxFps = Math.Clamp(g.DcMaxFps <= 0 ? 15 : g.DcMaxFps, 1, 30);
         g.DcBrightnessCap = Math.Clamp(g.DcBrightnessCap, 0, 1);
         g.DcSpeedScale = Math.Clamp(g.DcSpeedScale, 0.1, 2.0);
@@ -813,6 +837,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _runModeSnapshot = previousMode == RunMode.ActiveSoftware;
             _hardwareOutputEnabled = HardwareOutputEnabled(previousMode, _document.Global.IdleBehavior);
             foreach (var s in _slots) ApplyEngineToSlotLocked(s);
+            if (resumeSoftware) BeginWakeFadeAllLocked();
         }
         if (resumeSoftware) ApplyHardwareMode(RunMode.ActiveSoftware);
         SyncSignalSources();
@@ -826,10 +851,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _rawInput.KeyChanged += OnRawKeyChanged;
             _rawInput.RawKeyEvent += OnRawKeyEvent;
         }
+        DeviceSlot[] slots;
+        lock (_gate)
+        {
+            slots = _slots.ToArray();
+            BeginWakeFadeAllLocked();
+        }
         StartHotkeys();
         _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
-        DeviceSlot[] slots;
-        lock (_gate) slots = _slots.ToArray();
         bool hasHardware = false;
         foreach (var slot in slots)
         {
@@ -865,6 +894,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             g.UseGlobalInput = next.UseGlobalInput;
             g.IdleTimeoutSeconds = next.IdleTimeoutSeconds;
             g.IdleFadeSeconds = next.IdleFadeSeconds;
+            g.WakeFadeSeconds = next.WakeFadeSeconds;
             g.DcPolicy = next.DcPolicy;
             g.DcMaxFps = next.DcMaxFps;
             g.DcBrightnessCap = next.DcBrightnessCap;
@@ -875,6 +905,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             NormalizeGlobal(g);
             modeChanged = prev.RunMode != g.RunMode;
             idleBehaviorChanged = prev.IdleBehavior != g.IdleBehavior;
+            bool enteringSoftware = prev.RunMode != RunMode.ActiveSoftware && g.RunMode == RunMode.ActiveSoftware;
+            bool wasIdle = _idleActive;
             bool inputDisabled = prev.UseGlobalInput && !g.UseGlobalInput;
             _document.Global = g;
             _runModeSnapshot = g.RunMode == RunMode.ActiveSoftware;
@@ -898,6 +930,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
                 if (inputDisabled) s.Engine.ReleaseAll();
             }
+            BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware);
             mode = g.RunMode;
             changed = CloneDocumentLocked();
         }
@@ -922,6 +955,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             next.LastUsedPort = prev.LastUsedPort;
             modeChanged = prev.RunMode != next.RunMode;
             idleBehaviorChanged = prev.IdleBehavior != next.IdleBehavior;
+            bool enteringSoftware = prev.RunMode != RunMode.ActiveSoftware && next.RunMode == RunMode.ActiveSoftware;
+            bool wasIdle = _idleActive;
             bool inputDisabled = prev.UseGlobalInput && !next.UseGlobalInput;
             _document.Global = next;
             EnsurePrimaryDeviceKeyLocked();
@@ -937,6 +972,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
                 if (inputDisabled) s.Engine.ReleaseAll();
             }
+            BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware);
             mode = next.RunMode;
             changed = CloneDocumentLocked();
         }
@@ -957,12 +993,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             next ??= new DeviceLightingState();
             NormalizeDevice(next);
             next.LayoutId = slot.Layout.Id;
+            bool enabling = !slot.State.Enabled && next.Enabled;
             slot.State = next;
             _document.Devices[slot.Key] = next;
             ApplyEngineToSlotLocked(slot);
             if (string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal))
                 ReapplyLinkedLocked();
             slot.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            if (enabling) BeginWakeFadeLocked(slot);
             changed = CloneDocumentLocked();
         }
         SyncSignalSources();
@@ -1191,6 +1229,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             if (_stopping || !_hardwareSuspended) return false;
             _hardwareSuspended = false;
+            BeginWakeFadeAllLocked();
             resumed = true;
         }
         if (resumed)
@@ -1318,6 +1357,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(existing);
                 ReapplyLinkedLocked();
+                BeginWakeFadeLocked(existing);
                 topologyChanged = true;
             }
         }
@@ -1351,6 +1391,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(old);
                 ReapplyLinkedLocked();
+                BeginWakeFadeLocked(old);
             }
         }
         FlushReports(reports);
@@ -1564,6 +1605,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         bool[] emit = new bool[slots.Length];
         bool[] enterIdleSleep = new bool[slots.Length];
         bool[] wokeFromIdle = new bool[slots.Length];
+        double[] wakeIdleLevels = new double[slots.Length];
         double frameStartMs = 0;
         double frameMs = 0;
         double minSubmitInterval = 0.1;
@@ -1620,7 +1662,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 _idleActive = false;
                 _idleSettled = false;
                 idleToggled = true;
-                for (int i = 0; i < slots.Length; i++) wokeFromIdle[i] = true;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    wokeFromIdle[i] = true;
+                    wakeIdleLevels[i] = slots[i].Engine.LastIdleLevel;
+                }
                 var snapshot = _idleSnapshot;
                 _idleSnapshot = null;
                 if (snapshot != null)
@@ -1629,6 +1675,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     RebindAndApplyEnginesLocked();
                     foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
                 }
+                for (int i = 0; i < slots.Length; i++) slots[i].Engine.BeginWakeFade(now, wakeIdleLevels[i]);
                 _nextFrame = 0;
             }
             if (_nextFrame > 0 && now < _nextFrame)

@@ -466,6 +466,8 @@ public sealed partial class TopLapRgbRuntime
         NormalizeDocumentInPlace(next);
         next.Global.LastUsedPort = _document.Global.LastUsedPort;
         bool modeChanged = next.Global.RunMode != _document.Global.RunMode;
+        bool enteringSoftware = _document.Global.RunMode != RunMode.ActiveSoftware && next.Global.RunMode == RunMode.ActiveSoftware;
+        bool wasIdle = _idleActive;
         bool inputDisabled = _document.Global.UseGlobalInput && !next.Global.UseGlobalInput;
         _document = next;
         _runModeSnapshot = next.Global.RunMode == RunMode.ActiveSoftware;
@@ -477,6 +479,7 @@ public sealed partial class TopLapRgbRuntime
         if (inputDisabled)
             foreach (var s in _slots) s.Engine.ReleaseAll();
         foreach (var s in _slots) s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+        BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware);
         return (CloneDocumentLocked(), modeChanged, next.Global.RunMode);
     }
 
@@ -527,6 +530,7 @@ public sealed partial class TopLapRgbRuntime
         UseGlobalInput = s.UseGlobalInput,
         IdleTimeoutSeconds = s.IdleTimeoutSeconds,
         IdleFadeSeconds = s.IdleFadeSeconds,
+        WakeFadeSeconds = s.WakeFadeSeconds,
         DcPolicy = s.DcPolicy,
         DcMaxFps = s.DcMaxFps,
         DcBrightnessCap = s.DcBrightnessCap,
@@ -556,6 +560,7 @@ public sealed partial class TopLapRgbRuntime
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
         state.IdleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
+        state.WakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
         state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
         state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
         state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
