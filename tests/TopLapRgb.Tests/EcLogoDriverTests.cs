@@ -20,7 +20,7 @@ public sealed class EcLogoDriverTests
         var ec = new FakeEc();
         ec.Registers[ProjectId] = EcLogoProtocol.ExpectedProjectId;
         ec.Registers[Control] = 0x81; // 支持位 + 亮度档 4
-        ec.Registers[Mode] = 0xC0; // Mix 位 + 其它状态位
+        ec.Registers[Mode] = 0xE0; // Mix + Logo + Latch(bit5) 其它状态位
         ec.Registers[Breathing] = 0xA3; // 高 5 位其它状态 + 呼吸色码 3
         ec.Registers[Red] = 0x20;
         ec.Registers[Green] = 0x10;
@@ -34,6 +34,9 @@ public sealed class EcLogoDriverTests
 
     private static TongfangDeviceLeaseProvider TestLeaseProvider() =>
         new("TopLapRgb.Test." + Guid.NewGuid().ToString("N"));
+
+    private static NativeEffectRequest Effect(string effect, string color = "#FFFFFF", float brightness = 1f, float speed = 0.5f) =>
+        new(effect, color, speed, brightness, true);
 
     [Fact]
     public void Protocol_ColorQuantizationMatchesReference()
@@ -64,6 +67,12 @@ public sealed class EcLogoDriverTests
         Assert.Equal("EC Logo（X6 主板）", caps.DefaultName);
         Assert.NotNull(caps.SupportedEffects);
         Assert.Equal(["static", "breathing", "color-cycle"], caps.SupportedEffects);
+        Assert.Equal(4, caps.BrightnessSteps);
+        Assert.NotNull(caps.EffectParams);
+        var effectParams = caps.EffectParams!;
+        Assert.Equal(new EffectParamSupport("rgb", false, true, false), effectParams["static"]);
+        Assert.Equal(new EffectParamSupport("preset", false, true, false), effectParams["breathing"]);
+        Assert.Equal(new EffectParamSupport("none", false, true, false), effectParams["color-cycle"]);
         Assert.False(caps.SupportsCalibration);
         Assert.False(caps.SupportsFirmwareRead);
         Assert.False(caps.SupportsFirmwarePersist);
@@ -71,7 +80,7 @@ public sealed class EcLogoDriverTests
     }
 
     [Fact]
-    public void Device_StreamsSingleColorThenRestoresBaseline()
+    public void Device_BeginCapturesBaselineWithoutWriting()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
@@ -79,31 +88,126 @@ public sealed class EcLogoDriverTests
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.SoftwareStreaming);
         Assert.DoesNotContain(ec.Ops, op => op.Write);
+        Assert.False(device.Faulted);
+    }
 
-        // R=255→50, G=128→25, B=0→0
-        Assert.True(device.SubmitFrame([new LinearRgba(1f, 0.5f, 0f, 1f)]));
-        Assert.Equal(0x40, ec.Registers[Mode]);
+    [Fact]
+    public void Device_StaticEffectWritesRegistersAndPreservesLatchBit()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+
+        Assert.True(device.BeginSoftwareStreaming());
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#FF8000", 1f)));
+
+        // R=255→50, G=128→25, B=0→0；Mode 只动 Mix/Logo，bit5 Latch 保留。
+        Assert.Equal(0x60, ec.Registers[Mode]);
         Assert.Equal(0xA0, ec.Registers[Breathing]);
         Assert.Equal(50, ec.Registers[Red]);
         Assert.Equal(25, ec.Registers[Green]);
         Assert.Equal(0, ec.Registers[Blue]);
         Assert.Equal(0x81, ec.Registers[Control]);
         Assert.Equal(0x50, ec.Registers[Apply]);
-        int writesAfterFirst = ec.Ops.Count(op => op.Write);
-        Assert.Equal(7, writesAfterFirst);
+        Assert.Equal(0x20, (byte)(ec.Registers[Mode] & 0x20));
+    }
 
-        Assert.True(device.SubmitFrame([new LinearRgba(1f, 0.5f, 0f, 1f)]));
-        Assert.Equal(writesAfterFirst, ec.Ops.Count(op => op.Write));
+    [Fact]
+    public void Device_StaticBrightnessQuantizesToFourSteps()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
 
-        // R=64→12，仅 R 与 apply 变化
-        Assert.True(device.SubmitFrame([new LinearRgba(0.25f, 0.5f, 0f, 1f)]));
-        Assert.Equal(12, ec.Registers[Red]);
-        Assert.Equal(25, ec.Registers[Green]);
-        Assert.Equal(writesAfterFirst + 2, ec.Ops.Count(op => op.Write));
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#000000", 0.3f)));
+        Assert.Equal(0x21, ec.Registers[Control]); // 支持位 + 档位 1
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#000000", 0.6f)));
+        Assert.Equal(0x41, ec.Registers[Control]); // 档位 2
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#000000", 1f)));
+        Assert.Equal(0x81, ec.Registers[Control]); // 档位 4
+    }
 
+    [Fact]
+    public void Device_BreathingUsesNearestPaletteCode()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(Effect("breathing", "#FF0000", 0.75f)));
+        Assert.Equal(0xA2, ec.Registers[Breathing]); // 高 5 位保留，色码 2 红
+        Assert.Equal(0, ec.Registers[Red]);
+        Assert.Equal(0, ec.Registers[Green]);
+        Assert.Equal(0, ec.Registers[Blue]);
+        Assert.Equal(0x60, ec.Registers[Mode]);
+        Assert.Equal(0x61, ec.Registers[Control]); // 档位 3 + 支持位
+        Assert.Equal(0x50, ec.Registers[Apply]);
+
+        Assert.True(device.ApplyNativeEffect(Effect("breathing", "#FFFFFF", 1f)));
+        Assert.Equal(0xA1, ec.Registers[Breathing]); // 色码 1 白
+
+        Assert.True(device.ApplyNativeEffect(Effect("breathing", "#8A00FF", 1f)));
+        Assert.Equal(0xA6, ec.Registers[Breathing]); // 色码 6 紫
+    }
+
+    [Fact]
+    public void Device_ColorCycleSetsMixAndLogoAndClearsRgb()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(Effect("color-cycle", "#123456", 0.5f)));
+        Assert.Equal(0xA0, ec.Registers[Breathing]);
+        Assert.Equal(0, ec.Registers[Red]);
+        Assert.Equal(0, ec.Registers[Green]);
+        Assert.Equal(0, ec.Registers[Blue]);
+        Assert.Equal(0xE0, ec.Registers[Mode]); // Mix + Logo + Latch
+        Assert.Equal(0x41, ec.Registers[Control]); // 档位 2 + 支持位
+        Assert.Equal(0x50, ec.Registers[Apply]);
+    }
+
+    [Fact]
+    public void Device_OffClearsBrightnessOnly()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#FF0000", 1f)));
+        Assert.True(device.ApplyNativeEffect(NativeEffectRequest.Off));
+
+        Assert.Equal(0x01, ec.Registers[Control]);
+        Assert.Equal(0x60, ec.Registers[Mode]); // 未动 Latch/Logo 位
+        Assert.Equal(0x20, (byte)(ec.Registers[Mode] & 0x20));
+        Assert.Equal(0x50, ec.Registers[Apply]);
+    }
+
+    [Fact]
+    public void Device_DisabledOrZeroBrightnessTurnsOff()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(new NativeEffectRequest("static", "#FF0000", 0.5f, 1f, false)));
+        Assert.Equal(0x01, ec.Registers[Control]);
+
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#FF0000", 0f)));
+        Assert.Equal(0x01, ec.Registers[Control]);
+    }
+
+    [Fact]
+    public void Device_HandBackRestoresBaselineSnapshot()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+
+        Assert.True(device.BeginSoftwareStreaming());
+        Assert.True(device.ApplyNativeEffect(Effect("breathing", "#00FF00", 1f)));
         Assert.True(device.HandBackToFirmware());
+
         Assert.False(device.SoftwareStreaming);
-        Assert.Equal(0xC0, ec.Registers[Mode]);
+        Assert.Equal(0xE0, ec.Registers[Mode]);
         Assert.Equal(0xA3, ec.Registers[Breathing]);
         Assert.Equal(0x20, ec.Registers[Red]);
         Assert.Equal(0x10, ec.Registers[Green]);
@@ -119,13 +223,13 @@ public sealed class EcLogoDriverTests
         using var device = CreateDevice(ec);
 
         Assert.True(device.BeginSoftwareStreaming());
-        Assert.True(device.SubmitFrame([new LinearRgba(1f, 0f, 0f, 1f)]));
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#FF0000", 1f)));
         device.StopSoftwareStreaming();
         Assert.True(device.BeginSoftwareStreaming());
-        Assert.True(device.SubmitFrame([new LinearRgba(0f, 1f, 0f, 1f)]));
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#00FF00", 1f)));
         Assert.True(device.HandBackToFirmware());
 
-        Assert.Equal(0xC0, ec.Registers[Mode]);
+        Assert.Equal(0xE0, ec.Registers[Mode]);
         Assert.Equal(0xA3, ec.Registers[Breathing]);
         Assert.Equal(0x20, ec.Registers[Red]);
         Assert.Equal(0x10, ec.Registers[Green]);
@@ -143,26 +247,30 @@ public sealed class EcLogoDriverTests
         Assert.False(device.BeginSoftwareStreaming());
         Assert.True(device.Faulted);
         ec.FailReads = false;
-        Assert.False(device.SubmitFrame([new LinearRgba(1f, 1f, 1f, 1f)]));
+        Assert.False(device.ApplyNativeEffect(Effect("static", "#FF0000", 1f)));
         Assert.Empty(ec.Ops);
     }
 
     [Fact]
-    public void Device_WriteFailureFaultsAndBlocksLaterFrames()
+    public void Device_WriteFailureFaultsAndBlocksLaterEffects()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
 
         Assert.True(device.BeginSoftwareStreaming());
         ec.FailWrites = true;
-        Assert.False(device.SubmitFrame([new LinearRgba(1f, 0f, 0f, 1f)]));
+        Assert.False(device.ApplyNativeEffect(Effect("static", "#FF0000", 1f)));
         Assert.True(device.Faulted);
+        int opsAfterFail = ec.Ops.Count;
         ec.FailWrites = false;
-        Assert.False(device.SubmitFrame([new LinearRgba(0f, 1f, 0f, 1f)]));
+        Assert.False(device.ApplyNativeEffect(Effect("static", "#0000FF", 1f)));
+        Assert.Equal(opsAfterFail, ec.Ops.Count);
 
         Assert.True(device.HandBackToFirmware());
-        Assert.Equal(0xC0, ec.Registers[Mode]);
+        Assert.Equal(0xE0, ec.Registers[Mode]);
         Assert.Equal(0x20, ec.Registers[Red]);
+        Assert.Equal(0x10, ec.Registers[Green]);
+        Assert.Equal(0x05, ec.Registers[Blue]);
     }
 
     [Fact]
@@ -172,13 +280,13 @@ public sealed class EcLogoDriverTests
         using var device = CreateDevice(ec);
 
         Assert.True(device.BeginSoftwareStreaming());
-        Assert.True(device.SubmitFrame([new LinearRgba(0f, 0f, 1f, 1f)]));
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#0000FF", 1f)));
         ec.FailWrites = true;
         Assert.False(device.HandBackToFirmware());
         Assert.True(device.Faulted);
         ec.FailWrites = false;
         Assert.True(device.HandBackBestEffort());
-        Assert.Equal(0xC0, ec.Registers[Mode]);
+        Assert.Equal(0xE0, ec.Registers[Mode]);
         Assert.Equal(0x20, ec.Registers[Red]);
         Assert.Equal(0x10, ec.Registers[Green]);
         Assert.Equal(0x05, ec.Registers[Blue]);

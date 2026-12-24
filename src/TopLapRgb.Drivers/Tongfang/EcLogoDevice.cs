@@ -2,11 +2,25 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>机械革命苍龙/耀世（X6 主板）EC Logo：软件流固定单色模式与满亮度档，颜色按 0..50 raw 量化；交还时恢复进入前快照。</summary>
-public sealed class EcLogoDevice : ILightingDevice
+/// <summary>
+/// 机械革命苍龙/耀世（X6 主板）EC Logo：原厂效果直控（固定色 / 7 色呼吸 / 硬件彩虹，4 档亮度）。
+/// 进入接管前捕获原厂寄存器快照，交还/释放时恢复快照；0x767 只动 Logo/Rainbow 位，不碰键盘提交位。
+/// </summary>
+public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
 {
     public const string Id = "tongfang-ec-logo";
     public const string KeyValue = "ec:tongfang:mro57:logo";
+
+    private static readonly (byte Code, int R, int G, int B)[] Palette =
+    [
+        (1, 255, 255, 255),
+        (2, 255, 0, 0),
+        (3, 0, 255, 0),
+        (4, 0, 0, 255),
+        (5, 255, 255, 0),
+        (6, 136, 0, 255),
+        (7, 0, 255, 255),
+    ];
 
     private readonly IEcByteAccess _ec;
     private readonly object _gate = new();
@@ -14,10 +28,6 @@ public sealed class EcLogoDevice : ILightingDevice
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
-    private bool _modeApplied;
-    private int _lastR = -1;
-    private int _lastG = -1;
-    private int _lastB = -1;
 
     public EcLogoDevice(IEcByteAccess ec, DeviceKey key)
     {
@@ -31,7 +41,14 @@ public sealed class EcLogoDevice : ILightingDevice
             SupportsLayers: true,
             SupportsMask: false,
             DefaultName: "EC Logo（X6 主板）",
-            SupportedEffects: ["static", "breathing", "color-cycle"]);
+            SupportedEffects: ["static", "breathing", "color-cycle"],
+            EffectParams: new Dictionary<string, EffectParamSupport>
+            {
+                ["static"] = new("rgb", Speed: false, Brightness: true),
+                ["breathing"] = new("preset", Speed: false, Brightness: true),
+                ["color-cycle"] = new("none", Speed: false, Brightness: true),
+            },
+            BrightnessSteps: EcLogoProtocol.BrightnessFull);
     }
 
     public DeviceKey Key { get; }
@@ -88,8 +105,6 @@ public sealed class EcLogoDevice : ILightingDevice
                 _baseline = snapshot;
             }
             _streaming = true;
-            _modeApplied = false;
-            _lastR = _lastG = _lastB = -1;
             return true;
         }
     }
@@ -98,35 +113,98 @@ public sealed class EcLogoDevice : ILightingDevice
 
     public void StopSoftwareStreaming()
     {
-        lock (_gate)
-        {
-            _streaming = false;
-            _modeApplied = false;
-        }
+        lock (_gate) _streaming = false;
     }
 
-    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame)
+    /// <summary>辅助设备走原厂效果，不参与逐帧提交。</summary>
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => true;
+
+    public bool ApplyNativeEffect(NativeEffectRequest request)
     {
         lock (_gate)
         {
             if (_disposed || _faulted || !_streaming || _baseline == null) return false;
-            if (frame.Length == 0) return true;
-            RgbColor pwm = frame[0].ToPwm();
-            int r = EcLogoProtocol.ToRaw(pwm.R);
-            int g = EcLogoProtocol.ToRaw(pwm.G);
-            int b = EcLogoProtocol.ToRaw(pwm.B);
-            if (_modeApplied && r == _lastR && g == _lastG && b == _lastB) return true;
-            if (!ApplyLocked(r, g, b))
+            if (!request.Enabled || request.Brightness <= 0f)
+            {
+                if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, 0) || !ApplyCommit())
+                {
+                    _faulted = true;
+                    return false;
+                }
+                return true;
+            }
+            int step = Math.Clamp((int)MathF.Round(request.Brightness * EcLogoProtocol.BrightnessFull), 1, EcLogoProtocol.BrightnessFull);
+            bool ok = request.Effect switch
+            {
+                "breathing" => ApplyBreathingLocked(request.Color, step),
+                "color-cycle" => ApplyRainbowLocked(step),
+                _ => ApplySingleLocked(request.Color, step),
+            };
+            if (!ok || !ApplyCommit())
             {
                 _faulted = true;
                 return false;
             }
-            _lastR = r;
-            _lastG = g;
-            _lastB = b;
-            _modeApplied = true;
             return true;
         }
+    }
+
+    private bool ApplySingleLocked(string hex, int step)
+    {
+        RgbColor color = RgbColor.FromHex(hex);
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, (byte)EcLogoProtocol.ToRaw(color.R))
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, (byte)EcLogoProtocol.ToRaw(color.G))
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, (byte)EcLogoProtocol.ToRaw(color.B))
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
+            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private bool ApplyBreathingLocked(string hex, int step)
+    {
+        byte code = NearestPalette(hex);
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, code)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
+            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private bool ApplyRainbowLocked(int step)
+    {
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit)
+            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private static byte NearestPalette(string hex)
+    {
+        RgbColor color = RgbColor.FromHex(hex);
+        byte best = 1;
+        int bestDistance = int.MaxValue;
+        foreach ((byte code, int r, int g, int b) in Palette)
+        {
+            int dr = color.R - r;
+            int dg = color.G - g;
+            int db = color.B - b;
+            int distance = dr * dr + dg * dg + db * db;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = code;
+            }
+        }
+        return best;
+    }
+
+    private bool ApplyCommit()
+    {
+        if (!_ec.TryReadByte(EcLogoProtocol.RegApply, out byte apply)) return false;
+        return _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(apply | EcLogoProtocol.ApplyBit));
     }
 
     public bool HandBackToFirmware()
@@ -135,7 +213,6 @@ public sealed class EcLogoDevice : ILightingDevice
         {
             if (_disposed) return false;
             _streaming = false;
-            _modeApplied = false;
             if (_baseline is not { } baseline) return true;
             if (RestoreLocked(baseline))
             {
@@ -153,7 +230,6 @@ public sealed class EcLogoDevice : ILightingDevice
         {
             if (_disposed) return false;
             _streaming = false;
-            _modeApplied = false;
             if (_baseline is not { } baseline) return true;
             bool ok = RestoreLocked(baseline);
             _baseline = null;
@@ -174,28 +250,6 @@ public sealed class EcLogoDevice : ILightingDevice
                 _baseline = null;
             }
         }
-    }
-
-    private bool ApplyLocked(int r, int g, int b)
-    {
-        if (!_modeApplied)
-        {
-            if (!WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit, 0)) return false;
-            if (!WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, 0)) return false;
-            if (!_ec.TryWriteByte(EcLogoProtocol.RegRed, (byte)r)) return false;
-            if (!_ec.TryWriteByte(EcLogoProtocol.RegGreen, (byte)g)) return false;
-            if (!_ec.TryWriteByte(EcLogoProtocol.RegBlue, (byte)b)) return false;
-            if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask,
-                EcLogoProtocol.BrightnessBits(EcLogoProtocol.BrightnessFull))) return false;
-        }
-        else
-        {
-            if (r != _lastR && !_ec.TryWriteByte(EcLogoProtocol.RegRed, (byte)r)) return false;
-            if (g != _lastG && !_ec.TryWriteByte(EcLogoProtocol.RegGreen, (byte)g)) return false;
-            if (b != _lastB && !_ec.TryWriteByte(EcLogoProtocol.RegBlue, (byte)b)) return false;
-        }
-        return _ec.TryReadByte(EcLogoProtocol.RegApply, out byte apply)
-            && _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(apply | EcLogoProtocol.ApplyBit));
     }
 
     private bool RestoreLocked(Snapshot baseline)

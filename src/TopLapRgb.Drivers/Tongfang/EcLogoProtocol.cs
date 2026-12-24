@@ -13,6 +13,7 @@ internal static class EcLogoProtocol
     public const int RegBreathing = 0x7C5; // EC_FAN_RESPECTIVE 低 3 位复用为 Logo 呼吸色码
     public const int RegControl = 0x7AB;
     public const byte ModeMixBit = 0x80;
+    public const byte LogoBit = 0x40;
     public const byte BreathingMask = 0x07;
     public const byte ApplyBit = 0x10;
     public const byte ControlSupportBit = 0x01;
