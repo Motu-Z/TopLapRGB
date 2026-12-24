@@ -33,7 +33,9 @@
 - 前端同步全局 `idleAction` / `idleEco*` / `screenBackendPref` / `logLevel` 与 `capabilities.acpiKeys`，修改其他设置时不再重置这些服务端字段
 - 视觉与动效调整：放慢全局过渡节奏，切页与设置页签改为纯透明度淡入，首页 Logo 与轨道环入场更舒缓，调色盘色点放大，颜色输入 Alpha 并入数字输入框
 - 调色盘圆形色盘放大至 32px（槽高 44px），补充悬停状态环、按下反馈与 MD3 阴影，保持单行不换行
-- 独立版控制台窗口默认最大化打开（`--start-maximized`，保留窗口边框与最小化/还原）
+- 独立版控制台独立窗口默认最大化打开：改为窗口出现后主动最大化（保留窗口边框与最小化 / 还原），不再依赖浏览器已有进程时会忽略的 `--start-maximized`；再次打开或托盘唤回已最大化窗口时保持最大化状态
+- 设置页重组为 8 个分类（常规与启动 / 输出与电源 / 设备与联动 / 输入与热键 / 光源与采样 / 固件与预设 / 配置与诊断 / 关于）：新增主控切换、设备别名、跟随 / 独立联动、设备启停与 4 档亮度、全局快捷键录制、真实布局列表以及关于页开发者与开源致谢区块
+- 控制台预览区新增灯带 16 段与 Logo 单区实时取帧预览、固件 / 空闲状态卡片与设备停用提示；Inspector 新增设备区、跟随主控横幅与只读态
 - 同方设备租约名改为按规范 `DeviceKey` 哈希派生，不同设备互不阻塞，不再共用厂商级单实例名；租约同时支持 ITE 辅助灯规范键（`048D:7001` / `048D:7000`，可带 `:lightbar` / `:logo` 后缀）
 - EC Logo 不再软件逐帧渲染单色满亮度，改由驱动按设备首个可见层切换原厂效果（静态 / 呼吸 / 硬件彩虹）并按亮度档调节；辅助设备统一按 `enabled`、设备亮度、首个可见层 `effect` 与 `params` 解释状态
 - 设备能力模型改为扁平 `DeviceCapabilities`：`Primary` / `ZoneCount` / `FormFactor`（取代 `Role`）/ `IsBuiltIn` / `SupportsLayers` / `SupportsMask` / `DefaultCoordRect` / `DefaultName` / `SupportedEffects` 及校准、固件、空闲控制能力，`HwCapability` 新增 `None`；驱动入口可一次返回多个设备
