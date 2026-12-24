@@ -2548,6 +2548,277 @@ public class HostRuntimeTests
         await runtime.StopAsync();
     }
 
+    private static TopLapRgbRuntime CreateDiscoverableRuntime(KeyboardLayout layout, LightingState state, ILightingDevice initial,
+        Func<string?, IReadOnlyList<RuntimeDeviceOptions>> discoverer, List<string> logs,
+        Func<ILightingDevice, HardwareRecoveryResult?>? recoverer = null)
+    {
+        return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, initial),
+            Devices = [new RuntimeDeviceOptions { Device = initial, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+            HardwareRecoverer = recoverer,
+            DeviceDiscoverer = discoverer,
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+    }
+
+    [Fact]
+    public async Task Runtime_DeviceDiscovery_AttachesNewDeviceAndBumpsTopology()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var primary = CreateDevice();
+        var discovered = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        int discoverCalls = 0;
+        string? seenPath = null;
+        var logs = new List<string>();
+        IReadOnlyList<RuntimeDeviceOptions> Discover(string? path)
+        {
+            Interlocked.Increment(ref discoverCalls);
+            seenPath = path;
+            return [new RuntimeDeviceOptions { Device = discovered, Layout = layout }];
+        }
+
+        await using var runtime = CreateDiscoverableRuntime(layout, state, primary, Discover, logs);
+        var epochs = new List<int>();
+        var changes = new List<RuntimeDeviceStateChange>();
+        runtime.DevicesChanged += e => { lock (epochs) epochs.Add(e); };
+        runtime.DeviceStateChanged += c => { lock (changes) changes.Add(c); };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => primary.SoftwareStreaming, 2000));
+        int epoch0 = runtime.TopologyEpoch;
+
+        const string arrivalPath = @"\\?\hid#vid_046d&pid_c900#1";
+        runtime.NotifyDeviceDiscovery(arrivalPath);
+        Assert.True(await WaitUntil(() => runtime.GetDeviceViews().Count == 2 && discovered.SoftwareStreaming && discovered.SubmitCalls > 0, 3000));
+
+        Assert.Equal(1, Volatile.Read(ref discoverCalls));
+        Assert.Equal(arrivalPath, seenPath);
+        Assert.Equal((epoch0 + 1) & 0xFF, runtime.TopologyEpoch);
+        int[] epochSnapshot;
+        lock (epochs) epochSnapshot = [.. epochs];
+        Assert.Equal(new[] { (epoch0 + 1) & 0xFF }, epochSnapshot);
+        RuntimeDeviceStateChange[] changeSnapshot;
+        lock (changes) changeSnapshot = [.. changes];
+        Assert.Contains(changeSnapshot, c => c.DeviceKey == discovered.Key.Value && c.Reason == "attached" && c.Attached && !c.Faulted);
+        var views = runtime.GetDeviceViews();
+        Assert.Equal(discovered.Key.Value, views[1].DeviceKey);
+        Assert.True(views[1].Attached);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_DeviceDiscovery_SkipsAlreadyAttachedDeviceWithoutTopologyChange()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var primary = CreateDevice();
+        var duplicate = new FakeLightingDevice(key: primary.Key.Value);
+        int discoverCalls = 0;
+        var logs = new List<string>();
+        IReadOnlyList<RuntimeDeviceOptions> Discover(string? path)
+        {
+            Interlocked.Increment(ref discoverCalls);
+            return [new RuntimeDeviceOptions { Device = duplicate, Layout = layout }];
+        }
+
+        await using var runtime = CreateDiscoverableRuntime(layout, state, primary, Discover, logs);
+        int topologyEvents = 0;
+        int stateEvents = 0;
+        runtime.DevicesChanged += _ => Interlocked.Increment(ref topologyEvents);
+        runtime.DeviceStateChanged += _ => Interlocked.Increment(ref stateEvents);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => primary.SoftwareStreaming && primary.SubmitCalls > 0, 2000));
+        int epoch0 = runtime.TopologyEpoch;
+        int primarySubmits = primary.SubmitCalls;
+
+        runtime.NotifyDeviceDiscovery();
+        Assert.True(await WaitUntil(() => duplicate.Disposed, 2000));
+
+        Assert.Equal(1, Volatile.Read(ref discoverCalls));
+        Assert.Equal(epoch0, runtime.TopologyEpoch);
+        Assert.Equal(0, Volatile.Read(ref topologyEvents));
+        Assert.Equal(0, Volatile.Read(ref stateEvents));
+        Assert.Single(runtime.GetDeviceViews());
+        Assert.True(primary.SoftwareStreaming);
+        Assert.True(await WaitUntil(() => primary.SubmitCalls > primarySubmits, 2000));
+        Assert.False(duplicate.SoftwareStreaming);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_DeviceDiscovery_ReattachesDetachedSlotWithoutTopologyChange()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var primary = CreateDevice();
+        var replacement = new FakeLightingDevice(key: primary.Key.Value);
+        var logs = new List<string>();
+        IReadOnlyList<RuntimeDeviceOptions> Discover(string? path) => [new RuntimeDeviceOptions { Device = replacement, Layout = layout }];
+
+        await using var runtime = CreateDiscoverableRuntime(layout, state, primary, Discover, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => primary.SoftwareStreaming, 2000));
+        int epoch0 = runtime.TopologyEpoch;
+        Assert.True(runtime.DetachDevice(primary.Key.Value));
+        Assert.False(runtime.GetDeviceViews()[0].Attached);
+        Assert.Equal(epoch0, runtime.TopologyEpoch);
+        int topologyEvents = 0;
+        runtime.DevicesChanged += _ => Interlocked.Increment(ref topologyEvents);
+
+        runtime.NotifyDeviceDiscovery();
+        Assert.True(await WaitUntil(() => runtime.GetDeviceViews()[0].Attached && replacement.SoftwareStreaming && replacement.SubmitCalls > 0, 3000));
+
+        Assert.Equal(epoch0, runtime.TopologyEpoch);
+        Assert.Equal(0, Volatile.Read(ref topologyEvents));
+        Assert.True(runtime.GetDeviceViews()[0].Attached);
+        Assert.False(runtime.GetDeviceViews()[0].Faulted);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_DeviceDiscovery_IsolatesDiscovererFailureAndDuplicates()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var primary = CreateDevice();
+        var first = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        var second = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        int discoverCalls = 0;
+        var logs = new List<string>();
+        IReadOnlyList<RuntimeDeviceOptions> Discover(string? path)
+        {
+            if (Interlocked.Increment(ref discoverCalls) == 1) throw new InvalidOperationException("boom");
+            return
+            [
+                new RuntimeDeviceOptions { Device = first, Layout = layout },
+                new RuntimeDeviceOptions { Device = second, Layout = layout },
+                new RuntimeDeviceOptions { Device = null, Layout = layout },
+            ];
+        }
+
+        await using var runtime = CreateDiscoverableRuntime(layout, state, primary, Discover, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => primary.SoftwareStreaming, 2000));
+        int epoch0 = runtime.TopologyEpoch;
+
+        runtime.NotifyDeviceDiscovery();
+        Assert.True(await WaitUntil(() => Snapshot(logs).Any(l => l.Contains("设备发现异常", StringComparison.Ordinal)), 2000));
+        Assert.Single(runtime.GetDeviceViews());
+        Assert.Equal(epoch0, runtime.TopologyEpoch);
+        int primarySubmits = primary.SubmitCalls;
+        Assert.True(await WaitUntil(() => primary.SubmitCalls > primarySubmits, 2000));
+
+        runtime.NotifyDeviceDiscovery();
+        Assert.True(await WaitUntil(() => runtime.GetDeviceViews().Count == 2 && first.SoftwareStreaming, 3000));
+        Assert.True(await WaitUntil(() => second.Disposed, 2000));
+        Assert.False(second.SoftwareStreaming);
+        Assert.Equal((epoch0 + 1) & 0xFF, runtime.TopologyEpoch);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_RemoveDevice_BumpsTopologyAndStopsSlotOutput()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var primary = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
+        var aux = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+        var logs = new List<string>();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DocumentForDevices((primary, layout), (aux, layout)),
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = primary, Layout = layout },
+                new RuntimeDeviceOptions { Device = aux, Layout = layout },
+            ],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+        var epochs = new List<int>();
+        runtime.DevicesChanged += e => { lock (epochs) epochs.Add(e); };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => primary.SoftwareStreaming && aux.SoftwareStreaming, 2000));
+        int epoch0 = runtime.TopologyEpoch;
+
+        Assert.True(runtime.RemoveDevice(aux.Key.Value));
+        Assert.True(await WaitUntil(() => runtime.GetDeviceViews().Count == 1, 1000));
+        Assert.Equal((epoch0 + 1) & 0xFF, runtime.TopologyEpoch);
+        int[] epochSnapshot;
+        lock (epochs) epochSnapshot = [.. epochs];
+        Assert.Equal(new[] { (epoch0 + 1) & 0xFF }, epochSnapshot);
+        Assert.Single(runtime.GetDeviceViews());
+        Assert.False(aux.SoftwareStreaming);
+        Assert.False(runtime.RemoveDevice(aux.Key.Value));
+        Assert.Equal((epoch0 + 1) & 0xFF, runtime.TopologyEpoch);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_DeviceDiscovery_ReplacesVirtualPlaceholder()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var state = WaveLayerState(15, 0);
+        var doc = new LightingStateDocument
+        {
+            Global = new GlobalLightingState { RunMode = RunMode.ActiveSoftware, TargetFps = 15 },
+        };
+        doc.Devices["default"] = new DeviceLightingState
+        {
+            LayoutId = layout.Id,
+            Brightness = 0.4,
+            Layers = state.Layers,
+        };
+        var discovered = new FakeLightingDevice(key: "hid:FAKE:0009:0:0");
+        var logs = new List<string>();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+            DeviceDiscoverer = _ => [new RuntimeDeviceOptions { Device = discovered, Layout = layout }],
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+        runtime.Start();
+        await Task.Delay(100);
+        int epoch0 = runtime.TopologyEpoch;
+
+        runtime.NotifyDeviceDiscovery();
+        Assert.True(await WaitUntil(() => discovered.SoftwareStreaming && runtime.GetDeviceViews().Count == 1, 3000));
+
+        Assert.Equal((epoch0 + 1) & 0xFF, runtime.TopologyEpoch);
+        var view = runtime.GetDeviceViews()[0];
+        Assert.Equal(discovered.Key.Value, view.DeviceKey);
+        Assert.True(view.Attached);
+        Assert.Equal(0.4, view.State.Brightness, 6);
+        await runtime.StopAsync();
+    }
+
     [Fact]
     public async Task Runtime_NotifyHardwareChanged_TriggersRecoveryOnce()
     {

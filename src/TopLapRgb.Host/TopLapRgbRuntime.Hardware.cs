@@ -306,6 +306,7 @@ public sealed partial class TopLapRgbRuntime
                     break;
                 }
                 HardwareRecoveryResult? result = null;
+                await _deviceAccessGate.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
                     result = _hardwareRecoverer!(previous);
@@ -313,6 +314,10 @@ public sealed partial class TopLapRgbRuntime
                 catch (Exception ex)
                 {
                     lastError = ex.GetType().Name + " " + ex.Message;
+                }
+                finally
+                {
+                    _deviceAccessGate.Release();
                 }
                 if (result is { Device: not null })
                 {
@@ -503,5 +508,122 @@ public sealed partial class TopLapRgbRuntime
     {
         Interlocked.Exchange(ref _frameNowRequested, 1);
         RequestWake();
+    }
+
+    private void TryStartDiscovery()
+    {
+        if (_deviceDiscoverer == null) return;
+        var token = _loopCts.Token;
+        if (token.IsCancellationRequested) return;
+        bool start;
+        string? path;
+        lock (_gate)
+        {
+            start = _discoveryPending && !_discoveryRunning && !_stopping;
+            path = _discoveryPath;
+            if (start)
+            {
+                _discoveryPending = false;
+                _discoveryPath = null;
+                _discoveryRunning = true;
+            }
+        }
+        if (start) _discoveryTask = Task.Run(() => DiscoveryLoopAsync(token, path), CancellationToken.None);
+    }
+
+    private async Task DiscoveryLoopAsync(CancellationToken token, string? path)
+    {
+        IReadOnlyList<RuntimeDeviceOptions>? discovered = null;
+        try
+        {
+            await _deviceAccessGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (!token.IsCancellationRequested && !_stopping)
+                {
+                    try { discovered = _deviceDiscoverer!(path); }
+                    catch (Exception ex) { Report("设备发现异常：" + ex.GetType().Name + " " + ex.Message); }
+                }
+            }
+            finally
+            {
+                _deviceAccessGate.Release();
+            }
+            if (token.IsCancellationRequested)
+            {
+                DisposeDiscovered(discovered);
+                return;
+            }
+            IntegrateDiscovered(discovered);
+        }
+        catch (OperationCanceledException)
+        {
+            DisposeDiscovered(discovered);
+        }
+        finally
+        {
+            bool rerun;
+            lock (_gate)
+            {
+                _discoveryRunning = false;
+                rerun = _discoveryPending && !_stopping;
+            }
+            if (rerun) RequestWake();
+        }
+    }
+
+    private void IntegrateDiscovered(IReadOnlyList<RuntimeDeviceOptions>? discovered)
+    {
+        if (discovered == null || discovered.Count == 0) return;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var option in discovered)
+        {
+            ILightingDevice? device = option.Device;
+            if (device == null) continue;
+            string key = device.Key.Value;
+            if (!seen.Add(key))
+            {
+                DisposeQuietly(device);
+                continue;
+            }
+            try
+            {
+                DeviceSlot? existing;
+                lock (_gate) existing = FindSlotByKeyLocked(key);
+                if (existing != null)
+                {
+                    bool replace;
+                    lock (existing.HwGate)
+                        replace = existing.Device == null || (existing.Faulted && _hardwareRecoverer == null);
+                    if (!replace)
+                    {
+                        DisposeQuietly(device);
+                        continue;
+                    }
+                }
+                if (AttachDevice(device, option.Layout, option.LeaseWarning ?? ""))
+                    Report($"发现设备 {device.DriverId}（{key}）");
+                else
+                    DisposeQuietly(device);
+            }
+            catch (Exception ex)
+            {
+                Report("设备接入异常：" + ex.GetType().Name + " " + ex.Message);
+                DisposeQuietly(device);
+            }
+        }
+    }
+
+    private static void DisposeDiscovered(IReadOnlyList<RuntimeDeviceOptions>? discovered)
+    {
+        if (discovered == null) return;
+        foreach (var option in discovered) DisposeQuietly(option.Device);
+    }
+
+    private static void DisposeQuietly(ILightingDevice? device)
+    {
+        if (device == null) return;
+        try { device.Dispose(); }
+        catch { }
     }
 }

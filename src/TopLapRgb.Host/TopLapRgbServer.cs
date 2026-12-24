@@ -27,6 +27,7 @@ public sealed class TopLapRgbServerOptions
     public HotkeyConfig? Hotkeys { get; init; }
     public Action<HotkeyConfig>? HotkeysChanged { get; init; }
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
     public Func<string, bool>? InterfacePathFilter { get; init; }
     public Action<LightingStateDocument>? StateChanged { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
@@ -107,6 +108,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             Log = Report,
             FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
             HardwareRecoverer = options.HardwareRecoverer,
+            DeviceDiscoverer = options.DeviceDiscoverer,
             StatePersistAsync = options.StatePersistAsync,
         });
         _runtime.FrameRendered += OnFrameRendered;
@@ -201,13 +203,14 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
 
     private void StartDeviceChangeMonitor()
     {
-        if (_options.HardwareRecoverer == null) return;
+        if (_options.HardwareRecoverer == null && _options.DeviceDiscoverer == null) return;
         var monitor = new HidDeviceChangeMonitor
         {
             InterfacePathFilter = _options.InterfacePathFilter,
             Log = Report,
         };
         monitor.DeviceArrived += _runtime.NotifyHardwareChanged;
+        if (_options.DeviceDiscoverer != null) monitor.InterfaceArrived += path => _runtime.NotifyDeviceDiscovery(path);
         if (monitor.Start())
         {
             _deviceChanges = monitor;

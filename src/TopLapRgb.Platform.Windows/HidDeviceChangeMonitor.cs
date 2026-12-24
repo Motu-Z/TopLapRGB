@@ -23,6 +23,9 @@ public sealed class HidDeviceChangeMonitor : IDisposable
     private readonly object _gate = new();
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly ArrivalDebounceWindow _debounce = new(DebounceMilliseconds);
+    private bool _pendingAny;
+    private bool _pendingFiltered;
+    private string _pendingPath = "";
     private Thread? _thread;
     private IntPtr _window;
     private IntPtr _notification;
@@ -30,7 +33,11 @@ public sealed class HidDeviceChangeMonitor : IDisposable
     private volatile bool _started;
     private bool _disposed;
 
+    /// <summary>通过 InterfacePathFilter 的设备到达事件。</summary>
     public event Action? DeviceArrived;
+
+    /// <summary>任意 HID 接口到达事件（不受 InterfacePathFilter 限制），入参为接口路径（可能为空串）。</summary>
+    public event Action<string>? InterfaceArrived;
 
     /// <summary>接口路径过滤谓词；返回 false 的设备到达通知被忽略，null 时不过滤。</summary>
     public Func<string, bool>? InterfacePathFilter { get; set; }
@@ -141,8 +148,7 @@ public sealed class HidDeviceChangeMonitor : IDisposable
     {
         if (msg == WmDeviceChange)
         {
-            if (wParam.ToInt64() == DbtDeviceArrival && IsInterfaceNotification(lParam) && AcceptInterfaceNotification(lParam))
-                OnDeviceArrival(hwnd);
+            if (wParam.ToInt64() == DbtDeviceArrival && IsInterfaceNotification(lParam)) OnDeviceArrival(hwnd, lParam);
             return IntPtr.Zero;
         }
         if (msg == WmTimer)
@@ -172,11 +178,12 @@ public sealed class HidDeviceChangeMonitor : IDisposable
         return header.DeviceType == DbtDevTypDeviceInterface;
     }
 
-    internal bool AcceptInterfaceNotification(IntPtr lParam)
+    internal bool AcceptInterfaceNotification(IntPtr lParam) => AcceptPath(ReadInterfacePath(lParam));
+
+    private bool AcceptPath(string? path)
     {
         var filter = InterfacePathFilter;
         if (filter == null) return true;
-        string? path = ReadInterfacePath(lParam);
         if (string.IsNullOrEmpty(path))
         {
             Log?.Invoke("设备到达通知缺少接口路径，按放行处理");
@@ -200,8 +207,13 @@ public sealed class HidDeviceChangeMonitor : IDisposable
         return Marshal.PtrToStringUni(IntPtr.Add(lParam, DeviceNameOffset));
     }
 
-    private void OnDeviceArrival(IntPtr hwnd)
+    private void OnDeviceArrival(IntPtr hwnd, IntPtr lParam)
     {
+        string path = ReadInterfacePath(lParam) ?? "";
+        bool accepted = AcceptPath(path);
+        _pendingAny = true;
+        if (accepted) _pendingFiltered = true;
+        _pendingPath = path;
         _debounce.Record(Environment.TickCount64);
         SetTimer(hwnd, TimerId, DebounceMilliseconds, IntPtr.Zero);
     }
@@ -215,7 +227,26 @@ public sealed class HidDeviceChangeMonitor : IDisposable
             return;
         }
         KillTimer(hwnd, TimerId);
-        DeviceArrived?.Invoke();
+        bool any = _pendingAny;
+        bool filtered = _pendingFiltered;
+        string path = _pendingPath;
+        _pendingAny = false;
+        _pendingFiltered = false;
+        _pendingPath = "";
+        if (filtered) RaiseDeviceArrived();
+        if (any) RaiseInterfaceArrived(path);
+    }
+
+    private void RaiseDeviceArrived()
+    {
+        try { DeviceArrived?.Invoke(); }
+        catch (Exception ex) { Log?.Invoke("设备到达处理异常：" + ex.GetType().Name + " " + ex.Message); }
+    }
+
+    private void RaiseInterfaceArrived(string path)
+    {
+        try { InterfaceArrived?.Invoke(path); }
+        catch (Exception ex) { Log?.Invoke("设备到达处理异常：" + ex.GetType().Name + " " + ex.Message); }
     }
 
     private void CleanupNotification()

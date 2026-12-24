@@ -42,6 +42,8 @@ public sealed class TopLapRgbRuntimeOptions
     public Action<string>? Log { get; init; }
     public Func<bool>? FrameDemand { get; init; }
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
+    /// <summary>运行期新到达设备发现回调：返回当前可挂载的设备列表（已存在/已连接的由运行时过滤）。</summary>
+    public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public KeyOverrideStore? KeyOverrideStore { get; init; }
 }
@@ -133,6 +135,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private Win32GlobalHotkeySource? _ownedGlobalHotkeySource;
     private readonly Func<bool>? _frameDemand;
     private readonly Func<ILightingDevice, HardwareRecoveryResult?>? _hardwareRecoverer;
+    private readonly Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? _deviceDiscoverer;
+    private readonly SemaphoreSlim _deviceAccessGate = new(1, 1);
     private readonly FrameCachedAudioSource? _audioCache;
     private readonly FrameCachedScreenSource? _screenCache;
     private readonly IAudioCaptureControl? _audioControl;
@@ -163,6 +167,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private LightingStateDocument _document; // _gate
     private PowerEnv _powerEnv = PowerEnv.AC; // _gate
     private int _topologyEpoch; // _gate，u8 回绕
+    private bool _discoveryPending; // _gate
+    private bool _discoveryRunning; // _gate
+    private string? _discoveryPath; // _gate
+    private Task? _discoveryTask; // _gate
     private Task? _loopTask;
     private double _nextFrame; // _gate
     private volatile bool _hardwareSuspended; // 由全局生命周��方法在 _gate 内设置；硬件路径只读
@@ -198,6 +206,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         if (options.Log != null) Log += options.Log;
         _frameDemand = options.FrameDemand;
         _hardwareRecoverer = options.HardwareRecoverer;
+        _deviceDiscoverer = options.DeviceDiscoverer;
         _telemetry = options.Telemetry;
         _audioCache = options.Audio != null ? new FrameCachedAudioSource(options.Audio) : null;
         _screenCache = options.Screen != null ? new FrameCachedScreenSource(options.Screen) : null;
@@ -647,6 +656,19 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
         }
         if (any) RequestWake();
+    }
+
+    /// <summary>任意 HID 到达后触发新设备发现；发现任务与恢复任务串行访问驱动。</summary>
+    public void NotifyDeviceDiscovery(string? path = null)
+    {
+        if (_deviceDiscoverer == null) return;
+        lock (_gate)
+        {
+            if (_stopping) return;
+            _discoveryPending = true;
+            _discoveryPath = path;
+        }
+        RequestWake();
     }
 
     private LinearRgba[]? SnapshotSoftwareFrame(DeviceSlot slot)
@@ -1191,6 +1213,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         lock (_gate)
         {
             var existing = FindSlotByKeyLocked(device.Key.Value);
+            if (existing == null && _slots.Count == 1 && _slots[0].Device == null
+                && string.Equals(_slots[0].Key, DefaultDeviceKey, StringComparison.Ordinal)
+                && !string.Equals(device.Key.Value, DefaultDeviceKey, StringComparison.Ordinal))
+            {
+                // 虚拟画布占位槽由首个真实设备接管，不保留空的 default 槽。
+                _slots.Clear();
+            }
             if (existing != null)
             {
                 if (existing.Layout.Leds.Length != layout.Leds.Length || !string.Equals(existing.Layout.Id, layout.Id, StringComparison.Ordinal))
@@ -1324,11 +1353,19 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             try { await recovery.ConfigureAwait(false); }
             catch { }
         }
+        Task? discovery;
+        lock (_gate) discovery = _discoveryTask;
+        if (discovery != null)
+        {
+            try { await discovery.ConfigureAwait(false); }
+            catch { }
+        }
         StopHardware(handBack: true);
         await DrainStatePersistAsync().ConfigureAwait(false);
         _loopCts.Dispose();
         _wake.Dispose();
         _hotkeyGate.Dispose();
+        _deviceAccessGate.Dispose();
     }
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
@@ -1360,6 +1397,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     {
         delaySeconds = PollIntervalSeconds;
         TryStartRecovery();
+        TryStartDiscovery();
         DrainDeviceStateEvents();
         double now = _clock.Elapsed.TotalSeconds;
         if (!_inputQueue.IsEmpty)

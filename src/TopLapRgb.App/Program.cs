@@ -201,6 +201,7 @@ internal static class Program
         string? deviceMessage = deviceMessages.Count > 0 ? string.Join("；", deviceMessages) : null;
         string leaseWarning = string.Join("; ", opened.Select(o => o.LeaseWarning).Where(w => w.Length > 0).Distinct());
         var activeDevices = opened.Select(o => o.Device).ToList();
+        object activeDevicesGate = new();
 
         string statePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -247,7 +248,50 @@ internal static class Program
         if (deviceOptions.Count == 0)
             deviceOptions.Add(new RuntimeDeviceOptions { Device = null, Layout = layout });
 
-        var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        TopLapRgbServer? server = null;
+        IReadOnlyList<RuntimeDeviceOptions> DiscoverDevices(string? path)
+        {
+            var known = new HashSet<string>(StringComparer.Ordinal);
+            var currentServer = server;
+            if (currentServer != null)
+            {
+                foreach (var view in currentServer.Runtime.GetDeviceViews())
+                    if (view.Attached) known.Add(view.DeviceKey);
+            }
+            var found = new List<RuntimeDeviceOptions>();
+            foreach (var entry in drivers)
+            {
+                // EC Logo 不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
+                if (entry is EcLogoDriverEntry) continue;
+                if (entry is TongfangDriverEntry tongfang && !string.IsNullOrEmpty(path) && !tongfang.InterfacePathFilter(path)) continue;
+                var candidates = new List<ILightingDevice>();
+                entry.TryOpen(layout, candidates, out _);
+                string warning = entry.LeaseWarning ?? "";
+                foreach (var candidate in candidates)
+                {
+                    if (!known.Add(candidate.Key.Value))
+                    {
+                        try { candidate.Dispose(); } catch { }
+                        continue;
+                    }
+                    lock (activeDevicesGate)
+                    {
+                        activeDevices.RemoveAll(d => string.Equals(d.Key.Value, candidate.Key.Value, StringComparison.Ordinal));
+                        activeDevices.Add(candidate);
+                    }
+                    found.Add(new RuntimeDeviceOptions
+                    {
+                        Device = candidate,
+                        Layout = SelectDeviceLayout(candidate, layout),
+                        Firmware = candidate.Firmware,
+                        LeaseWarning = warning,
+                    });
+                }
+            }
+            return found;
+        }
+
+        server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             State = document,
             Devices = deviceOptions,
@@ -297,19 +341,24 @@ internal static class Program
                             candidate.Dispose();
                     }
                     if (match == null) continue;
-                    int index = activeDevices.FindIndex(d => string.Equals(d.Key.Value, failedKey, StringComparison.Ordinal));
-                    if (index >= 0) activeDevices[index] = match;
-                    else activeDevices.Add(match);
+                    lock (activeDevicesGate)
+                    {
+                        activeDevices.RemoveAll(d => string.Equals(d.Key.Value, failedKey, StringComparison.Ordinal));
+                        activeDevices.Add(match);
+                    }
                     return new HardwareRecoveryResult(match);
                 }
                 return null;
             },
+            DeviceDiscoverer = DiscoverDevices,
         });
 
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void HandBackNow()
         {
-            foreach (var current in activeDevices)
+            ILightingDevice[] snapshot;
+            lock (activeDevicesGate) snapshot = activeDevices.ToArray();
+            foreach (var current in snapshot)
             {
                 try
                 {
@@ -356,7 +405,9 @@ internal static class Program
             try { powerNotification?.Dispose(); } catch { }
             HandBackNow();
             await server.StopAsync().ConfigureAwait(false);
-            foreach (var current in activeDevices)
+            ILightingDevice[] remaining;
+            lock (activeDevicesGate) remaining = activeDevices.ToArray();
+            foreach (var current in remaining)
             {
                 try { current.Dispose(); } catch { }
             }

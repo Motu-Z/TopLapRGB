@@ -223,6 +223,34 @@ public class WindowsPlatformTests
         }
     }
 
+    [Fact]
+    public async Task HidDeviceChangeMonitor_InterfaceArrivedFiresForUnfilteredHidArrival()
+    {
+        using var monitor = new HidDeviceChangeMonitor
+        {
+            InterfacePathFilter = path => path.Contains("vid_048d", StringComparison.OrdinalIgnoreCase),
+        };
+        int filteredArrivals = 0;
+        var any = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        monitor.DeviceArrived += () => Interlocked.Increment(ref filteredArrivals);
+        monitor.InterfaceArrived += path => any.TrySetResult(path);
+        Assert.True(monitor.Start(), monitor.LastError);
+
+        IntPtr other = AllocInterfaceNotification(@"\\?\hid#vid_046d&pid_c52b#1");
+        try
+        {
+            PostDeviceArrival(monitor.WindowHandle, other);
+            string path = await any.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(@"\\?\hid#vid_046d&pid_c52b#1", path);
+            await Task.Delay(100);
+            Assert.Equal(0, Volatile.Read(ref filteredArrivals));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(other);
+        }
+    }
+
     private static IntPtr AllocInterfaceNotification(string path)
     {
         const int headerSize = 28; // dbcc_size + dbcc_devicetype + dbcc_reserved + dbcc_classguid
