@@ -27,6 +27,7 @@ public class HostRuntimeTests
                 UseGlobalInput = state.UseGlobalInput,
                 IdleTimeoutSeconds = state.IdleTimeoutSeconds,
                 IdleFadeSeconds = state.IdleFadeSeconds,
+                WakeFadeSeconds = 0,
                 DcPolicy = state.DcPolicy,
                 DcMaxFps = state.DcMaxFps,
                 DcBrightnessCap = state.DcBrightnessCap,
@@ -2928,7 +2929,7 @@ public class HostRuntimeTests
         var state = WaveLayerState(15, 0);
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { RunMode = RunMode.ActiveSoftware, TargetFps = 15 },
+            Global = new GlobalLightingState { RunMode = RunMode.ActiveSoftware, TargetFps = 15, WakeFadeSeconds = 0 },
         };
         doc.Devices["default"] = new DeviceLightingState
         {
@@ -4173,7 +4174,7 @@ public class HostRuntimeTests
 
     private static LightingStateDocument DocumentForDevices(params (ILightingDevice Device, KeyboardLayout Layout)[] devices)
     {
-        var doc = new LightingStateDocument { Global = new GlobalLightingState() };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0 } };
         foreach (var (device, layout) in devices)
         {
             doc.Devices[device.Key.Value] = new DeviceLightingState
@@ -4629,7 +4630,7 @@ public class HostRuntimeTests
     {
         var layout = TestLayouts.Generic();
         var device = new FakeLightingDevice(key: "hid:FAKE:0001:0:0");
-        var doc = new LightingStateDocument { Global = new GlobalLightingState { TargetFps = 20 } };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { TargetFps = 20, WakeFadeSeconds = 0 } };
         doc.Devices["default"] = new DeviceLightingState
         {
             LayoutId = layout.Id,
@@ -4664,7 +4665,7 @@ public class HostRuntimeTests
     public async Task Runtime_VirtualCanvasSlot_RendersWithoutHardware()
     {
         var layout = TestLayouts.Generic();
-        var doc = new LightingStateDocument { Global = new GlobalLightingState() };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0 } };
         doc.Devices["default"] = new DeviceLightingState
         {
             LayoutId = layout.Id,

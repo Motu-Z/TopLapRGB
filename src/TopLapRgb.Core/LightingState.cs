@@ -11,7 +11,8 @@ public sealed class GlobalLightingState
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
-    public int IdleFadeSeconds { get; set; } = 1;
+    public int IdleFadeSeconds { get; set; } = 2;
+    public int WakeFadeSeconds { get; set; } = 2;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;
@@ -63,7 +64,8 @@ public sealed class LightingState
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
-    public int IdleFadeSeconds { get; set; } = 1;
+    public int IdleFadeSeconds { get; set; } = 2;
+    public int WakeFadeSeconds { get; set; } = 2;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
     public int DcMaxFps { get; set; } = 15;
     public double DcBrightnessCap { get; set; } = 0.5;

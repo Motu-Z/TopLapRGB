@@ -194,11 +194,34 @@
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gIdleFade')}</span>
               <div class="segmented" data-cols="4">
-                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 0} onclick={() => store.global.idleFade = 0}>{store.t('fadeOff')}</button>
-                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 1} onclick={() => store.global.idleFade = 1}>1s</button>
-                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 2} onclick={() => store.global.idleFade = 2}>2s</button>
-                <button type="button" class="seg-pill" class:is-current={store.global.idleFade === 5} onclick={() => store.global.idleFade = 5}>5s</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleFadeCustom && store.global.idleFade === 0} onclick={() => { store.global.idleFadeCustom = false; store.global.idleFade = 0; }}>{store.t('fadeOff')}</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleFadeCustom && store.global.idleFade === 2} onclick={() => { store.global.idleFadeCustom = false; store.global.idleFade = 2; }}>2s</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleFadeCustom && store.global.idleFade === 5} onclick={() => { store.global.idleFadeCustom = false; store.global.idleFade = 5; }}>5s</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.idleFadeCustom} onclick={() => store.global.idleFadeCustom = true}>{store.t('custom')}</button>
               </div>
+            </div>
+            <div class="g-row" hidden={!store.global.idleFadeCustom}>
+              <span class="insp-label">{store.t('gCustomFade')}</span>
+              <span class="num-field">
+                <input type="number" min="1" max="60" step="1" bind:value={store.global.idleFade} aria-label={store.t('gCustomFade')} />
+                <span class="num-unit">{store.t('secondsUnit')}</span>
+              </span>
+            </div>
+            <div class="g-row stack" style="margin-top:8px">
+              <span class="insp-label">{store.t('gWakeFade')}</span>
+              <div class="segmented" data-cols="4">
+                <button type="button" class="seg-pill" class:is-current={!store.global.wakeFadeCustom && store.global.wakeFade === 0} onclick={() => { store.global.wakeFadeCustom = false; store.global.wakeFade = 0; }}>{store.t('fadeOff')}</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.wakeFadeCustom && store.global.wakeFade === 2} onclick={() => { store.global.wakeFadeCustom = false; store.global.wakeFade = 2; }}>2s</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.wakeFadeCustom && store.global.wakeFade === 5} onclick={() => { store.global.wakeFadeCustom = false; store.global.wakeFade = 5; }}>5s</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.wakeFadeCustom} onclick={() => store.global.wakeFadeCustom = true}>{store.t('custom')}</button>
+              </div>
+            </div>
+            <div class="g-row" hidden={!store.global.wakeFadeCustom}>
+              <span class="insp-label">{store.t('gCustomWakeFade')}</span>
+              <span class="num-field">
+                <input type="number" min="1" max="60" step="1" bind:value={store.global.wakeFade} aria-label={store.t('gCustomWakeFade')} />
+                <span class="num-unit">{store.t('secondsUnit')}</span>
+              </span>
             </div>
           </div>
 
