@@ -1,7 +1,7 @@
 import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
@@ -11,8 +11,11 @@ import type {
   IdleBehavior, SyncMode, ThemePref, UIRunMode, ViewId, WireLayerState,
   QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
-const QUICK_MENU_ALL: QuickMenuItemId[] = ['outputMode', 'brightness', 'speed', 'targetFps', 'idle', 'idleFade', 'wakeFade', 'batMode', 'batLimits'];
-const QUICK_MENU_SIMPLE: QuickMenuItemId[] = ['outputMode', 'brightness', 'speed', 'targetFps', 'idle', 'batMode'];
+const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'battery'];
+const QUICK_MENU_PRESETS: Record<'compact' | 'detailed', Record<QuickMenuItemId, boolean>> = {
+  compact: { device: false, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: false, wakeFade: false, battery: true },
+  detailed: { device: true, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: true, wakeFade: true, battery: true },
+};
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
 const BLEND_FROM_WIRE: Record<string, BlendMode> = { Normal: 'normal', Add: 'add', Screen: 'screen', Multiply: 'multiply' };
@@ -117,7 +120,7 @@ export interface CustomPreset {
   }[];
 }
 
-export type SettingsTab = 'general' | 'input' | 'firmware' | 'sources' | 'data' | 'about';
+export type SettingsTab = 'general' | 'output' | 'devices' | 'input' | 'sources' | 'firmware' | 'config' | 'about';
 export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
 
 export interface GlobalHotkeyBinding {
@@ -210,8 +213,8 @@ class AppStore {
   quickMenuMode = $state<QuickMenuMode>((() => {
     try {
       const m = localStorage.getItem('tlr.quickMenuMode');
-      return m === 'detailed' || m === 'custom' ? m : 'simple';
-    } catch { return 'simple'; }
+      return m === 'detailed' || m === 'custom' ? m : 'compact';
+    } catch { return 'compact'; }
   })());
   quickMenuItems = $state<QuickMenuItemId[]>((() => {
     try {
@@ -221,7 +224,7 @@ class AppStore {
         if (Array.isArray(parsed)) return parsed.filter((k): k is QuickMenuItemId => QUICK_MENU_ALL.includes(k as QuickMenuItemId));
       }
     } catch { /* ignore */ }
-    return [...QUICK_MENU_SIMPLE];
+    return QUICK_MENU_ALL.filter((k) => QUICK_MENU_PRESETS.compact[k]);
   })());
   customZones = $state<CustomZone[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
@@ -330,21 +333,44 @@ class AppStore {
   private confirmedGlobalJson = '';
   private confirmedDeviceJson = new Map<string, string>();
   private pendingGlobalJson = '';
-  private pendingDeviceKey = '';
-  private pendingDeviceJson = '';
+  private pendingDeviceJsons = new Map<string, string>();
 
   get active(): DeviceUi | undefined {
     return this.devices.find((d) => d.deviceKey === this.activeKey) ?? this.devices[0];
   }
   get activeDeviceKey(): string { return this.active?.deviceKey ?? ''; }
+  get primary(): DeviceUi | undefined {
+    return this.devices.find((d) => d.deviceKey === this.primaryDeviceKey) ?? this.active ?? this.devices[0];
+  }
+  isLinked(d: DeviceUi): boolean {
+    return this.devices.length > 1 && !!this.primaryDeviceKey && d.deviceKey !== this.primaryDeviceKey && d.syncMode === 'linked';
+  }
+  get activeLinked(): boolean {
+    const a = this.active;
+    return !!a && this.isLinked(a);
+  }
+  /** 跟随主控的辅助设备展示主控的图层栈，其余情况用自身。 */
+  get layerSource(): DeviceUi | undefined {
+    const a = this.active;
+    if (!a) return undefined;
+    if (this.isLinked(a)) {
+      const p = this.devices.find((d) => d.deviceKey === this.primaryDeviceKey);
+      if (p) return p;
+    }
+    return a;
+  }
+  get canEditActive(): boolean {
+    const a = this.active;
+    return !!a && !this.isLinked(a) && a.enabled && this.runMode === 'ActiveSoftware';
+  }
   get devIdx(): number { return this.active?.devIdx ?? 0; }
   get layout(): Layout | null { return this.active?.layout ?? null; }
   get keys(): KeyGeom[] { return this.active?.keys ?? []; }
   get canvasH(): number { return this.active?.canvasH ?? 506; }
-  get layers(): LayerState[] { return this.active?.layers ?? []; }
-  set layers(v: LayerState[]) { const a = this.active; if (a) a.layers = v; }
-  get selectedId(): number { return this.active?.selectedId ?? 0; }
-  set selectedId(v: number) { const a = this.active; if (a) a.selectedId = v; }
+  get layers(): LayerState[] { return this.layerSource?.layers ?? this.active?.layers ?? []; }
+  set layers(v: LayerState[]) { const s = this.layerSource ?? this.active; if (s) s.layers = v; }
+  get selectedId(): number { return this.layerSource?.selectedId ?? 0; }
+  set selectedId(v: number) { const s = this.layerSource ?? this.active; if (s) s.selectedId = v; }
   get brightness(): number { return this.active?.brightness ?? 1; }
   set brightness(v: number) { const a = this.active; if (a) a.brightness = clamp(Number(v) || 0, 0, 1); }
   get deviceBrightnessPercent(): number { return Math.round(this.brightness * 100); }
@@ -353,7 +379,7 @@ class AppStore {
   set masterBrightness(v: number) { const n = Number(v); this._masterBrightness = clamp(Math.round(Number.isFinite(n) ? n : this._masterBrightness), 0, 100); }
   get activeEnabled(): boolean { return this.active?.enabled !== false; }
   set activeEnabled(v: boolean) { const a = this.active; if (a) a.enabled = !!v; }
-  deviceLabel(d: DeviceUi): string { return d.alias || d.capabilities.defaultName || d.deviceKey; }
+  deviceLabel(d: DeviceUi): string { return (d.alias || '').trim() || d.capabilities.defaultName || d.deviceKey; }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
   get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
   get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }
@@ -858,10 +884,69 @@ class AppStore {
     if (!key || key === this.activeKey || !this.devices.some((d) => d.deviceKey === key)) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
-    if (this.pendingDeviceKey || this.pendingGlobalJson) this.flushSave();
+    if (this.pendingDeviceJsons.size || this.pendingGlobalJson) this.flushSave();
     this.activeKey = key;
     this.normalizeBoardMode();
     this.paintVersion++;
+  }
+
+  setPrimaryDevice(key: string): void {
+    const target = this.devices.find((d) => d.deviceKey === key);
+    if (!target || key === this.primaryDeviceKey) return;
+    const old = this.devices.find((d) => d.deviceKey === this.primaryDeviceKey);
+    if (old && old.syncMode !== 'independent') old.syncMode = 'independent';
+    target.syncMode = 'independent';
+    this.primaryDeviceKey = key;
+    this.showToast(`${this.t('primarySetPrefix')}${this.deviceLabel(target)}${this.t('primarySetSuffix')}`);
+    this.scheduleSave();
+  }
+
+  setDeviceEnabled(key: string, enabled: boolean): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d || d.enabled === enabled) return;
+    d.enabled = enabled;
+    this.normalizeBoardMode();
+    this.scheduleSave();
+  }
+
+  setDeviceSync(key: string, mode: SyncMode): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d || d.syncMode === mode || key === this.primaryDeviceKey) return;
+    d.syncMode = mode === 'linked' ? 'linked' : 'independent';
+    const prim = this.primary;
+    if (this.active && this.active.deviceKey === key) {
+      this.normalizeBoardMode();
+      this.paintVersion++;
+    }
+    if (d.syncMode === 'linked' && prim) {
+      this.showToast(`${this.t('syncLinkedPrefix')}${this.deviceLabel(prim)}${this.t('syncLinkedSuffix')}`);
+    } else if (mode === 'independent') {
+      this.showToast(this.t('syncUnlinked'));
+    }
+    this.scheduleSave();
+  }
+
+  setDeviceAlias(key: string, alias: string): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d) return;
+    d.alias = alias;
+    this.scheduleSave();
+  }
+
+  deviceStatusText(d: DeviceUi): string {
+    if (!d.attached) return this.t('devStatusOffline');
+    if (this.devices.length > 1 && d.deviceKey === this.primaryDeviceKey) return this.t('devStatusPrimary');
+    if (this.isLinked(d)) return this.t('devStatusLinked');
+    return d.enabled ? this.t('devStatusIndependent') : this.t('devStatusDisabled');
+  }
+
+  setDeviceBrightnessPercent(key: string, percent: number): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d) return;
+    const next = clamp(Number(percent) || 0, 0, 100) / 100;
+    if (d.brightness === next) return;
+    d.brightness = next;
+    this.scheduleSave();
   }
 
   /* ---------- boot & persistence ---------- */
@@ -1102,6 +1187,18 @@ class AppStore {
     }
   }
 
+  async switchLayout(layoutId: string): Promise<string | null> {
+    try {
+      await selectCalibrationLayout({ layoutId, deviceKey: this.activeDeviceKey || undefined });
+      await this.pullState();
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    }
+  }
+
   private startTracking(): void {
     if (this.stopTracking) return;
     this.stopTracking = $effect.root(() => {
@@ -1120,13 +1217,16 @@ class AppStore {
   private trackAll(): void {
     void [
       this.runMode, this.idleBehavior, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
-      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
-      this.masterBrightness, this.screen.displayId, this.screen.roi,
+      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.idleAction, this.idleEcoMaxFps,
+      this.idleEcoBrightnessCap, this.idleEcoSpeedScale, this.screenBackendPref, this.logLevel, this.primaryDeviceKey,
+      this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale, this.masterBrightness, this.screen.displayId, this.screen.roi,
     ];
-    const a = this.active;
-    if (!a) return;
-    void [a.alias, a.enabled, a.brightness, a.syncMode, a.coordRect.x, a.coordRect.y, a.coordRect.w, a.coordRect.h, a.zIndex];
-    for (const l of a.layers) {
+    for (const d of this.devices) {
+      void [d.alias, d.enabled, d.brightness, d.syncMode, d.coordRect.x, d.coordRect.y, d.coordRect.w, d.coordRect.h, d.zIndex, d.selectedId];
+    }
+    const src = this.layerSource;
+    if (!src) return;
+    for (const l of src.layers) {
       void [l.id, l.bid, l.fxId, l.enabled, l.blend, l.opacity, l.lumaKey];
       for (const k in l.params) void l.params[k];
       if (l.mask) {
@@ -1139,10 +1239,9 @@ class AppStore {
 
   private scheduleSave(): void {
     if (!this.ready) return;
-    const a = this.active;
     this.pendingGlobalJson = JSON.stringify(this.serializeGlobal());
-    this.pendingDeviceKey = a?.deviceKey ?? '';
-    this.pendingDeviceJson = a ? JSON.stringify(this.serializeDevice(a)) : '';
+    this.pendingDeviceJsons.clear();
+    for (const d of this.devices) this.pendingDeviceJsons.set(d.deviceKey, JSON.stringify(this.serializeDevice(d)));
     this.sync = 'pending';
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.flushSave(), 60);
@@ -1154,11 +1253,10 @@ class AppStore {
     this.saveTimer = undefined;
     const seq = ++this.saveSeq;
     const globalJson = this.pendingGlobalJson || JSON.stringify(this.serializeGlobal());
-    const deviceKey = this.pendingDeviceKey;
-    const deviceJson = this.pendingDeviceJson;
+    const deviceSnapshots = new Map(this.pendingDeviceJsons);
     const sendGlobal = globalJson !== this.confirmedGlobalJson;
-    const sendDevice = !!deviceKey && !!deviceJson && deviceJson !== (this.confirmedDeviceJson.get(deviceKey) ?? '');
-    if (!sendGlobal && !sendDevice) {
+    const sendDevices = [...deviceSnapshots.entries()].filter(([k, j]) => j !== (this.confirmedDeviceJson.get(k) ?? ''));
+    if (!sendGlobal && !sendDevices.length) {
       if (seq === this.saveSeq) {
         this.sync = 'ok';
         this.syncError = '';
@@ -1172,9 +1270,9 @@ class AppStore {
           await postGlobalState(JSON.parse(globalJson) as GlobalLightingState);
           this.confirmedGlobalJson = globalJson;
         }
-        if (sendDevice) {
-          await postDeviceState(deviceKey, JSON.parse(deviceJson) as DeviceLightingState);
-          this.confirmedDeviceJson.set(deviceKey, deviceJson);
+        for (const [key, json] of sendDevices) {
+          await postDeviceState(key, JSON.parse(json) as DeviceLightingState);
+          this.confirmedDeviceJson.set(key, json);
         }
         if (seq === this.saveSeq) {
           this.sync = 'ok';
@@ -1229,12 +1327,10 @@ class AppStore {
 
   setQuickMenuMode(mode: QuickMenuMode) {
     this.quickMenuMode = mode;
-    if (mode === 'simple') this.quickMenuItems = [...QUICK_MENU_SIMPLE];
-    else if (mode === 'detailed') this.quickMenuItems = [...QUICK_MENU_ALL];
-    try {
-      localStorage.setItem('tlr.quickMenuMode', this.quickMenuMode);
-      localStorage.setItem('tlr.quickMenuItems', JSON.stringify(this.quickMenuItems));
-    } catch { /* ignore */ }
+    if (mode === 'compact' || mode === 'detailed') {
+      this.quickMenuItems = QUICK_MENU_ALL.filter((k) => QUICK_MENU_PRESETS[mode][k]);
+    }
+    this.persistQuickMenu();
   }
 
   toggleQuickMenuItem(id: QuickMenuItemId) {
@@ -1242,24 +1338,30 @@ class AppStore {
     const next = visible.includes(id) ? visible.filter((k) => k !== id) : [...visible, id];
     this.quickMenuMode = 'custom';
     this.quickMenuItems = next;
+    this.persistQuickMenu();
+  }
+
+  private persistQuickMenu(): void {
     try {
-      localStorage.setItem('tlr.quickMenuMode', 'custom');
+      localStorage.setItem('tlr.quickMenuMode', this.quickMenuMode);
       localStorage.setItem('tlr.quickMenuItems', JSON.stringify(this.quickMenuItems));
     } catch { /* ignore */ }
   }
 
   showQuickItem(id: QuickMenuItemId): boolean {
-    if (this.quickMenuMode === 'detailed') return true;
-    if (this.quickMenuMode === 'simple') return QUICK_MENU_SIMPLE.includes(id);
+    if (this.quickMenuMode === 'compact' || this.quickMenuMode === 'detailed') return QUICK_MENU_PRESETS[this.quickMenuMode][id];
     return this.quickMenuItems.includes(id);
   }
 
   canPaint(): boolean {
-    return this.supports('PerKey') && !!this.active?.capabilities.supportsMask && isPerKeyStyle(this.selectedLayer);
+    const a = this.active;
+    return this.canEditActive && !!a && a.capabilities.formFactor === 'Keyboard' && !!a.capabilities.supportsMask
+      && isPerKeyStyle(this.selectedLayer);
   }
 
   canMask(): boolean {
-    return this.supports('PerKey') && !!this.active?.capabilities.supportsMask && !!this.selectedLayer && this.keys.length > 0;
+    const a = this.active;
+    return this.canEditActive && !!a && !!a.capabilities.supportsMask && this.keys.length > 0;
   }
 
   normalizeBoardMode(): void {
@@ -1286,7 +1388,7 @@ class AppStore {
   applyEffectToSelected(fxId: string): void {
     const fx = this.effectOf(fxId);
     const l = this.selectedLayer;
-    if (!fx || !l || !this.isEffectSupported(fx)) return;
+    if (!fx || !l || !this.isEffectSupported(fx) || this.activeLinked) return;
     this.effectParamCache[l.fxId] = { ...l.params };
     l.fxId = fx.id;
     const cached = this.effectParamCache[fx.id];
@@ -1298,8 +1400,9 @@ class AppStore {
   }
 
   addOverlayLayer(fxId: string): void {
+    const a = this.active;
     const fx = this.effectOf(fxId);
-    if (!fx || !this.isEffectSupported(fx)) return;
+    if (!fx || !this.isEffectSupported(fx) || this.activeLinked || !a?.capabilities.supportsLayers) return;
     const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParams(fx) });
     this.layers.unshift(nl);
     this.selectedId = nl.id;
@@ -1312,30 +1415,36 @@ class AppStore {
   }
 
   toggleLayer(id: number): void {
+    if (this.activeLinked) return;
     const l = this.layers.find((x) => x.id === id);
     if (l) l.enabled = !l.enabled;
   }
 
   moveLayer(id: number, dir: -1 | 1): void {
-    const idx = this.layers.findIndex((x) => x.id === id);
+    if (this.activeLinked) return;
+    const list = this.layers;
+    const idx = list.findIndex((x) => x.id === id);
     const target = idx + dir;
-    if (idx < 0 || target < 0 || target >= this.layers.length) return;
-    [this.layers[idx], this.layers[target]] = [this.layers[target], this.layers[idx]];
+    if (idx < 0 || target < 0 || target >= list.length) return;
+    [list[idx], list[target]] = [list[target], list[idx]];
   }
 
   removeLayer(id: number): void {
+    if (this.activeLinked) return;
     if (this.layers.length <= 1) {
       this.toast(this.t('lastLayer'));
       return;
     }
-    const idx = this.layers.findIndex((x) => x.id === id);
+    const list = this.layers;
+    const idx = list.findIndex((x) => x.id === id);
     if (idx < 0) return;
-    this.layers.splice(idx, 1);
-    if (this.selectedId === id) this.selectedId = this.layers[this.layers.length - 1].id;
+    list.splice(idx, 1);
+    if (this.selectedId === id) this.selectedId = list[list.length - 1].id;
     this.normalizeBoardMode();
   }
 
   resetLayer(layer: LayerState): void {
+    if (this.activeLinked) return;
     const fx = this.effectOf(layer.fxId);
     layer.params = defaultParams(fx);
     this.effectParamCache[layer.fxId] = { ...layer.params };
@@ -1348,7 +1457,7 @@ class AppStore {
   /* ---------- masks ---------- */
   applyMaskOp(op: 'all' | 'clear' | 'invert'): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canMask()) return;
     const total = this.keys.length;
     if (op === 'all') {
       l.mask = null;
@@ -1366,7 +1475,7 @@ class AppStore {
 
   toggleMaskKey(idx: number): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canMask()) return;
     const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
     if (next.has(idx)) {
       next.delete(idx);
@@ -1384,7 +1493,7 @@ class AppStore {
 
   toggleZoneMask(zone: number): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canMask()) return;
     const ids = this.keys.filter((k) => k.zone === zone).map((k) => k.idx);
     if (!ids.length) return;
     const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
@@ -1407,7 +1516,7 @@ class AppStore {
   /* ---------- paint ---------- */
   paintKey(idx: number, erase: boolean): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canPaint()) return;
     const key = String(idx);
     if (erase) {
       if (key in l.keyColors) delete l.keyColors[key];
@@ -1419,7 +1528,7 @@ class AppStore {
 
   clearPaint(): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canPaint()) return;
     l.keyColors = {};
     this.paintVersion++;
   }
@@ -1504,7 +1613,7 @@ class AppStore {
   applyCustomZoneMask(id: string): void {
     const z = this.customZones.find((x) => x.id === id);
     const l = this.selectedLayer;
-    if (!z || !l) return;
+    if (!z || !l || !this.canMask()) return;
     l.mask = new Set(z.keys);
     this.paintVersion++;
   }
@@ -1512,7 +1621,7 @@ class AppStore {
   fillCustomZone(id: string): void {
     const z = this.customZones.find((x) => x.id === id);
     const l = this.selectedLayer;
-    if (!z || !l) return;
+    if (!z || !l || !this.canPaint()) return;
     for (const k of z.keys) l.keyColors[String(k)] = this.brush;
     this.paintVersion++;
   }
@@ -1662,7 +1771,7 @@ class AppStore {
 
   fillZone(zone: 'main' | 'func' | 'nav' | 'all' | number): void {
     const l = this.selectedLayer;
-    if (!l) return;
+    if (!l || !this.canPaint()) return;
     const zoneId = zone === 'main' ? 0 : zone === 'func' ? 1 : zone === 'nav' ? 2 : zone;
     for (const k of this.keys) {
       if (zone === 'all' || k.zone === zoneId) l.keyColors[String(k.idx)] = this.brush;
@@ -1754,6 +1863,7 @@ class AppStore {
   }
 
   private applySeeds(seeds: PresetSeed[]): void {
+    if (this.activeLinked) return;
     const layers = seeds.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
     if (!layers.length) {
       this.toast(this.t('noPreset'));

@@ -25,9 +25,10 @@
       : `${store.t('fwBuiltInPrefix')}${fp.id}`;
 
   async function applyFwPreset(presetId: string) {
-    if (fwBusy) return;
+    if (fwBusy || store.activeLinked) return;
     fwBusy = true;
     const err = await store.switchFirmwarePreset(presetId, false);
+    if (!err && store.runMode !== 'FirmwareNative') store.runMode = 'FirmwareNative';
     fwBusy = false;
     if (!err) store.showToast(store.t('fwPresetApplied'));
   }
@@ -57,7 +58,7 @@
 
   {#if showFactory}
     {#if fwPresets.length}
-      <div class="fx-grid">
+      <div class="fx-grid" class:insp-readonly={store.activeLinked}>
         {#each fwPresets as fp (fp.id)}
           {@const active = isFirmwareMode && store.firmware?.activePreset === fp.id}
           <div
@@ -87,7 +88,7 @@
       <p class="pp-empty">{store.t('fwPresetUnavailable')}</p>
     {/if}
   {:else}
-    <div class="fx-grid">
+    <div class="fx-grid" class:insp-readonly={store.activeLinked}>
       {#each list as fx (fx.id)}
         {@const active = store.selectedLayer?.fxId === fx.id}
         {@const name = fxName(fx)}
@@ -110,17 +111,19 @@
             <h3 class="entry-title">{name}</h3>
             <p class="entry-meta">{effectDesc(fx, store.lang)}</p>
           </div>
-          <div class="entry-trailing">
-            <button
-              type="button"
-              class="icon-btn"
-              aria-label={`${store.t('overlayAddPrefix')}${name}`}
-              title={`${store.t('overlayAddTitlePrefix')}${name}`}
-              onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
-          </div>
+          {#if store.active?.capabilities.supportsLayers}
+            <div class="entry-trailing">
+              <button
+                type="button"
+                class="icon-btn"
+                aria-label={`${store.t('overlayAddPrefix')}${name}`}
+                title={`${store.t('overlayAddTitlePrefix')}${name}`}
+                onclick={(e) => { e.stopPropagation(); store.addOverlayLayer(fx.id); }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+          {/if}
         </div>
       {/each}
     </div>

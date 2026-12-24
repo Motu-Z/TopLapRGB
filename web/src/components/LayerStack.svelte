@@ -10,6 +10,12 @@
 
   const builtinPresets = $derived(BUILTIN_PRESETS.filter((p) => store.isEffectSupported(store.effectOf(p.effect))));
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
+  const dev = $derived(store.active);
+  const layerTitle = $derived(
+    isFirmwareMode ? store.t('firmwareMode')
+      : dev && !dev.capabilities.supportsLayers ? store.t('singleEffectTitle')
+      : store.t('layersTitle')
+  );
 
   function onDocClick(e: MouseEvent) {
     if (!presetOpen || !presetWrapEl) return;
@@ -48,10 +54,10 @@
 
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
-<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('firmwareMode') : store.t('layersTitle')}>
+<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('firmwareMode') : layerTitle}>
   <div class="console-head">
     <div class="sec-heading-btn">
-      <h2 class="sec-heading">{isFirmwareMode ? store.t('firmwareMode') : store.t('layersTitle')}</h2>
+      <h2 class="sec-heading">{layerTitle}</h2>
       <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.t('toggleSection')} onclick={() => collapsed = !collapsed}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
@@ -122,7 +128,7 @@
     <div class="card fw-mode-card">
       <div class="fw-mode-head">
         <div>
-          <h3 class="fw-mode-title">{store.t('firmwareNativeMode')}</h3>
+          <h3 class="fw-mode-title">{store.t('fwModeTitle')}</h3>
           <p class="fw-mode-sub">{store.t('firmwareNativeDesc')}</p>
         </div>
         <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>
@@ -131,7 +137,7 @@
       </div>
     </div>
   {:else}
-    <div class="layer-list">
+    <div class="layer-list" class:insp-readonly={store.activeLinked}>
       {#each store.layers as layer, idx (layer.id)}
         {@const fx = store.effectOf(layer.fxId)}
         {@const isSingle = store.layers.length === 1}

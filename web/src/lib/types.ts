@@ -468,14 +468,14 @@ export interface KeyGeom {
   sparkPhase: number;
 }
 
-export type QuickMenuMode = 'simple' | 'detailed' | 'custom';
+export type QuickMenuMode = 'compact' | 'detailed' | 'custom';
 export type QuickMenuItemId =
-  | 'outputMode'
+  | 'device'
+  | 'runMode'
   | 'brightness'
   | 'speed'
-  | 'targetFps'
+  | 'fps'
   | 'idle'
   | 'idleFade'
   | 'wakeFade'
-  | 'batMode'
-  | 'batLimits';
+  | 'battery';
