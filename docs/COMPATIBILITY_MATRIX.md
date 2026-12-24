@@ -18,6 +18,7 @@
 | 同方 1 区键盘                          | 待实测补充  | 1 区                   | `planned`      | 仅预留接口，暂未实现。                                                                                                                                                                                                                                                                                             |
 | 标准 HID LampArray                     | 任意        | 逐灯 / 分区            | `experimental` | 通用 `0x0059/0x0001` 协议接入（按报告描述符解析报告 ID / 长度 / 多灯槽位，Feature 报告分块写入颜色）；仅完成假 HID 单元测试，待真机样本验收。                                                                                                                                                                      |
 | 机械革命苍龙 / 耀世（X6 主板）Logo   | EC 工程 `0x1A` | 单色 Logo            | `experimental` | 仅工程 ID `0x1A` 且 EC `0x7AB` bit0 为 1 时挂载；软件流写 `0x767`/`0x769-0x76B`/`0x7C5`/`0x7AB`/`0x78C`（单色、满亮度档、raw 0..50），交还时恢复进入前快照；已真机确认颜色可改且寄存器回读与交还恢复正确；已上报 `supportedEffects`（`static` / `breathing` / `color-cycle`），面板按设备形态裁剪留后续批次。 |
+| 狼途 LANGTU T98 RGB（外接键盘）       | `1A2C:8FFF`（2.4G 接收器）/ `1A2C:A047`（有线） | 逐键 RGB（102 键） | `experimental` | 私有 HID 通道 `usage_page 0xFF02 / usage 0x02`（MI_00），64 字节定长帧、无 Report ID；进入自定义模式（`0x07` mode 24 + `0x0B`）后每帧 `0x09 01` + 6 块 `0xF0..0xF5`（每块 18 键 × RGB）写入，交还发 `0x08` 重载灯光。协议来自社区逆向资料包（除 `0x0E` 外无应答，灯光写入未在真机确认），仅完成假 HID 单元测试，待 T98 真机验收；`layouts/langtu-t98.json` 按 `key_index` 映射 102 键，几何坐标沿用通用 ANSI 104 近似。 |
 
 ## 提交新机型信息
 

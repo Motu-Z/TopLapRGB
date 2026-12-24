@@ -28,9 +28,9 @@ flowchart TB
 
 - `TopLapRgb.Core`：纯渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`IFirmwareController`、`FirmwarePreset`），零厂商/平台/HTTP 依赖。
 - `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样（`OnDemandScreenSampleSource` 启动时只探测能力，实际采样时创建 DXGI，初始化失败回退 GDI）、WMI ACPI 监听、标准 HID LampArray（`0x0059/0x0001`）设备驱动（`LampArray/`：`HidLampArrayDevice`、`LampArrayDriverEntry`），以及厂商无关的 Win32 HID 共享层（`TopLapRgb.Platform.Windows.Hid`：`HidChannel`、`HidEnumerator`、`HidDeviceDescriptor`）。
-- `TopLapRgb.Drivers.*`（当前实现：`src/TopLapRgb.Drivers/Tongfang/`，命名空间 `TopLapRgb.Drivers.Tongfang`）：实现 `IDeviceDriverEntry` 与 `ILightingDevice`：`TongfangDriverEntry` / `TongfangLightingDevice` 独占 `048D`/`600B`/`6006`、协议帧长、路径过滤（`TongfangHidFilter`）、固件编解码与跨进程租约（`TongfangDeviceLease`）；`EcLogoDriverEntry` / `EcLogoDevice` 经 EC 通道挂载机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），同样持有独立租约。
+- `TopLapRgb.Drivers.*`（当前实现：`src/TopLapRgb.Drivers/Tongfang/`，命名空间 `TopLapRgb.Drivers.Tongfang`）：实现 `IDeviceDriverEntry` 与 `ILightingDevice`：`TongfangDriverEntry` / `TongfangLightingDevice` 独占 `048D`/`600B`/`6006`、协议帧长、路径过滤（`TongfangHidFilter`）、固件编解码与跨进程租约（`TongfangDeviceLease`）；`EcLogoDriverEntry` / `EcLogoDevice` 经 EC 通道挂载机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），同样持有独立租约。另有独立外接键盘驱动 `src/TopLapRgb.Drivers/Langtu/`（命名空间 `TopLapRgb.Drivers.Langtu`）：`LangtuDriverEntry` / `LangtuLightingDevice` 独占 `1A2C`/`8FFF`/`A047` 私有 HID 通道（`0xFF02/0x02`），逐键 RGB 按 6 块写入，协议来自逆向资料包、未真机验证。
 - `TopLapRgb.Host`：只编排 `ILightingDevice` 与 `Platform` 信号源，不引用任何 `Drivers.*`。基于 `TcpListener` + `WebSocket.CreateFromStream` 提供轻量 HTTP/1.1 与 WebSocket 宿主（不依赖 ASP.NET Core），并嵌入 `wwwroot/` 静态资源（资源前缀 `TopLapRgb.Host.wwwroot.`）。
-- `TopLapRgb.App`：独立托盘启动器，负责注册 `IDeviceDriverEntry[]`（同方键盘 + EC Logo + 标准 HID LampArray）、探测并装配 `TopLapRgbServerOptions`。产物名 `TopLapRGB.exe`，以 NativeAOT 单文件发布。
+- `TopLapRgb.App`：独立托盘启动器，负责注册 `IDeviceDriverEntry[]`（同方键盘 + EC Logo + 标准 HID LampArray + 狼途 T98 外接键盘）、探测并装配 `TopLapRgbServerOptions`。产物名 `TopLapRGB.exe`，以 NativeAOT 单文件发布。
 
 ## 启动、退出与帧循环
 
@@ -47,9 +47,9 @@ flowchart TB
 
 ## 测试边界
 
-- `tests/TopLapRgb.Tests/FakeLightingDevice.cs` 用于在不依赖真实厂商驱动的情况下验证 `Host` 运行时行为；`LampArrayDriverTests` 以假 HID 通道验证报告解析与分块写入，`EcLogoDriverTests` 以假 EC 寄存器验证 EC Logo 协议、失败关闭与租约；`HostRuntimeTests` 以假设备覆盖运行期发现新增、重复过滤、Detach 重挂、Remove 拓扑变化与恢复不增 `topologyEpoch`，`PlatformWindowsTests` 覆盖过滤与任意 HID 到达通知。
+- `tests/TopLapRgb.Tests/FakeLightingDevice.cs` 用于在不依赖真实厂商驱动的情况下验证 `Host` 运行时行为；`LampArrayDriverTests` 以假 HID 通道验证报告解析与分块写入，`EcLogoDriverTests` 以假 EC 寄存器验证 EC Logo 协议、失败关闭与租约，`LangtuDriverTests` 以假 HID 通道验证 T98 帧构造、6 块写入、接管/交还与失败关闭；`HostRuntimeTests` 以假设备覆盖运行期发现新增、重复过滤、Detach 重挂、Remove 拓扑变化与恢复不增 `topologyEpoch`，`PlatformWindowsTests` 覆盖过滤与任意 HID 到达通知。
 - 依赖隔离由 `.csproj` 引用图、编译器与 `ArchitectureGuardTests` 静态护栏共同保证。
 
 ## 证据索引
 
-`src/TopLapRgb.Core/LightingDevice.cs` · `src/TopLapRgb.Core/Firmware.cs` · `src/TopLapRgb.Drivers/Tongfang/TongfangDriverEntry.cs` · `src/TopLapRgb.Drivers/Tongfang/TongfangLightingDevice.cs` · `src/TopLapRgb.Drivers/Tongfang/EcLogoDriverEntry.cs` · `src/TopLapRgb.Drivers/Tongfang/EcLogoDevice.cs` · `src/TopLapRgb.Host/TopLapRgbRuntime.cs` · `src/TopLapRgb.Host/TopLapRgbServer.cs` · `src/TopLapRgb.Platform.Windows/LampArray/HidLampArrayDevice.cs` · `src/TopLapRgb.Platform.Windows/LampArray/LampArrayDriverEntry.cs` · `src/TopLapRgb.App/Program.cs` · `tests/TopLapRgb.Tests/FakeLightingDevice.cs`
+`src/TopLapRgb.Core/LightingDevice.cs` · `src/TopLapRgb.Core/Firmware.cs` · `src/TopLapRgb.Drivers/Tongfang/TongfangDriverEntry.cs` · `src/TopLapRgb.Drivers/Tongfang/TongfangLightingDevice.cs` · `src/TopLapRgb.Drivers/Tongfang/EcLogoDriverEntry.cs` · `src/TopLapRgb.Drivers/Tongfang/EcLogoDevice.cs` · `src/TopLapRgb.Drivers/Langtu/LangtuDriverEntry.cs` · `src/TopLapRgb.Drivers/Langtu/LangtuLightingDevice.cs` · `src/TopLapRgb.Host/TopLapRgbRuntime.cs` · `src/TopLapRgb.Host/TopLapRgbServer.cs` · `src/TopLapRgb.Platform.Windows/LampArray/HidLampArrayDevice.cs` · `src/TopLapRgb.Platform.Windows/LampArray/LampArrayDriverEntry.cs` · `src/TopLapRgb.App/Program.cs` · `tests/TopLapRgb.Tests/FakeLightingDevice.cs`

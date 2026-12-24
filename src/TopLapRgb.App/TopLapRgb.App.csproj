@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\TopLapRgb.Core\TopLapRgb.Core.csproj" />
+    <ProjectReference Include="..\TopLapRgb.Drivers\Langtu\TopLapRgb.Drivers.Langtu.csproj" />
     <ProjectReference Include="..\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />
     <ProjectReference Include="..\TopLapRgb.Platform.Windows\TopLapRgb.Platform.Windows.csproj" />
     <ProjectReference Include="..\TopLapRgb.Host\TopLapRgb.Host.csproj" />
