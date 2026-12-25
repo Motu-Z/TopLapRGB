@@ -23,12 +23,12 @@
 
 ## 开始
 
-目前仅支持 Windows x64，且处于早期阶段。已验证硬件为同方系部分笔记本，正在逐步拓展支持范围；其他内容为实验性支持，详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
+目前仅支持 Windows x64，仍处于早期阶段。主要适配同方系部分笔记本键盘（机械革命等），并实验性支持标准 HID LampArray、辅助灯（Logo / 灯带）与狼途 LANGTU T98 外接键盘，详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
 
 从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载所需内容：
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`：灯效控制程序，本体。
-- `TopLapRgb.Diag-vx.y.z-win-x64.zip`：只读诊断程序，工具。
+- `TopLapRGB-vX.Y.Z-win-x64.zip`：灯效控制程序，本体（NativeAOT 单文件，无需预装 .NET 运行时）。
+- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`：只读诊断程序，工具（仅在有变更的版本随附）。
 
 ## 文档
 

@@ -23,12 +23,12 @@ If it helps you or you simply like it, a free Star is always appreciated!
 
 ## Getting Started
 
-TopLapRGB currently supports **Windows x64** only and is in an early stage of development. Verified hardware covers select Tongfang-based laptops, with support gradually expanding; everything else is experimental—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md).
+TopLapRGB currently supports **Windows x64** only and is still in an early stage. Primary support covers select Tongfang-based laptop keyboards (including Mechrevo models), with experimental support for standard HID LampArray devices, auxiliary lights (Logo / light bar), and the LANGTU T98 external keyboard—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md).
 
 Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`: Lighting control app, the main program.
-- `TopLapRgb.Diag-vx.y.z-win-x64.zip`: Read-only diagnostic tool.
+- `TopLapRGB-vX.Y.Z-win-x64.zip`: Lighting control app, the main program (NativeAOT single-file, no .NET runtime required).
+- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`: Read-only diagnostic tool (bundled only in releases where it changed).
 
 ## Documentation
 
