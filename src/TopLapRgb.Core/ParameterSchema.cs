@@ -91,8 +91,6 @@ internal static class Opts
     public static readonly string[] Color2 = ["dual", "multi"];
     public static readonly string[] ColorSingleMulti = ["single", "multi"];
     public static readonly string[] ColorSingleDual = ["single", "dual"];
-    public static readonly string[] ColorSource = ["hsv", "palette"];
-    public static readonly string[] Loop = ["loop", "bounce"];
     public static readonly string[] Retrigger = ["stack", "reset"];
 }
 
@@ -106,16 +104,9 @@ internal static class S
     public static ParamDef Mode(string[] opts, string def) =>
         new("colorMode", "色彩模式", ParamKind.Enum, Fx.GroupColor, def, Options: opts);
 
-    public static ParamDef ColorSource(string def = "hsv") =>
-        new("colorSource", "色彩来源", ParamKind.Enum, Fx.GroupColor, def, Options: Opts.ColorSource);
-
     public static ParamDef Palette(string def, string[]? visibleColorModes = null) =>
-        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 1, Fx.MaxPaletteColors, 1,
+        new("palette", "调色盘", ParamKind.Palette, Fx.GroupColor, def, 3, Fx.MaxPaletteColors, 1,
             VisibleWhen: visibleColorModes == null ? null : new ParamVisibleWhen("colorMode", visibleColorModes));
-
-    public static ParamDef Loop(string def = "bounce", ParamVisibleWhen? v = null) =>
-        new("paletteLoop", "调色盘循环", ParamKind.Enum, Fx.GroupColor, def, Options: Opts.Loop,
-            VisibleWhen: v ?? When("colorMode", "multi"));
 
     public static ParamDef BgColor(string def = "#00000000", ParamVisibleWhen? v = null) =>
         new("bgColor", "底色", ParamKind.Color, Fx.GroupColor, def, VisibleWhen: v);

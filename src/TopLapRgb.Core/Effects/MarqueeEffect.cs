@@ -13,7 +13,6 @@ public sealed class MarqueeEffect : LightEffect
         S.Color("color", "主色", "#ffd23f", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#ff7a1a", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.Slider("trail", "拖尾长度", "3", 1, 12, 1),
         S.Bool("reverse", "反向", "false"),
         S.Speed("速率", "1.0"),
@@ -138,9 +137,10 @@ public sealed class MarqueeEffect : LightEffect
     {
         var leds = ctx.Leds;
         var bg = _c.Bg;
-        double td = ctx.Time * Fx.Rate(_speed) * (_reverse ? -1.0 : 1.0);
-        float t = (float)(td - Math.Floor(td));
+        double tdM = ctx.Time * Fx.Rate(_speed, 0.11f) * (_reverse ? -1.0 : 1.0);
+        float t = (float)(tdM - Math.Floor(tdM));
         int n = Math.Min(frame.Length, leds.Length);
+
         float rowsF = n > 0 ? MathF.Max(1, leds[0].Rows) : 1f;
         float headMain = Fx.Frac(t);
         for (int i = 0; i < n; i++)

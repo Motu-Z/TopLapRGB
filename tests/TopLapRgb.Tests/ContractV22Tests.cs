@@ -310,7 +310,7 @@ public class ContractV22Tests
         {
             Assert.Equal(["cloud", "drift"], EffectSupport.FilterStyles("flow", byId["flow"].Schema.Single(d => d.Key == "style").Options!, cap));
             Assert.Equal(["linear", "mirror"], EffectSupport.FilterStyles("wave", byId["wave"].Schema.Single(d => d.Key == "style").Options!, cap));
-            Assert.Equal(["sync", "linear"], EffectSupport.FilterStyles("rainbow", byId["rainbow"].Schema.Single(d => d.Key == "style").Options!, cap));
+            Assert.Equal(["linear"], EffectSupport.FilterStyles("rainbow", byId["rainbow"].Schema.Single(d => d.Key == "style").Options!, cap));
 
             string[] hidden = ["radius", "arms", "twist", "centerX", "centerY", "interference", "width", "trail", "angle"];
             foreach (string id in new[] { "flow", "wave", "rainbow", "vortex", "beam" })
@@ -323,8 +323,11 @@ public class ContractV22Tests
                     Assert.NotEmpty(styleDef.Options);
                     Assert.Contains(styleDef.Default, styleDef.Options);
                     Assert.DoesNotContain("wisp", styleDef.Options);
+                    Assert.DoesNotContain("matrix", styleDef.Options);
                     Assert.DoesNotContain("bars", styleDef.Options);
                     Assert.DoesNotContain("cliff", styleDef.Options);
+                    Assert.DoesNotContain("pinwheel", styleDef.Options);
+                    Assert.DoesNotContain("radar", styleDef.Options);
                     Assert.DoesNotContain("rotate", styleDef.Options);
                     Assert.DoesNotContain("expand", styleDef.Options);
                 }
@@ -334,14 +337,14 @@ public class ContractV22Tests
         // per-key 设备不过滤
         var perKeySchema = EffectSupport.FilterSchema(byId["vortex"], HwCapability.PerKey);
         Assert.Contains(perKeySchema, d => d.Key == "arms");
-        Assert.Equal(["spiral", "pinwheel", "radar", "rings"], EffectSupport.FilterStyles("vortex", ["spiral", "pinwheel", "radar", "rings"], HwCapability.PerKey));
+        Assert.Equal(["spiral", "rings"], EffectSupport.FilterStyles("vortex", ["spiral", "rings"], HwCapability.PerKey));
     }
 
     [Fact]
     public void Catalog_ContractInvariants_SpeedPaletteEnumAndRetiredIds()
     {
         var all = EffectCatalog.CreateAll();
-        string[] retired = ["strobe", "sys-telemetry", "static", "reactive", "aurora", "color-cycle"];
+        string[] retired = ["strobe", "sys-telemetry", "static", "reactive", "aurora", "color-cycle", "meteor"];
         foreach (string id in retired) Assert.False(EffectCatalog.Contains(id), $"retired id still registered: {id}");
         string[] expectedNew = ["static-solid", "static-gradient", "static-zone", "custom-paint", "reactive-key", "reactive-zone", "beam", "flow", "rainbow"];
         foreach (string id in expectedNew) Assert.True(EffectCatalog.Contains(id), $"missing new id: {id}");
@@ -372,8 +375,12 @@ public class ContractV22Tests
                     Assert.Equal(0.1, d.Step, 6);
                     Assert.Equal("1.0", d.Default);
                 }
-                if (d.Key == "paletteLoop") Assert.Equal("bounce", d.Default);
-                if (d.Kind == ParamKind.Palette) Assert.True(d.Max <= 7, $"{fx.Id} palette max {d.Max} > 7");
+                if (d.Key == "paletteLoop") Assert.Fail($"{fx.Id} still exposes retired paletteLoop");
+                if (d.Kind == ParamKind.Palette)
+                {
+                    Assert.True(d.Max <= 7, $"{fx.Id} palette max {d.Max} > 7");
+                    Assert.True(d.Min >= 3, $"{fx.Id} palette min {d.Min} < 3");
+                }
                 if (d.Key == "color" && fx.Schema.Any(x => x.Key == "colorMode"))
                     Assert.Equal("colorMode", d.VisibleWhen?.Key);
                 if (d.Key == "color2")
@@ -383,7 +390,7 @@ public class ContractV22Tests
             if (mode?.Options != null && mode.Options.Contains("multi"))
             {
                 Assert.Contains(fx.Schema, d => d.Key == "palette");
-                Assert.Contains(fx.Schema, d => d.Key == "paletteLoop");
+                Assert.DoesNotContain(fx.Schema, d => d.Key == "paletteLoop");
             }
         }
     }

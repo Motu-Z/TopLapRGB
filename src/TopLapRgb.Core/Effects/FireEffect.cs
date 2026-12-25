@@ -9,8 +9,9 @@ public sealed class FireEffect : LightEffect
     private static readonly ParamDef[] Defs =
     [
         S.Enum("style", "样式", Styles, "rising"),
-        new("palette", "焰色阶", ParamKind.Palette, Fx.GroupColor, "#240400,#7a1200,#ff4d00,#ffb300,#fff1a8", 1, Fx.MaxPaletteColors, 1),
+        new("palette", "焰色阶", ParamKind.Palette, Fx.GroupColor, "#240400,#7a1200,#ff4d00,#ffb300,#fff1a8", 3, Fx.MaxPaletteColors, 1),
         S.Slider("intensity", "烈度", "0.8", 0.1, 1, 0.05),
+        S.Speed("速率", "1.0"),
         S.Slider("sparks", "火星密度", "0.5", 0, 1, 0.05),
         S.BgColor(),
     ];
@@ -34,17 +35,16 @@ public sealed class FireEffect : LightEffect
         _bg = p.GetColor("bgColor");
         _intensity = Math.Clamp(p.GetFloat("intensity"), 0.05f, 1f);
         _sparks = Math.Clamp(p.GetFloat("sparks"), 0f, 1f);
-        _speed = 0.5f + _intensity * 1.2f;
+        _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        double td = ctx.Time * Fx.Rate(_speed);
+        double td = ctx.Time * Fx.Rate(_speed, 0.7f);
         float p5 = (float)(td * 5.0 - Math.Floor(td * 5.0 / Math.Tau) * Math.Tau);
         float p4 = (float)(td * 4.0 - Math.Floor(td * 4.0 / Math.Tau) * Math.Tau);
         float p35 = (float)(td * 3.5 - Math.Floor(td * 3.5 / Math.Tau) * Math.Tau);
-        float scroll14 = (float)(td * 1.4 - Math.Floor(td * 1.4 / 100.0) * 100.0);
-        int tick9 = (int)Math.Floor(td * 9.0);
+        float scroll = (float)(td * 1.1 % 240.0);
         int tick6 = (int)Math.Floor(td * 6.0);
         var leds = ctx.Leds;
         const float cool = 0.5f;
@@ -53,7 +53,14 @@ public sealed class FireEffect : LightEffect
         for (int i = 0; i < count; i++)
         {
             float x = leds[i].X, y = leds[i].Y;
-            float n = Fx.Hash((int)MathF.Floor(x * 16f) * 73 + (int)MathF.Floor((y + scroll14) * 10f) * 197 + tick9 * 31) - 0.5f;
+            // 纵向连续滚动的噪声取样，避免整屏离散刷新造成卡顿观感。
+            float ys = y * 10f + scroll;
+            int yi = (int)MathF.Floor(ys);
+            float yf = ys - yi;
+            int ix = (int)MathF.Floor(x * 16f);
+            float n0 = Fx.Hash(ix * 73 + yi * 197) - 0.5f;
+            float n1 = Fx.Hash(ix * 73 + (yi + 1) * 197) - 0.5f;
+            float n = n0 + (n1 - n0) * yf;
             float heat;
             if (_style == 0)
             {

@@ -4,7 +4,7 @@ public sealed class BreathingEffect : LightEffect
 {
     public const string EffectId = "breathing";
 
-    private static readonly string[] Styles = ["sync", "stagger", "pulse"];
+    private static readonly string[] Styles = ["sync", "stagger"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -15,15 +15,12 @@ public sealed class BreathingEffect : LightEffect
         S.Palette(S.Rainbow, ["multi"]),
         S.Speed("速率", "1.0"),
         S.Slider("minBright", "谷底亮度", "0", 0, 1, 0.01),
-        S.Slider("duty", "占空比", "0.5", 0.05, 0.95, 0.05, S.When("style", "pulse")),
-        S.Loop(),
         S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
     private int _style;
     private float _minBright;
-    private float _duty = 0.5f;
     private float _speed = Fx.SpeedDefault;
 
     public override string Id => EffectId;
@@ -36,7 +33,6 @@ public sealed class BreathingEffect : LightEffect
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
         _minBright = Math.Clamp(p.GetFloat("minBright"), 0f, 1f);
-        _duty = Math.Clamp(p.GetFloat("duty"), 0.05f, 0.95f);
         _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
     }
 
@@ -58,19 +54,11 @@ public sealed class BreathingEffect : LightEffect
             {
                 wave = evenWave;
             }
-            else if (_style == 1)
+            else
             {
                 bool odd = (leds[i].Row & 1) != 0;
                 wave = odd ? oddWave : evenWave;
                 if (odd) localCycle = (int)Math.Floor(td + 0.5);
-            }
-            else
-            {
-                float h = Fx.Hash(leds[i].Index * 131 + 17);
-                float ph = Fx.Frac(t + h);
-                float pulseVal = ph < _duty ? MathF.Sin(ph / _duty * MathF.PI) : 0f;
-                wave = pulseVal * pulseVal;
-                localCycle = (int)Math.Floor(td + h);
             }
 
             // dual 模式随呼吸周期在双色间交替（禁止左右静态渐变）。
@@ -78,7 +66,7 @@ public sealed class BreathingEffect : LightEffect
             {
                 0 => _c.C1,
                 1 => (localCycle & 1) == 0 ? _c.C1 : _c.C2,
-                _ => Fx.PaletteAt(_c.Pal, _c.PalCount, localCycle * 0.25f + (_style == 2 ? Fx.Hash(leds[i].Index * 31) : 0f), _c.Bounce),
+                _ => Fx.PaletteAt(_c.Pal, _c.PalCount, localCycle * 0.25f, _c.Bounce),
             };
 
             float level = _minBright + (1f - _minBright) * wave;

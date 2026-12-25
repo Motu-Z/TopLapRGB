@@ -6,7 +6,7 @@ public sealed class HeatmapEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        new("palette", "冷→暖色阶", ParamKind.Palette, Fx.GroupColor, "#10204a,#1e78ff,#ffd23f,#ff3b1f", 2, Fx.MaxPaletteColors, 1),
+        new("palette", "冷→暖色阶", ParamKind.Palette, Fx.GroupColor, "#10204a,#1e78ff,#ffd23f,#ff3b1f", 3, Fx.MaxPaletteColors, 1),
         S.Slider("sensitivity", "升温灵敏度", "0.3", 0.05, 1.0, 0.05),
         S.Slider("coolRate", "冷却时长", "8.0", 0.5, 30.0, 0.5),
         S.Slider("holdTime", "保持时长", "1.0", 0.0, 10.0, 0.5),

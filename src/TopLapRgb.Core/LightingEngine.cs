@@ -73,6 +73,8 @@ public sealed class LightingEngine
     public double WorldTime => _worldTime;
     public bool AudioConsumersActive { get; private set; }
     public bool ScreenConsumersActive { get; private set; }
+    /// <summary>实时联动灯效（音频律动 / 屏幕同步）生效时不受待机节能压低帧率、亮度与速度。</summary>
+    public bool RealtimeConsumersActive { get; private set; }
 
     public int EffectiveFps => EffectiveFpsAt(_lastTime);
 
@@ -163,6 +165,7 @@ public sealed class LightingEngine
         }
         AudioConsumersActive = audioConsumers;
         ScreenConsumersActive = screenConsumers;
+        RealtimeConsumersActive = audioConsumers || screenConsumers;
     }
 
     public void NotifyUserActivity(double time) => MarkUserActivity(time);
@@ -205,7 +208,7 @@ public sealed class LightingEngine
     public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
 
     private bool IsEcoIdleAt(double time) =>
-        string.Equals(_idleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal) && IsIdleAt(time);
+        !RealtimeConsumersActive && string.Equals(_idleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal) && IsIdleAt(time);
 
     private float SpeedScaleAt(double time)
     {

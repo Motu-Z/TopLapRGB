@@ -4,7 +4,7 @@ public sealed class AudioVizEffect : LightEffect
 {
     public const string EffectId = "audio-viz";
 
-    private static readonly string[] Styles = ["bars", "mirror", "beat", "wave"];
+    private static readonly string[] Styles = ["bars", "mirror", "beat"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -14,7 +14,6 @@ public sealed class AudioVizEffect : LightEffect
         S.Color("color", "低频主色", "#00e5ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "高频辅色", "#ff2d7a", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.BgColor(),
         S.Slider("gain", "增益", "1.0", 0.1, 3.0, 0.1),
         S.Slider("attack", "上升响应", "0.1", 0.05, 1.0, 0.05),
@@ -30,7 +29,6 @@ public sealed class AudioVizEffect : LightEffect
 
     private readonly float[] _spectrum = new float[MaxBands];
     private readonly float[] _smoothBuf = new float[MaxBands];
-    private readonly float[] _prevSmooth = new float[MaxBands];
     private readonly float[] _bands = new float[MaxBands];
     private readonly float[] _eqWeights = new float[MaxBands];
     private readonly int[] _barBand = new int[Bars];
@@ -44,10 +42,7 @@ public sealed class AudioVizEffect : LightEffect
     private float _release = 0.4f;
     private float _noise = 0.05f;
     private float _dir = 90f;
-    private float _wavePhase;
     private float _lowAvg;
-    private float _prevAvg;
-    private float _punch;
     private float _beat;
     private int _beatIndex;
     private float _energy;
@@ -63,7 +58,7 @@ public sealed class AudioVizEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _gain = MathF.Max(0f, p.GetFloat("gain"));
+        _gain = Math.Clamp(p.GetFloat("gain"), 0.1f, 3f);
         _attack = Math.Clamp(p.GetFloat("attack"), 0.05f, 1.0f);
         _release = Math.Clamp(p.GetFloat("release"), 0.1f, 2.0f);
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
@@ -133,14 +128,11 @@ public sealed class AudioVizEffect : LightEffect
             if (!float.IsFinite(sp[i])) sp[i] = 0f;
 
         float dt = float.IsFinite(ctx.Dt) ? Math.Clamp(ctx.Dt, 0f, 0.25f) : 0f;
-        float frameUnits = dt > 0f ? Math.Clamp(dt * 60f, 0.05f, 8f) : 1f;
-        float gainNorm = Math.Clamp(_gain, 0.1f, 3f);
-        float curvePow = 0.75f + gainNorm * 0.25f;
         float gate = 1f - _noise;
         int lowN = Math.Max(1, bands / 4);
-        float lowSum = 0f;
 
-        // 1. 相邻 3 点频段平滑 + 温和均衡权重 + S 曲线动态对比度
+        // 1. 相邻 3 点频段平滑 + 噪声门 + 增益倍率 + 均衡权重 + S 曲线动态对比度
+        float lowSum = 0f;
         for (int i = 0; i < bands; i++)
         {
             float acc = sp[i] * 0.68f;
@@ -156,62 +148,38 @@ public sealed class AudioVizEffect : LightEffect
                 wsum += 0.16f;
             }
 
-            float v = acc / wsum;
-            v = v <= _noise ? 0f : (v - _noise) / gate;
-            if (_gain <= 0f)
+            float raw = acc / wsum;
+            float v = raw <= _noise ? 0f : Math.Clamp((raw - _noise) / gate, 0f, 1f);
+            v = Math.Clamp(v * _gain * _eqWeights[i], 0f, 1f);
+            if (v > 0f && v < 1f)
             {
-                v = 0f;
+                const float curvePow = 0.85f;
+                float vp = MathF.Pow(v, curvePow);
+                float np = MathF.Pow(1f - v, curvePow);
+                v = vp / (vp + np);
             }
-            else
-            {
-                v = Math.Clamp(v * _eqWeights[i], 0f, 1f);
-                if (v > 0f && v < 1f)
-                {
-                    float vp = MathF.Pow(v, curvePow);
-                    float np = MathF.Pow(1f - v, curvePow);
-                    v = vp / (vp + np);
-                }
-            }
-
             _smoothBuf[i] = v;
             if (i < lowN) lowSum += v;
         }
 
-        // 2. 瞬态能量自适应快起慢落
+        // 2. attack / release 一阶包络：上升与回落分别按时间常数跟随目标频段
+        float attackStep = dt > 0f ? 1f - MathF.Exp(-dt / _attack) : 1f;
+        float releaseStep = dt > 0f ? 1f - MathF.Exp(-dt / _release) : 1f;
         float avg = 0f;
-        float rise = 0f;
-        for (int i = 0; i < bands; i++)
-        {
-            float cur = _smoothBuf[i];
-            avg += cur;
-            float diff = cur - _prevSmooth[i];
-            if (diff > 0f) rise += diff;
-            _prevSmooth[i] = cur;
-        }
-        avg /= bands;
-        rise /= bands;
-
-        float rawPunch = Math.Clamp(rise * 5f + MathF.Abs(avg - _prevAvg) * 3f, 0f, 1f);
-        _prevAvg = avg;
-        float punchFactor = 1f - MathF.Pow(rawPunch > _punch ? 0.72f : 0.94f, frameUnits);
-        _punch += (rawPunch - _punch) * punchFactor;
-
-        // attack / release 与 gain 完全解耦
-        float attackStep = dt > 0f ? Math.Clamp(dt / _attack, 0f, 1f) : 1f;
-        float releaseStep = dt > 0f ? Math.Clamp(dt / _release, 0f, 1f) : 1f;
         for (int i = 0; i < bands; i++)
         {
             float target = _smoothBuf[i];
             float held = _bands[i];
-            if (target > held)
-                _bands[i] = MathF.Min(target, held + attackStep);
-            else
-                _bands[i] = MathF.Max(target, held - releaseStep);
+            float next = held + (target - held) * (target > held ? attackStep : releaseStep);
+            _bands[i] = next;
+            avg += next;
         }
-
+        avg /= bands;
+        _energy = avg;
+        // 低频突增判定用包络前目标值，避免平滑拖慢闪烁触发
         float low = lowSum / lowN;
-        _energy = dt > 0f ? avg + (_energy - avg) * MathF.Exp(-dt * 8f) : avg;
 
+        // 3. 低频能量突增触发闪烁，回落时长由 release 控制
         if (!_primed)
         {
             _primed = true;
@@ -227,7 +195,6 @@ public sealed class AudioVizEffect : LightEffect
             else if (dt > 0f) _beat *= MathF.Exp(-dt / _release * 3.0f);
             if (dt > 0f) _lowAvg = low + (_lowAvg - low) * MathF.Exp(-dt * 2.5f);
         }
-        if (_style == 3) _wavePhase += dt * (0.25f + _energy * 3f);
 
         var bg = _c.Bg;
         var leds = ctx.Leds;
@@ -252,7 +219,7 @@ public sealed class AudioVizEffect : LightEffect
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
                 col = MixColor(_style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }
-            else if (_style == 2)
+            else
             {
                 int lutIdx = Math.Clamp((int)(l.X * (PosLutSize - 1) + 0.5f), 0, PosLutSize - 1);
                 int band = _posBand[lutIdx];
@@ -261,14 +228,8 @@ public sealed class AudioVizEffect : LightEffect
                 {
                     0 => _c.C1,
                     1 => (_beatIndex & 1) == 0 ? _c.C1 : _c.C2,
-                    _ => Fx.PaletteAt(_c.Pal, _c.PalCount, _c.PalCount > 0 ? _beatIndex / (float)_c.PalCount : 0f, _c.Bounce),
+                    _ => _c.PalCount > 0 ? _c.Pal[((_beatIndex % _c.PalCount) + _c.PalCount) % _c.PalCount] : _c.C1,
                 };
-            }
-            else
-            {
-                float w = 0.5f + 0.5f * MathF.Sin((l.X * 2.5f - _wavePhase) * MathF.Tau);
-                level = _energy * (0.35f + 0.65f * w);
-                col = MixColor(w);
             }
             level = Math.Clamp(level, 0f, 1f);
             frame[i] = level > 0.015f ? Fx.Lit(_c, col, level) : bg;

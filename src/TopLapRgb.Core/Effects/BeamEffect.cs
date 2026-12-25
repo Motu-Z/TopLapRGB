@@ -14,7 +14,6 @@ public sealed class BeamEffect : LightEffect
         S.Color("color", "光束色", "#00e5ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#ff2d92", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.Speed("速度", "1.0"),
         S.Slider("trail", "拖尾长度", "3.0", 0.5, 8.0, 0.1),
         S.Slider("width", "光束宽度", "1.0", 0.5, 4.0, 0.1),

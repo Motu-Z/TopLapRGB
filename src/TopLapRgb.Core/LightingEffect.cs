@@ -101,6 +101,7 @@ public enum DcPolicy
 internal static class Fx
 {
     /// <summary>全局唯一调色盘颜色数上限（契约 §1.3）。</summary>
+    public const int MinPaletteColors = 3;
     public const int MaxPaletteColors = 7;
 
     /// <summary>static-zone 自定义分区数量上限（契约 §3.1）。</summary>
@@ -231,6 +232,17 @@ internal static class Fx
         {
             for (int i = 0; i < fallback.Length && i < cap; i++) dest[n++] = fallback[i];
         }
+        else
+        {
+            for (int i = 0; i < fallback.Length && n < MinPaletteColors; i++)
+            {
+                bool dup = false;
+                for (int j = 0; j < n; j++)
+                    if (dest[j] == fallback[i]) { dup = true; break; }
+                if (!dup) dest[n++] = fallback[i];
+            }
+            for (int i = 0; i < fallback.Length && n < MinPaletteColors; i++) dest[n++] = fallback[i];
+        }
         return Math.Clamp(n, 1, MaxPaletteColors);
     }
 
@@ -299,19 +311,18 @@ internal sealed class ColorSet
     public RgbColor C1 = new(255, 255, 255);
     public RgbColor C2 = new(255, 255, 255);
     public RgbColor Bg = RgbColor.Transparent;
-    public bool Bounce = true;
+    public bool Bounce => true;
     public int Mode;
     public readonly RgbColor[] Pal = new RgbColor[Fx.MaxPaletteColors];
     public int PalCount = 2;
 
-    public void Load(ParamReader p, ReadOnlySpan<RgbColor> fallbackPalette, bool hasBg = true, bool hasLoop = true)
+    public void Load(ParamReader p, ReadOnlySpan<RgbColor> fallbackPalette, bool hasBg = true)
     {
         if (p.Has("color")) C1 = p.GetColor("color");
         if (p.Has("color2")) C2 = p.GetColor("color2");
         string mode = p.GetString("colorMode");
         Mode = ParseColorMode(mode);
         if (Mode < 0) Mode = ParseColorMode(p.GetDefault("colorMode")) is int fallback and >= 0 ? fallback : 0;
-        if (hasLoop && p.Has("paletteLoop")) Bounce = p.GetEnum("paletteLoop") == 1;
         if (hasBg && p.Has("bgColor")) Bg = p.GetColor("bgColor");
         if (p.Has("palette"))
         {

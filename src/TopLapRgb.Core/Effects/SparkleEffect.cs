@@ -18,7 +18,6 @@ public sealed class SparkleEffect : LightEffect
         S.Slider("density", "星点密度", "0.5", 0, 1, 0.05),
         S.Slider("fade", "余晖时长", "0.8", 0.1, 3.0, 0.1),
         S.Slider("radius", "爆发半径", "3.0", 0.5, 8.0, 0.1, S.When("style", "burst")),
-        S.Loop(),
         S.BgColor(),
     ];
 
@@ -56,7 +55,7 @@ public sealed class SparkleEffect : LightEffect
         int count = Math.Min(frame.Length, leds.Length);
         var bg = _c.Bg;
         float aspect = ctx.Aspect;
-        float speedMul = Fx.Rate(_speed, 1.0f);
+        float speedMul = Fx.Rate(_speed, 0.3f);
         float time = (float)ctx.Time;
 
         if (_style == 0) // twinkle

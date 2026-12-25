@@ -17,9 +17,9 @@ public sealed class ReactiveZoneEffect : LightEffect
         S.Color("color", "触发色", "#33c8ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#ff2d92", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.DecaySpeed("消退速度", "1.0"),
         S.Slider("radius", "扩散半径", "2.0", 1.0, 8.0, 0.1, S.When("mode", "neighbor")),
+        S.Slider("spreadBright", "扩散亮度", "0.8", 0, 1, 0.05, S.When("mode", "neighbor")),
         S.Enum("shape", "扩散形状", Shapes, "circle", v: S.When("mode", "neighbor")),
         S.Bool("holdPressed", "按住常亮", "false"),
         S.BgColor(),
@@ -48,6 +48,7 @@ public sealed class ReactiveZoneEffect : LightEffect
     private int _mode;
     private ShapeKind _shape = ShapeKind.Circle;
     private float _radiusKeyUnits = 2.0f;
+    private float _spreadBright = 0.8f;
     private bool _hold;
     private float _decaySpeed = Fx.SpeedDefault;
 
@@ -66,6 +67,7 @@ public sealed class ReactiveZoneEffect : LightEffect
             _ => ShapeKind.Circle,
         };
         _radiusKeyUnits = Math.Clamp(p.GetFloat("radius"), 1.0f, 8.0f);
+        _spreadBright = Math.Clamp(p.GetFloat("spreadBright"), 0f, 1f);
         _hold = p.GetBool("holdPressed");
         _decaySpeed = Math.Clamp(p.GetFloat("decaySpeed"), Fx.SpeedMin, Fx.DecaySpeedMax);
     }
@@ -176,41 +178,42 @@ public sealed class ReactiveZoneEffect : LightEffect
                 continue;
             }
 
-            float level;
-            if (_hold && pulse.Pressed)
-            {
-                level = 1f;
-            }
-            else
-            {
-                double start = _hold && pulse.Released ? pulse.ReleaseTime : pulse.PressTime;
-                float t = Math.Clamp((float)((_now - start) / life), 0f, 1f);
-                level = (1f - t) * (1f - t);
-            }
-            if (level < 0.005f) continue;
-
+            double start = _hold && pulse.Released ? pulse.ReleaseTime : pulse.PressTime;
+            float t = Math.Clamp((float)((_now - start) / life), 0f, 1f);
+            bool held = _hold && pulse.Pressed;
             var col = PulseFx.ColorAt(_c, pulse.Slot);
-            for (int i = 0; i < ledCount; i++)
+
+            if (_mode == 0)
             {
-                float fall;
-                if (_mode == 0)
+                // neighbor：光斑自按键向外扩张，邻居按可调亮度衰减。
+                float fade = held ? 1f : MathF.Pow(1f - t, 1.35f);
+                if (fade < 0.005f) continue;
+                float reach = held ? radius : radius * MathF.Sqrt(t);
+                float gain = 0.6f + _spreadBright * 2.4f;
+                for (int i = 0; i < ledCount; i++)
                 {
+                    float fall;
                     if (i == pulse.Led) fall = 1f;
                     else
                     {
                         float dx = (leds[i].X - pulse.X) * aspect;
                         float dy = leds[i].Y - pulse.Y;
                         float dist = Shape.EvalDistance(_shape, dx, dy, false);
-                        if (!(dist < radius)) continue;
-                        fall = 1f - dist / radius;
+                        if (!(dist < reach)) continue;
+                        fall = MathF.Pow(1f - dist / reach, 0.7f);
                     }
+                    Fx.Glow(ref frame[i], col, MathF.Min(1f, fade * fall * gain));
                 }
-                else
+            }
+            else
+            {
+                float level = held ? 1f : (1f - t) * (1f - t);
+                if (level < 0.005f) continue;
+                for (int i = 0; i < ledCount; i++)
                 {
                     if (leds[i].Zone != pulse.Zone) continue;
-                    fall = 1f;
+                    Fx.Glow(ref frame[i], col, level);
                 }
-                Fx.Glow(ref frame[i], col, level * fall);
             }
         }
     }

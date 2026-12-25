@@ -19,7 +19,7 @@ public static class EffectCatalog
         Add(StaticGradientEffect.EffectId, () => new StaticGradientEffect());
         Add(StaticZoneEffect.EffectId, () => new StaticZoneEffect());
 
-        // 动态类 (12)
+        // 动态类 (11)
         Add(BreathingEffect.EffectId, () => new BreathingEffect());
         Add(RainbowEffect.EffectId, () => new RainbowEffect());
         Add(FlowEffect.EffectId, () => new FlowEffect());
@@ -27,7 +27,6 @@ public static class EffectCatalog
         Add(VortexEffect.EffectId, () => new VortexEffect());
         Add(ScanEffect.EffectId, () => new ScanEffect());
         Add(MarqueeEffect.EffectId, () => new MarqueeEffect());
-        Add(MeteorEffect.EffectId, () => new MeteorEffect());
         Add(RainEffect.EffectId, () => new RainEffect());
         Add(SparkleEffect.EffectId, () => new SparkleEffect());
         Add(FireEffect.EffectId, () => new FireEffect());

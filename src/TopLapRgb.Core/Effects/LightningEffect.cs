@@ -17,8 +17,7 @@ public sealed class LightningEffect : LightEffect
         S.Speed("速率", "1.0"),
         S.Slider("skyFlash", "苍穹闪光", "0.6", 0, 1, 0.05, S.When("style", "storm")),
         S.Slider("bolts", "并发上限", "2", 1, 4, 1, S.When("style", "storm")),
-        S.Slider("width", "电弧宽度", "1.5", 0.5, 8.0, 0.1, S.When("style", "storm")),
-        S.Loop(),
+        S.Slider("width", "电弧宽度", "0.7", 0.3, 3.0, 0.1, S.When("style", "storm")),
         S.BgColor(),
     ];
 
@@ -28,7 +27,7 @@ public sealed class LightningEffect : LightEffect
     private readonly bool[] _slotEnabled = new bool[MaxSlots];
     private int _style;
     private int _bolts = 2;
-    private float _widthKeyUnits = 1.5f;
+    private float _widthKeyUnits = 0.7f;
     private float _skyFlash = 0.6f;
     private float _speed = Fx.SpeedDefault;
 
@@ -41,7 +40,7 @@ public sealed class LightningEffect : LightEffect
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
         _bolts = Math.Clamp((int)MathF.Round(p.GetFloat("bolts")), 1, 4);
-        _widthKeyUnits = Math.Clamp(p.GetFloat("width"), 0.5f, 8.0f);
+        _widthKeyUnits = Math.Clamp(p.GetFloat("width"), 0.3f, 3.0f);
         _skyFlash = Math.Clamp(p.GetFloat("skyFlash"), 0f, 1f);
         _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
     }

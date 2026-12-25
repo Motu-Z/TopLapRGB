@@ -15,7 +15,6 @@ public sealed class MeteorEffect : LightEffect
         S.Color("color", "主色", "#9fe8ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#3b6bff", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.Direction(),
         S.Slider("density", "轨道密度", "0.5", 0, 1, 0.05),
         S.Slider("trail", "拖尾长度", "3.0", 0.5, 8.0, 0.1),

@@ -12,7 +12,7 @@ public sealed class StaticZoneEffect : LightEffect
 
     private static readonly ParamDef[] Defs =
     [
-        new("palette", "分区调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 1, Fx.MaxPaletteColors, 1),
+        new("palette", "分区调色盘", ParamKind.Palette, Fx.GroupColor, "#ff7a1a,#ffd23f,#38d996,#4aa8ff", 3, Fx.MaxPaletteColors, 1),
         S.BgColor(),
     ];
 

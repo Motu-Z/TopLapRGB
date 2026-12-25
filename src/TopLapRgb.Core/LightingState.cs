@@ -153,7 +153,6 @@ public static class DefaultState
                     ["color"] = "#9bc0c9",
                     ["color2"] = "#6f8fd8",
                     ["palette"] = "#e06c75,#76c493,#6ea8d6",
-                    ["paletteLoop"] = "bounce",
                     ["direction"] = "0",
                     ["bands"] = "2",
                     ["speed"] = "1.0",

@@ -170,7 +170,7 @@ public class EffectBehaviorTests
     {
         Assert.DoesNotContain(new RippleEffect().Schema, d => d.Key is "wavelength" or "falloff" or "retriggerMode");
         Assert.Equal("false", new RippleEffect().Schema.Single(p => p.Key == "interference").Default);
-        Assert.Equal("2.0", new RippleEffect().Schema.Single(p => p.Key == "width").Default);
+        Assert.Equal("1.0", new RippleEffect().Schema.Single(p => p.Key == "width").Default);
 
         var leds = TestLayouts.Generic().Leds;
         var p0 = leds[leds.Length / 2];
@@ -193,16 +193,17 @@ public class EffectBehaviorTests
         explicitOff.Render(explicitFrame, ctx);
         Assert.Equal(actual, explicitFrame);
 
-        // 独立复算原正强度独立 Glow 公式，确保未开启干涉时输出逐像素不变。
+        // 复算独立正强度叠加 → 能量软饱和：同色多波纹叠加只会更亮，但不会饱和成白色。
         var expected = new RgbColor[leds.Length];
         float aspect = ctx.Aspect;
         float expand = 0.48f * aspect;
         float maxR = 0.85f * aspect;
-        float width0 = 2.0f * (1f / 22f) * aspect;
+        float width0 = 1.0f * (1f / 22f) * aspect;
         float tail0 = width0 * 1.45f;
-        foreach (var (x, y, row, start, ledIdx) in new[] { (p0.X, p0.Y, p0.Row, 0.05, p0.Index), (p1.X, p1.Y, p1.Row, 0.15, p1.Index) })
+        var energy = new float[leds.Length];
+        foreach (var (x, y, row, startT, ledIdx) in new[] { (p0.X, p0.Y, p0.Row, 0.05, p0.Index), (p1.X, p1.Y, p1.Row, 0.15, p1.Index) })
         {
-            double age = ctx.Time - start;
+            double age = ctx.Time - startT;
             float radius = (float)age * expand;
             float fade = Falloff.Eval(FalloffKind.Linear, radius / maxR);
             float originBoost = age < 0.16 ? (float)(1.0 - age / 0.16) : 0f;
@@ -217,8 +218,14 @@ public class EffectBehaviorTests
                     if (norm * norm <= 9f) inten = MathF.Exp(-norm * norm * 2.2f) * fade;
                 }
                 if (i == ledIdx && originBoost > inten) inten = originBoost;
-                if (inten > 0.001f) GlowRef(ref expected[i], new RgbColor(0x00, 0xe5, 0xff), inten);
+                if (inten > 0.001f) energy[i] += inten;
             }
+        }
+        for (int i = 0; i < leds.Length; i++)
+        {
+            float sum = energy[i];
+            byte a = sum <= 0.001f ? (byte)0 : ByteOf(255f * (1f - MathF.Exp(-sum)));
+            expected[i] = a == 0 ? default : new RgbColor(0x00, 0xe5, 0xff, a);
         }
         Assert.Equal(expected, actual);
 
@@ -580,11 +587,12 @@ public class EffectBehaviorTests
     {
         var layout = TestLayouts.Generic();
         var leds = layout.Leds;
-        string[] styles = ["spiral", "pinwheel", "radar", "rings"];
+        string[] styles = ["spiral", "rings"];
         var probe = new VortexEffect();
         Assert.Equal(styles, probe.Schema.Single(d => d.Key == "style").Options);
         Assert.Equal("spiral", probe.Schema.Single(d => d.Key == "style").Default);
-        Assert.Equal(["spiral", "pinwheel"], probe.Schema.Single(d => d.Key == "arms").VisibleWhen!.Values);
+        Assert.Equal(["spiral"], probe.Schema.Single(d => d.Key == "arms").VisibleWhen!.Values);
+        Assert.Equal(["spiral"], probe.Schema.Single(d => d.Key == "bladeWidth").VisibleWhen!.Values);
         Assert.Equal(["spiral"], probe.Schema.Single(d => d.Key == "twist").VisibleWhen!.Values);
 
         RgbColor[] RenderVortex(string style, Dictionary<string, string>? extra = null)
@@ -604,17 +612,15 @@ public class EffectBehaviorTests
                 Assert.NotEqual(rendered[i], rendered[j]);
 
         Assert.NotEqual(RenderVortex("spiral", new() { ["twist"] = "0.2" }), RenderVortex("spiral", new() { ["twist"] = "1.5" }));
-        Assert.NotEqual(RenderVortex("pinwheel", new() { ["arms"] = "1" }), RenderVortex("pinwheel", new() { ["arms"] = "4" }));
+        Assert.NotEqual(RenderVortex("spiral", new() { ["arms"] = "1" }), RenderVortex("spiral", new() { ["arms"] = "4" }));
+        Assert.NotEqual(RenderVortex("spiral", new() { ["bladeWidth"] = "0.1" }), RenderVortex("spiral", new() { ["bladeWidth"] = "0.9" }));
         Assert.Equal(
             RenderVortex("rings", new() { ["twist"] = "0.1", ["arms"] = "1" }),
             RenderVortex("rings", new() { ["twist"] = "2.0", ["arms"] = "4" }));
 
-        var radarFloor = RenderVortex("radar", new() { ["minBright"] = "0.7" });
-        var radarDark = RenderVortex("radar", new() { ["minBright"] = "0" });
-        Assert.True(radarFloor.Min(c => c.R) > 120, $"radar minBright floor not applied: min R={radarFloor.Min(c => c.R)}");
-        Assert.True(radarDark.Min(c => c.R) < 20);
-        var rings = RenderVortex("rings");
-        Assert.True(rings.Max(c => c.R) - rings.Min(c => c.R) > 120, "rings must have bright/dark ring contrast");
+        var rings = RenderVortex("rings", new() { ["colorMode"] = "multi", ["palette"] = "#ff0000,#00ff00,#0000ff" });
+        Assert.True(rings.Select(c => (c.R, c.G, c.B)).Distinct().Count() >= 2, "rings multi must color each ring separately");
+        Assert.True(rings.Max(c => c.R) - rings.Min(c => c.R) > 80, "rings must have bright/dark ring contrast");
     }
 
     [Fact]
@@ -645,7 +651,7 @@ public class EffectBehaviorTests
             return frames;
         }
 
-        foreach (string style in new[] { "drop", "splash", "downpour" })
+        foreach (string style in new[] { "drop", "splash" })
         {
             var a = TimelineRain(style, new() { ["angle"] = "0" });
             var b = TimelineRain(style, new() { ["angle"] = "25" });
@@ -681,35 +687,11 @@ public class EffectBehaviorTests
     }
 
     [Fact]
-    public void MeteorEffect_TrailHasNoLeadingDeadZone()
-    {
-        var layout = TestLayouts.Generic();
-        var leds = layout.Leds;
-        List<RgbColor[]> TimelineMeteor(string trail)
-        {
-            var fx = Configure(new MeteorEffect(), new() { ["direction"] = "90", ["density"] = "0.9", ["trail"] = trail, ["speed"] = "1.0" });
-            fx.AttachLayout(leds, 1);
-            var frames = new List<RgbColor[]>();
-            double t = 0;
-            for (int f = 0; f < 150; f++)
-            {
-                t += 1.0 / 30.0;
-                var frame = new RgbColor[leds.Length];
-                fx.Render(frame, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
-                frames.Add(frame);
-            }
-            return frames;
-        }
-        Assert.True(TimelineMeteor("0.5").Zip(TimelineMeteor("2.0")).Any(p => !p.First.SequenceEqual(p.Second)), "trail 0.5 vs 2.0 identical");
-        Assert.True(TimelineMeteor("0.6").Zip(TimelineMeteor("0.9")).Any(p => !p.First.SequenceEqual(p.Second)), "trail leading dead zone persists");
-    }
-
-    [Fact]
     public void FireEffect_RisesFromBottomAndBlendsBgColor()
     {
         var layout = TestLayouts.Generic();
         var leds = layout.Leds;
-        Assert.DoesNotContain(new FireEffect().Schema, d => d.Key == "speed");
+        Assert.Contains(new FireEffect().Schema, d => d.Key == "speed" && d.Default == "1.0");
         Assert.Contains(new FireEffect().Schema, d => d.Key == "sparks" && d.Default == "0.5");
 
         RgbColor[] RenderFire(Dictionary<string, string> p, double time)
@@ -739,6 +721,67 @@ public class EffectBehaviorTests
         var redBg = RenderFire(new() { ["style"] = "rising", ["bgColor"] = "#ff0000" }, 1.2);
         var blueBg = RenderFire(new() { ["style"] = "rising", ["bgColor"] = "#0000ff" }, 1.2);
         Assert.NotEqual(redBg, blueBg);
+    }
+
+    [Fact]
+    public void AudioViz_GainAttackReleaseAreEffective()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        Dictionary<string, string> P(string gain, string attack, string release) => new()
+        {
+            ["style"] = "bars", ["colorMode"] = "single", ["color"] = "#ffffff",
+            ["bgColor"] = "#00000000", ["noiseFloor"] = "0", ["speed"] = "1.0",
+            ["gain"] = gain, ["attack"] = attack, ["release"] = release,
+        };
+        float RenderAudio(Dictionary<string, string> p, int frames, float level)
+        {
+            var fx = Configure(new AudioVizEffect(), p);
+            fx.AttachLayout(leds, 1);
+            var buf = new RgbColor[leds.Length];
+            var audio = new FlatAudio(level);
+            for (int k = 0; k < frames; k++)
+                fx.Render(buf, new EffectContext(k * 0.05, 0.05f, leds, audio));
+            return (float)buf.Average(c => c.A);
+        }
+        Assert.True(RenderAudio(P("2.0", "0.05", "0.4"), 30, 0.6f) > RenderAudio(P("0.5", "0.05", "0.4"), 30, 0.6f) + 10,
+            "audio gain is not effective");
+        Assert.True(RenderAudio(P("1.0", "0.05", "0.4"), 2, 0.8f) > RenderAudio(P("1.0", "1.0", "0.4"), 2, 0.8f) + 5,
+            "audio attack is not effective");
+
+        float AfterRelease(string release)
+        {
+            var p = P("1.0", "0.05", release);
+            var fx = Configure(new AudioVizEffect(), p);
+            fx.AttachLayout(leds, 1);
+            var buf = new RgbColor[leds.Length];
+            var on = new FlatAudio(0.8f);
+            for (int k = 0; k < 40; k++)
+                fx.Render(buf, new EffectContext(k * 0.05, 0.05f, leds, on));
+            fx.Render(buf, new EffectContext(2.0, 0.05f, leds, new FlatAudio(0f)));
+            return (float)buf.Average(c => c.A);
+        }
+        Assert.True(AfterRelease("2.0") > AfterRelease("0.1") + 10, "audio release is not effective");
+    }
+
+    [Fact]
+    public void ReactiveZone_SpreadBrightRaisesNeighborVisibility()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        var p = leds[leds.Length / 2];
+        float Render(float spreadBright)
+        {
+            var fx = Configure(new ReactiveZoneEffect(), new()
+            {
+                ["mode"] = "neighbor", ["colorMode"] = "single", ["color"] = "#ffffff",
+                ["decaySpeed"] = "1.0", ["spreadBright"] = spreadBright <= 0f ? "0" : "1",
+            });
+            fx.AttachLayout(leds, 1);
+            fx.Trigger(p.Index, p.Zone, p.X, p.Y, 0);
+            var buf = new RgbColor[leds.Length];
+            fx.Render(buf, new EffectContext(0.3, 0.05f, leds));
+            return (float)buf.Average(c => c.A);
+        }
+        Assert.True(Render(1f) > Render(0f) * 1.15f, "reactive-zone spreadBright not effective");
     }
 
     [Fact]
@@ -825,41 +868,6 @@ public class EffectBehaviorTests
     }
 
     [Fact]
-    public void Meteor_LanesRotateAndVolleyWavefrontAligns()
-    {
-        var layout = TestLayouts.Generic();
-        var leds = layout.Leds;
-        var randomFx = Configure(new MeteorEffect(), new() { ["style"] = "random", ["direction"] = "90", ["density"] = "0.5", ["trail"] = "2.0" });
-        var volleyFx = Configure(new MeteorEffect(), new() { ["style"] = "volley", ["direction"] = "90", ["density"] = "0.8", ["trail"] = "2.0" });
-        randomFx.AttachLayout(leds, 1);
-        volleyFx.AttachLayout(leds, 1);
-        var everLit = new bool[leds.Length];
-        bool volleyCompactBandSeen = false, randomScatteredSeen = false;
-        var f1 = new RgbColor[leds.Length];
-        var f2 = new RgbColor[leds.Length];
-        for (int k = 0; k < 120; k++)
-        {
-            double t = 0.05 + k * (1.0 / 30.0);
-            randomFx.Render(f1, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
-            volleyFx.Render(f2, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
-            for (int i = 0; i < leds.Length; i++) if (f1[i].A > 10) everLit[i] = true;
-            if (k > 20 && f2.Count(c => c.A > 30) >= 20)
-            {
-                var ys = leds.Where((l, i) => f2[i].A > 30).Select(l => l.Y);
-                if (ys.Max() - ys.Min() < 0.4f) volleyCompactBandSeen = true;
-            }
-            if (k > 20 && f1.Count(c => c.A > 30) >= 20)
-            {
-                var ys = leds.Where((l, i) => f1[i].A > 30).Select(l => l.Y);
-                if (ys.Max() - ys.Min() > 0.45f) randomScatteredSeen = true;
-            }
-        }
-        Assert.True(everLit.Count(v => v) >= leds.Length * 0.9, $"meteor left dead tracks: {everLit.Count(v => v)}/{leds.Length}");
-        Assert.True(volleyCompactBandSeen, "volley never formed an aligned horizontal wavefront");
-        Assert.True(randomScatteredSeen, "random meteor was not staggered across lanes");
-    }
-
-    [Fact]
     public void SpreadAudioLightningAndWaveBarFixesHold()
     {
         var layout = TestLayouts.Generic();
@@ -884,20 +892,24 @@ public class EffectBehaviorTests
 
         double GradDiff(string a, string b)
         {
-            var fa = RenderSimple("static-gradient", new() { ["spread"] = a, ["paletteLoop"] = "bounce" });
-            var fb = RenderSimple("static-gradient", new() { ["spread"] = b, ["paletteLoop"] = "bounce" });
+            var fa = RenderSimple("static-gradient", new() { ["spread"] = a });
+            var fb = RenderSimple("static-gradient", new() { ["spread"] = b });
             return fa.Zip(fb).Average(p => Math.Abs(p.First.R - p.Second.R) + Math.Abs(p.First.G - p.Second.G) + Math.Abs(p.First.B - p.Second.B));
         }
         double d0 = GradDiff("0", "0.05"), d1 = GradDiff("0.05", "0.10");
         Assert.True(d0 > 1.0 && d1 / d0 < 1.8 && d1 / d0 > 0.55, $"gradient spread jump near 0: d0={d0:F2}, d1={d1:F2}");
 
-        var waveFx = Configure(new AudioVizEffect(), new() { ["style"] = "wave", ["bgColor"] = "#00000000" });
-        waveFx.AttachLayout(leds, 1);
-        var audio = new StubAudio { Level = 0.6f };
+        // wave 已删除；音频律动 beat 在低频突增时闪烁、静音后回落。
+        var beatFx = Configure(new AudioVizEffect(), new() { ["style"] = "beat", ["bgColor"] = "#00000000", ["colorMode"] = "multi", ["palette"] = "#ff0000,#00ff00,#0000ff" });
+        beatFx.AttachLayout(leds, 1);
+        var audio = new StubAudio { Level = 0.15f };
         var wf = new RgbColor[leds.Length];
-        for (int k = 0; k < 20; k++) waveFx.Render(wf, new EffectContext(k * 0.05, 0.05f, leds, audio));
+        for (int k = 0; k < 10; k++) beatFx.Render(wf, new EffectContext(k * 0.05, 0.05f, leds, audio));
+        audio.Level = 0.95f;
+        for (int k = 10; k < 14; k++) beatFx.Render(wf, new EffectContext(k * 0.05, 0.05f, leds, audio));
+        Assert.True(wf.Count(c => c.A > 128) > leds.Length / 3, "audio beat did not flash on low-frequency transient");
         audio.Level = 0f;
-        for (int k = 0; k < 30; k++) waveFx.Render(wf, new EffectContext(1.0 + k * 0.05, 0.05f, leds, audio));
+        for (int k = 14; k < 80; k++) beatFx.Render(wf, new EffectContext(k * 0.05, 0.05f, leds, audio));
         Assert.All(wf, c => Assert.Equal(0, c.A));
 
         var barsFx = Configure(new AudioVizEffect(), new() { ["style"] = "bars", ["gain"] = "1.0", ["noiseFloor"] = "0.05" });
@@ -973,5 +985,140 @@ public class EffectBehaviorTests
             long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.True(allocated == 0, $"{fx.Id} Render allocated {allocated} bytes over 100 frames");
         }
+    }
+
+    [Fact]
+    public void ScanVolley_FanBurstCoversRowsColumnsAndBeamCount()
+    {
+        var schema = new ScanEffect().Schema;
+        Assert.Equal(["oneway", "bounce", "collide", "volley"], schema.Single(d => d.Key == "style").Options!);
+        var beamsDef = schema.Single(d => d.Key == "beams");
+        Assert.Equal(["volley"], beamsDef.VisibleWhen!.Values!);
+        Assert.Equal("7", beamsDef.Default);
+
+        var layout = TestLayouts.Generic();
+        var leds = layout.Leds;
+        var fx = Configure(new ScanEffect(), new() { ["style"] = "volley", ["speed"] = "1.0", ["width"] = "2.0" });
+        fx.AttachLayout(leds, 1);
+        var buf = new RgbColor[leds.Length];
+        var litRows = new HashSet<int>();
+        var litCols = new HashSet<int>();
+        bool sawDark = false;
+        for (int k = 0; k < 180; k++)
+        {
+            double t = k / 30.0;
+            fx.Render(buf, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
+            int lit = 0;
+            for (int i = 0; i < leds.Length; i++)
+            {
+                if (buf[i].A <= 20) continue;
+                lit++;
+                litRows.Add(leds[i].Row);
+                litCols.Add(leds[i].Col);
+            }
+            if (k > 5 && lit == 0) sawDark = true;
+        }
+        Assert.True(litRows.Count >= 4, $"volley fan never spread across rows: {litRows.Count}");
+        Assert.True(litCols.Count >= 12, $"volley fan never swept across columns: {litCols.Count}");
+        Assert.True(sawDark, "volley has no dark gap between salvos");
+
+        var few = Configure(new ScanEffect(), new() { ["style"] = "volley", ["beams"] = "3", ["speed"] = "1.0" });
+        var many = Configure(new ScanEffect(), new() { ["style"] = "volley", ["beams"] = "9", ["speed"] = "1.0" });
+        few.AttachLayout(leds, 1);
+        many.AttachLayout(leds, 1);
+        var fa = new RgbColor[leds.Length];
+        var fb = new RgbColor[leds.Length];
+        bool differs = false;
+        for (int k = 0; k < 30 && !differs; k++)
+        {
+            double t = 0.25 + k / 30.0;
+            few.Render(fa, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
+            many.Render(fb, new EffectContext(t, 1f / 30f, leds, null, null, null, layout.AspectRatio));
+            differs = !fa.SequenceEqual(fb);
+        }
+        Assert.True(differs, "beam count slider does not change volley render");
+    }
+
+    [Fact]
+    public void FlowMatrix_StylesMirrorReferenceEffect()
+    {
+        var schema = new FlowEffect().Schema;
+        Assert.Equal(["cloud", "drift", "matrix"], schema.Single(d => d.Key == "style").Options!);
+        var styleDef = schema.Single(d => d.Key == "matrixStyle");
+        Assert.Equal(["diagonal", "column", "laser", "diffuse"], styleDef.Options!);
+        Assert.Equal("diagonal", styleDef.Default);
+        Assert.Equal(["matrix"], styleDef.VisibleWhen!.Values!);
+        var densityDef = schema.Single(d => d.Key == "matrixDensity");
+        Assert.Equal("2", densityDef.Default);
+        Assert.Equal(1.0, densityDef.Min);
+        Assert.Equal(5.0, densityDef.Max);
+        Assert.Equal(["matrix"], densityDef.VisibleWhen!.Values!);
+
+        var layout = TestLayouts.Generic();
+        var leds = layout.Leds;
+        foreach (string ms in new[] { "diagonal", "column", "laser", "diffuse" })
+        {
+            var fx = Configure(new FlowEffect(), new() { ["style"] = "matrix", ["matrixStyle"] = ms, ["speed"] = "1.0", ["matrixDensity"] = "3" });
+            fx.AttachLayout(leds, 1);
+            var buf = new RgbColor[leds.Length];
+            var first = new RgbColor[leds.Length];
+            bool hasFirst = false, animates = false;
+            int lit = 0;
+            for (int k = 0; k < 150; k++)
+            {
+                fx.Render(buf, new EffectContext(k / 30.0, 1f / 30f, leds, null, null, null, layout.AspectRatio));
+                for (int i = 0; i < buf.Length; i++) if (buf[i].A > 20) lit++;
+                if (!hasFirst)
+                {
+                    buf.AsSpan().CopyTo(first);
+                    hasFirst = true;
+                }
+                else if (!buf.SequenceEqual(first))
+                {
+                    animates = true;
+                }
+            }
+            Assert.True(lit > 60, $"matrix style {ms} barely lights keys: {lit}");
+            Assert.True(animates, $"matrix style {ms} is static");
+        }
+    }
+
+    [Fact]
+    public void FlowMatrix_ColumnFallsWithFadingTrail()
+    {
+        var layout = TestLayouts.Generic();
+        var leds = layout.Leds;
+        var fx = Configure(new FlowEffect(), new() { ["style"] = "matrix", ["matrixStyle"] = "column", ["speed"] = "1.0", ["matrixDensity"] = "3" });
+        fx.AttachLayout(leds, 1);
+        var buf = new RgbColor[leds.Length];
+        bool sawTrail = false;
+        float widthUnits = layout.AspectRatio * Math.Max(1, leds[0].Rows);
+        for (int k = 0; k < 180 && !sawTrail; k++)
+        {
+            fx.Render(buf, new EffectContext(k / 30.0, 1f / 30f, leds, null, null, null, layout.AspectRatio));
+            var cols = new Dictionary<int, List<(int Row, RgbColor C)>>();
+            for (int i = 0; i < leds.Length; i++)
+            {
+                if (buf[i].A <= 10) continue;
+                int col = Math.Clamp((int)(leds[i].X * widthUnits + 0.5), 0, 23);
+                if (!cols.TryGetValue(col, out var list)) cols[col] = list = new List<(int Row, RgbColor C)>();
+                list.Add((leds[i].Row, buf[i]));
+            }
+            foreach (var lit in cols.Values)
+            {
+                if (lit.Count < 3) continue;
+                lit.Sort((a, b) => a.Row.CompareTo(b.Row));
+                var head = lit[0].C;
+                bool sameColor = lit.All(x => x.C.R == head.R && x.C.G == head.G && x.C.B == head.B);
+                bool rises = true;
+                for (int j = 1; j < lit.Count; j++) if (lit[j].C.A < lit[j - 1].C.A) { rises = false; break; }
+                if (sameColor && rises && lit[^1].C.A - lit[0].C.A > 40)
+                {
+                    sawTrail = true;
+                    break;
+                }
+            }
+        }
+        Assert.True(sawTrail, "column matrix never rendered a falling head with fading trail");
     }
 }

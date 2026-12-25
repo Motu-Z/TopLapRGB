@@ -15,11 +15,10 @@ public sealed class RippleEffect : LightEffect
         S.Color("color", "涟漪色", "#00e5ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#ff2d92", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.Speed("扩散速度", "1.0"),
         S.Bool("interference", "水波干涉", "false"),
         S.Enum("shape", "扩散形状", Shapes2D, "circle"),
-        S.Slider("width", "环宽", "2.0", 0.5, 8.0, 0.1),
+        S.Slider("width", "环宽", "1.0", 0.5, 8.0, 0.1),
         S.BgColor(),
     ];
 
@@ -39,12 +38,13 @@ public sealed class RippleEffect : LightEffect
     private int _seq;
     private readonly ColorSet _c = new();
     private ShapeKind _shape = ShapeKind.Circle;
-    private float _widthKeyUnits = 2.0f;
+    private float _widthKeyUnits = 1.0f;
     private bool _interference;
     private float _speed = Fx.SpeedDefault;
     private float[] _ampR = [];
     private float[] _ampG = [];
     private float[] _ampB = [];
+    private float[] _energy = [];
 
     public override string Id => EffectId;
     public override string Name => "涟漪";
@@ -58,6 +58,7 @@ public sealed class RippleEffect : LightEffect
             _ampR = new float[ledCount];
             _ampG = new float[ledCount];
             _ampB = new float[ledCount];
+            _energy = new float[ledCount];
         }
     }
 
@@ -121,6 +122,12 @@ public sealed class RippleEffect : LightEffect
             return;
         }
 
+        if (_energy.Length < ledCount) return;
+        Array.Clear(_energy, 0, ledCount);
+        Array.Clear(_ampR, 0, ledCount);
+        Array.Clear(_ampG, 0, ledCount);
+        Array.Clear(_ampB, 0, ledCount);
+
         for (int p = 0; p < Capacity; p++)
         {
             var pulse = _pulses[p];
@@ -148,8 +155,26 @@ public sealed class RippleEffect : LightEffect
                 }
                 if (i == pulse.Led && originBoost > inten) inten = originBoost;
                 if (inten > 0.001f)
-                    Fx.Glow(ref frame[i], col, inten);
+                {
+                    _energy[i] += inten;
+                    _ampR[i] += inten * col.R;
+                    _ampG[i] += inten * col.G;
+                    _ampB[i] += inten * col.B;
+                }
             }
+        }
+
+        // 多波纹叠加按能量软饱和并保留色相，避免快速连按累积成白色。
+        for (int i = 0; i < ledCount; i++)
+        {
+            float sum = _energy[i];
+            if (sum <= 0.001f) continue;
+            float inv = 1f / sum;
+            var col = new RgbColor(
+                RgbColor.ToByte(_ampR[i] * inv),
+                RgbColor.ToByte(_ampG[i] * inv),
+                RgbColor.ToByte(_ampB[i] * inv));
+            frame[i] = Fx.Lit(_c, col, 1f - MathF.Exp(-sum));
         }
     }
 

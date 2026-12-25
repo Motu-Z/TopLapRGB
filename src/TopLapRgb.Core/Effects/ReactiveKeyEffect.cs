@@ -10,7 +10,6 @@ public sealed class ReactiveKeyEffect : LightEffect
         S.Color("color", "触发色", "#33c8ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#ff2d92", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.DecaySpeed("消退速度", "1.0"),
         S.Bool("holdPressed", "按住常亮", "false"),
         S.BgColor(),

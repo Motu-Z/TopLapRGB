@@ -6,7 +6,7 @@ public sealed class RainEffect : LightEffect
     private const int MaxCols = 24;
     private const float SplashSpan = 2.6f;
 
-    private static readonly string[] Styles = ["drop", "splash", "downpour"];
+    private static readonly string[] Styles = ["drop", "splash"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -15,7 +15,6 @@ public sealed class RainEffect : LightEffect
         S.Color("color", "主色", "#4aa8ff", S.When("colorMode", "single", "dual")),
         S.Color("color2", "次色", "#9fe8ff", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Loop(),
         S.Slider("angle", "倾角", "0", -30, 30, 1),
         S.Bool("reverse", "反向", "false"),
         S.Slider("density", "密度", "0.5", 0, 1, 0.05),
@@ -46,7 +45,7 @@ public sealed class RainEffect : LightEffect
     private double _lastTime = double.NaN;
 
     public override string Id => EffectId;
-    public override string Name => "雨滴";
+    public override string Name => "滴雨";
     public override IReadOnlyList<ParamDef> Schema => Defs;
 
     public override void Configure(ParamReader p)
@@ -227,10 +226,10 @@ public sealed class RainEffect : LightEffect
             return;
         }
 
-        float speedMul = _style == 1 ? 1.25f : _style == 2 ? 1.35f : 1f;
+        float speedMul = _style == 1 ? 1.25f : 1f;
         Advance(ctx.Time, ctx.Dt, speedMul);
 
-        float tail = MathF.Max(0.5f, _trailKeyUnits * (_style == 2 ? 1.25f : 1.0f));
+        float tail = MathF.Max(0.5f, _trailKeyUnits);
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         int maxRow = Math.Max(0, _rows - 1);
         float rowScale = Math.Max(1, _rows - 1);
@@ -265,13 +264,13 @@ public sealed class RainEffect : LightEffect
                 }
             }
 
-            // splash（样式 1）：雨滴落至底行时在相邻 1–2 键宽内激起水花并消散。
+            // splash（样式 1）：雨滴落至底行时向上下左右 2 键宽激起明显水花并消散。
             float splashInten = 0f;
             int splashCol = col;
             if (_style == 1)
             {
                 int rowFromBottom = _reverse ? l.Row : (maxRow - l.Row);
-                if (rowFromBottom <= 1)
+                if (rowFromBottom <= 2)
                 {
                     int minSrc = Math.Max(0, col - 2);
                     int maxSrc = Math.Min(MaxCols - 1, col + 2);
@@ -282,22 +281,22 @@ public sealed class RainEffect : LightEffect
                         if (age < 0f || age >= SplashSpan) continue;
                         float s = age / SplashSpan;
                         int dist = Math.Abs(col - src);
+                        float rowFade = rowFromBottom == 0 ? 1f : rowFromBottom == 1 ? 0.62f : 0.32f;
                         float cand = 0f;
                         if (dist == 0)
                         {
                             float fade = 1f - s;
-                            cand = fade * fade * (rowFromBottom == 0 ? 1.0f : 0.45f);
+                            cand = fade * fade * rowFade;
                         }
                         else if (dist == 1)
                         {
-                            // 在触底后迅速扩散到左右 1 键宽，随后消散
                             float env = MathF.Sin(s * MathF.PI);
-                            cand = env * (rowFromBottom == 0 ? 0.85f : 0.38f);
+                            cand = env * 0.95f * rowFade;
                         }
-                        else if (dist == 2 && rowFromBottom == 0 && s > 0.2f)
+                        else if (s > 0.15f)
                         {
-                            float env = MathF.Sin((s - 0.2f) / 0.8f * MathF.PI);
-                            cand = env * 0.42f;
+                            float env = MathF.Sin((s - 0.15f) / 0.85f * MathF.PI);
+                            cand = env * 0.62f * rowFade;
                         }
                         if (cand > splashInten)
                         {

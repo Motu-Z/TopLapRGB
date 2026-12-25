@@ -19,8 +19,8 @@ public static class EffectSupport
     /// <summary>非单键设备必须隐藏的依赖二维坐标子样式（契约 §1.1）。</summary>
     private static readonly Dictionary<string, HashSet<string>> NonPerKeyHiddenStyles = new(StringComparer.Ordinal)
     {
-        ["flow"] = new(["wisp"], StringComparer.Ordinal),
-        ["wave"] = new(["bars", "cliff"], StringComparer.Ordinal),
+        ["flow"] = new(["matrix"], StringComparer.Ordinal),
+        ["wave"] = new(["bars"], StringComparer.Ordinal),
         ["rainbow"] = new(["rotate", "expand"], StringComparer.Ordinal),
     };
 

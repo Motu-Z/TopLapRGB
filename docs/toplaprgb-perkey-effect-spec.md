@@ -16,7 +16,7 @@
 * **两套并行、共用底层（差异化实现）**：非 per-key 设备（单区 / 四区 / Logo / 灯带 / 原厂直控）**不再与高自定义键盘混合**：
   * **共用底层**：复用 `LightingEngine` 渲染管线、`ZoneDownsampler`、驱动接口与颜色/帧率基础能力。
   * **差异化表现层**：
-    * **单区 / 四区键盘**：走独立的精简灯效列表与 UI 面板（不混入 per-key 图层栈、逐键涂色与选区遮罩），仅开放无需单键几何坐标的基础灯效（`static-solid`、`static-gradient`、`breathing`、`rainbow`、`flow`、`wave`、`screen-ambient`、`audio-viz`），并**隐藏**依赖二维坐标的子样式（如 `flow` 的 `wisp`、`wave` 的 `bars`/`cliff`、`rainbow` 的 `rotate`/`expand`）及坐标参数（扩散半径、扇叶、水波干涉、射线等）。
+    * **单区 / 四区键盘**：走独立的精简灯效列表与 UI 面板（不混入 per-key 图层栈、逐键涂色与选区遮罩），仅开放无需单键几何坐标的基础灯效（`static-solid`、`static-gradient`、`breathing`、`rainbow`、`flow`、`wave`、`screen-ambient`、`audio-viz`），并**隐藏**依赖二维坐标的子样式（`flow` 的 `matrix`、`wave` 的 `bars`、`rainbow` 的 `rotate`/`expand`）及坐标参数（扩散半径、扇叶、水波干涉、射线等）。
     * **Logo / 灯带 / 原厂直控设备**：走独立极简面板（仅暴露硬件真实支持的颜色 / 亮度 / 速度 / 原厂模式），不进入 per-key 图层栈与复杂参数区。
 
 ### 1.2 帧率与功耗规范
@@ -29,16 +29,17 @@
 | 电池省电默认 `DcMaxFps` | **`12 fps`** | 可调范围 `1 ~ 30` |
 | 待机节能默认 `IdleEcoMaxFps` | **`12 fps`** | 可调范围 `1 ~ 30` |
 | 时间基准 | **真实 `dt`（秒）** | 切换 `12 / 15 / 24 / 30 / 60` 只变流畅度，**不变快慢** |
+| 待机省电豁免 | **实时联动灯效激活时** | `audio-viz` / `screen-ambient` 图层可见时不压低帧率、亮度与速度（否则画面随省电波动） |
 
 ### 1.3 色彩、底色与调色盘规范
 
-* **调色盘上限**：全局唯一常量 `Fx.MaxPaletteColors = 7`（后端内部数组与前端 UI 统一为 `7`，禁止混用 `7/8`）。
-* **色彩模式 `colorMode`**：统一枚举 `single`（单色）/ `dual`（双色）/ `multi`（多彩，最多 7 色）。
+* **调色盘上限与下限**：全局唯一常量 `Fx.MaxPaletteColors = 7`、`Fx.MinPaletteColors = 3`（后端内部数组与前端 UI 统一，禁止少于 3 色）。
+* **色彩模式 `colorMode`**：统一枚举 `single`（单色）/ `dual`（双色）/ `multi`（多彩，3–7 色）。
   * 仅在 `colorMode = single` 或 `dual` 时显示 `color`；
   * 仅在 `colorMode = dual` 时显示 `color2`；
-  * 仅在 `colorMode = multi` 时显示 `palette` 与 `paletteLoop`（`loop` 首尾循环 / `bounce` 折返平滑）；
-  * 凡支持 `multi` 的灯效，**必须**实现并读取 `paletteLoop`；
-  * **`rainbow` 独立色彩来源 `colorSource`**：使用独立枚举 `hsv`（经典 HSV 光谱）/ `palette`（自定义 2–7 色盘），默认 `hsv`；仅在 `colorSource = palette` 时显示 `palette` 与 `paletteLoop`。
+  * 仅在 `colorMode = multi` 时显示 `palette`（最低 3 色、固定 7 列左对齐间距）；
+  * 调色盘固定使用折返平滑插值，不再暴露 `paletteLoop`；
+  * **`rainbow` 与其他灯效统一使用 `colorMode`**，不设独立 `colorSource` / `saturation`。
 * **底色与暗部合成（图层透明 vs 硬件熄灯）**：
   * **图层内 `bgColor` 默认不铺底色（全透明 `#00000000`）**：单图层自身未点亮区域保持透明，叠在其他图层上方时不会遮挡下层；
   * **最底层合成后清屏/输出语义**：在 `LightingEngine` 合成全部可见图层之前，累积缓冲清零（无光）；合成完毕输出至物理键盘时，**未被任何图层点亮（透明）的键位统一按不透明纯黑 `#000000`（熄灯）输出**，避免透明 Alpha 行为依赖宿主实现；
@@ -74,16 +75,15 @@
 | 密度 `density` | `0 ~ 100%`（步进 `5%`） | **`50%`** | 后端按灯效特征换算真实轨道/粒子数 |
 | 空间宽度 / 半径 / 拖尾 `width` / `radius` / `trail` | **`keyUnit`（键距，`0.5 ~ 8.0`，步进 `0.1`）** | 扩散 **`2.0`**、爆发 **`3.0`**、拖尾 **`3.0`** | 禁止暴露无物理意义的归一化小数（如 `0.07`） |
 | 时间 / 保持 / 余晖 `fade` / `holdTime` | **`s`（秒，步进 `0.1s`）** | **`0.5s` \~ `2.0s`**（按语义） | 直观可读 |
-| 色彩模式 `colorMode` | `single / dual / multi` | **`single`**（特殊灯效除外） | `wave`/`vortex`/`lightning` 默认 `dual`；`flow` 与 `audio-viz` 默认 `multi`；`fire` 固定焰色盘；`heatmap` 固定冷→暖色阶 |
-| 色彩来源 `colorSource`（仅 `rainbow`） | `hsv / palette` | **`hsv`** | `palette` 时展开 2–7 色调色盘与 `paletteLoop` |
-| 底色 `bgColor` | RGBA Hex（含透明度） | **`#00000000`（全透明）** | 默认不铺底色，不遮挡下层；合成后空键按 `#000000` 熄灯输出 |
-| 调色盘循环 `paletteLoop` | `loop / bounce` | **`bounce`（折返平滑）** | 与现有源码默认一致，仅 `colorMode = multi` 或 `colorSource = palette` 显示 |
+| 色彩模式 `colorMode` | `single / dual / multi` | **`single`**（特殊灯效除外） | `wave`/`vortex`/`lightning` 默认 `dual`；`flow`、`rainbow` 与 `audio-viz` 默认 `multi`；`fire` 固定焰色盘；`heatmap` 固定冷→暖色阶 |
+| 调色盘 `palette` | 3–7 色，固定 7 列左对齐间距 | 3–7 色 | 仅 `colorMode = multi` 显示，固定折返平滑，无循环模式参数 |
+| 底色 `bgColor` | RGBA Hex（含透明度） | **`#00000000`（全透明）** | 默认不铺底色，不遮挡下层；合成后空键按 `#000000` 熄灯输出；HEX 下 `#RRGGBBAA` 自带 Alpha，不再并列单独 A 输入 |
 | 中心点 `centerX` / `centerY` | `0 ~ 100%`（步进 `1%`） | **`50% / 50%`** | 键盘几何中心 |
 
 **显式命名/单位例外清单（允许偏离上表）**：
 
 * **`marquee.trail`**：跑马为离散键格推进，拖尾单位为 **格数**（`1 ~ 12`，步进 `1`，默认 `3`），而非 `keyUnit`。
-* **`fire.intensity`**：火焰以 **烈度**（`10 ~ 100%`，步进 `5%`，默认 `80%`）合并控制火势与动态速度，不单独暴露 `speed`。
+* **`fire.intensity`**：火焰以 **烈度**（`10 ~ 100%`，步进 `5%`，默认 `80%`）控制火势，另由 `speed`（`0.1 ~ 2.0x`，默认 `1.0x`）独立控制动态速度。
 * **`reactive-key.decaySpeed` / `reactive-zone.decaySpeed`**：交互触发类以 **消退速度**（`0.1 ~ 5.0x`，步进 `0.1x`，默认 `1.0x`，上限放宽以支持极快消退）替代 `speed` 语义。
 
 #### 扩展参数默认值附表（闭合 R-4）
@@ -91,12 +91,13 @@
 | 参数键 | 适用灯效 | 前端单位 / 范围 | 步进 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | `spread` | `static-gradient` / `rainbow` | `0 ~ 100%` | `5%` | `35%` | 渐变/彩虹色相跨度（对应源码 `0 ~ 1`） |
-| `scale` | `flow` | `0.2 ~ 3.0` | `0.05` | `1.0` | 有机纹理/气丝密度 |
-| `saturation` | `rainbow` | `10 ~ 100%` | `5%` | `100%` | 仅 `colorSource = hsv` `[V]` |
-| `duty` | `breathing` | `5 ~ 95%` | `5%` | `50%` | 占空比，仅 `style = pulse` `[V]` |
+| `scale` | `flow` | `0.2 ~ 3.0` | `0.05` | `1.0` | 有机纹理/粒子密度 |
 | `bands` | `wave` | `1 ~ 6`（整数） | `1` | `2` | 光带数量（替代原 `wavelength` 归一化系数） |
-| `arms` | `vortex` | `1 ~ 4`（整数） | `1` | `2` | 扇叶数，仅 `spiral` / `pinwheel` `[V]` |
+| `bend` | `wave` | `0 ~ 100%` | `5%` | `50%` | 线性波浪弯曲度，仅 `linear` `[V]`（原「海浪」样式并入） |
+| `arms` | `vortex` | `1 ~ 4`（整数） | `1` | `2` | 扇叶数，仅 `spiral` `[V]` |
+| `bladeWidth` | `vortex` | `0 ~ 100%` | `5%` | `50%` | 扇叶宽度，仅 `spiral` `[V]` |
 | `twist` | `vortex` | `0.1 ~ 2.0` | `0.05` | `0.5` | 螺旋扭曲度，仅 `spiral` `[V]` |
+| `spreadBright` | `reactive-zone` | `0 ~ 100%` | `5%` | `80%` | 邻近扩散亮度，仅 `mode = neighbor` `[V]` |
 | `angle` | `rain` | `-30° ~ +30°` | `1°` | `0°` | 雨滴微斜倾角 |
 | `sparks` | `fire` | `0 ~ 100%` | `5%` | `50%` | 火星粒子密度 |
 | `bolts` | `lightning` | `1 ~ 4`（整数） | `1` | `2` | 并发电弧上限（源码键名 `concurrent`） |
@@ -115,7 +116,7 @@
 | 一级大类 | 二级卡片 | 数量 |
 | --- | --- | --- |
 | **静态** | 单色 · 渐变 · 区块 | 3 |
-| **动态** | 呼吸 · 彩虹 · 流光 · 波浪 · 漩涡 · 扫描 · 跑马 · 流星 · 滴雨 · 繁星 · 火焰 · 闪电 | 12 |
+| **动态** | 呼吸 · 彩虹 · 流光 · 波浪 · 漩涡 · 扫描 · 跑马 · 滴雨 · 繁星 · 火焰 · 闪电 | 11 |
 | **交互** | 单键 · 区块 · 涟漪 · 射线 · 热量 | 5 |
 | **联动** | 音频律动 · 屏幕同步 | 2 |
 | **自定义** | 逐键涂色等（**无默认值**；支持保存多套与导入导出，走设置内的路径即可；预留自定义动态 / 时间轴 / 关键帧 / 共享预设） | 0+ |
@@ -124,32 +125,31 @@
 
 ## 3. 全量灯效参数契约矩阵
 
-> **标记说明**：`[V]` = 必须绑定 `visibleWhen`；颜色控件联动简写说明：`color`/`color2`/`palette [V]` = `single`/`dual` 显示 `color`，`dual` 显示 `color2`，`multi` 显示 `palette`（及 `paletteLoop`）；所有滑块默认值均遵守第 1.6 节统一口径及附表，并在 **15 fps、75%–104% 键盘** 下开箱可辨认标志性动态。
+> **标记说明**：`[V]` = 必须绑定 `visibleWhen`；颜色控件联动简写说明：`color`/`color2`/`palette [V]` = `single`/`dual` 显示 `color`，`dual` 显示 `color2`，`multi` 显示 `palette`；所有滑块默认值均遵守第 1.6 节统一口径及附表，并在 **15 fps、75%–104% 键盘** 下开箱可辨认标志性动态。全部灯效已移除 `paletteLoop`。
 
 ### 3.1 静态类
 
 | 卡片名称（建议 ID） | 常用区（默认展开） | 进阶区（默认折叠） | 视觉定位与明确禁止 |
 | --- | --- | --- | --- |
 | **单色** `static-solid` | `color`（主色） | — | 禁止再混入 `KeyColors` 覆盖 |
-| **渐变** `static-gradient` | `palette`（2–7 色）、`direction`（0–360°） | `spread`（渐变跨度）、`paletteLoop` | 禁止与单色/区块共用杂揉 `style` |
+| **渐变** `static-gradient` | `palette`（3–7 色）、`direction`（0–360°） | `spread`（渐变跨度） | 禁止与单色/区块共用杂揉 `style` |
 | **区块** `static-zone` | 分区色配置（内置分区 + 自定义分区；**调色盘最多 7 色**）、`bgColor` | 用户自定义分区管理（**自定义分区上限 9 个**） | **内置分区**固定 4 个且不可删：`主键区`（`main`）、`功能区`（`function`）、`方向键`（`arrows`）、`小键盘`（`numpad`，87/85 键小布局自动隐藏）。**自定义分区**可新建/改名/删除（最多 9 个，超出时引导改用「逐键涂色」），与内置分区同卡并存但视觉标签分层。禁止在此处混合「逐键涂色」UI |
 
 ### 3.2 动态类
 
 | 卡片名称（建议 ID） | 常用区（默认展开） | 进阶区（默认折叠） | 视觉定位、差异边界与明确禁止 |
 | --- | --- | --- | --- |
-| **呼吸** `breathing` | `style`（`sync` 同步 / `stagger` 交错 / `pulse` 随机）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed` | `minBright`、`bgColor`、`duty`（仅 `pulse` `[V]`）、`paletteLoop` `[V]` | **已删除独立 `strobe` 灯效**；删除无明显区分的 `waveform`；原「奇偶交替」改名「交错」；`dual` 必须为**随呼吸在双色间交替**，禁止做左右静态渐变 |
-| **彩虹** `rainbow` | `style`（`sync` 同步 / `linear` 线性 / `rotate` 旋转 / `expand` 扩散）、`colorSource`（`hsv` 经典光谱 / `palette` 自定义色盘，默认 `hsv`）、`palette`（仅 `palette` `[V]`）、`speed`、`direction`（仅 `linear` `[V]`）/ `reverse`（非 `linear` `[V]`） | `spread`（非 `sync` `[V]`）、`saturation`（仅 `hsv` `[V]`）、`brightness`、`paletteLoop`（仅 `palette` `[V]`） | **满亮色相主导**（区别于波浪的明暗起伏与流光的有机飘荡）；`expand` 为无暗槽的连续色环铺开；禁止在 `linear` 下同时暴露 `direction` 与 `reverse`；`rotate` 必须使用真实 `atan2` 角度旋转 |
-| **流光** `flow` | `style`（`cloud` 云雾 / `drift` 游走 / `wisp` 剑气 / 可扩展其他有机流光形态）、`colorMode`（默认 `multi`）、`color`/`color2`/`palette` `[V]`、`speed` | `scale`（纹理/气丝密度）、`minBright`、`bgColor`、`paletteLoop` `[V]` | **原「极光」，定位为「非规则有机流动与意境飘荡」**：`cloud` 柔边二维云雾漫染；`drift` 大块光斑缓慢交融游走；`wisp` 支持类似剑气/余芒/流丝的随机位置激发、带弧度飘荡拖尾与渐隐消散；修复 `minBright` 忽略问题 |
-| **波浪** `wave` | `style`（`linear` 单向 / `mirror` 镜像 / `bars` 柱状 / `cliff` 海浪）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`direction`、`speed` | `bands`（光带数）、`minBright`、`bgColor`、`paletteLoop` `[V]` | **规则周期的几何光带**（波峰波谷清晰）；禁止硬编码 `0.28f` 暗部地板；修复 `bars` 在 `90°/270°` 投影退化；删除无明显差异的 `waveform` |
-| **漩涡** `vortex` | `style`（`spiral` 螺旋 / `pinwheel` 风车 / `radar` 雷达 / `rings` 圆环）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`speed`、`reverse` | `arms`（仅 `spiral`/`pinwheel` `[V]`）、`twist`（仅 `spiral` `[V]`）、`centerX`/`centerY`、`minBright`、`bgColor`、`paletteLoop` `[V]` | `rings` 必须为**暗底上带明暗间隔的同心光环**（由 `minBright` 控制暗槽，区别于彩虹 `expand`）；修复 `radar` 多彩 `(int)r` 硬跳色与忽略 `minBright`；拉大 `arms`/`twist` 尺度保证 15fps 下辨识度与连贯性 |
-| **扫描** `scan` | `style`（`oneway` 单向 / `bounce` 往返 / `collide` 对撞）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`direction`、`speed` | `width`（扫光宽度，按 `keyUnit`）、`minBright`、`bgColor`、`paletteLoop` `[V]` | **连续软边几何光束**（区别于跑马的离散键格跳转）；修复 `oneway` 误用往返包络（必须单调 `0→1`）；修复 `collide` 峰值导数为 0 停顿 |
-| **跑马** `marquee` | `style`（`row` 行序 / `snake` 蛇行 / `interleave` 交错 / `border` 外框）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`reverse` | `trail`（拖尾长度，按**格数**）、`bgColor`、`paletteLoop` `[V]` | **离散灯珠顺序点亮**（严格按按键索引/外框逐格推进）；禁止在 `Render` 内分配环形索引缓冲 |
-| **流星** `meteor` | `style`（`random` 随机 / `volley` 齐射）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`direction`、`speed`、`density` | `trail`（拖尾长度，按 `keyUnit`）、`bgColor`、`paletteLoop` `[V]` | **稀疏、高速、任意方向、锐利高亮头部 + 长渐隐拖尾**；修复水平模式 `lane` 越界/黑屏；修复 `volley` 初始/重置未对齐；底层与 `rain` 共用 `LanePool` |
-| **滴雨** `rain` | `style`（`drop` 细雨 / `splash` 溅落 / `downpour` 倾泻）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`density` | `trail`（**必须真实消费**，按 `keyUnit`）、`angle`（仅微斜倾角 `±30°`）、`reverse`（反向播放，默认关；允许 `rain` 暴露）、`bgColor`、`paletteLoop` `[V]` | **垂直下落感与触底变化**：`drop` 短促轻盈散落；`splash` 落至底行激起 1–2 键宽小水花消散；`downpour` 高密度成片倾泻感；修复原 `slant` 在 `90°` 退化 |
-| **繁星** `sparkle` | `style`（`twinkle` 闪烁 / `firefly` 萤火 / `burst` 爆发）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`density` | `fade`（余晖时长 `s`，修复 `firefly` 忽略）、`radius`（仅 `burst` `[V]`，默认 **`3.0` 键距**）、`bgColor`、`paletteLoop` `[V]` | 修复 `burst` 默认扩散不足 1 键宽导致的“像原地闪烁”问题 |
-| **火焰** `fire` | `style`（`rising` 升腾 / `ember` 余烬）、`palette`（焰色盘，最多 7 色）、`intensity`（烈度，例外参数） | `sparks`（火星密度）、`bgColor`（支持透明合成） | 修复 P0 火焰上下颠倒与火星位置错位；禁止 `A=255` 盖掉底色 |
-| **闪电** `lightning` | `style`（`storm` 雷暴 / `sheet` 云闪）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`speed`、`skyFlash`（苍穹闪光，**`0%` 即纯净电弧**） | `bolts`（并发上限）、`width`（电弧宽度，按 `keyUnit`）、`bgColor`、`paletteLoop` `[V]` | **已删除冗余 `arc` 样式**；后端 `LightningEffect.cs` 需补齐 `S.Loop()`；修复 `activeSlots` 中途突变断电弧；统一电弧与云闪的 `ctx.Aspect` 比例 |
+| **呼吸** `breathing` | `style`（`sync` 同步 / `stagger` 交错）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed` | `minBright`、`bgColor` | **已删除独立 `strobe` 与 `pulse`（脉冲）样式及 `duty`**；删除无明显区分的 `waveform`；原「奇偶交替」改名「交错」；`dual` 必须为**随呼吸在双色间交替**，禁止做左右静态渐变 |
+| **彩虹** `rainbow` | `style`（`linear` 流动 / `rotate` 旋转 / `expand` 扩散）、`colorMode`（默认 `multi`）、`color`/`color2`/`palette` `[V]`、`speed`、`direction`（仅 `linear` `[V]`）/ `reverse`（仅 `rotate`/`expand` `[V]`） | `spread`（色相跨度，0 纯色 / 1 整环，仅 `linear`/`rotate`/`expand` `[V]`）、`brightness` | **满亮色相主导**；**已删除 `sync` 样式**；`linear` 展示名「流动」；`expand` 为无暗槽的连续色环铺开；`rotate` 必须使用真实 `atan2` 角度旋转；`spread` 0% 为纯色；不再有 `colorSource` / `saturation` |
+| **流光** `flow` | `style`（`cloud` 云雾 / `drift` 游走 / `matrix` 矩阵）、`matrixStyle`（仅矩阵：`diagonal` 斜线 / `column` 列雨 / `laser` 激光 / `diffuse` 扩散）、`colorMode`（默认 `multi`）、`color`/`color2`/`palette` `[V]`、`speed` | `scale`（云雾/游走纹理密度）、`matrixDensity`（仅矩阵密度 1–5，默认 2）、`minBright`、`bgColor` | **云雾** 柔边二维漫染；**游走** 多色光斑带拖尾沿 Lissajous 轨迹缓慢游走；**矩阵** 直接移植 MROToolkit `EffectMatrix` 源码：斜线（多条随机角度光丝扫过）、列雨（物理列下落拖尾）、激光（2–3 道十字光束）、扩散（3 个向外扩张圆环），支持 `minBright` |
+| **波浪** `wave` | `style`（`linear` 单向 / `mirror` 镜像 / `bars` 柱状）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`direction`、`speed` | `bands`（光带数）、`bend`（弯曲度，仅 `linear` `[V]`）、`minBright`、`bgColor` | **规则周期的几何光带**（波峰波谷清晰）；原 `cliff` 海浪已并入 `linear` 的 `bend`；禁止硬编码 `0.28f` 暗部地板；删除无明显差异的 `waveform` |
+| **漩涡** `vortex` | `style`（`spiral` 螺旋 / `rings` 圆环）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`speed`、`reverse` | `arms` / `bladeWidth` / `twist`（仅 `spiral` `[V]`）、`centerX`/`centerY`、`minBright`、`bgColor` | 原 `pinwheel` / `radar` 已并入 `spiral` 的可调扇叶参数；`rings` 为暗底同心光环且多彩时**每环一色** |
+| **扫描** `scan` | `style`（`oneway` 单向 / `bounce` 往返 / `collide` 对撞 / `volley` 齐射）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`direction`、`speed` | `width`（扫光宽度，按 `keyUnit`）、`beams`（光束数，仅 `volley` `[V]`，3–12 默认 7）、`minBright`、`bgColor` | **连续软边几何光束**（区别于跑马的离散键格跳转）；修复 `oneway` 误用往返包络（必须单调 `0→1`）；修复 `collide` 峰值导数为 0 停顿；**齐射** 从扫描方向起始边中点扇形散出多道细光束（头亮尾短，穿出键盘即灭，一轮后短暂暗场再齐射） |
+| **跑马** `marquee` | `style`（`row` 行序 / `snake` 蛇行 / `interleave` 交错 / `border` 外框）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`reverse` | `trail`（拖尾长度，按**格数**）、`bgColor` | **离散灯珠顺序点亮**（严格按按键索引/外框逐格推进）；四种样式不超过 4 项，前端统一用分段按钮；流星已彻底移除（原 `wisp` 剑气改由流光矩阵替代） |
+| **滴雨** `rain` | `style`（`drop` 细雨 / `splash` 溅落）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`density` | `trail`（**必须真实消费**，按 `keyUnit`）、`angle`（仅微斜倾角 `±30°`）、`reverse`（反向播放，默认关）、`bgColor` | **垂直下落感与触底变化**：`drop` 短促轻盈散落；`splash` 落至底行激起邻列 2 键宽、向下 2 行衰减的小水花；已删除重复的 `downpour` |
+| **繁星** `sparkle` | `style`（`twinkle` 闪烁 / `firefly` 萤火 / `burst` 爆发）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`density` | `fade`（余晖时长 `s`，修复 `firefly` 忽略）、`radius`（仅 `burst` `[V]`，默认 **`3.0` 键距**）、`bgColor` | 修复 `burst` 默认扩散不足 1 键宽导致的“像原地闪烁”问题 |
+| **火焰** `fire` | `style`（`rising` 升腾 / `ember` 余烬）、`palette`（焰色盘 3–7 色）、`intensity`（烈度，例外参数）、`speed`（速率） | `sparks`（火星密度）、`bgColor`（支持透明合成） | 修复火焰上下颠倒与火星位置错位；**`speed` 独立可调**（`intensity` 不再联动速度）；默认速率校准为连续流动、噪声纵向平滑滚动；禁止 `A=255` 盖掉底色 |
+| **闪电** `lightning` | `style`（`storm` 雷暴 / `sheet` 云闪）、`colorMode`（默认 `dual`）、`color`/`color2`/`palette` `[V]`、`speed`、`skyFlash`（苍穹闪光，**`0%` 即纯净电弧**） | `bolts`（并发上限）、`width`（电弧宽度，按 `keyUnit`，`0.3 ~ 3.0` 默认 `0.7`）、`bgColor` | **已删除冗余 `arc` 样式**；`storm` 随机电弧 + 云闪（`skyFlash=0` 为纯电弧），`sheet` 为独立大范围云团闪光；修复 `activeSlots` 中途突变断电弧；统一 `ctx.Aspect`；**默认与上限电弧宽度收窄** |
 
 ### 3.3 交互类
 
@@ -157,17 +157,17 @@
 
 | 卡片名称（建议 ID） | 常用区（默认展开） | 进阶区（默认折叠） | 视觉定位与明确禁止 |
 | --- | --- | --- | --- |
-| **单键** `reactive-key` | `colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`decaySpeed`（消退速度，支持瞬时快消） | `holdPressed`（按住常亮）、`bgColor`、`paletteLoop` `[V]` | 禁止出现扩散半径/形状参数；解耦 `PulseFx` 的 `ExpDecayK=5f` 限制 |
-| **区块** `reactive-zone` | `mode`（`neighbor` 邻近扩散 / `zone` 所属分区）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`decaySpeed` | `radius`（仅 `neighbor` `[V]`，默认 **`2.0` 键距**）、`shape`（仅 `neighbor` `[V]`）、`holdPressed`、`bgColor`、`paletteLoop` `[V]` | 默认半径禁止小于 1 键距 |
-| **涟漪** `ripple` | `colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`interference`（水波干涉开关） | `shape`（仅 **二维形状：`circle` 圆 / `square` 方 / `diamond` 菱形**）、`width`（环宽，按 `keyUnit`）、`bgColor`、`paletteLoop` `[V]` | **专注二维水波纹**；禁止混入单行/单列/十字；修复干涉模式丢掉源键高亮、平方压暗及绕过 `Fx.Lit`；缓冲预分配移出 `Render` |
-| **射线** `beam` | `style`（`cross` 十字 / `row` 单行 / `col` 单列）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed` | `trail`（拖尾长度，按 `keyUnit`）、`width`（光束宽度，按 `keyUnit`）、`bgColor`、`paletteLoop` `[V]` | **从「涟漪」拆出，专注一维直线光束发射**，从触发键瞬间射向边缘并拖尾消退 |
+| **单键** `reactive-key` | `colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`decaySpeed`（消退速度，支持瞬时快消） | `holdPressed`（按住常亮）、`bgColor` | 禁止出现扩散半径/形状参数；解耦 `PulseFx` 的 `ExpDecayK=5f` 限制 |
+| **区块** `reactive-zone` | `mode`（`neighbor` 邻近扩散 / `zone` 所属分区）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`decaySpeed` | `radius`（仅 `neighbor` `[V]`，默认 **`2.0` 键距**）、`spreadBright`（仅 `neighbor` `[V]`，扩散亮度默认 80%）、`shape`（仅 `neighbor` `[V]`）、`holdPressed`、`bgColor` | 默认半径禁止小于 1 键距；邻居衰减随 `spreadBright` 提亮，保证清晰可见 |
+| **涟漪** `ripple` | `colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed`、`interference`（水波干涉开关） | `shape`（仅 **二维形状：`circle` 圆 / `square` 方 / `diamond` 菱形**）、`width`（环宽，默认 **`1.0` 键距**）、`bgColor` | **专注二维水波纹**；禁止混入单行/单列/十字；修复干涉模式丢掉源键高亮、平方压暗及绕过 `Fx.Lit`；缓冲预分配移出 `Render` |
+| **射线** `beam` | `style`（`cross` 十字 / `row` 单行 / `col` 单列）、`colorMode`（默认 `single`）、`color`/`color2`/`palette` `[V]`、`speed` | `trail`（拖尾长度，按 `keyUnit`）、`width`（光束宽度，按 `keyUnit`）、`bgColor` | **从「涟漪」拆出，专注一维直线光束发射**，从触发键瞬间射向边缘并拖尾消退 |
 | **热量** `heatmap` | `palette`（冷→暖色阶，最多 7 色）、`sensitivity`（升温灵敏度）、`coolRate`（**新增：冷却时长**） | `holdTime`（**新增：最低温保持时长 `s`**）、`bgColor` | 禁止 `A=255` 盖掉底色；缓冲预分配移出 `Render` |
 
 ### 3.4 联动类
 
 | 卡片名称（建议 ID） | 常用区（默认展开） | 进阶区（默认折叠） | 明确禁止 / 移除 |
 | --- | --- | --- | --- |
-| **音频律动** `audio-viz` | `style`（`bars` 柱状 / `mirror` 镜像 / `beat` 节拍 / `wave` 波浪）、`colorMode`（默认 `multi`）、`color`/`color2`/`palette` `[V]`、`gain` | `noiseFloor`（噪声门限）、`attack`/`release`（**解耦增益与 `beat` 衰减**）、`direction`（仅 `bars` / `mirror` `[V]`，默认 **`90°`**）、`bgColor`、`paletteLoop` `[V]` | 禁止在 `beat`/`wave` 暴露无效 `direction`（已核对 `AudioVizEffect.cs` 仅 `bars`/`mirror` 读取方向） |
+| **音频律动** `audio-viz` | `style`（`bars` 柱状 / `mirror` 对称 / `beat` 闪烁）、`colorMode`（默认 `multi`）、`color`/`color2`/`palette` `[V]`、`gain`（频谱输入增益倍率） | `noiseFloor`（噪声门限）、`attack`/`release`（一阶包络上升/回落时间常数）、`direction`（仅 `bars` / `mirror` `[V]`）、`bgColor` | **已删除 `wave` 样式**；`mirror` 展示名「对称」、`beat` 展示名「闪烁」；`beat` 低频突增触发整屏闪烁并按 `release` 回落、多彩时逐拍换色；禁止在 `beat` 暴露无效 `direction`；`gain`/`attack`/`release` 均真实作用于频谱与包络 |
 | **屏幕同步** `screen-ambient` | `style`（`edge` 屏幕边缘 / `average` 全屏主色 / `focus` 区域聚焦）、`smoothing`、`brightness` | `ignoreBlackBars`（修复 `edge` 忽略）、`bgColor` | 禁止 `A=255` 盖掉底色；缓冲预分配移出 `Render`；**抓屏与屏幕采样按需开启**：启动默认只做轻量能力探测，仅当可见且实际生效的屏幕灯效存在时才启动抓屏/分配采样缓冲，切走、隐藏或停止软件输出后关闭并释放 |
 
 ### 3.5 自定义类
@@ -207,7 +207,7 @@
 
 > 以下方向用于保持产品长期创造力与辨识度，**不强塞进当前 MVP 必改清单**：
 
-* **物理共鸣（动态 × 交互融合）**：让打字节奏轻轻拨动当前灯效——例如打字时激起**滴雨**在指尖溅水、敲得越快**火焰**越旺或**流光/剑气**迸发越密，停手数秒后归于静谧。
+* **物理共鸣（动态 × 交互融合）**：让打字节奏轻轻拨动当前灯效——例如打字时激起**滴雨**在指尖溅水、敲得越快**火焰**越旺或**流光/矩阵**迸发越密，停手数秒后归于静谧。
 * **光有情绪与昼夜节律**：清晨冷白薄雾、午后通透日光、深夜低亮暗紫微光，搭配平滑过渡，让键盘随时间自然呼吸。
 * **场景配方生态（「自定义」终极形态）**：除逐键涂色外，未来支持把 **氛围底纹（静态/流光/火焰）+ 交互（单键/涟漪/射线）+ 系统状态规则** 打包成一张**带名字与封面预览的「场景」**，一键切换与分享。
 
@@ -215,18 +215,18 @@
 
 ### 后端 AI 红线
 
-1. 必须先建立 `Fx.MaxPaletteColors = 7` 单一常量，消除所有硬编码 `7`/`8`。
+1. 必须先建立 `Fx.MaxPaletteColors = 7` 与 `Fx.MinPaletteColors = 3` 单一常量，消除所有硬编码 `7`/`8`/`3`。
 2. `AttachLayout` 必须幂等且承担全部数组/缓冲分配；`Render` 热路径零堆分配。
 3. `ApplyState` 仅在布局实际变更时调用 `AttachLayout`，单纯改参数不重建网格。
 4. 不得在公共层把 `MinCap`/`OneZone`/`FourZone`/Logo/灯带特化塞进灯效内部实现（通过外层两套并行体验层与 `ZoneDownsampler` 隔离）。
-5. **内部计算可自定义，暴露给前端契约的参数必须遵守第 1.6 节统一单位、范围与默认值（含 `speed: 0.1~2.0x / 1.0x` 与 `paletteLoop: bounce`）**。
+5. **内部计算可自定义，暴露给前端契约的参数必须遵守第 1.6 节统一单位、范围与默认值（含 `speed: 0.1~2.0x / 1.0x`、`palette` 3–7 色固定折返）**。
 6. 所有新旧默认参数变更必须同步覆盖 `LightingEngine`、`LightingState`、`HotkeyConfig`、`TopLapRgbRuntime`。
 
 ### 前端 AI 红线
 
 1. 严格使用第 2 节的 **5 大类与二级卡片名称**（含拆出的 **射线 `beam`**），禁止重新暴露旧分类或工程分类词。
 2. 帧率预设严格渲染 **`15 / 24 / 30 / 自定义`**（滑块 `1~60`），**禁止显示 `60` 预设按钮**。
-3. 严格按「常用区（展开）/ 进阶区（折叠）」渲染参数，且无条件尊重 `visibleWhen`（含 `audio-viz.direction` 仅 `bars`/`mirror`、`rainbow.saturation` 仅 `hsv`）。
+3. 参数区按 动态 / 色彩 / 其他 分组展示，且无条件尊重后端 `visibleWhen`（含 `audio-viz.direction` 仅 `bars`/`mirror`、`rainbow` 色彩模式联动）。
 4. **禁止**把非 per-key 设备（单区 / 四区 / Logo / 灯带 / 原厂直控）混入 per-key 的完整参数区、图层栈与逐键涂色 UI；必须走独立精简面板并隐藏依赖单键坐标的子样式。
 5. **自定义类不设内置默认值**，未创建/导入时显示干净的空状态与新建/导入入口。
-6. `meta.ts` 中调色盘上限（7）、自定义分区上限（9）、默认值、单位展示、预设按钮必须与后端 schema 及第 1.6 节单一口径对齐，禁止各写一套。
+6. `meta.ts` 中调色盘下限（3）与上限（7）、自定义分区上限（9）、默认值、单位展示、预设按钮必须与后端 schema 及第 1.6 节单一口径对齐，禁止各写一套。

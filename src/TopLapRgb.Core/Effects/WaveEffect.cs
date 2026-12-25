@@ -4,7 +4,7 @@ public sealed class WaveEffect : LightEffect
 {
     public const string EffectId = "wave";
 
-    private static readonly string[] Styles = ["linear", "mirror", "bars", "cliff"];
+    private static readonly string[] Styles = ["linear", "mirror", "bars"];
 
     private static readonly ParamDef[] Defs =
     [
@@ -16,8 +16,8 @@ public sealed class WaveEffect : LightEffect
         S.Direction("0"),
         S.Speed("速率", "1.0"),
         S.Slider("bands", "光带数", "2", 1, 6, 1),
+        S.Slider("bend", "弯曲度", "0.5", 0, 1, 0.05, S.When("style", "linear")),
         S.Slider("minBright", "暗部亮度", "0", 0, 1, 0.01),
-        S.Loop(),
         S.BgColor(),
     ];
 
@@ -25,6 +25,7 @@ public sealed class WaveEffect : LightEffect
     private int _style;
     private float _dir;
     private float _bands = 2f;
+    private float _bend = 0.5f;
     private float _minBright;
     private float _speed = Fx.SpeedDefault;
 
@@ -39,14 +40,15 @@ public sealed class WaveEffect : LightEffect
         _style = p.GetEnum("style");
         _dir = p.GetFloat("direction");
         _bands = Math.Clamp(MathF.Round(p.GetFloat("bands")), 1f, 6f);
+        _bend = Math.Clamp(p.GetFloat("bend"), 0f, 1f);
         _minBright = Math.Clamp(p.GetFloat("minBright"), 0f, 1f);
         _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
     }
 
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
-        double td = ctx.Time * Fx.Rate(_speed, 0.45f);
-        float t = (float)(td - Math.Floor(td));
+        // 连续时间相位，避免周期回绕造成一帧跳变。
+        float t = (float)(ctx.Time * Fx.Rate(_speed, 0.45f));
         var leds = ctx.Leds;
         int count = Math.Min(frame.Length, leds.Length);
 
@@ -57,20 +59,15 @@ public sealed class WaveEffect : LightEffect
             float v = Fx.AngleV(_dir, l.X, l.Y); // 正交轴，避免 bars 在 90°/270° 退化
             float phase = _style switch
             {
-                0 => u * _bands - t,
+                0 => (u - _bend * 0.28f * MathF.Sin(v * MathF.Tau)) * _bands - t,
                 1 => MathF.Abs(u - 0.5f) * 2f * _bands - t,
-                2 => MathF.Floor(u * _bands * 3f) / (_bands * 3f) * _bands - t,
-                _ => (u - 0.15f * MathF.Sin(v * MathF.Tau)) * _bands - t,
+                _ => MathF.Floor(u * _bands * 3f) / (_bands * 3f) * _bands - t,
             };
 
             float w = 0.5f + 0.5f * MathF.Sin(phase * MathF.Tau);
-            float level = _style == 3
-                ? MathF.Pow(w, 1.8f)
-                : _style == 2
-                    ? ((1f - v) <= w ? 1f : 0f)
-                    : w;
+            float level = _style == 2 ? ((1f - v) <= w ? 1f : 0f) : w;
 
-            // 暗部下限完全由 _minBright 控制，禁止硬编码 0.28f 地板。
+            // 暗部下限完全由 _minBright 控制。
             level = _minBright + (1f - _minBright) * Math.Clamp(level, 0f, 1f);
             RgbColor col = _c.Mode switch
             {
