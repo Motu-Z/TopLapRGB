@@ -168,6 +168,116 @@ public class EffectBehaviorTests
     }
 
     [Fact]
+    public void RippleEffect_InterferenceOffByDefaultAndLegacyPixelsUnchanged()
+    {
+        var wlDef = new RippleEffect().Schema.Single(p => p.Key == "wavelength");
+        Assert.NotNull(wlDef.VisibleWhen);
+        Assert.Equal("interference", wlDef.VisibleWhen!.Key);
+        Assert.Contains("true", wlDef.VisibleWhen.Values);
+        Assert.Equal("false", new RippleEffect().Schema.Single(p => p.Key == "interference").Default);
+
+        var leds = TestLayouts.Generic().Leds;
+        var p0 = leds[leds.Length / 2];
+        var p1 = leds[leds.Length / 4];
+        var defaultParams = new Dictionary<string, string> { ["colorMode"] = "single", ["color"] = "#00e5ff" };
+        var implicitOff = Configure(new RippleEffect(), defaultParams);
+        implicitOff.Trigger(p0.Index, p0.Zone, p0.X, p0.Y, 0.05);
+        implicitOff.Trigger(p1.Index, p1.Zone, p1.X, p1.Y, 0.15);
+        var explicitOffParams = new Dictionary<string, string>(defaultParams) { ["interference"] = "false" };
+        var explicitOff = Configure(new RippleEffect(), explicitOffParams);
+        explicitOff.Trigger(p0.Index, p0.Zone, p0.X, p0.Y, 0.05);
+        explicitOff.Trigger(p1.Index, p1.Zone, p1.X, p1.Y, 0.15);
+
+        var ctx = new EffectContext(0.4, 0.016f, leds);
+        var actual = new RgbColor[leds.Length];
+        var explicitFrame = new RgbColor[leds.Length];
+        implicitOff.Render(actual, ctx);
+        explicitOff.Render(explicitFrame, ctx);
+        Assert.Equal(actual, explicitFrame);
+
+        // 独立复算原正强度独立 Glow 公式，确保未开启干涉时输出逐像素不变。
+        var expected = new RgbColor[leds.Length];
+        float aspect = ctx.Aspect;
+        float expand = (0.12f + 0.45f * 0.75f) * aspect;
+        float maxR = 0.85f * aspect;
+        foreach (var (x, y, row, start, ledIdx) in new[] { (p0.X, p0.Y, p0.Row, 0.05, p0.Index), (p1.X, p1.Y, p1.Row, 0.15, p1.Index) })
+        {
+            double age = ctx.Time - start;
+            float radius = (float)age * expand;
+            float fade = Falloff.Eval(FalloffKind.Linear, radius / maxR);
+            float originBoost = age < 0.16 ? (float)(1.0 - age / 0.16) : 0f;
+            for (int i = 0; i < leds.Length; i++)
+            {
+                float dist = Shape.EvalDistance(ShapeKind.Circle, (leds[i].X - x) * aspect, leds[i].Y - y, leds[i].Row == row, 0.045f * aspect);
+                float inten = 0f;
+                if (!float.IsPositiveInfinity(dist))
+                {
+                    float signed = dist - radius;
+                    float norm = signed / (signed >= 0f ? 0.10f : 0.145f);
+                    if (norm * norm <= 9f) inten = MathF.Exp(-norm * norm * 2.2f) * fade;
+                }
+                if (i == ledIdx && originBoost > inten) inten = originBoost;
+                if (inten > 0.001f) GlowRef(ref expected[i], new RgbColor(0x00, 0xe5, 0xff), inten);
+            }
+        }
+        Assert.Equal(expected, actual);
+    }
+
+    private static void GlowRef(ref RgbColor dst, RgbColor col, float inten)
+    {
+        inten = Math.Clamp(inten, 0f, 1f);
+        var fg = new RgbColor(col.R, col.G, col.B, (byte)(inten * 255f + 0.5f));
+        if (fg.A == 255) { dst = fg; return; }
+        if (fg.A == 0 || dst.A == 0) { if (fg.A != 0) dst = fg; return; }
+        dst = LinearRgba.Compose(LinearRgba.FromRgb(fg), LinearRgba.FromRgb(dst)).ToSrgb();
+    }
+
+    [Fact]
+    public void RippleEffect_InterferenceSinglePulseConstructiveAndDestructive()
+    {
+        var leds = TestLayouts.Generic().Leds;
+        Dictionary<string, string> P() => new()
+        {
+            ["interference"] = "true", ["colorMode"] = "single", ["color"] = "#ffffff",
+            ["shape"] = "circle", ["falloff"] = "hold", ["width"] = "0.15",
+            ["wavelength"] = "0.12", ["speed"] = "0.45", ["retriggerMode"] = "stack",
+        };
+        var origin = leds[leds.Length / 2];
+        var ctx = new EffectContext(0.5, 0.016f, leds);
+
+        var single = Configure(new RippleEffect(), P());
+        single.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 0.0);
+        var singleFrame = new RgbColor[leds.Length];
+        single.Render(singleFrame, ctx);
+        Assert.True(singleFrame.Max(c => c.R) > 80); // 单脉冲不退化
+
+        var constructive = Configure(new RippleEffect(), P());
+        constructive.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 0.0);
+        constructive.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 0.0);
+        var conFrame = new RgbColor[leds.Length];
+        constructive.Render(conFrame, ctx);
+
+        float aspect = ctx.Aspect;
+        float expand = (0.12f + 0.45f * 0.75f) * aspect;
+        float halfPeriodDelay = 0.12f / (2f * expand);
+        Assert.True(halfPeriodDelay < 0.3f);
+        var destructive = Configure(new RippleEffect(), P());
+        destructive.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, 0.0);
+        destructive.Trigger(origin.Index, origin.Zone, origin.X, origin.Y, halfPeriodDelay);
+        var desFrame = new RgbColor[leds.Length];
+        destructive.Render(desFrame, ctx);
+
+        int probe = -1;
+        for (int i = 0; i < leds.Length; i++)
+        {
+            if (singleFrame[i].R is >= 15 and <= 50) { probe = i; break; }
+        }
+        Assert.True(probe >= 0, "Expected an unsaturated ring LED probe point.");
+        Assert.True(conFrame[probe].R >= singleFrame[probe].R * 3); // 同相相长（Σ² 约为单脉冲 4 倍）
+        Assert.True(desFrame[probe].R < conFrame[probe].R / 4 && desFrame[probe].R < singleFrame[probe].R); // 反相相消
+    }
+
+    [Fact]
     public void ReactiveEffect_PulseCountCapsOnRetriggersAndReturnsToZeroAfterExpiry()
     {
         var leds = TestLayouts.Generic().Leds;
