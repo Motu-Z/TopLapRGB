@@ -1,6 +1,6 @@
 <script lang="ts">
   import { FX_ICONS } from '../lib/fx-icons';
-  import { EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf } from '../lib/meta';
+  import { EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetName, groupOf, nativeEffectName } from '../lib/meta';
   import { store } from '../lib/store.svelte';
   import type { EffectDef, FirmwarePreset } from '../lib/types';
 
@@ -9,11 +9,20 @@
 
   const FACTORY_GROUP = { id: 'factory', zh: '原厂', en: 'Factory' };
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
+  const isNative = $derived(store.isNativeEffectDevice());
+  const nativeList = $derived.by(() => {
+    const ne = store.active?.capabilities?.nativeEffects;
+    if (!isNative || !ne) return [] as { id: string; name: string; label: string }[];
+    const supported = new Set(store.active?.capabilities.supportedEffects || []);
+    return Object.entries(ne)
+      .filter(([id]) => supported.size === 0 || supported.has(id))
+      .map(([id, label]) => ({ id, label, name: nativeEffectName(label, store.lang) }));
+  });
   const fwPresets = $derived(store.firmware?.presets ?? []);
   const supported = $derived(store.effects.filter((fx) => store.isEffectSupported(fx)));
   const softwareGroups = $derived(GROUPS.filter((g) => g.id === 'all' || supported.some((f) => groupOf(f) === g.id)));
   const visibleGroups = $derived(
-    isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
+    isNative ? [] : isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
   );
   const showFactory = $derived(isFirmwareMode || store.group === 'factory');
   const list = $derived(store.group === 'all' ? supported : supported.filter((f) => groupOf(f) === store.group));
@@ -42,21 +51,49 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
       </button>
     </div>
-    <div class="segmented wrap" role="group" aria-label={store.t('galleryCategories')}>
-      {#each visibleGroups as g (g.id)}
-        <button
-          type="button"
-          class="seg-pill"
-          class:is-current={isFirmwareMode ? g.id === 'factory' : store.group === g.id}
-          onclick={() => store.group = g.id}
-        >
-          {store.lang === 'en' ? g.en : g.zh}
-        </button>
-      {/each}
-    </div>
+    {#if !isNative}
+      <div class="segmented wrap" role="group" aria-label={store.t('galleryCategories')}>
+        {#each visibleGroups as g (g.id)}
+          <button
+            type="button"
+            class="seg-pill"
+            class:is-current={isFirmwareMode ? g.id === 'factory' : store.group === g.id}
+            onclick={() => store.group = g.id}
+          >
+            {store.lang === 'en' ? g.en : g.zh}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
 
-  {#if showFactory}
+  {#if isNative}
+    <div class="fx-grid" class:insp-readonly={store.activeLinked}>
+      {#each nativeList as item (item.id)}
+        {@const fx = store.effectOf(item.id)}
+        {@const active = store.selectedLayer?.fxId === item.id}
+        {@const icon = FX_ICONS[item.id]}
+        <div
+          class="card entry-card"
+          class:is-selected={active}
+          role="button"
+          tabindex="0"
+          title={item.name}
+          onclick={() => store.applyEffectToSelected(item.id)}
+          onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.applyEffectToSelected(item.id); } }}
+        >
+          <span class="entry-swatch" style={fx ? `background-image:${effectGradient(fx)}` : ''} aria-hidden="true">
+            {#if icon}
+              <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
+            {/if}
+          </span>
+          <div class="entry-copy">
+            <h3 class="entry-title">{item.name}</h3>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {:else if showFactory}
     {#if fwPresets.length}
       <div class="fx-grid" class:insp-readonly={store.activeLinked}>
         {#each fwPresets as fp (fp.id)}
@@ -66,7 +103,7 @@
             class:is-selected={active}
             role="button"
             tabindex="0"
-            title={fp.name}
+            title={fwPresetName(fp, store.lang)}
             aria-busy={fwBusy}
             onclick={() => applyFwPreset(fp.id)}
             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
@@ -78,7 +115,7 @@
               </svg>
             </span>
             <div class="entry-copy">
-              <h3 class="entry-title">{fp.name}</h3>
+              <h3 class="entry-title">{fwPresetName(fp, store.lang)}</h3>
               <p class="entry-meta">{presetTag(fp)}</p>
             </div>
           </div>

@@ -49,7 +49,13 @@
   const linked = $derived(store.activeLinked);
   const primary = $derived(store.primary);
   const layer = $derived(store.selectedLayer);
+  const isNative = $derived(store.isNativeEffectDevice(dev));
   const activeFxSupport = $derived(layer ? caps?.effectParams?.[layer.fxId] : undefined);
+  const nativeColor = $derived(String(layer?.params?.['color'] ?? '#ffffff'));
+  const nativeSpeed = $derived.by(() => {
+    const v = parseFloat(String(layer?.params?.['speed'] ?? '0.5'));
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
+  });
   const briSteps = $derived(caps?.brightnessSteps ?? null);
   const briStepPercents = $derived.by(() => {
     const n = briSteps;
@@ -350,15 +356,49 @@
       <div class={!store.canEditActive ? 'insp-readonly' : ''}>
         <div class="insp-head">
           <div>
-            <h3 class="insp-title">{fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}</h3>
-            <p class="insp-sub">{roleText}{styleText ? ` · ${styleText}` : ''}</p>
+            <h3 class="insp-title">{isNative ? store.nativeEffectLabel(layer.fxId) : fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}</h3>
+            {#if !isNative}<p class="insp-sub">{roleText}{styleText ? ` · ${styleText}` : ''}</p>{/if}
           </div>
-          <button type="button" class="btn-text" onclick={() => store.resetLayer(layer)}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5V9h4.5"/></svg>
-            <span>{store.t('reset')}</span>
-          </button>
+          {#if !isNative}
+            <button type="button" class="btn-text" onclick={() => store.resetLayer(layer)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.6-5.9M4 4.5V9h4.5"/></svg>
+              <span>{store.t('reset')}</span>
+            </button>
+          {/if}
         </div>
 
+        {#if isNative}
+          {#if activeFxSupport?.color !== 'none'}
+            <section class="insp-sec">
+              <div class="insp-row" class:stack={activeFxSupport?.color === 'preset'}>
+                <span class="insp-label">{store.t('nativeColor')}</span>
+                <div class="insp-control">
+                  {#if activeFxSupport?.color === 'preset'}
+                    {@const currentPreset = nearestPresetColor(nativeColor)}
+                    <div class="preset-color-dots" role="group" aria-label={store.t('presetColors')}>
+                      {#each PRESET_COLORS as c}
+                        <button type="button" class="preset-color-dot" class:is-current={currentPreset === c} style={`background:${c}`} aria-label={c} aria-pressed={currentPreset === c} onclick={() => setParam('color', c)}></button>
+                      {/each}
+                    </div>
+                  {:else}
+                    <ColorField value={nativeColor} label={store.t('nativeColor')} onchange={(hex) => setParam('color', hex)} />
+                  {/if}
+                </div>
+              </div>
+            </section>
+          {/if}
+          {#if activeFxSupport?.speed !== false}
+            <section class="insp-sec">
+              <div class="insp-row">
+                <span class="insp-label">{store.t('nativeSpeed')}</span>
+                <div class="slider-wrap">
+                  <input type="range" class="md-slider" min="0" max="1" step="0.05" value={nativeSpeed} disabled={!store.canEditActive} style={pctStyle(nativeSpeed, 0, 1)} oninput={(e) => setParam('speed', (e.currentTarget as HTMLInputElement).value)} />
+                  <span class="slider-val">{fmtNum(nativeSpeed, 0.05)}</span>
+                </div>
+              </div>
+            </section>
+          {/if}
+        {:else}
         <div class="insp-param-pair">
           {#if motionDefs.length}
             <section class="insp-sec">
@@ -379,6 +419,7 @@
             <h4>{store.t('secOther')}</h4>
             {#each otherDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
           </section>
+        {/if}
         {/if}
 
         {#if showPaintTools}
@@ -432,7 +473,7 @@
       <div class="insp-empty">{store.t('loading')}</div>
     {/if}
 
-    {#if dev.capabilities.supportsLayers || dev.capabilities.supportsMask}
+    {#if !isNative && (dev.capabilities.supportsLayers || dev.capabilities.supportsMask)}
       <details class="insp-fold">
         <summary>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>

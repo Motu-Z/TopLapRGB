@@ -35,6 +35,7 @@ public interface INativeEffectDevice
 /// <summary>
 /// 扁平设备能力：主能力/分区数/物理形态与校准、固件、空闲、图层能力。
 /// SupportedEffects 为驱动声明的效果白名单（null = 按 MinCap 计算），对外下发时由服务端替换为最终可用列表。
+/// NativeEffects 非空表示设备走 INativeEffectDevice 原厂直控，值为稳定效果 ID → 厂商显示名。
 /// </summary>
 public sealed record DeviceCapabilities(
     HwCapability Primary,
@@ -51,7 +52,8 @@ public sealed record DeviceCapabilities(
     string? DefaultName = null,
     string[]? SupportedEffects = null,
     Dictionary<string, EffectParamSupport>? EffectParams = null,
-    int? BrightnessSteps = null)
+    int? BrightnessSteps = null,
+    Dictionary<string, string>? NativeEffects = null)
 {
     public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsMask: true);
     public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceFormFactor.Keyboard, SupportsMask: true);

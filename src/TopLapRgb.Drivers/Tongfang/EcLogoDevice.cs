@@ -40,7 +40,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             IsBuiltIn: true,
             SupportsLayers: true,
             SupportsMask: false,
-            DefaultName: "EC Logo（X6 主板）",
+            DefaultName: "笔记本 Logo",
             SupportedEffects: ["static", "breathing", "color-cycle"],
             EffectParams: new Dictionary<string, EffectParamSupport>
             {
@@ -48,7 +48,13 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
                 ["breathing"] = new("preset", Speed: false, Brightness: true),
                 ["color-cycle"] = new("none", Speed: false, Brightness: true),
             },
-            BrightnessSteps: EcLogoProtocol.BrightnessFull);
+            BrightnessSteps: EcLogoProtocol.BrightnessFull,
+            NativeEffects: new Dictionary<string, string>
+            {
+                ["static"] = "单色",
+                ["breathing"] = "呼吸",
+                ["color-cycle"] = "混色",
+            });
     }
 
     public DeviceKey Key { get; }

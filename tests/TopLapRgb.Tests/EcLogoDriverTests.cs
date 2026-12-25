@@ -64,7 +64,7 @@ public sealed class EcLogoDriverTests
         Assert.Equal(DeviceFormFactor.Logo, caps.FormFactor);
         Assert.True(caps.IsBuiltIn);
         Assert.False(caps.SupportsMask);
-        Assert.Equal("EC Logo（X6 主板）", caps.DefaultName);
+        Assert.Equal("笔记本 Logo", caps.DefaultName);
         Assert.NotNull(caps.SupportedEffects);
         Assert.Equal(["static", "breathing", "color-cycle"], caps.SupportedEffects);
         Assert.Equal(4, caps.BrightnessSteps);
@@ -73,6 +73,12 @@ public sealed class EcLogoDriverTests
         Assert.Equal(new EffectParamSupport("rgb", false, true, false), effectParams["static"]);
         Assert.Equal(new EffectParamSupport("preset", false, true, false), effectParams["breathing"]);
         Assert.Equal(new EffectParamSupport("none", false, true, false), effectParams["color-cycle"]);
+        Assert.Equal(
+            new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸", ["color-cycle"] = "混色" },
+            caps.NativeEffects);
+        string json = System.Text.Json.JsonSerializer.Serialize(caps, TopLapRgb.Host.LightingJson.Options);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal("混色", doc.RootElement.GetProperty("nativeEffects").GetProperty("color-cycle").GetString());
         Assert.False(caps.SupportsCalibration);
         Assert.False(caps.SupportsFirmwareRead);
         Assert.False(caps.SupportsFirmwarePersist);

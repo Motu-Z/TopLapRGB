@@ -64,7 +64,7 @@ public class ContractV22Tests
         Assert.DoesNotContain("sys-telemetry", telemetryOnlyMissing);
 
         var logo = new DeviceCapabilities(
-            HwCapability.None, 1, DeviceFormFactor.Logo, DefaultName: "EC Logo（X6 主板）",
+            HwCapability.None, 1, DeviceFormFactor.Logo, DefaultName: "笔记本 Logo",
             SupportedEffects: ["static", "breathing", "color-cycle"]);
         Assert.Equal(["static", "breathing", "color-cycle"], EffectSupport.Resolve(effects, logo, false, false, false));
 

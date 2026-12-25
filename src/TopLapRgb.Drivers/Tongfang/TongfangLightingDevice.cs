@@ -14,7 +14,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
     private IReadOnlyDictionary<string, int> _keyOverrides;
 
     public TongfangLightingDevice(KeyboardLayout layout, TongfangKeyboard keyboard, DeviceKey key,
-        HwCapability capability = HwCapability.PerKey, KeyOverrideStore? overrideStore = null)
+        HwCapability capability = HwCapability.PerKey, KeyOverrideStore? overrideStore = null, string? deviceName = null)
     {
         _layout = layout;
         _keyboard = keyboard;
@@ -40,7 +40,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
             SupportsIdleControl: true,
             SupportsLayers: true,
             SupportsMask: true,
-            DefaultName: "同方键盘");
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "笔记本键盘" : deviceName.Trim());
     }
 
     public DeviceKey Key { get; }

@@ -76,7 +76,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
 
 ## 6. 稳定边界
 
-当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 

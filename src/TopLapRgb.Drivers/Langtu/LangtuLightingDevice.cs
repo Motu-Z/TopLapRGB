@@ -23,7 +23,7 @@ public sealed class LangtuLightingDevice : ILightingDevice
     private bool _faulted;
     private bool _disposed;
 
-    internal LangtuLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, int outputReportLength)
+    internal LangtuLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, int outputReportLength, string? deviceName = null)
     {
         Key = key;
         _channel = channel;
@@ -40,7 +40,7 @@ public sealed class LangtuLightingDevice : ILightingDevice
             SupportsIdleControl: false,
             SupportsLayers: true,
             SupportsMask: true,
-            DefaultName: "LANGTU T98");
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "外置键盘" : deviceName.Trim());
     }
 
     public DeviceKey Key { get; }

@@ -105,7 +105,30 @@ public sealed class IteAuxDriverTests
         using var icon = new IteUsbLogoDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7000))), new DeviceKey("k:icon"), lettering: false);
         Assert.Equal(["static", "breathing"], icon.Capabilities.SupportedEffects!);
         Assert.Equal(new EffectParamSupport("rgb", false, true, false), icon.Capabilities.EffectParams!["breathing"]);
-        Assert.Equal("同方 USB Logo（ITE 图标形）", icon.Capabilities.DefaultName);
+        Assert.Equal("笔记本 Logo", icon.Capabilities.DefaultName);
+        Assert.Equal(new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸" }, icon.Capabilities.NativeEffects);
+        Assert.Equal("七彩跑马", lettering.Capabilities.NativeEffects!["color-cycle"]);
+        using var named = new IteLightbarDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7001))), new DeviceKey("k:named"), "ITE Lamp");
+        Assert.Equal("ITE Lamp", named.Capabilities.DefaultName);
+    }
+
+    [Fact]
+    public void UnsupportedNativeEffect_FallsBackToStaticAndLogsOncePerEffect()
+    {
+        var warnings = new List<string>();
+        var hid = new FakeHidChannel(Descriptor(0x7000));
+        var channel = new IteAuxChannel(() => hid);
+        using var icon = new IteUsbLogoDevice(channel, new DeviceKey("k:icon-warn"), lettering: false, log: warnings.Add);
+        channel.Dispose();
+        Assert.True(icon.BeginSoftwareStreaming());
+
+        Assert.False(IteAuxProtocol.TryResolve(IteAuxKind.Logo, false, "wave", out var fallback));
+        Assert.Equal((byte)1, fallback.Code);
+
+        Assert.True(icon.ApplyNativeEffect(new NativeEffectRequest("wave", "#FF0000", 0.5f, 1f, true)));
+        Assert.True(icon.ApplyNativeEffect(new NativeEffectRequest("wave", "#FF0000", 0.5f, 1f, true)));
+        Assert.Single(warnings);
+        Assert.All(hid.SetReports.Where(r => r.Length == 9 && r[1] == 8), r => Assert.Equal((byte)1, r[3]));
     }
 
     [Fact]

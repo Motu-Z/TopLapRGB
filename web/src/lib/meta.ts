@@ -254,7 +254,7 @@ const TERM_EN: Record<string, string> = {
   正弦: 'Sine', 三角波: 'Triangle', 方波: 'Square', 锯齿波: 'Sawtooth', 缓入缓出: 'Ease',
   线性: 'Linear', 指数: 'Exponential', 急促: 'Sharp',
   方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 色彩模式: 'Color Mode', 启用底色: 'Background', 底色: 'Background Color',
-  亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y',
+  亮度: 'Brightness', 饱和度: 'Saturation', 明度: 'Brightness', 扩散范围: 'Spread', '中心 X': 'Center X', '中心 Y': 'Center Y', 水波干涉: 'Wave Interference',
   纹理密度: 'Scale', 拖尾长度: 'Tail', 谷底亮度: 'Min Bright', 暗部亮度: 'Min Bright', 占空比: 'Duty Cycle', 冷却时间: 'Decay Time',
   升温灵敏度: 'Sensitivity', 烈度: 'Intensity', 衰减: 'Decay', 并发上限: 'Bolts', 电弧宽度: 'Width', 苍穹闪光: 'Sky Flash', 重触发: 'Retrigger',
   按住保持常亮: 'Hold Pressed', 扩散半径: 'Radius', 环宽: 'Width', 扩散速度: 'Speed', 扫光宽度: 'Width', 光带数: 'Bands',
@@ -410,4 +410,43 @@ export function layerStyle(layer: LayerState, fx: EffectDef | null | undefined):
 
 export function isPerKeyStyle(layer: LayerState | null | undefined): boolean {
   return !!layer && layer.fxId === 'static' && layerStyle(layer, null) === PER_KEY_STYLE_ID;
+}
+
+// 固件预设英文名按 Linux 权威码位名（controller.go EffectIDs）直译，与 Catalog 显示名一一对应。
+export const FW_PRESET_NAME_EN: Record<string, string> = {
+  '1': 'Single',
+  '2': 'Breathing',
+  '3': 'Wave',
+  '4': 'Reactive',
+  '5': 'Rainbow',
+  '6': 'Ripple',
+  '9': 'Marquee',
+  '10': 'Raindrop',
+  '14': 'Aurora',
+  '17': 'Spark',
+  '21': 'Gaming',
+  '51': 'Custom',
+};
+
+export function fwPresetName(fp: { id: string; name: string }, lang: string): string {
+  if (lang !== 'en') return fp.name;
+  const code = fp.id.replace(/^fw-/, '');
+  return FW_PRESET_NAME_EN[code] || fp.name;
+}
+
+export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {
+  单色: 'Single',
+  呼吸: 'Breathing',
+  混色: 'Mix',
+  波浪: 'Wave',
+  涟漪: 'Ripple',
+  七彩跑马: 'Color Marquee',
+};
+
+export function nativeEffectName(label: string, lang: string): string {
+  return lang === 'en' ? NATIVE_EFFECT_NAME_EN[label] || label : label;
+}
+
+export function hasNativeEffects(caps: { nativeEffects?: Record<string, string> | null } | null | undefined): boolean {
+  return !!caps?.nativeEffects && Object.keys(caps.nativeEffects).length > 0;
 }

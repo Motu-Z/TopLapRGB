@@ -11,6 +11,7 @@
   const builtinPresets = $derived(BUILTIN_PRESETS.filter((p) => store.isEffectSupported(store.effectOf(p.effect))));
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const dev = $derived(store.active);
+  const isNative = $derived(store.isNativeEffectDevice(dev));
   const layerTitle = $derived(
     isFirmwareMode ? store.t('firmwareMode')
       : dev && !dev.capabilities.supportsLayers ? store.t('singleEffectTitle')
@@ -63,7 +64,7 @@
       </button>
     </div>
 
-    {#if !isFirmwareMode}
+    {#if !isFirmwareMode && !isNative}
       <div class="preset-menu-wrap" bind:this={presetWrapEl}>
         <button
           type="button"
@@ -144,7 +145,7 @@
         {@const role = idx === store.layers.length - 1 ? store.t('roleMain') : store.t('roleOverlay')}
         {@const blend = store.lang === 'en' ? BLEND_MAP[layer.blend].en : BLEND_MAP[layer.blend].zh}
         {@const stText = store.tt(layerStyle(layer, fx), fx?.id, 'style')}
-        {@const title = fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}
+        {@const title = isNative ? store.nativeEffectLabel(layer.fxId) : fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}
         <div
           class="card entry-card"
           class:is-selected={layer.id === store.selectedId}
@@ -157,8 +158,9 @@
           <span class="entry-swatch" style="background-image:{fx ? gradCss(layerSwatchPalette(layer, fx)) : 'none'}"></span>
           <div class="entry-copy">
             <h3 class="entry-title">{title}</h3>
-            <p class="entry-meta">{isSingle ? `${role}${stText ? ` · ${stText}` : ''}` : `${role} · ${blend} · ${layer.opacity}%`}</p>
+            {#if !isNative}<p class="entry-meta">{isSingle ? `${role}${stText ? ` · ${stText}` : ''}` : `${role} · ${blend} · ${layer.opacity}%`}</p>{/if}
           </div>
+          {#if !isNative}
           <div class="entry-trailing">
             <button type="button" class="icon-btn" aria-pressed={layer.enabled} title={layer.enabled ? store.t('layerHide') : store.t('layerShow')} aria-label={layer.enabled ? store.t('layerHide') : store.t('layerShow')} onclick={(e) => { e.stopPropagation(); store.toggleLayer(layer.id); }}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d={layer.enabled ? 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z' : 'M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.5 6.8C4 8.5 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.8 0 3.4-.5 4.7-1.2M12 5.5c4.5 0 7.7 3.6 9.5 6.5-.5.9-1.3 2-2.4 3'} /><circle cx="12" cy="12" r={layer.enabled ? 3 : 0} /></svg>
@@ -175,6 +177,7 @@
               </button>
             {/if}
           </div>
+          {/if}
         </div>
       {/each}
     </div>

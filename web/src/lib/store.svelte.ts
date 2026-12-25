@@ -1,4 +1,4 @@
-import { CAP_RANK, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
+import { CAP_RANK, NATIVE_EFFECT_NAME_EN, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
 import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
@@ -380,6 +380,14 @@ class AppStore {
   get activeEnabled(): boolean { return this.active?.enabled !== false; }
   set activeEnabled(v: boolean) { const a = this.active; if (a) a.enabled = !!v; }
   deviceLabel(d: DeviceUi): string { return (d.alias || '').trim() || d.capabilities.defaultName || d.deviceKey; }
+  isNativeEffectDevice(d: DeviceUi | null | undefined = this.active): boolean {
+    const ne = d?.capabilities?.nativeEffects;
+    return !!ne && Object.keys(ne).length > 0;
+  }
+  nativeEffectLabel(id: string, lang: string = this.lang): string {
+    const label = this.active?.capabilities?.nativeEffects?.[id];
+    return label ? (lang === 'en' ? NATIVE_EFFECT_NAME_EN[label] || label : label) : id;
+  }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
   get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
   get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }

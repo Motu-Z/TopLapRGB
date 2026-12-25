@@ -114,6 +114,7 @@ export interface DeviceCapabilities {
   supportedEffects: string[];
   effectParams?: Record<string, EffectParamSupport>;
   brightnessSteps?: number | null;
+  nativeEffects?: Record<string, string> | null;
 }
 
 export interface Capabilities {

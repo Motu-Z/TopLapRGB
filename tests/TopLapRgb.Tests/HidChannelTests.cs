@@ -84,6 +84,8 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
     public ushort VendorId { get; set; } = 0x048D;
     public ushort ProductId { get; set; } = 0x6001;
     public ushort VersionNumber { get; set; } = 0x0002;
+    public string? ProductString { get; set; }
+    public Dictionary<uint, string?> RegistryStrings { get; } = new();
 
     public SafeFileHandle Open(string path, uint access)
     {
@@ -112,6 +114,11 @@ internal sealed class FakeHidInspectNative : IHidInspectNative
         };
         return !FailCaps;
     }
+
+    public string? TryGetProductString(SafeFileHandle handle) => ProductString;
+
+    public string? TryGetRegistryProperty(IntPtr deviceInfoSet, ref Native.SpDeviceInfoData deviceInfo, uint property) =>
+        RegistryStrings.TryGetValue(property, out string? value) ? value : null;
 }
 
 public class HidChannelTests
@@ -337,6 +344,37 @@ public class HidChannelTests
         Assert.True(HidEnumerator.TryInspect(@"\\?\hid#vid_1234&pid_0001&mi_00#test", 0, native, out var descriptor));
         Assert.Equal((ushort)0x1234, descriptor.VendorId);
         Assert.Equal((ushort)0x0001, descriptor.ProductId);
+    }
+
+    [Fact]
+    public void TryInspect_PrefersProductStringThenFriendlyNameThenDeviceDesc()
+    {
+        const string path = @"\\?\hid#vid_048d&pid_6001&mi_00#test";
+        var native = new FakeHidInspectNative
+        {
+            ProductString = "  Board Keyboard  ",
+            RegistryStrings =
+            {
+                [0x0000000E] = "Friendly Keyboard",
+                [0x00000000] = "Desc Keyboard",
+            },
+        };
+        IntPtr set = new(0x1234);
+        Assert.True(HidEnumerator.TryInspect(path, 0x048D, native, out var first, set));
+        Assert.Equal("Board Keyboard", first.DeviceName);
+
+        native.ProductString = "HID-compliant device";
+        Assert.True(HidEnumerator.TryInspect(path, 0x048D, native, out var second, set));
+        Assert.Equal("Friendly Keyboard", second.DeviceName);
+
+        native.RegistryStrings[0x0000000E] = "USB Input Device";
+        Assert.True(HidEnumerator.TryInspect(path, 0x048D, native, out var third, set));
+        Assert.Equal("Desc Keyboard", third.DeviceName);
+
+        Assert.Null(HidEnumerator.CleanDeviceName("hId-CoMpLiAnT DeViCe"));
+        Assert.Null(HidEnumerator.CleanDeviceName("hid-compliant game controller"));
+        Assert.Null(HidEnumerator.CleanDeviceName("  "));
+        Assert.Equal("Custom Pad", HidEnumerator.CleanDeviceName("  Custom Pad  "));
     }
 
     [Fact]

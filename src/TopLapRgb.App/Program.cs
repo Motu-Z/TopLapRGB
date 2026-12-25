@@ -172,7 +172,7 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new LampArrayDriverEntry(), new LangtuDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);

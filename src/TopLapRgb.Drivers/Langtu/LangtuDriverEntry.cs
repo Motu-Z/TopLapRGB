@@ -55,7 +55,7 @@ public sealed class LangtuDriverEntry : IDeviceDriverEntry
             return (null, error);
         }
         var key = new DeviceKey($"hid:{descriptor.VendorId:X4}:{descriptor.ProductId:X4}:{descriptor.UsagePage:X4}:{descriptor.InterfaceNumber}");
-        var device = new LangtuLightingDevice(key, channel, layout, descriptor.OutputReportLength);
+        var device = new LangtuLightingDevice(key, channel, layout, descriptor.OutputReportLength, descriptor.DeviceName);
         return (device, $"LANGTU T98 ({descriptor.VendorId:X4}:{descriptor.ProductId:X4})");
     }
 

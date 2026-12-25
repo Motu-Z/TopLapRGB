@@ -40,47 +40,53 @@ internal static class IteAuxProtocol
     public static readonly string[] LetteringLogoEffects = ["static", "breathing", "wave", "rain", "color-cycle"];
     public static readonly string[] IconLogoEffects = ["static", "breathing"];
 
+    public static readonly Dictionary<string, string> LightbarNativeEffectNames = new()
+    {
+        ["static"] = "单色", ["breathing"] = "呼吸", ["wave"] = "波浪", ["rain"] = "涟漪", ["color-cycle"] = "七彩跑马",
+    };
+    public static readonly Dictionary<string, string> LetteringNativeEffectNames = new(LightbarNativeEffectNames);
+
     private static readonly byte[] CapabilityProbe = [0, 0xA2, 0, 0, 0, 0, 0, 0, 0];
 
     public static byte Control(IteAuxKind kind) => kind == IteAuxKind.Lightbar ? ControlLightbar : ControlLogo;
     public static byte Blank(IteAuxKind kind) => kind == IteAuxKind.Lightbar ? BlankLightbar : BlankLogo;
 
+    /// <summary>解析白名单内效果；白名单外返回 false 并回落 code=1 单色，由调用方告警一次。</summary>
     public static bool TryResolve(IteAuxKind kind, bool lettering, string effect, out IteAuxEffect resolved)
     {
         resolved = default;
         string id = Normalize(effect);
         if (kind == IteAuxKind.Lightbar)
         {
-            resolved = id switch
+            switch (id)
             {
-                "static" => new IteAuxEffect(1, true, false),
-                "breathing" => new IteAuxEffect(2, true, false),
-                "wave" => new IteAuxEffect(3, false, true),
-                "rain" => new IteAuxEffect(6, true, false),
-                "color-cycle" => new IteAuxEffect(2, false, true, SevenColor: true),
-                _ => new IteAuxEffect(1, true, false),
-            };
-            return true;
+                case "static": resolved = new IteAuxEffect(1, true, false); return true;
+                case "breathing": resolved = new IteAuxEffect(2, true, false); return true;
+                case "wave": resolved = new IteAuxEffect(3, false, true); return true;
+                case "rain": resolved = new IteAuxEffect(6, true, false); return true;
+                case "color-cycle": resolved = new IteAuxEffect(2, false, true, SevenColor: true); return true;
+                default: resolved = new IteAuxEffect(1, true, false); return false;
+            }
         }
         if (!lettering)
         {
-            resolved = id switch
+            if (id is "static" or "breathing")
             {
-                "breathing" => new IteAuxEffect(2, true, false),
-                _ => new IteAuxEffect(1, true, false),
-            };
-            return true;
+                resolved = id == "breathing" ? new IteAuxEffect(2, true, false) : new IteAuxEffect(1, true, false);
+                return true;
+            }
+            resolved = new IteAuxEffect(1, true, false);
+            return false;
         }
-        resolved = id switch
+        switch (id)
         {
-            "static" => new IteAuxEffect(1, true, false),
-            "breathing" => new IteAuxEffect(2, true, false),
-            "wave" => new IteAuxEffect(3, false, true),
-            "rain" => new IteAuxEffect(6, true, false),
-            "color-cycle" => new IteAuxEffect(9, false, true),
-            _ => new IteAuxEffect(1, true, false),
-        };
-        return true;
+            case "static": resolved = new IteAuxEffect(1, true, false); return true;
+            case "breathing": resolved = new IteAuxEffect(2, true, false); return true;
+            case "wave": resolved = new IteAuxEffect(3, false, true); return true;
+            case "rain": resolved = new IteAuxEffect(6, true, false); return true;
+            case "color-cycle": resolved = new IteAuxEffect(9, false, true); return true;
+            default: resolved = new IteAuxEffect(1, true, false); return false;
+        }
     }
 
     private static string Normalize(string? effect) => string.IsNullOrWhiteSpace(effect) ? "static" : effect.Trim().ToLowerInvariant();

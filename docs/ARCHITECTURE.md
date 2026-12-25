@@ -41,7 +41,7 @@ flowchart TB
 
 ## 数据所有权与前端契约
 
-- `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），落盘 `%LOCALAPPDATA%\TopLapRgb\toplaprgb-state.json`（v2，临时文件 + 原子替换；启动时从 v1 无损迁移）；每个设备槽位持有 `LightingState` 作为引擎视图。合成设备状态时设备亮度乘以全局 `masterBrightness`；`syncMode: linked` 的从设备渲染时共享主设备图层（不含蒙版与亮度键颜色），主设备离线或未设置时回落自身图层；`enabled: false` 保持软件接管并提交全黑帧。`/api/state` 下发的设备能力经 `EffectSupport.Resolve` 填充 `defaultCoordRect` / `defaultName`，并按能力与音频 / 屏幕 / 遥测可用性计算 `supportedEffects`；`effectParams` 只保留 `supportedEffects` 内的键（为空时下发 `null`），`brightnessSteps` 原样下发。
+- `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），落盘 `%LOCALAPPDATA%\TopLapRgb\toplaprgb-state.json`（v2，临时文件 + 原子替换；启动时从 v1 无损迁移）；每个设备槽位持有 `LightingState` 作为引擎视图。合成设备状态时设备亮度乘以全局 `masterBrightness`；`syncMode: linked` 的从设备渲染时共享主设备图层（不含蒙版与亮度键颜色），主设备离线或未设置时回落自身图层；`enabled: false` 保持软件接管并提交全黑帧。`/api/state` 下发的设备能力经 `EffectSupport.Resolve` 填充 `defaultCoordRect` / `defaultName`，并按能力与音频 / 屏幕 / 遥测可用性计算 `supportedEffects`；`effectParams` 只保留 `supportedEffects` 内的键（为空时下发 `null`），`brightnessSteps` 原样下发，`nativeEffects`（原厂直控效果显示名，仅 `INativeEffectDevice` 设备填充）原样下发；设备 `defaultName` 优先取 HID `ProductString` / SetupAPI 友好名（过滤系统泛称），读不到时回落设备形态泛名（不拼厂商或硬编码机型名）。
 - 前端（`web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`）通过 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/version` 与 `/ws`（`0x01` 像素帧头含 `devIdx` + `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）交互；固件自定义槽位通过 `FirmwarePreset.IsCustom` 布尔能力标识，不再写死协议预设 ID。
 - `tools/TopLapRgb.Diag` 输出厂商无关字段（`matched_driver` / `candidates` / `driver`），仅在匹配同方设备时挂载 `TongfangDiagHook`；标准 HID LampArray 由 `LampArrayInspector` 只读采集，机械革命苍龙/耀世（X6 主板）EC Logo 由 `ec_logo` 只读输出。
 

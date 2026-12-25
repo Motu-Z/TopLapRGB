@@ -47,7 +47,9 @@ public sealed class LangtuDriverTests
         Assert.False(device.Capabilities.SupportsFirmwarePersist);
         Assert.False(device.Capabilities.SupportsCalibration);
         Assert.True(device.Capabilities.SupportsMask);
-        Assert.Equal("LANGTU T98", device.Capabilities.DefaultName);
+        Assert.Equal("外置键盘", device.Capabilities.DefaultName);
+        using var named = new LangtuLightingDevice(new DeviceKey("hid:1A2C:8FFF:FF02:0"), new FakeLangtuChannel(), Layout(), 64, "T98 Keyboard");
+        Assert.Equal("T98 Keyboard", named.Capabilities.DefaultName);
         Assert.Null(device.Firmware);
         Assert.False(device.SaveStaticFrame(ReadOnlySpan<LinearRgba>.Empty, true));
     }

@@ -4,6 +4,7 @@
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
   import { fetchCalibrationLayouts } from '../lib/api';
+  import { fwPresetName } from '../lib/meta';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
   import type { CalibrationLayoutSummary, HotkeyBinding, HotkeyConfig, QuickMenuItemId, ThemePref } from '../lib/types';
   import avatarUrl from '../assets/ZMotu.png';
@@ -86,7 +87,7 @@
     if (!fw.activePreset) return store.t('fwPresetNone');
     const active = fw.presets.find((p) => p.id === fw.activePreset);
     if (active?.isCustom) return store.t('fwPresetCustom');
-    return active?.name || fw.activePreset;
+    return active ? fwPresetName(active, store.lang) : fw.activePreset;
   });
 
   const brightnessSteps = $derived(Math.max(0, Math.round(store.active?.capabilities.brightnessSteps ?? 0)));
@@ -952,7 +953,7 @@
                       ariaLabel={store.t('gFwPreset')}
                       options={fwPresets.map((p) => ({
                         value: p.id,
-                        label: p.isCustom ? store.t('fwPresetCustom') : `${p.name} (${p.id})`,
+                        label: p.isCustom ? store.t('fwPresetCustom') : `${fwPresetName(p, store.lang)} (${p.id})`,
                       }))}
                       onchange={applyPreset}
                     />

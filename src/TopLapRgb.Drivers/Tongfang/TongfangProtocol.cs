@@ -46,18 +46,18 @@ public static class FirmwareCodec
 
     public static readonly FirmwareEffectDefinition[] Catalog =
     [
-        new(1, "单色常亮", FirmwareColorBehavior.Single, true, false, FirmwareDirectionKind.None),
+        new(1, "单色", FirmwareColorBehavior.Single, true, false, FirmwareDirectionKind.None),
         new(2, "呼吸", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
         new(3, "波浪", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
-        new(4, "按键触发", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.Binary),
-        new(5, "同步闪烁", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(6, "火焰", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(4, "单点", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.Binary),
+        new(5, "彩虹", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(6, "涟漪", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
         new(9, "跑马", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
         new(10, "雨滴", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
         new(14, "极光", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(17, "星空", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
-        new(21, "电竞高亮", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.None),
-        new(CustomFrameCode, "自定义画面", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
+        new(17, "烟火", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(21, "游戏", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.None),
+        new(CustomFrameCode, "自定义", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
     ];
 
     public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x22];

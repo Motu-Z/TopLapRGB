@@ -34,14 +34,16 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
     private readonly Func<HidDeviceDescriptor, IteAuxChannel> _channelFactory;
     private readonly IEcByteReader _ec;
     private readonly IDeviceLeaseProvider _leaseProvider;
+    private readonly Action<string>? _log;
     private readonly Dictionary<string, IDeviceLease> _leases = new(StringComparer.Ordinal);
 
-    public IteAuxDriverEntry()
+    public IteAuxDriverEntry(Action<string>? log = null)
         : this(
             () => HidEnumerator.Enumerate(TongfangIds.VendorId),
             descriptor => new IteAuxChannel(() => new HidChannel(descriptor)),
             new AcpiDriverEcReader(),
-            new TongfangDeviceLeaseProvider())
+            new TongfangDeviceLeaseProvider(),
+            log)
     {
     }
 
@@ -49,12 +51,14 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
         Func<IReadOnlyList<HidDeviceDescriptor>> enumerate,
         Func<HidDeviceDescriptor, IteAuxChannel> channelFactory,
         IEcByteReader ec,
-        IDeviceLeaseProvider leaseProvider)
+        IDeviceLeaseProvider leaseProvider,
+        Action<string>? log = null)
     {
         _enumerate = enumerate;
         _channelFactory = channelFactory;
         _ec = ec;
         _leaseProvider = leaseProvider;
+        _log = log;
     }
 
     public string DriverId => Id;
@@ -120,14 +124,14 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
             var parts = new List<string>();
             if (mountLightbar)
             {
-                devices.Add(new IteLightbarDevice(channel, new DeviceKey(AuxKey(lightbar!, IteLightbarDevice.KeySuffix))));
+                devices.Add(new IteLightbarDevice(channel, new DeviceKey(AuxKey(lightbar!, IteLightbarDevice.KeySuffix)), lightbar!.DeviceName, _log));
                 parts.Add("同方 USB 灯带（ITE 7001）");
             }
             if (hasLogo)
             {
                 bool lettering = capability?.LetteringLogo == true;
                 HidDeviceDescriptor target = lightbar ?? hinge!;
-                devices.Add(new IteUsbLogoDevice(channel, new DeviceKey(AuxKey(target, IteUsbLogoDevice.KeySuffix)), lettering));
+                devices.Add(new IteUsbLogoDevice(channel, new DeviceKey(AuxKey(target, IteUsbLogoDevice.KeySuffix)), lettering, target.DeviceName, _log));
                 parts.Add(lettering ? "同方 USB Logo（ITE 字母形）" : "同方 USB Logo（ITE 图标形）");
             }
             detail = string.Join("；", parts);

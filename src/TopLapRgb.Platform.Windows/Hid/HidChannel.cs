@@ -12,7 +12,8 @@ public sealed record HidDeviceDescriptor(
     ushort OutputReportLength,
     ushort FeatureReportLength,
     string Path,
-    ushort VersionNumber = 0)
+    ushort VersionNumber = 0,
+    string? DeviceName = null)
 {
     public override string ToString() =>
         $"VID={VendorId:X4} PID={ProductId:X4} page=0x{UsagePage:X4} usage=0x{Usage:X4} iface={InterfaceNumber} out={OutputReportLength} feature={FeatureReportLength}";
@@ -433,6 +434,8 @@ internal interface IHidInspectNative
     SafeFileHandle Open(string path, uint access);
     bool TryGetIdentity(SafeFileHandle handle, out ushort vendorId, out ushort productId, out ushort versionNumber);
     bool TryGetCaps(SafeFileHandle handle, out Native.HidpCaps caps);
+    string? TryGetProductString(SafeFileHandle handle);
+    string? TryGetRegistryProperty(IntPtr deviceInfoSet, ref Native.SpDeviceInfoData deviceInfo, uint property);
 }
 
 internal sealed class NativeHidInspect : IHidInspectNative
@@ -471,6 +474,37 @@ internal sealed class NativeHidInspect : IHidInspectNative
             Native.HidD_FreePreparsedData(preparsed);
         }
     }
+
+    public string? TryGetProductString(SafeFileHandle handle)
+    {
+        IntPtr buffer = Marshal.AllocHGlobal((int)Native.HidProductStringBufferBytes);
+        try
+        {
+            if (!Native.HidD_GetProductString(handle, buffer, Native.HidProductStringBufferBytes)) return null;
+            return Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    public string? TryGetRegistryProperty(IntPtr deviceInfoSet, ref Native.SpDeviceInfoData deviceInfo, uint property)
+    {
+        if (!Native.SetupDiGetDeviceRegistryPropertyW(deviceInfoSet, ref deviceInfo, property, out uint regType, IntPtr.Zero, 0, out uint required)
+            || regType != Native.RegSz || required < 2) return null;
+        IntPtr buffer = Marshal.AllocHGlobal((int)required);
+        try
+        {
+            if (!Native.SetupDiGetDeviceRegistryPropertyW(deviceInfoSet, ref deviceInfo, property, out regType, buffer, required, out _)
+                || regType != Native.RegSz) return null;
+            return Marshal.PtrToStringUni(buffer);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
 }
 
 public static class HidEnumerator
@@ -478,6 +512,14 @@ public static class HidEnumerator
     private static readonly Guid HidInterfaceGuid = new(0x4D1E55B2, 0xF16F, 0x11CF, 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30);
     private const uint DigcfPresent = 0x02;
     private const uint DigcfDeviceInterface = 0x10;
+
+    private static readonly HashSet<string> GenericHidNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "HID-compliant device",
+        "USB Input Device",
+        "HID Keyboard Device",
+        "USB Composite Device",
+    };
 
     public static IReadOnlyList<HidDeviceDescriptor> Enumerate() => EnumerateCore(0);
 
@@ -503,9 +545,10 @@ public static class HidEnumerator
                 try
                 {
                     Marshal.WriteInt32(detail, 0, Native.DeviceInterfaceDetailCbSize);
-                    if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref data, detail, required, out _, IntPtr.Zero)) continue;
+                    var devInfo = new Native.SpDeviceInfoData { cbSize = (uint)Marshal.SizeOf<Native.SpDeviceInfoData>() };
+                    if (!Native.SetupDiGetDeviceInterfaceDetailWithInfo(set, ref data, detail, required, out _, ref devInfo)) continue;
                     string path = Marshal.PtrToStringUni(detail + 4) ?? "";
-                    if (TryInspect(path, vendorFilter, out var descriptor)) result.Add(descriptor);
+                    if (TryInspect(path, vendorFilter, NativeHidInspect.Instance, out var descriptor, set, devInfo)) result.Add(descriptor);
                 }
                 finally
                 {
@@ -523,7 +566,8 @@ public static class HidEnumerator
     private static bool TryInspect(string path, ushort vendorFilter, out HidDeviceDescriptor descriptor) =>
         TryInspect(path, vendorFilter, NativeHidInspect.Instance, out descriptor);
 
-    internal static bool TryInspect(string path, ushort vendorFilter, IHidInspectNative native, out HidDeviceDescriptor descriptor)
+    internal static bool TryInspect(string path, ushort vendorFilter, IHidInspectNative native, out HidDeviceDescriptor descriptor,
+        IntPtr deviceInfoSet = default, Native.SpDeviceInfoData deviceInfo = default)
     {
         descriptor = null!;
         int iface = ParseInterface(path);
@@ -532,9 +576,27 @@ public static class HidEnumerator
         if (!native.TryGetIdentity(handle, out ushort vendorId, out ushort productId, out ushort versionNumber)) return false;
         if (vendorFilter != 0 && vendorId != vendorFilter) return false;
         if (!native.TryGetCaps(handle, out Native.HidpCaps caps)) return false;
+        string? deviceName = ResolveDeviceName(handle, native, deviceInfoSet, ref deviceInfo);
         descriptor = new HidDeviceDescriptor(vendorId, productId, caps.UsagePage, caps.Usage,
-            iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path, versionNumber);
+            iface, caps.OutputReportByteLength, caps.FeatureReportByteLength, path, versionNumber, deviceName);
         return true;
+    }
+
+    internal static string? CleanDeviceName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string name = raw.Trim();
+        if (GenericHidNames.Contains(name)) return null;
+        return name.StartsWith("HID-compliant ", StringComparison.OrdinalIgnoreCase) ? null : name;
+    }
+
+    private static string? ResolveDeviceName(SafeFileHandle handle, IHidInspectNative native, IntPtr deviceInfoSet, ref Native.SpDeviceInfoData deviceInfo)
+    {
+        if (CleanDeviceName(native.TryGetProductString(handle)) is { } product) return product;
+        if (deviceInfoSet == IntPtr.Zero) return null;
+        if (CleanDeviceName(native.TryGetRegistryProperty(deviceInfoSet, ref deviceInfo, Native.SpdrpFriendlyName)) is { } friendly)
+            return friendly;
+        return CleanDeviceName(native.TryGetRegistryProperty(deviceInfoSet, ref deviceInfo, Native.SpdrpDeviceDesc));
     }
 
     private static SafeFileHandle OpenInspectHandle(string path, IHidInspectNative native)
@@ -566,6 +628,10 @@ internal static class Native
 {
     // SP_DEVICE_INTERFACE_DETAIL_DATA_W.cbSize：x64 为 8，x86 Unicode 为 6（ANSI 才为 5）。
     internal static readonly int DeviceInterfaceDetailCbSize = IntPtr.Size == 8 ? 8 : 6;
+    internal const uint SpdrpDeviceDesc = 0x00000000;
+    internal const uint SpdrpFriendlyName = 0x0000000E;
+    internal const uint RegSz = 1;
+    internal const uint HidProductStringBufferBytes = 512;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeOverlapped
@@ -583,6 +649,15 @@ internal static class Native
         public uint cbSize;
         public Guid InterfaceClassGuid;
         public uint Flags;
+        public IntPtr Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SpDeviceInfoData
+    {
+        public uint cbSize;
+        public Guid ClassGuid;
+        public uint DevInst;
         public IntPtr Reserved;
     }
 
@@ -626,11 +701,20 @@ internal static class Native
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr deviceInfoSet, ref SpDeviceInterfaceData deviceInterfaceData, IntPtr deviceInterfaceDetailData, uint size, out uint requiredSize, IntPtr deviceInfoData);
 
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetupDiGetDeviceInterfaceDetailW")]
+    internal static extern bool SetupDiGetDeviceInterfaceDetailWithInfo(IntPtr deviceInfoSet, ref SpDeviceInterfaceData deviceInterfaceData, IntPtr deviceInterfaceDetailData, uint size, out uint requiredSize, ref SpDeviceInfoData deviceInfoData);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern bool SetupDiGetDeviceRegistryPropertyW(IntPtr deviceInfoSet, ref SpDeviceInfoData deviceInfoData, uint property, out uint propertyRegDataType, IntPtr propertyBuffer, uint propertyBufferSize, out uint requiredSize);
+
     [DllImport("setupapi.dll")]
     internal static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
 
     [DllImport("hid.dll", SetLastError = true)]
     internal static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    internal static extern bool HidD_GetProductString(SafeFileHandle device, IntPtr buffer, uint bufferLength);
 
     [DllImport("hid.dll", SetLastError = true)]
     internal static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr preparsedData);

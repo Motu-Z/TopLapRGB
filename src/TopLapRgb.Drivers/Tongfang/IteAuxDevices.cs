@@ -109,11 +109,13 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
     private readonly object _gate = new();
     private readonly IteAuxChannel _channel;
     private readonly bool _lettering;
+    private readonly Action<string>? _log;
+    private readonly HashSet<string> _warnedEffects = new(StringComparer.Ordinal);
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
 
-    protected IteAuxDevice(IteAuxChannel channel, DeviceKey key, string driverId, bool lettering, DeviceCapabilities capabilities)
+    protected IteAuxDevice(IteAuxChannel channel, DeviceKey key, string driverId, bool lettering, DeviceCapabilities capabilities, Action<string>? log = null)
     {
         _channel = channel;
         channel.AddRef();
@@ -121,6 +123,7 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
         Key = key;
         DriverId = driverId;
         Capabilities = capabilities;
+        _log = log;
     }
 
     internal abstract IteAuxKind Kind { get; }
@@ -181,7 +184,10 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
                 }
                 return true;
             }
-            List<byte[]> reports = IteAuxProtocol.BuildApply(Kind, _lettering, request.Effect, request.Color, request.Brightness, request.Speed);
+            string effectId = string.IsNullOrWhiteSpace(request.Effect) ? "static" : request.Effect;
+            if (!IteAuxProtocol.TryResolve(Kind, _lettering, effectId, out _) && _warnedEffects.Add(effectId))
+                _log?.Invoke($"ITE {Kind} 不支持原厂效果 \"{effectId}\"，回落为单色");
+            List<byte[]> reports = IteAuxProtocol.BuildApply(Kind, _lettering, effectId, request.Color, request.Brightness, request.Speed);
             if (reports.Count == 0) return true;
             byte[] effectReport = reports[^1];
             bool sevenColor = reports.Count > 1 && reports[0][1] == 20;
@@ -244,21 +250,21 @@ internal sealed class IteLightbarDevice : IteAuxDevice
     public const string Id = "tongfang-ite-lightbar";
     public const string KeySuffix = "lightbar";
 
-    public IteLightbarDevice(IteAuxChannel channel, DeviceKey key)
-        : base(channel, key, Id, lettering: false, LightbarCapabilities())
+    public IteLightbarDevice(IteAuxChannel channel, DeviceKey key, string? deviceName = null, Action<string>? log = null)
+        : base(channel, key, Id, lettering: false, LightbarCapabilities(deviceName), log)
     {
     }
 
     internal override IteAuxKind Kind => IteAuxKind.Lightbar;
 
-    private static DeviceCapabilities LightbarCapabilities() => new(
+    private static DeviceCapabilities LightbarCapabilities(string? deviceName) => new(
         HwCapability.None,
         1,
         DeviceFormFactor.LightBar,
         IsBuiltIn: true,
         SupportsLayers: true,
         SupportsMask: false,
-        DefaultName: "同方 USB 灯带（ITE 7001）",
+        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "笔记本灯带" : deviceName.Trim(),
         SupportedEffects: IteAuxProtocol.LightbarEffects,
         EffectParams: new Dictionary<string, EffectParamSupport>
         {
@@ -268,7 +274,8 @@ internal sealed class IteLightbarDevice : IteAuxDevice
             ["rain"] = new("rgb", Speed: true, Brightness: true),
             ["color-cycle"] = new("none", Speed: true, Brightness: true),
         },
-        BrightnessSteps: 4);
+        BrightnessSteps: 4,
+        NativeEffects: IteAuxProtocol.LightbarNativeEffectNames);
 }
 
 internal sealed class IteUsbLogoDevice : IteAuxDevice
@@ -276,15 +283,16 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
     public const string Id = "tongfang-ite-logo";
     public const string KeySuffix = "logo";
 
-    public IteUsbLogoDevice(IteAuxChannel channel, DeviceKey key, bool lettering)
-        : base(channel, key, Id, lettering, LogoCapabilities(lettering))
+    public IteUsbLogoDevice(IteAuxChannel channel, DeviceKey key, bool lettering, string? deviceName = null, Action<string>? log = null)
+        : base(channel, key, Id, lettering, LogoCapabilities(lettering, deviceName), log)
     {
     }
 
     internal override IteAuxKind Kind => IteAuxKind.Logo;
 
-    private static DeviceCapabilities LogoCapabilities(bool lettering)
+    private static DeviceCapabilities LogoCapabilities(bool lettering, string? deviceName)
     {
+        string defaultName = string.IsNullOrWhiteSpace(deviceName) ? "笔记本 Logo" : deviceName.Trim();
         if (lettering)
         {
             return new DeviceCapabilities(
@@ -294,7 +302,7 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
                 IsBuiltIn: true,
                 SupportsLayers: true,
                 SupportsMask: false,
-                DefaultName: "同方 USB Logo（ITE 字母形）",
+                DefaultName: defaultName,
                 SupportedEffects: IteAuxProtocol.LetteringLogoEffects,
                 EffectParams: new Dictionary<string, EffectParamSupport>
                 {
@@ -304,7 +312,8 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
                     ["rain"] = new("rgb", Speed: true, Brightness: true),
                     ["color-cycle"] = new("none", Speed: true, Brightness: true),
                 },
-                BrightnessSteps: 4);
+                BrightnessSteps: 4,
+                NativeEffects: IteAuxProtocol.LetteringNativeEffectNames);
         }
         return new DeviceCapabilities(
             HwCapability.None,
@@ -313,13 +322,14 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
             IsBuiltIn: true,
             SupportsLayers: true,
             SupportsMask: false,
-            DefaultName: "同方 USB Logo（ITE 图标形）",
+            DefaultName: defaultName,
             SupportedEffects: IteAuxProtocol.IconLogoEffects,
             EffectParams: new Dictionary<string, EffectParamSupport>
             {
                 ["static"] = new("rgb", Speed: false, Brightness: true),
                 ["breathing"] = new("rgb", Speed: false, Brightness: true),
             },
-            BrightnessSteps: 4);
+            BrightnessSteps: 4,
+            NativeEffects: new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸" });
     }
 }

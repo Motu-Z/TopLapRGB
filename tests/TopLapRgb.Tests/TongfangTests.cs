@@ -113,6 +113,18 @@ public class TongfangProtocolTests
     }
 
     [Fact]
+    public void Catalog_UsesVendorPresetNamesAndKeepsCustomFrame51PresetIdentity()
+    {
+        Assert.Equal(
+            ["单色", "呼吸", "波浪", "单点", "彩虹", "涟漪", "跑马", "雨滴", "极光", "烟火", "游戏", "自定义"],
+            FirmwareCodec.Catalog.Select(e => e.Name).ToArray());
+        var custom = Assert.Single(FirmwareCodec.AllowedEffects(0x22, hasPerKeyHid: true), e => e.Code == 51);
+        Assert.True(custom.RequiresPerKeyHid);
+        Assert.False(new FirmwareLightingReadback(true, 2, 51, 0, 100, 0).HasNativePreset);
+        Assert.True(new FirmwareLightingReadback(true, 2, 6, 0, 100, 0).HasNativePreset);
+    }
+
+    [Fact]
     public void ChannelInspector_When6005AndCe00Present_DoesNotSelect6005AsPerKey()
     {
         var keyboard = TongfangTestData.Descriptor(pid: 0x6005, usagePage: 0xFF03, usage: 1, iface: 1, outLen: 65, featureLen: 9);

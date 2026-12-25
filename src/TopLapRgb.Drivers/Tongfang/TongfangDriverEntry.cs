@@ -56,7 +56,7 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
             LeaseWarning = null;
             var descriptor = probe.Channels.PerKeyCandidates[0];
             var key = new DeviceKey(TongfangDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber));
-            devices.Add(new TongfangLightingDevice(layout, keyboard, key, probe.LedCapability));
+            devices.Add(new TongfangLightingDevice(layout, keyboard, key, probe.LedCapability, deviceName: descriptor.DeviceName));
             detail = probe.Detail;
             return true;
         }

@@ -19,7 +19,7 @@ public sealed class HidLampArrayDevice : ILightingDevice
     private bool _faulted;
     private bool _disposed;
 
-    internal HidLampArrayDevice(DeviceKey key, IHidChannel channel, LampArrayReportMap map, LampArrayAttributes attributes)
+    internal HidLampArrayDevice(DeviceKey key, IHidChannel channel, LampArrayReportMap map, LampArrayAttributes attributes, string? deviceName = null)
     {
         Key = key;
         _channel = channel;
@@ -28,7 +28,8 @@ public sealed class HidLampArrayDevice : ILightingDevice
         _controlBuffer = new byte[map.ControlLength];
         _controlBuffer[0] = map.ControlId;
         _multiUpdateBuffer = new byte[map.MultiUpdateLength];
-        Capabilities = new DeviceCapabilities(HwCapability.None, _lampCount, DeviceFormFactor.LampArray, SupportsLayers: true, SupportsMask: false, DefaultName: $"LampArray ({_lampCount})");
+        Capabilities = new DeviceCapabilities(HwCapability.None, _lampCount, DeviceFormFactor.LampArray, SupportsLayers: true, SupportsMask: false,
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? $"LampArray ({_lampCount})" : deviceName.Trim());
     }
 
     public DeviceKey Key { get; }
@@ -195,7 +196,7 @@ public sealed class HidLampArrayDevice : ILightingDevice
             channel.Dispose();
             return false;
         }
-        device = new HidLampArrayDevice(FormatKey(descriptor), channel, map, attributes);
+        device = new HidLampArrayDevice(FormatKey(descriptor), channel, map, attributes, descriptor.DeviceName);
         detail = $"LampArray {attributes.LampCount} 灯 {descriptor}";
         return true;
     }
