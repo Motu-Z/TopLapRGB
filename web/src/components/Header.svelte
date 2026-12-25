@@ -1,6 +1,8 @@
 <script lang="ts">
   import TrLogo from './TrLogo.svelte';
   import CustomSelect from './CustomSelect.svelte';
+  import { FPS_PRESETS } from '../lib/meta';
+  import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store } from '../lib/store.svelte';
   import type { BatteryMode, QuickMenuItemId, ThemePref, UIRunMode, ViewId } from '../lib/types';
 
@@ -57,10 +59,6 @@
   function pickLang(l: 'zh' | 'en') {
     store.setLang(l);
     if (langEl) langEl.open = false;
-  }
-  function openSettingsFromPopover() {
-    if (globalEl) globalEl.open = false;
-    store.setView('settings', 'general');
   }
   function pctStyle(val: number, min: number, max: number) {
     return `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
@@ -138,7 +136,6 @@
           {/if}
           {#if store.showQuickItem('runMode')}
           <div class="console-gsec">
-            <h4>{store.t('gOutputMode')}</h4>
             <div class="segmented" data-cols="3">
               {#each (['software', 'firmware', 'idle'] as UIRunMode[]) as m}
                 <button type="button" class="seg-pill" class:is-current={store.global.outputMode === m} onclick={() => store.global.outputMode = m}>
@@ -152,7 +149,6 @@
 
           {#if store.showQuickItem('brightness') || store.showQuickItem('speed') || store.showQuickItem('fps') || store.showQuickItem('idle') || ((store.global.idleCustom || store.global.idle > 0) && (store.showQuickItem('idleFade') || store.showQuickItem('wakeFade')))}
           <div class="console-gsec">
-            <h4>{store.t('gOutput')}</h4>
             {#if store.showQuickItem('brightness')}
             <div class="g-row">
               <span class="insp-label">{store.t('gMasterBrightness')}</span>
@@ -174,16 +170,14 @@
             {#if store.showQuickItem('fps')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gTargetFps')}</span>
-              <div class="segmented" data-cols={isDetailed ? 4 : 3}>
-                {#each [15, 30, 60] as f}
-                  <button type="button" class="seg-pill" class:is-current={(!isDetailed || !store.global.fpsCustom) && store.global.fps === f} onclick={() => { store.global.fpsCustom = false; store.global.fps = f; }}>{f}</button>
+              <div class="segmented" data-cols="4">
+                {#each FPS_PRESETS as f}
+                  <button type="button" class="seg-pill" class:is-current={!store.global.fpsCustom && store.global.fps === f} onclick={() => { store.global.fpsCustom = false; store.global.fps = f; }}>{f}</button>
                 {/each}
-                {#if isDetailed}
-                  <button type="button" class="seg-pill" class:is-current={store.global.fpsCustom} onclick={() => store.global.fpsCustom = true}>{store.t('custom')}</button>
-                {/if}
+                <button type="button" class="seg-pill" class:is-current={store.global.fpsCustom} onclick={() => store.global.fpsCustom = true}>{store.t('custom')}</button>
               </div>
             </div>
-            {#if isDetailed && store.global.fpsCustom}
+            {#if store.global.fpsCustom}
             <div class="g-row">
               <span class="insp-label">{store.t('gCustomFps')}</span>
               <div class="slider-wrap">
@@ -196,22 +190,20 @@
             {#if store.showQuickItem('idle')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{isDetailed ? store.t('gIdle') : store.t('idleShort')}</span>
-              <div class="segmented" data-cols={isDetailed ? 4 : 3}>
-                <button type="button" class="seg-pill" class:is-current={(!isDetailed || !store.global.idleCustom) && store.global.idle === 0} onclick={() => { store.global.idleCustom = false; store.global.idle = 0; }}>{store.t('idleOff')}</button>
-                <button type="button" class="seg-pill" class:is-current={(!isDetailed || !store.global.idleCustom) && store.global.idle === 10} onclick={() => { store.global.idleCustom = false; store.global.idle = 10; }}>10s</button>
-                <button type="button" class="seg-pill" class:is-current={(!isDetailed || !store.global.idleCustom) && store.global.idle === 180} onclick={() => { store.global.idleCustom = false; store.global.idle = 180; }}>3m</button>
-                {#if isDetailed}
-                  <button type="button" class="seg-pill" class:is-current={store.global.idleCustom} onclick={() => store.global.idleCustom = true}>{store.t('custom')}</button>
-                {/if}
+              <div class="segmented" data-cols="4">
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 0} onclick={() => { store.global.idleCustom = false; store.global.idle = 0; }}>{store.t('idleOff')}</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 10} onclick={() => { store.global.idleCustom = false; store.global.idle = 10; }}>10s</button>
+                <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 180} onclick={() => { store.global.idleCustom = false; store.global.idle = 180; }}>3m</button>
+                <button type="button" class="seg-pill" class:is-current={store.global.idleCustom} onclick={() => { store.global.idleCustom = true; }}>{store.t('custom')}</button>
               </div>
             </div>
-            {#if isDetailed && store.global.idleCustom}
+            {#if store.global.idleCustom}
             <div class="g-row">
               <span class="insp-label">{store.t('gCustomIdle')}</span>
-              <span class="num-field">
-                <input type="number" min="1" max="86400" step="1" bind:value={store.global.idleCustomSec} aria-label={store.t('gCustomIdle')} />
-                <span class="num-unit">{store.t('secondsUnit')}</span>
-              </span>
+              <div class="slider-wrap">
+                <input type="range" class="md-slider" min="0" max={IDLE_SLIDER_MAX} step="1" value={idleSecToSlider(store.global.idle)} style={pctStyle(idleSecToSlider(store.global.idle), 0, IDLE_SLIDER_MAX)} oninput={(e) => (store.global.idleCustomSec = idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))} />
+                <span class="slider-val">{formatIdleSec(store.global.idle)}</span>
+              </div>
             </div>
             {/if}
             {/if}
@@ -292,7 +284,6 @@
 
           {#if store.detected.hasBattery && store.showQuickItem('battery')}
             <div class="console-gsec">
-              <h4>{store.t('gBattery')}</h4>
               <div class="g-row stack" style="margin-top:0">
                 <span class="insp-label">{store.t('gBatMode')}</span>
                 <div class="segmented" data-cols="3">
@@ -330,11 +321,6 @@
               {/if}
             </div>
           {/if}
-
-          <button type="button" class="popover-more-btn" onclick={openSettingsFromPopover}>
-            <span>{store.t('moreSettings')}</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-          </button>
         </div>
       </details>
       {/if}

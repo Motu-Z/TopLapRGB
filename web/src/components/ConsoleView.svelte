@@ -4,6 +4,7 @@
   import LayerStack from './LayerStack.svelte';
   import Inspector from './Inspector.svelte';
   import DeviceIcon from './DeviceIcon.svelte';
+  import { isSimplifiedCaps } from '../lib/meta';
   import { store } from '../lib/store.svelte';
   import { getFrame, getSeq } from '../lib/frame';
 
@@ -17,6 +18,7 @@
   const multi = $derived(store.devices.length > 1);
   const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const linked = $derived(!!dev && store.isLinked(dev));
+  const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
 
   const previewKind = $derived(
     dev && dev.enabled && store.runMode === 'ActiveSoftware' ? dev.capabilities.formFactor : null
@@ -175,11 +177,11 @@
             {:else}
               <div class="segmented" data-cols="2" role="group" aria-label={store.t('canvasMode')}>
                 <button type="button" class="seg-pill" class:is-current={store.boardMode === 'trigger'} onclick={() => store.setBoardMode('trigger')}>{store.t('modeTrigger')}</button>
-                <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
+                <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask() || simplified} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
               </div>
             {/if}
 
-            <span class="console-brush" hidden={store.boardMode !== 'mask'}>
+            <span class="console-brush" hidden={store.boardMode !== 'mask' || simplified}>
               <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
               <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
               <button type="button" class="btn-text" onclick={() => store.applyMaskOp('clear')}>{store.t('maskClear')}</button>
@@ -234,7 +236,7 @@
       </section>
 
       <EffectGallery />
-      <LayerStack />
+      {#if !simplified}<LayerStack />{/if}
     </div>
 
     <aside class="console-side" class:is-docked={sideDocked} aria-label={store.t('inspectorAria')} bind:this={sideEl}>

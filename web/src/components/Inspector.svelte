@@ -3,15 +3,18 @@
   import ColorField from './ColorField.svelte';
   import {
     BLEND_MODES,
+    CUSTOM_ZONE_MAX,
     EFFECT_NAME_EN,
     canonicalZoneLabel,
+    filterSchemaForCap,
     fmtNum,
-    isPerKeyStyle,
+    formatSliderValue,
+    isCustomPaintLayer,
+    isSimplifiedCaps,
     PALETTE_FALLBACK,
     PALETTE_MAX,
     PALETTE_MIN,
-    PALETTE_PRESETS,
-    PER_KEY_STYLE_ID,
+    paramVisible,
   } from '../lib/meta';
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
@@ -64,7 +67,7 @@
   });
   const briSliderStep = $derived(briSteps && briSteps > 0 ? Math.round(100 / briSteps) : 1);
   const fx = $derived(store.effectOf(layer?.fxId));
-  const schema = $derived(fx?.schema || []);
+  const schema = $derived(filterSchemaForCap(fx, caps?.primary));
   function allowedByCaps(p: ParamDef): boolean {
     if (!activeFxSupport) return true;
     if ((p.kind === 'color' || p.kind === 'palette') && activeFxSupport.color === 'none') return false;
@@ -72,10 +75,10 @@
     if (p.key === 'direction' && activeFxSupport.direction === false) return false;
     return true;
   }
-  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && store.paramVisible(p, layer) && allowedByCaps(p)));
-  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && store.paramVisible(p, layer) && allowedByCaps(p)));
-  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && store.paramVisible(p, layer) && allowedByCaps(p)));
-  const showPaintTools = $derived(!!dev && dev.capabilities.formFactor === 'Keyboard' && isPerKeyStyle(layer));
+  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
+  const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
+  const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
+  const showPaintTools = $derived(store.canEditActive && !!dev && dev.capabilities.formFactor === 'Keyboard' && isCustomPaintLayer(layer));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
   const visibleZones = $derived(
@@ -107,9 +110,6 @@
   function pickOption(def: ParamDef, opt: string) {
     if (!layer || !store.canEditActive) return;
     layer.params[def.key] = opt;
-    if (def.key === 'style' && layer.fxId === 'static' && opt !== PER_KEY_STYLE_ID && store.paintSessionActive) {
-      store.savePaintSession();
-    }
   }
 
   function updatePaletteColor(key: string, idx: number, hex: string) {
@@ -125,11 +125,6 @@
     if (pal.length >= max) return;
     pal.push(PALETTE_FALLBACK[pal.length % PALETTE_FALLBACK.length]);
     layer.params[key] = pal.join(',');
-  }
-  function applyPalettePreset(def: ParamDef, colors: string[]) {
-    if (!layer || !store.canEditActive) return;
-    const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX));
-    layer.params[def.key] = colors.slice(0, max).join(',');
   }
   function delPaletteColor(key: string, idx: number, def: ParamDef) {
     if (!layer || !store.canEditActive) return;
@@ -148,9 +143,8 @@
     }
   }
 
-  function sliderText(def: ParamDef, v: number, step: number): string {
-    if (def.key === 'direction') return `${Math.round(v)}°`;
-    return fmtNum(v, step);
+  function sliderText(def: ParamDef, v: number): string {
+    return formatSliderValue(fx?.id, def, v, store.lang);
   }
 
   function setDeviceBri(v: number) {
@@ -226,7 +220,9 @@
     {@const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX))}
     {@const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN))}
     <div class="insp-row stack">
-      <span class="insp-label">{label}</span>
+      {#if def.label !== '调色盘'}
+        <span class="insp-label">{label}</span>
+      {/if}
       <div class="palette-row">
         {#each pal as c, i}
           <span class="swatch-chip">
@@ -243,22 +239,6 @@
         {/if}
       </div>
     </div>
-    <div class="insp-row stack palette-presets-row">
-      <div class="palette-presets" role="group" aria-label={store.t('palettePresets')}>
-        {#each PALETTE_PRESETS as preset (preset.id)}
-          {@const presetName = store.t(preset.nameKey)}
-          <button
-            type="button"
-            class="palette-preset"
-            title={presetName}
-            aria-label={`${store.t('palettePresets')}: ${presetName}`}
-            aria-pressed={pal.map((c) => c.toLowerCase()).join(',') === preset.colors.map((c) => c.toLowerCase()).join(',')}
-            style={`--preset: linear-gradient(90deg, ${preset.colors.join(', ')})`}
-            onclick={() => applyPalettePreset(def, preset.colors)}
-          ></button>
-        {/each}
-      </div>
-    </div>
   {:else}
     {@const numV = parseFloat(val) || 0}
     {@const min = def.min ?? 0}
@@ -268,7 +248,7 @@
       <span class="insp-label">{label}</span>
       <div class="slider-wrap">
         <input type="range" class="md-slider" min={min} max={max} {step} value={numV} disabled={!store.canEditActive} style={pctStyle(numV, min, max)} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
-        <span class="slider-val">{sliderText(def, numV, step)}</span>
+        <span class="slider-val">{sliderText(def, numV)}</span>
       </div>
     </div>
   {/if}
@@ -276,67 +256,71 @@
 
 <div class="card inspector">
   {#if dev}
-    <section class="insp-dev-sec">
-      <div class="insp-head-row">
-        <h4>{store.deviceLabel(dev)}</h4>
-        <div class="insp-head-actions">
-          {#if multi}
-            {#if devIsPrim}
-              <span class="dev-primary-badge">{store.t('devPrimary')}</span>
-            {:else if !linked}
-              <button type="button" class="insp-chip-btn" onclick={() => store.setDeviceSync(dev.deviceKey, 'linked')}>{store.t('devFollow')}</button>
-              <button type="button" class="insp-chip-btn" onclick={() => store.setPrimaryDevice(dev.deviceKey)}>{store.t('devSetPrimary')}</button>
-            {/if}
-          {/if}
-        </div>
-      </div>
-
-      <div class="insp-row">
-        <span class="insp-label">{store.t('deviceEnabled')}</span>
-        <div class="insp-control">
-          <button type="button" class="md-switch" role="switch" aria-checked={dev.enabled} aria-label={store.t('deviceEnabled')} onclick={() => store.setDeviceEnabled(dev.deviceKey, !dev.enabled)}></button>
-        </div>
-      </div>
-
-      {#if briStepPercents.length === 5}
-        <div class="insp-row stack">
-          <span class="insp-label">{store.t('deviceBrightness')} <span class="aux-badge">{store.t('step4Badge')}</span></span>
-          <div class="segmented step-bri-seg" data-cols="5">
-            {#each briStepPercents as pct}
-              <button
-                type="button"
-                class="seg-pill"
-                class:is-current={Math.round((dev.brightness * 100) / 25) * 25 === pct}
-                disabled={!dev.enabled}
-                onclick={() => setDeviceBri(pct)}
-              >{pct}%</button>
-            {/each}
+    <details class="insp-fold insp-dev-fold">
+      <summary>
+        <span class="insp-dev-name">{store.deviceLabel(dev)}</span>
+        {#if multi && devIsPrim}
+          <span class="dev-primary-badge">{store.t('devPrimary')}</span>
+        {:else if linked && primary}
+          <span class="insp-dev-state">{store.t('devFollow')}</span>
+        {/if}
+        <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>
+      </summary>
+      <div class="insp-fold-body">
+        {#if multi && !devIsPrim && !linked}
+          <div class="insp-head-actions">
+            <button type="button" class="insp-chip-btn" onclick={() => store.setDeviceSync(dev.deviceKey, 'linked')}>{store.t('devFollow')}</button>
+            <button type="button" class="insp-chip-btn" onclick={() => store.setPrimaryDevice(dev.deviceKey)}>{store.t('devSetPrimary')}</button>
           </div>
-        </div>
-      {:else}
+        {/if}
+
         <div class="insp-row">
-          <span class="insp-label">{store.t('deviceBrightness')}</span>
-          <div class="slider-wrap">
-            <input
-              type="range"
-              class="md-slider"
-              min="0"
-              max="100"
-              step={briSliderStep}
-              value={store.deviceBrightnessPercent}
-              disabled={!dev.enabled}
-              style={pctStyle(store.deviceBrightnessPercent, 0, 100)}
-              oninput={(e) => setDeviceBri(Number((e.currentTarget as HTMLInputElement).value))}
-            />
-            <span class="slider-val">{store.deviceBrightnessPercent}%</span>
+          <span class="insp-label">{store.t('deviceEnabled')}</span>
+          <div class="insp-control">
+            <button type="button" class="md-switch" role="switch" aria-checked={dev.enabled} aria-label={store.t('deviceEnabled')} onclick={() => store.setDeviceEnabled(dev.deviceKey, !dev.enabled)}></button>
           </div>
         </div>
-      {/if}
 
-      {#if !dev.capabilities.supportsLayers}
-        <p class="aux-note">{store.t('auxDeviceNote')}</p>
-      {/if}
-    </section>
+        {#if briStepPercents.length === 5}
+          <div class="insp-row stack">
+            <span class="insp-label">{store.t('deviceBrightness')} <span class="aux-badge">{store.t('step4Badge')}</span></span>
+            <div class="segmented step-bri-seg" data-cols="5">
+              {#each briStepPercents as pct}
+                <button
+                  type="button"
+                  class="seg-pill"
+                  class:is-current={Math.round((dev.brightness * 100) / 25) * 25 === pct}
+                  disabled={!dev.enabled}
+                  onclick={() => setDeviceBri(pct)}
+                >{pct}%</button>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <div class="insp-row">
+            <span class="insp-label">{store.t('deviceBrightness')}</span>
+            <div class="slider-wrap">
+              <input
+                type="range"
+                class="md-slider"
+                min="0"
+                max="100"
+                step={briSliderStep}
+                value={store.deviceBrightnessPercent}
+                disabled={!dev.enabled}
+                style={pctStyle(store.deviceBrightnessPercent, 0, 100)}
+                oninput={(e) => setDeviceBri(Number((e.currentTarget as HTMLInputElement).value))}
+              />
+              <span class="slider-val">{store.deviceBrightnessPercent}%</span>
+            </div>
+          </div>
+        {/if}
+
+        {#if !dev.capabilities.supportsLayers}
+          <p class="aux-note">{store.t('auxDeviceNote')}</p>
+        {/if}
+      </div>
+    </details>
 
     {#if linked && primary}
       <div class="linked-banner">
@@ -473,7 +457,7 @@
       <div class="insp-empty">{store.t('loading')}</div>
     {/if}
 
-    {#if !isNative && (dev.capabilities.supportsLayers || dev.capabilities.supportsMask)}
+    {#if !isNative && !isSimplifiedCaps(caps) && (dev.capabilities.supportsLayers || dev.capabilities.supportsMask)}
       <details class="insp-fold">
         <summary>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>
@@ -544,7 +528,7 @@
                     bind:value={newZoneName}
                     onkeydown={(e) => { if (e.key === 'Enter') addZoneFromSelection(); }}
                   />
-                  <button type="button" class="btn-text" onclick={addZoneFromSelection}>{store.t('importZoneBtn')}</button>
+                  <button type="button" class="btn-text" disabled={store.customZones.length >= CUSTOM_ZONE_MAX} title={store.t('zoneLimitReached')} onclick={addZoneFromSelection}>{store.t('importZoneBtn')}</button>
                 </div>
               </div>
               <div class="insp-fold-actions">

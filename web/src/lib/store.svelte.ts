@@ -1,4 +1,8 @@
-import { CAP_RANK, NATIVE_EFFECT_NAME_EN, declaredParamKeys, defaultParams, isPerKeyStyle, localizeTerm, normalizeEffects, normalizeParamValue } from './meta';
+import {
+  CAP_RANK, CUSTOM_PAINT_ID, CUSTOM_ZONE_MAX, FPS_PRESETS, NATIVE_EFFECT_NAME_EN, declaredParamKeys,
+  defaultParams, defaultParamsForCap, filterSchemaForCap, isCustomPaintLayer,
+  isSimplifiedCaps, localizeTerm, normalizeEffects, normalizeParamValue,
+} from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
 import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
@@ -7,7 +11,7 @@ import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalB
 import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
   DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
-  HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, ParamDef, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
+  HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
   IdleBehavior, SyncMode, ThemePref, UIRunMode, ViewId, WireLayerState,
   QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
@@ -25,7 +29,6 @@ const CAP_FROM_WIRE: Record<string, HardwareCap> = { PerKey: 'perkey', FourZone:
 const RUN_FROM_WIRE: Record<string, UIRunMode> = { ActiveSoftware: 'software', FirmwareNative: 'firmware', Idle: 'idle' };
 const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', firmware: 'FirmwareNative', idle: 'Idle' };
 
-const FPS_PRESETS = [15, 30, 60];
 const MAX_TARGET_FPS = 60;
 const MAX_DC_FPS = 30;
 const IDLE_PRESETS = [0, 10, 180];
@@ -64,6 +67,7 @@ const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWri
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
 const PRESET_KEY = 'tlr.presets';
 const PRESET_BAK_KEY = 'tlr.presets.bak';
+const PAINT_PRESETS_KEY = 'tlr.paintPresets';
 const SKIP_KEY = 'tlr.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -120,6 +124,12 @@ export interface CustomPreset {
   }[];
 }
 
+export interface PaintPreset {
+  id: string;
+  name: string;
+  keyColors: Record<string, string>;
+}
+
 export type SettingsTab = 'general' | 'output' | 'devices' | 'input' | 'sources' | 'firmware' | 'config' | 'about';
 export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
 
@@ -145,10 +155,9 @@ const CUSTOM_ZONES_KEY = 'tlr.customZones';
 const GLOBAL_BINDINGS_KEY = 'tlr.globalBindings';
 
 export const BUILTIN_PRESETS: BuiltinPreset[] = [
-  { id: 'office-static', effect: 'static', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static', params: { style: 'single', color: '#ffd7a8' } }] },
+  { id: 'office-static', effect: 'static-solid', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static-solid', params: { color: '#ffd7a8' } }] },
   { id: 'audio-beat', effect: 'audio-viz', nameKey: 'presetAudio', metaKey: 'presetAudioMeta', seeds: [{ effect: 'audio-viz' }] },
   { id: 'screen-sync', effect: 'screen-ambient', nameKey: 'presetScreen', metaKey: 'presetScreenMeta', seeds: [{ effect: 'screen-ambient' }] },
-  { id: 'sys-monitor', effect: 'sys-telemetry', nameKey: 'presetSys', metaKey: 'presetSysMeta', seeds: [{ effect: 'sys-telemetry' }] },
 ];
 
 function parseStoredPresets(raw: string | null): CustomPreset[] | null {
@@ -284,6 +293,7 @@ class AppStore {
     bindings: [],
   });
   customPresets = $state<CustomPreset[]>([]);
+  paintPresets = $state<PaintPreset[]>([]);
   toastVal = $state({ show: false, message: '' });
   paintVersion = $state(0);
 
@@ -439,7 +449,7 @@ class AppStore {
     prop(g, 'speed', () => s.globalSpeedScale, (v) => { s.globalSpeedScale = clamp(Number(v) || 1, 0.25, 2); });
     prop(g, 'keyHook', () => s.useGlobalInput, (v) => { s.useGlobalInput = !!v; });
     prop(g, 'idle', () => s.idleTimeoutSeconds, (v) => {
-      const n = clamp(Math.round(Number(v) || 0), 0, 86400);
+      const n = clamp(Math.round(Number(v) || 0), 0, 3600);
       if (!IDLE_PRESETS.includes(n)) s._idleCustom = true;
       s.idleTimeoutSeconds = n;
     });
@@ -451,7 +461,7 @@ class AppStore {
         s._idleCustom = false;
       }
     });
-    prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 86400); });
+    prop(g, 'idleCustomSec', () => s.idleTimeoutSeconds, (v) => { s.idleTimeoutSeconds = clamp(Math.round(Number(v) || 1), 1, 3600); });
     prop(g, 'idleFade', () => s.idleFadeSeconds, (v) => { const n = clamp(Math.round(Number(v) || 0), 0, 60); s.idleFadeSeconds = n; s._idleFadeCustom = !FADE_PRESETS.includes(n); });
     prop(g, 'idleFadeCustom', () => s._idleFadeCustom, (v) => { if (v) { s._idleFadeCustom = true; if (FADE_PRESETS.includes(s.idleFadeSeconds)) s.idleFadeSeconds = 3; } else { s._idleFadeCustom = false; } });
     prop(g, 'wakeFade', () => s.wakeFadeSeconds, (v) => { const n = clamp(Math.round(Number(v) || 0), 0, 60); s.wakeFadeSeconds = n; s._wakeFadeCustom = !FADE_PRESETS.includes(n); });
@@ -545,15 +555,15 @@ class AppStore {
   }
 
   /* ---------- wire mapping ---------- */
-  private fromWireLayer(w: WireLayerState): LayerState {
-    const fx = this.effectOf(w.effect) || this.effects[0] || null;
-    const fxId = fx?.id || w.effect || 'static';
-    const defaults = defaultParams(fx);
+  private fromWireLayer(w: WireLayerState, cap?: string | null): LayerState {
+    const fx = this.effectOf(w.effect);
+    const fxId = fx?.id || w.effect || 'static-solid';
+    const defaults = defaultParamsForCap(fx, cap);
     const params: Record<string, string> = { ...defaults };
     for (const k in w.params || {}) {
       if (!(k in params)) continue;
       const v = w.params![k];
-      if (v !== undefined && v !== null && v !== '') params[k] = normalizeParamValue(fx, k, String(v));
+      if (v !== undefined && v !== null && v !== '') params[k] = normalizeParamValue(fx, k, String(v), cap);
     }
     return {
       id: nextLayerId++,
@@ -571,13 +581,16 @@ class AppStore {
     };
   }
 
-  private toWireLayer(l: LayerState): WireLayerState {
-    // 仅发送后端 schema 声明的参数，剔除前端展示层注入项（waveform/shape/falloff）
-    const declared = declaredParamKeys(l.fxId);
+  private toWireLayer(l: LayerState, dev?: DeviceUi): WireLayerState {
+    // 仅发送后端 schema 声明的参数；精简设备按能力过滤并按过滤后选项规范化
+    const simple = !!dev && isSimplifiedCaps(dev.capabilities);
+    const cap = dev?.capabilities.primary;
+    const fx = this.effectOf(l.fxId);
+    const allowed = simple ? new Set(filterSchemaForCap(fx, cap).map((p) => p.key)) : declaredParamKeys(l.fxId);
     const params: Record<string, string> = {};
     for (const [k, v] of Object.entries(l.params)) {
-      if (declared && !declared.has(k)) continue;
-      params[k] = v;
+      if (allowed && !allowed.has(k)) continue;
+      params[k] = simple ? normalizeParamValue(fx, k, v, cap) : v;
     }
     return {
       id: l.bid,
@@ -587,8 +600,8 @@ class AppStore {
       opacity: clamp(l.opacity / 100, 0, 1),
       lumaKey: l.lumaKey,
       params,
-      mask: l.mask === null ? null : [...l.mask].sort((a, b) => a - b),
-      keyColors: { ...l.keyColors },
+      mask: simple || l.mask === null ? null : [...l.mask].sort((a, b) => a - b),
+      keyColors: simple ? {} : { ...l.keyColors },
     };
   }
 
@@ -612,7 +625,7 @@ class AppStore {
       dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
       dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
-      layers: a ? [...a.layers].reverse().map((l) => this.toWireLayer(l)) : [],
+      layers: a ? [...a.layers].reverse().map((l) => this.toWireLayer(l, a)) : [],
     };
   }
 
@@ -655,7 +668,7 @@ class AppStore {
       coordRect: { x: clamp(a.coordRect.x, 0, 1), y: clamp(a.coordRect.y, 0, 1), w: clamp(a.coordRect.w, 0, 1), h: clamp(a.coordRect.h, 0, 1) },
       zIndex: Math.round(Number(a.zIndex) || 0),
       brightness: clamp(a.brightness, 0, 1),
-      layers: [...a.layers].reverse().map((l) => this.toWireLayer(l)),
+      layers: [...a.layers].reverse().map((l) => this.toWireLayer(l, a)),
     };
   }
 
@@ -695,7 +708,7 @@ class AppStore {
       const prevBid = keepSelection ? a.layers.find((l) => l.id === a.selectedId)?.bid : undefined;
       if (typeof st.brightness === 'number' && Number.isFinite(st.brightness)) a.brightness = clamp(st.brightness, 0, 1);
       const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
-      const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
+      const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w, this.active?.capabilities.primary));
       if (!ui.length) ui.push(this.chooseDefaultLayer(a));
       a.layers = ui;
       const found = prevBid ? ui.find((l) => l.bid === prevBid) : undefined;
@@ -744,9 +757,13 @@ class AppStore {
   }
 
   private chooseDefaultLayer(device: DeviceUi): LayerState {
+    if (this.isNativeEffectDevice(device)) {
+      const id = (device.capabilities.supportedEffects || [])[0] || 'static';
+      return makeLayer(id, { params: { color: '#ffffff', speed: '0.5' } });
+    }
     const supported = new Set(device.capabilities.supportedEffects || []);
     const fx = this.effects.find((e) => supported.has(e.id)) || this.effects[0];
-    return makeLayer(fx?.id || 'static', { params: defaultParams(fx) });
+    return makeLayer(fx?.id || 'static-solid', { params: defaultParamsForCap(fx, device.capabilities.primary) });
   }
 
   private applyDeviceWire(device: DeviceUi, st: Partial<DeviceLightingState> | undefined | null, keepSelection: boolean): void {
@@ -770,7 +787,7 @@ class AppStore {
     device.zIndex = Number.isFinite(st?.zIndex) ? Math.round(Number(st!.zIndex)) : 0;
     device.layoutId = st?.layoutId || device.layout.id;
     const wireLayers = Array.isArray(st?.layers) ? st!.layers.filter((w) => w && typeof w === 'object') : [];
-    const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w));
+    const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w, device.capabilities.primary));
     if (!ui.length) ui.push(this.chooseDefaultLayer(device));
     device.layers = ui;
     if (keepSelection && prevBid) {
@@ -779,7 +796,10 @@ class AppStore {
     } else {
       device.selectedId = ui[ui.length - 1].id;
     }
-    if (device === this.active) this.paintVersion++;
+    if (device === this.active) {
+      this.paintVersion++;
+      this.normalizeBoardMode();
+    }
   }
 
   private buildDevice(e: DeviceStateResponse, keepSelection = false): DeviceUi {
@@ -970,6 +990,7 @@ class AppStore {
       this.skipHome = false;
     }
     this.customPresets = readStoredPresets();
+    this.paintPresets = this.readPaintPresets();
     this.customZones = this.readCustomZones();
     this.globalBindings = this.readGlobalBindings();
     const qv = q.get('view');
@@ -1364,16 +1385,21 @@ class AppStore {
   canPaint(): boolean {
     const a = this.active;
     return this.canEditActive && !!a && a.capabilities.formFactor === 'Keyboard' && !!a.capabilities.supportsMask
-      && isPerKeyStyle(this.selectedLayer);
+      && isCustomPaintLayer(this.selectedLayer);
   }
 
   canMask(): boolean {
     const a = this.active;
-    return this.canEditActive && !!a && !!a.capabilities.supportsMask && this.keys.length > 0;
+    return this.canEditActive && !!a && !!a.capabilities.supportsMask && this.keys.length > 0
+      && a.capabilities.formFactor === 'Keyboard' && !isSimplifiedCaps(a.capabilities);
   }
 
   normalizeBoardMode(): void {
-    if (this.boardMode === 'paint' && !this.canPaint()) this.boardMode = 'trigger';
+    if (!this.canPaint()) {
+      this.paintSessionActive = false;
+      this.paintSnapshot = null;
+      if (this.boardMode === 'paint') this.boardMode = 'trigger';
+    }
     if (this.boardMode === 'mask' && !this.canMask()) this.boardMode = 'trigger';
   }
 
@@ -1394,13 +1420,28 @@ class AppStore {
 
   /* ---------- layer ops ---------- */
   applyEffectToSelected(fxId: string): void {
-    const fx = this.effectOf(fxId);
     const l = this.selectedLayer;
-    if (!fx || !l || !this.isEffectSupported(fx) || this.activeLinked) return;
+    const a = this.active;
+    if (!l || !a || !this.canEditActive || this.activeLinked) return;
+    if (this.isNativeEffectDevice(a)) {
+      if (!(a.capabilities.supportedEffects || []).includes(fxId)) return;
+      l.fxId = fxId;
+      if (!('color' in l.params)) l.params.color = '#ffffff';
+      if (!('speed' in l.params)) l.params.speed = '0.5';
+      l.mask = null;
+      l.keyColors = {};
+      this.paintVersion++;
+      this.normalizeBoardMode();
+      return;
+    }
+    const fx = this.effectOf(fxId);
+    if (!fx || !this.isEffectSupported(fx)) return;
+    const cap = a.capabilities.primary;
     this.effectParamCache[l.fxId] = { ...l.params };
     l.fxId = fx.id;
     const cached = this.effectParamCache[fx.id];
-    l.params = cached ? { ...cached } : defaultParams(fx);
+    l.params = cached ? { ...cached } : defaultParamsForCap(fx, cap);
+    for (const k of Object.keys(l.params)) l.params[k] = normalizeParamValue(fx, k, l.params[k], cap);
     l.mask = null;
     l.keyColors = {};
     this.paintVersion++;
@@ -1410,8 +1451,9 @@ class AppStore {
   addOverlayLayer(fxId: string): void {
     const a = this.active;
     const fx = this.effectOf(fxId);
-    if (!fx || !this.isEffectSupported(fx) || this.activeLinked || !a?.capabilities.supportsLayers) return;
-    const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParams(fx) });
+    if (!fx || !this.isEffectSupported(fx) || !this.canEditActive || this.activeLinked || !a?.capabilities.supportsLayers) return;
+    if (isSimplifiedCaps(a.capabilities)) return;
+    const nl = makeLayer(fx.id, { blend: 'add', opacity: 75, params: defaultParamsForCap(fx, a.capabilities.primary) });
     this.layers.unshift(nl);
     this.selectedId = nl.id;
     this.normalizeBoardMode();
@@ -1454,7 +1496,7 @@ class AppStore {
   resetLayer(layer: LayerState): void {
     if (this.activeLinked) return;
     const fx = this.effectOf(layer.fxId);
-    layer.params = defaultParams(fx);
+    layer.params = defaultParamsForCap(fx, this.active?.capabilities.primary);
     this.effectParamCache[layer.fxId] = { ...layer.params };
     layer.mask = null;
     layer.keyColors = {};
@@ -1568,6 +1610,131 @@ class AppStore {
     this.showToast(this.t('toastPaintDiscarded'));
   }
 
+  private ensureCustomPaintLayer(): LayerState | null {
+    const l = this.selectedLayer;
+    if (l && isCustomPaintLayer(l)) return l;
+    const a = this.active;
+    if (!this.canEditActive || this.activeLinked || !a || a.capabilities.formFactor !== 'Keyboard' || !a.capabilities.supportsMask) return null;
+    const nl = makeLayer(CUSTOM_PAINT_ID, { params: {}, keyColors: {} });
+    if (this.layers.length > 1 || isCustomPaintLayer(this.layers[0])) this.layers.unshift(nl);
+    else this.layers = [nl];
+    this.selectedId = nl.id;
+    this.paintVersion++;
+    return nl;
+  }
+
+  createCustomPaintLayer(): void {
+    if (!this.ensureCustomPaintLayer()) return;
+    this.normalizeBoardMode();
+    this.startPaintSession();
+  }
+
+  /* ---------- paint presets (local frontend storage) ---------- */
+  private readPaintPresets(): PaintPreset[] {
+    try {
+      const raw = localStorage.getItem(PAINT_PRESETS_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr
+        .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.keyColors && typeof p.keyColors === 'object' && !Array.isArray(p.keyColors))
+        .map((p) => ({
+          id: String(p.id),
+          name: String(p.name),
+          keyColors: Object.fromEntries(
+            Object.entries(p.keyColors as Record<string, unknown>).filter(([k, v]) => Number.isFinite(Number(k)) && typeof v === 'string'),
+          ) as Record<string, string>,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  private persistPaintPresets(): void {
+    try { localStorage.setItem(PAINT_PRESETS_KEY, JSON.stringify(this.paintPresets)); } catch { /* ignore */ }
+  }
+
+  private uniquePaintPresetName(base: string): string {
+    const taken = new Set(this.paintPresets.map((p) => p.name));
+    if (!taken.has(base)) return base;
+    for (let n = 2; ; n++) {
+      const candidate = `${base} (${n})`;
+      if (!taken.has(candidate)) return candidate;
+    }
+  }
+
+  saveCurrentPaintPreset(name: string): PaintPreset | null {
+    const l = this.selectedLayer;
+    if (!l || !isCustomPaintLayer(l) || !this.canPaint()) return null;
+    const clean = this.uniquePaintPresetName(name.trim() || `${this.t('paintPresetDefaultPrefix')}${this.paintPresets.length + 1}`);
+    const p: PaintPreset = {
+      id: 'pp-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      name: clean,
+      keyColors: { ...l.keyColors },
+    };
+    this.paintPresets.push(p);
+    this.persistPaintPresets();
+    return p;
+  }
+
+  applyPaintPreset(p: PaintPreset): void {
+    const l = this.ensureCustomPaintLayer();
+    if (!l) return;
+    l.keyColors = { ...p.keyColors };
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+
+  overlayPaintPreset(p: PaintPreset): void {
+    const l = this.ensureCustomPaintLayer();
+    if (!l) return;
+    Object.assign(l.keyColors, p.keyColors);
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+
+  deletePaintPreset(id: string): void {
+    const i = this.paintPresets.findIndex((p) => p.id === id);
+    if (i < 0) return;
+    this.paintPresets.splice(i, 1);
+    this.persistPaintPresets();
+  }
+
+  private parsePaintKeyColors(raw: unknown): Record<string, string> | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (Number.isFinite(Number(k)) && typeof v === 'string') out[k] = v;
+    }
+    return out;
+  }
+
+  importPaintPresetJson(text: string): boolean {
+    let data: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+      data = parsed as Record<string, unknown>;
+    } catch {
+      return false;
+    }
+    if (data.format === 'toplaprgb') return this.importJson(text);
+    const keyColors = this.parsePaintKeyColors(data.keyColors);
+    if (!keyColors) return false;
+    const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined;
+    if (name) {
+      const p: PaintPreset = {
+        id: 'pp-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+        name: this.uniquePaintPresetName(name),
+        keyColors,
+      };
+      this.paintPresets.push(p);
+      this.persistPaintPresets();
+    }
+    this.applyPaintPreset({ id: '', name: name || '', keyColors });
+    return true;
+  }
+
   /* ---------- custom zones (local frontend storage) ---------- */
   private readCustomZones(): CustomZone[] {
     try {
@@ -1594,6 +1761,10 @@ class AppStore {
   createCustomZone(name: string, keys: number[] = []): CustomZone | null {
     const clean = name.trim();
     if (!clean) return null;
+    if (this.customZones.length >= CUSTOM_ZONE_MAX) {
+      this.toast(this.t('zoneLimitReached'));
+      return null;
+    }
     const z: CustomZone = {
       id: 'cz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
       name: clean,
@@ -1814,12 +1985,12 @@ class AppStore {
     const target = fx && this.isEffectSupported(fx) ? fx : (this.effects.find((e) => this.isEffectSupported(e)) || fx);
     const layer: WireLayerState = {
       id: newBid(),
-      effect: target?.id || 'static',
+      effect: target?.id || 'static-solid',
       visible: true,
       blend: 'Normal',
       opacity: 1,
       lumaKey: false,
-      params: defaultParams(target),
+      params: defaultParamsForCap(target, this.active?.capabilities.primary),
       mask: null,
       keyColors: {},
     };
@@ -1854,11 +2025,15 @@ class AppStore {
       fx = this.effects.find((e) => this.isEffectSupported(e)) || null;
     }
     if (!fx) return null;
-    const params = defaultParams(fx);
+    const cap = this.active?.capabilities.primary;
+    const params = defaultParamsForCap(fx, cap);
     if (fx.id === seed.effect && seed.params) {
       for (const k in seed.params) {
-        if (k in params) params[k] = normalizeParamValue(fx, k, seed.params[k]);
+        if (k in params) params[k] = normalizeParamValue(fx, k, seed.params[k], cap);
       }
+    }
+    if (isSimplifiedCaps(this.active?.capabilities)) {
+      return makeLayer(fx.id, { params, blend: seed.blend || 'normal', opacity: seed.opacity ?? 100, lumaKey: !!seed.lumaKey });
     }
     return makeLayer(fx.id, {
       params,
@@ -1937,14 +2112,6 @@ class AppStore {
       if (prev !== null) localStorage.setItem(PRESET_BAK_KEY, prev);
       localStorage.setItem(PRESET_KEY, JSON.stringify(this.customPresets));
     } catch { /* ignore */ }
-  }
-
-  paramVisible(p: ParamDef, layer: LayerState | null | undefined): boolean {
-    const fx = this.effectOf(layer?.fxId);
-    if (!p.visibleWhen) return true;
-    const dep = fx?.schema.find((x) => x.key === p.visibleWhen!.key);
-    const cur = String(layer?.params?.[p.visibleWhen.key] ?? dep?.default ?? '');
-    return p.visibleWhen.values.map(String).includes(cur);
   }
 }
 

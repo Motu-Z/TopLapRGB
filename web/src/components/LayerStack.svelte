@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { BLEND_MAP, EFFECT_NAME_EN, layerStyle } from '../lib/meta';
+  import { BLEND_MAP, EFFECT_NAME_EN, isSimplifiedCaps, layerStyle } from '../lib/meta';
   import { gradCss, layerSwatchPalette } from '../lib/effects';
   import { BUILTIN_PRESETS, store } from '../lib/store.svelte';
 
@@ -12,6 +12,7 @@
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const dev = $derived(store.active);
   const isNative = $derived(store.isNativeEffectDevice(dev));
+  const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const layerTitle = $derived(
     isFirmwareMode ? store.t('firmwareMode')
       : dev && !dev.capabilities.supportsLayers ? store.t('singleEffectTitle')
@@ -125,6 +126,7 @@
     {/if}
   </div>
 
+  {#if !simplified}
   {#if isFirmwareMode}
     <div class="card fw-mode-card">
       <div class="fw-mode-head">
@@ -181,5 +183,6 @@
         </div>
       {/each}
     </div>
+  {/if}
   {/if}
 </section>

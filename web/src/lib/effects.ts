@@ -20,7 +20,14 @@ export const parsePalette = (str: string | undefined, fallback?: string[]): stri
     .split(',')
     .map((s) => s.trim())
     .filter((s) => /^#[0-9a-f]{6}$/i.test(s));
-  return arr.length ? arr : fallback || ['#9bc0c9', '#6f8fd8'];
+  const fb = fallback && fallback.length ? fallback : ['#9bc0c9', '#38d996', '#6f8fd8'];
+  const out = [...arr];
+  if (out.length === 0) return [...fb];
+  for (const c of fb) {
+    if (out.length >= 3) break;
+    if (!out.includes(c)) out.push(c);
+  }
+  return out;
 };
 
 export const gradCss = (palette: string[]) =>
@@ -38,7 +45,7 @@ export const effectDefaultsPalette = (fx: EffectDef | null | undefined): string[
     }
     if (out.length >= 3) break;
   }
-  return out.length ? out : ['#9bc0c9', '#6f8fd8'];
+  return out.length ? out : ['#9bc0c9', '#38d996', '#6f8fd8'];
 };
 
 export const layerSwatchPalette = (layer: LayerState, fx?: EffectDef | null): string[] => {

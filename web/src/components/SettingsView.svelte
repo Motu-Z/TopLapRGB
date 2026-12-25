@@ -4,7 +4,8 @@
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
   import { fetchCalibrationLayouts } from '../lib/api';
-  import { fwPresetName } from '../lib/meta';
+  import { FPS_PRESETS, fwPresetName } from '../lib/meta';
+  import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
   import type { CalibrationLayoutSummary, HotkeyBinding, HotkeyConfig, QuickMenuItemId, ThemePref } from '../lib/types';
   import avatarUrl from '../assets/ZMotu.png';
@@ -441,7 +442,7 @@
                 <span class="set-label">{store.t('gTargetFps')}</span>
                 <div class="set-control">
                   <div class="segmented" data-cols="4" style="width:264px">
-                    {#each [15, 30, 60] as f}
+                    {#each FPS_PRESETS as f}
                       <button type="button" class="seg-pill" class:is-current={!store.global.fpsCustom && store.global.fps === f} onclick={() => { store.global.fpsCustom = false; store.global.fps = f; }}>{f}</button>
                     {/each}
                     <button type="button" class="seg-pill" class:is-current={store.global.fpsCustom} onclick={() => (store.global.fpsCustom = true)}>{store.t('custom')}</button>
@@ -487,27 +488,20 @@
                 <div class="set-row">
                   <span class="set-label">{store.t('gCustomIdle')}</span>
                   <div class="set-control">
-                    <span class="num-field is-wide">
+                    <div class="slider-wrap" style="width:220px">
                       <input
-                        type="number"
-                        min="1"
-                        max="86400"
+                        type="range"
+                        class="md-slider"
+                        min="0"
+                        max={IDLE_SLIDER_MAX}
                         step="1"
-                        value={store.idleTimeoutSeconds || 60}
+                        value={idleSecToSlider(store.idleTimeoutSeconds)}
+                        style={pctStyle(idleSecToSlider(store.idleTimeoutSeconds), 0, IDLE_SLIDER_MAX)}
                         aria-label={store.t('gCustomIdle')}
-                        onchange={(e) => {
-                          const inp = e.currentTarget as HTMLInputElement;
-                          const v = Number(inp.value);
-                          if (Number.isFinite(v) && v >= 1) {
-                            store.global.idleCustomSec = v;
-                            inp.value = String(store.idleTimeoutSeconds);
-                          } else {
-                            inp.value = String(store.idleTimeoutSeconds || 60);
-                          }
-                        }}
+                        oninput={(e) => (store.global.idleCustomSec = idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))}
                       />
-                      <span class="num-unit">s</span>
-                    </span>
+                      <span class="slider-val">{formatIdleSec(store.idleTimeoutSeconds)}</span>
+                    </div>
                   </div>
                 </div>
               {/if}

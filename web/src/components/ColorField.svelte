@@ -16,7 +16,6 @@
 
   let { value, label, alpha = false, compact = false, onchange }: Props = $props();
 
-  const SWATCHES = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00b7ff', '#5856d6', '#b14dff', '#ff2d92'];
   const pickerTexts = $derived({
     label: {
       h: store.t('cpHue'), s: store.t('cpSat'), v: store.t('cpVal'),
@@ -25,10 +24,6 @@
     },
     color: { rgb: 'RGB', hsv: 'HSV', hex: 'HEX' },
     changeTo: store.t('cpChangeTo'),
-    swatch: {
-      ariaTitle: store.t('cpSwatchTitle'),
-      ariaLabel: (color: string) => `${store.t('cpSelectColor')}${color}`,
-    },
   });
 
   let pickerHex = $state(toPickerHex(untrack(() => value), untrack(() => alpha)));
@@ -97,7 +92,6 @@
     sliderDirection="horizontal"
     textInputModes={['hex', 'rgb', 'hsv']}
     texts={pickerTexts}
-    swatches={SWATCHES}
     onInput={handleInput}
   />
 </div>

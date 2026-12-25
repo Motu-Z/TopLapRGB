@@ -85,7 +85,7 @@
       <input aria-label={texts.label.s} value={s} type="number" min="0" max="100" oninput={updateHsv('s')} />
       <input aria-label={texts.label.v} value={v} type="number" min="0" max="100" oninput={updateHsv('v')} />
     {/if}
-    {#if isAlpha}
+    {#if isAlpha && mode !== 'hex'}
       <input
         class="cp-alpha"
         aria-label={texts.label.a}
