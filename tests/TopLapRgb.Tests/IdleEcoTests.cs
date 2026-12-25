@@ -20,7 +20,7 @@ public class IdleEcoTests
     private static LayerState StaticLayer(string color) => new()
     {
         Id = "l1",
-        Effect = "static",
+        Effect = "static-solid",
         Visible = true,
         Blend = "Normal",
         Opacity = 1,

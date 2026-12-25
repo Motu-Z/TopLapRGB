@@ -215,6 +215,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         _power = options.Power;
         _idle = options.Idle;
         if (options.Log != null) Log += options.Log;
+        var weakSelf = new WeakReference<TopLapRgbRuntime>(this);
+        EffectCatalog.OnUnknownEffect = msg =>
+        {
+            if (weakSelf.TryGetTarget(out var runtime)) runtime.Report(LogSeverity.Warn, msg);
+        };
         _frameDemand = options.FrameDemand;
         _hardwareRecoverer = options.HardwareRecoverer;
         _deviceDiscoverer = options.DeviceDiscoverer;
@@ -676,15 +681,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     {
         g.IdleBehavior = g.IdleBehavior is IdleBehavior.Blackout or IdleBehavior.HandBack ? g.IdleBehavior : IdleBehavior.Blackout;
         g.TargetFps = Math.Clamp(g.TargetFps <= 0 ? 15 : g.TargetFps, 1, 60);
-        g.GlobalSpeedScale = Math.Clamp(g.GlobalSpeedScale, 0.25, 2.0);
+        g.GlobalSpeedScale = Math.Clamp(g.GlobalSpeedScale, 0.1, 2.0);
         g.IdleTimeoutSeconds = Math.Max(0, g.IdleTimeoutSeconds);
         g.IdleFadeSeconds = Math.Clamp(g.IdleFadeSeconds, 0, 60);
         g.WakeFadeSeconds = Math.Clamp(g.WakeFadeSeconds, 0, 60);
         g.IdleAction = LightingOptions.NormalizeIdleAction(g.IdleAction);
-        g.IdleEcoMaxFps = Math.Clamp(g.IdleEcoMaxFps <= 0 ? 10 : g.IdleEcoMaxFps, 1, 30);
+        g.IdleEcoMaxFps = Math.Clamp(g.IdleEcoMaxFps <= 0 ? 12 : g.IdleEcoMaxFps, 1, 30);
         g.IdleEcoBrightnessCap = Math.Clamp(g.IdleEcoBrightnessCap, 0.05, 1.0);
         g.IdleEcoSpeedScale = Math.Clamp(g.IdleEcoSpeedScale, 0.2, 1.5);
-        g.DcMaxFps = Math.Clamp(g.DcMaxFps <= 0 ? 15 : g.DcMaxFps, 1, 30);
+        g.DcMaxFps = Math.Clamp(g.DcMaxFps <= 0 ? 12 : g.DcMaxFps, 1, 30);
         g.DcBrightnessCap = Math.Clamp(g.DcBrightnessCap, 0, 1);
         g.DcSpeedScale = Math.Clamp(g.DcSpeedScale, 0.1, 2.0);
         g.PreferredPort = IsValidPort(g.PreferredPort) ? g.PreferredPort : 0;

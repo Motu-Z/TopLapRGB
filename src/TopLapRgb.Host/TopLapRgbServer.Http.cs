@@ -319,7 +319,7 @@ public sealed partial class TopLapRgbServer
 
     private void Report(string message, LogSeverity severity)
     {
-        if (!_runtime.AllowsLog(severity)) return;
+        if (_runtime != null && !_runtime.AllowsLog(severity)) return;
         _log?.Invoke(message.StartsWith("[toplaprgb]", StringComparison.Ordinal) ? message : "[toplaprgb] " + message);
     }
 

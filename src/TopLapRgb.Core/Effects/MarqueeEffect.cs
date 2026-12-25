@@ -10,21 +10,21 @@ public sealed class MarqueeEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "row"),
         S.Mode(Opts.Color3, "single"),
-        S.Color("color", "主色", "#ffd23f"),
-        S.Color("color2", "次色", "#ff7a1a"),
+        S.Color("color", "主色", "#ffd23f", S.When("colorMode", "single", "dual")),
+        S.Color("color2", "次色", "#ff7a1a", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
-        S.Slider("tail", "拖尾长度", "0.12", 0.02, 0.5, 0.01),
+        S.Slider("trail", "拖尾长度", "3", 1, 12, 1),
         S.Bool("reverse", "反向", "false"),
-        S.Speed("速度", "0.2"),
+        S.Speed("速率", "1.0"),
         S.BgColor(),
     ];
 
     private readonly ColorSet _c = new();
     private int _style;
-    private float _tail = 0.12f;
+    private float _trailKeys = 3f;
     private bool _reverse;
-    private float _speed = 0.2f;
+    private float _speed = Fx.SpeedDefault;
     private float[]? _ring;
     private ulong _ringSig;
 
@@ -36,9 +36,14 @@ public sealed class MarqueeEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _tail = MathF.Max(0.01f, p.GetFloat("tail"));
+        _trailKeys = Math.Clamp(MathF.Round(p.GetFloat("trail")), 1f, 12f);
         _reverse = p.GetBool("reverse");
-        _speed = p.GetFloat("speed");
+        _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
+    }
+
+    public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
+    {
+        EnsureRing(leds);
     }
 
     private static ulong RingSignature(ReadOnlySpan<LedPoint> leds)
@@ -136,7 +141,6 @@ public sealed class MarqueeEffect : LightEffect
         double td = ctx.Time * Fx.Rate(_speed) * (_reverse ? -1.0 : 1.0);
         float t = (float)(td - Math.Floor(td));
         int n = Math.Min(frame.Length, leds.Length);
-        if (_style == 3) EnsureRing(leds);
         float rowsF = n > 0 ? MathF.Max(1, leds[0].Rows) : 1f;
         float headMain = Fx.Frac(t);
         for (int i = 0; i < n; i++)
@@ -160,20 +164,22 @@ public sealed class MarqueeEffect : LightEffect
             }
             else
             {
-                u = _ring != null ? _ring[i] : -1f;
+                u = _ring != null && i < _ring.Length ? _ring[i] : -1f;
                 if (u < 0f)
                 {
                     frame[i] = bg;
                     continue;
                 }
             }
+            float spanKeys = _style == 2 ? (l.RowLen > 0 ? l.RowLen : 16f) : MathF.Max(1f, n);
+            float trailNorm = Math.Clamp(_trailKeys / spanKeys, 0.01f, 0.99f);
             float d = Fx.Frac(head - u);
-            if (d >= _tail)
+            if (d >= trailNorm)
             {
                 frame[i] = bg;
                 continue;
             }
-            float f = 1f - d / _tail;
+            float f = 1f - d / trailNorm;
             var col = _c.Mode == 0 ? _c.C1
                 : _c.Mode == 1 ? RgbColor.Lerp(_c.C2, _c.C1, f)
                 : Fx.PaletteAt(_c.Pal, _c.PalCount, u * 0.9f + 0.05f * head, _c.Bounce);

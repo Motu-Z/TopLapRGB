@@ -563,15 +563,15 @@ public sealed partial class TopLapRgbRuntime
         state.IdleBehavior = state.IdleBehavior is IdleBehavior.Blackout or IdleBehavior.HandBack ? state.IdleBehavior : IdleBehavior.Blackout;
         state.Brightness = Math.Clamp(state.Brightness, 0, 1);
         state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
-        state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
+        state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.1, 2.0);
         state.IdleTimeoutSeconds = Math.Max(0, state.IdleTimeoutSeconds);
         state.IdleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         state.WakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
         state.IdleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
-        state.IdleEcoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 10 : state.IdleEcoMaxFps, 1, 30);
+        state.IdleEcoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 12 : state.IdleEcoMaxFps, 1, 30);
         state.IdleEcoBrightnessCap = Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
         state.IdleEcoSpeedScale = Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
-        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
+        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 12 : state.DcMaxFps, 1, 30);
         state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
         state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
         state.PreferredPort = IsValidPort(state.PreferredPort) ? state.PreferredPort : 0;

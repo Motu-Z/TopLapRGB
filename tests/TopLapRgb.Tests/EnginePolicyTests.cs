@@ -17,11 +17,11 @@ public class EnginePolicyTests
     }
 
     [Fact]
-    public void ParamReader_NonFiniteFloatFallsBackToZero()
+    public void ParamReader_NonFiniteFloatFallsBackToSchemaDefault()
     {
         var schema = new[] { new ParamDef("speed", "速度", ParamKind.Slider, "group", "0.5", 0, 1, 0.01) };
         var reader = new ParamReader(schema, new Dictionary<string, string> { ["speed"] = "NaN" });
-        Assert.Equal(0f, reader.GetFloat("speed"));
+        Assert.Equal(0.5f, reader.GetFloat("speed"));
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class EnginePolicyTests
         engine.ApplyState(state);
         Assert.False(engine.AudioConsumersActive);
 
-        state.Layers.Add(new LayerState { Id = "bg", Effect = "static", Visible = true });
+        state.Layers.Add(new LayerState { Id = "bg", Effect = "static-solid", Visible = true });
         state.Layers[0].Effect = AudioVizEffect.EffectId;
         state.Layers[0].Visible = false;
         engine.ApplyState(state);
@@ -59,6 +59,15 @@ public class EnginePolicyTests
         state.Layers[0].Visible = false;
         engine.ApplyState(state);
         Assert.False(engine.ScreenConsumersActive);
+
+        state.Layers[0].Visible = true;
+        state.Layers[0].Opacity = 0.5;
+        engine.ApplyState(state);
+        Assert.True(engine.ScreenConsumersActive);
+        state.Layers[0].Opacity = 0;
+        engine.ApplyState(state);
+        Assert.False(engine.ScreenConsumersActive);
+        state.Layers[0].Opacity = 1;
 
         state.Layers[0].Visible = true;
         state.Layers[0].Effect = WaveEffect.EffectId;
@@ -98,7 +107,7 @@ public class EnginePolicyTests
     [Fact]
     public void PowerSave_CapsFinalBrightness_OnlyOnBattery()
     {
-        var state = State(StaticEffect.EffectId, ("color", "#808080"));
+        var state = State(StaticSolidEffect.EffectId, ("color", "#808080"));
         state.Brightness = 1;
         state.DcBrightnessCap = 0.5;
         state.PowerEnv = PowerEnv.DC;
@@ -115,7 +124,7 @@ public class EnginePolicyTests
     public void DcPolicyOff_KeepsOnlyStaticLayer()
     {
         var wave = new LayerState { Id = "w", Effect = WaveEffect.EffectId, Params = new() { ["color"] = "#ffffff", ["color2"] = "#000000", ["speed"] = "0.45" } };
-        var bg = new LayerState { Id = "s", Effect = StaticEffect.EffectId, Params = new() { ["color"] = "#404040" } };
+        var bg = new LayerState { Id = "s", Effect = StaticSolidEffect.EffectId, Params = new() { ["color"] = "#404040" } };
         var state = new LightingState { PowerEnv = PowerEnv.DC, DcPolicy = DcPolicy.Off, Layers = [bg, wave] };
         var off = RenderHarness.Create(state).FrameAt(0.7);
         Assert.All(off, c => Assert.Equal(new RgbColor(0x40, 0x40, 0x40, 255), c));
@@ -150,7 +159,7 @@ public class EnginePolicyTests
     [Fact]
     public void IdleTimeout_BlanksFrameUntilActivityResumes()
     {
-        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        var state = State(StaticSolidEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
         state.IdleFadeSeconds = 0;
         var harness = RenderHarness.Create(state);
@@ -169,7 +178,7 @@ public class EnginePolicyTests
     [Fact]
     public void IdleTimeout_FadeSecondsAttenuatesFrameBeforeBlack()
     {
-        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        var state = State(StaticSolidEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
         state.IdleFadeSeconds = 1;
         var harness = RenderHarness.Create(state);
@@ -192,7 +201,7 @@ public class EnginePolicyTests
     [Fact]
     public void IdleTimeout_IsIdleAtTracksActivity()
     {
-        var state = State(StaticEffect.EffectId, ("color", "#ff0000"));
+        var state = State(StaticSolidEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
         var harness = RenderHarness.Create(state);
         _ = harness.FrameAt(0);
@@ -207,7 +216,7 @@ public class EnginePolicyTests
     [Fact]
     public void RunMode_NotActiveSoftware_EmitsBlack()
     {
-        var state = State(StaticEffect.EffectId, ("color", "#ffffff"));
+        var state = State(StaticSolidEffect.EffectId, ("color", "#ffffff"));
         state.RunMode = RunMode.FirmwareNative;
         var harness = RenderHarness.Create(state);
         Assert.All(harness.FrameAt(0.1), c => Assert.Equal(new RgbColor(0, 0, 0, 255), c));

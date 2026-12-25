@@ -13,6 +13,7 @@ public class MarqueeBorderTests
     {
         effect ??= new MarqueeEffect();
         effect.Configure(new ParamReader(effect.Schema, new Dictionary<string, string> { ["style"] = "border" }));
+        effect.AttachLayout(leds, leds.Length);
         var frame = new RgbColor[leds.Length];
         effect.Render(frame, new EffectContext(0, 0, leds));
         return (float[])typeof(MarqueeEffect).GetField("_ring", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(effect)!;
@@ -123,5 +124,23 @@ public class MarqueeBorderTests
         Assert.NotEqual(ra, rb);
         AssertRingInvariants(la.Leds, ra);
         AssertRingInvariants(lb.Leds, rb);
+    }
+
+    [Fact]
+    public void BorderRender_AfterAttachLayoutOutputsBorderFrame()
+    {
+        var layout = TestLayouts.Generic();
+        var effect = new MarqueeEffect();
+        effect.Configure(new ParamReader(effect.Schema, new Dictionary<string, string>
+        {
+            ["style"] = "border", ["trail"] = "3", ["color"] = "#ffffff",
+        }));
+        effect.AttachLayout(layout.Leds, layout.Id.GetHashCode(StringComparison.Ordinal));
+        var f1 = new RgbColor[layout.Leds.Length];
+        var f2 = new RgbColor[layout.Leds.Length];
+        effect.Render(f1, new EffectContext(0.05, 1f / 15f, layout.Leds));
+        effect.Render(f2, new EffectContext(0.6, 1f / 15f, layout.Leds));
+        Assert.Contains(f1, c => c.R > 0 || c.G > 0 || c.B > 0);
+        Assert.NotEqual(f1, f2);
     }
 }

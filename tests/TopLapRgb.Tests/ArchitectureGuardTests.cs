@@ -36,4 +36,20 @@ public sealed class ArchitectureGuardTests
     private static bool IsBuildOutput(string path) =>
         path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             .Any(segment => segment is "bin" or "obj");
+
+    [Fact]
+    public void RetiredEffectFilesAreDeletedAndSystemRuleArbiterHasNoHardcodedIndicatorKeys()
+    {
+        string root = Path.GetDirectoryName(Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!)!;
+        string effectsDir = Path.Combine(root, "src", "TopLapRgb.Core", "Effects");
+        foreach (string file in new[] { "StrobeEffect.cs", "SysTelemetryEffect.cs", "StaticEffect.cs", "ReactiveEffect.cs", "AuroraEffect.cs", "ColorCycleEffect.cs" })
+            Assert.False(File.Exists(Path.Combine(effectsDir, file)), $"retired effect file still exists: {file}");
+
+        string arbiterPath = Path.Combine(root, "src", "TopLapRgb.Host", "SystemRuleArbiter.cs");
+        Assert.True(File.Exists(arbiterPath));
+        string src = File.ReadAllText(arbiterPath);
+        Assert.DoesNotContain("\"Caps\"", src);
+        Assert.DoesNotContain("\"CapsLock\"", src);
+        Assert.DoesNotContain("\"Esc\"", src);
+    }
 }

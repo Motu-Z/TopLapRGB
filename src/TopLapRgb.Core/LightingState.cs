@@ -14,11 +14,11 @@ public sealed class GlobalLightingState
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
     public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-    public int IdleEcoMaxFps { get; set; } = 10;
+    public int IdleEcoMaxFps { get; set; } = 12;
     public double IdleEcoBrightnessCap { get; set; } = 0.35;
     public double IdleEcoSpeedScale { get; set; } = 0.5;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-    public int DcMaxFps { get; set; } = 15;
+    public int DcMaxFps { get; set; } = 12;
     public double DcBrightnessCap { get; set; } = 0.5;
     public double DcSpeedScale { get; set; } = 0.7;
     public bool OpenInAppWindow { get; set; } = true;
@@ -107,11 +107,11 @@ public sealed class LightingState
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
     public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-    public int IdleEcoMaxFps { get; set; } = 10;
+    public int IdleEcoMaxFps { get; set; } = 12;
     public double IdleEcoBrightnessCap { get; set; } = 0.35;
     public double IdleEcoSpeedScale { get; set; } = 0.5;
     public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-    public int DcMaxFps { get; set; } = 15;
+    public int DcMaxFps { get; set; } = 12;
     public double DcBrightnessCap { get; set; } = 0.5;
     public double DcSpeedScale { get; set; } = 0.7;
     public bool OpenInAppWindow { get; set; } = true;
@@ -123,7 +123,7 @@ public sealed class LightingState
 public sealed class LayerState
 {
     public string Id { get; set; } = "";
-    public string Effect { get; set; } = "static";
+    public string Effect { get; set; } = "static-solid";
     public bool Visible { get; set; } = true;
     public string Blend { get; set; } = "Normal";
     public double Opacity { get; set; } = 1;
@@ -148,15 +148,15 @@ public static class DefaultState
                 Opacity = 1,
                 Params = new Dictionary<string, string>
                 {
-                    ["style"] = "单向",
+                    ["style"] = "linear",
                     ["colorMode"] = "multi",
                     ["color"] = "#9bc0c9",
                     ["color2"] = "#6f8fd8",
                     ["palette"] = "#e06c75,#76c493,#6ea8d6",
                     ["paletteLoop"] = "bounce",
                     ["direction"] = "0",
-                    ["wavelength"] = "1.2",
-                    ["speed"] = "0.45",
+                    ["bands"] = "2",
+                    ["speed"] = "1.0",
                 },
             },
         ],

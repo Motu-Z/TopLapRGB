@@ -1,31 +1,54 @@
-using System.Globalization;
-
 namespace TopLapRgb.Core;
 
 public readonly record struct RgbColor(byte R, byte G, byte B, byte A = 255)
 {
     public static RgbColor Transparent => new(0, 0, 0, 0);
 
-    public static RgbColor FromHex(string? hex)
+    public static bool TryFromHex(string? hex, out RgbColor color)
     {
-        if (string.IsNullOrWhiteSpace(hex)) return new RgbColor(0, 0, 0);
+        color = default;
+        if (string.IsNullOrWhiteSpace(hex)) return false;
         var s = hex.AsSpan().Trim();
         if (s.Length > 0 && s[0] == '#') s = s[1..];
-        if (s.Length == 3 || s.Length == 4)
+
+        if (s.Length is 3 or 4)
         {
-            int r = HexVal(s[0]), g = HexVal(s[1]), b = HexVal(s[2]);
-            byte a = s.Length == 4 ? (byte)(HexVal(s[3]) * 17) : (byte)255;
-            return new RgbColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), a);
+            if (!TryHexVal(s[0], out int r) || !TryHexVal(s[1], out int g) || !TryHexVal(s[2], out int b))
+                return false;
+            byte a = 255;
+            if (s.Length == 4)
+            {
+                if (!TryHexVal(s[3], out int av)) return false;
+                a = (byte)(av * 17);
+            }
+            color = new RgbColor((byte)(r * 17), (byte)(g * 17), (byte)(b * 17), a);
+            return true;
         }
-        if (s.Length >= 6)
+
+        if (s.Length is 6 or 8)
         {
-            byte a = s.Length >= 8 ? (byte)(HexVal(s[6]) * 16 + HexVal(s[7])) : (byte)255;
-            return new RgbColor(
-                (byte)(HexVal(s[0]) * 16 + HexVal(s[1])),
-                (byte)(HexVal(s[2]) * 16 + HexVal(s[3])),
-                (byte)(HexVal(s[4]) * 16 + HexVal(s[5])), a);
+            if (!TryHexByte(s[0], s[1], out byte r) ||
+                !TryHexByte(s[2], s[3], out byte g) ||
+                !TryHexByte(s[4], s[5], out byte b))
+                return false;
+            byte a = 255;
+            if (s.Length == 8 && !TryHexByte(s[6], s[7], out a))
+                return false;
+            color = new RgbColor(r, g, b, a);
+            return true;
         }
-        return new RgbColor(0, 0, 0);
+
+        return false;
+    }
+
+    public static RgbColor FromHex(string? hex, RgbColor fallback) =>
+        TryFromHex(hex, out var c) ? c : fallback;
+
+    public static RgbColor FromHex(string? hex)
+    {
+        if (TryFromHex(hex, out var c)) return c;
+        System.Diagnostics.Trace.TraceWarning($"[TopLapRgb] Invalid hex color '{hex}', falling back to Transparent.");
+        return Transparent;
     }
 
     public string ToHex() => $"#{R:x2}{G:x2}{B:x2}";
@@ -76,11 +99,22 @@ public readonly record struct RgbColor(byte R, byte G, byte B, byte A = 255)
 
     internal static byte ToByte(float v) => v <= 0f ? (byte)0 : v >= 255f ? (byte)255 : (byte)(v + 0.5f);
 
-    private static int HexVal(char c) => c switch
+    private static bool TryHexByte(char hi, char lo, out byte value)
     {
-        >= '0' and <= '9' => c - '0',
-        >= 'a' and <= 'f' => c - 'a' + 10,
-        >= 'A' and <= 'F' => c - 'A' + 10,
-        _ => 0,
-    };
+        value = 0;
+        if (!TryHexVal(hi, out int h) || !TryHexVal(lo, out int l)) return false;
+        value = (byte)(h * 16 + l);
+        return true;
+    }
+
+    private static bool TryHexVal(char c, out int value)
+    {
+        switch (c)
+        {
+            case >= '0' and <= '9': value = c - '0'; return true;
+            case >= 'a' and <= 'f': value = c - 'a' + 10; return true;
+            case >= 'A' and <= 'F': value = c - 'A' + 10; return true;
+            default: value = 0; return false;
+        }
+    }
 }

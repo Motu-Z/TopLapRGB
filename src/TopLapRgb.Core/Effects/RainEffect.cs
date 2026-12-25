@@ -4,22 +4,23 @@ public sealed class RainEffect : LightEffect
 {
     public const string EffectId = "rain";
     private const int MaxCols = 24;
+    private const float SplashSpan = 2.6f;
 
-    private static readonly string[] Styles = ["vertical", "digital", "slant"];
+    private static readonly string[] Styles = ["drop", "splash", "downpour"];
 
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("style", "样式", Styles, "vertical"),
+        S.Enum("style", "样式", Styles, "drop"),
         S.Mode(Opts.Color3, "single"),
-        S.Color("color", "主色", "#4aa8ff"),
-        S.Color("color2", "次色", "#9fe8ff"),
+        S.Color("color", "主色", "#4aa8ff", S.When("colorMode", "single", "dual")),
+        S.Color("color2", "次色", "#9fe8ff", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
-        S.Direction("60", S.When("style", "slant")),
+        S.Slider("angle", "倾角", "0", -30, 30, 1),
         S.Bool("reverse", "反向", "false"),
-        S.Slider("density", "密度", "0.45", 0, 1, 0.05),
-        S.Slider("trail", "尾迹长度", "0.18", 0.05, 0.5, 0.01),
-        S.Speed("速度", "0.45"),
+        S.Slider("density", "密度", "0.5", 0, 1, 0.05),
+        S.Slider("trail", "尾迹长度", "3.0", 0.5, 8.0, 0.1),
+        S.Speed("速率", "1.0"),
         S.BgColor(),
     ];
 
@@ -34,10 +35,12 @@ public sealed class RainEffect : LightEffect
     private int _colCount;
     private int _rows = 6;
     private int _style;
-    private float _dir = 60f;
+    private float _angle;
+    private float _dir = 90f;
     private bool _reverse;
-    private float _density = 0.45f;
-    private float _speed = 0.45f;
+    private float _density = 0.5f;
+    private float _trailKeyUnits = 3.0f;
+    private float _speed = Fx.SpeedDefault;
     private uint _rng = 0x9E3779B9u;
     private bool _poolInit;
     private double _lastTime = double.NaN;
@@ -50,10 +53,12 @@ public sealed class RainEffect : LightEffect
     {
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
-        _dir = p.GetFloat("direction");
+        _angle = Math.Clamp(p.GetFloat("angle"), -30f, 30f);
+        _dir = 90f + _angle;
         _reverse = p.GetBool("reverse");
         _density = Math.Clamp(p.GetFloat("density"), 0f, 1f);
-        _speed = p.GetFloat("speed");
+        _trailKeyUnits = Math.Clamp(p.GetFloat("trail"), 0.5f, 8.0f);
+        _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
         UpdateActiveCols();
     }
 
@@ -190,7 +195,7 @@ public sealed class RainEffect : LightEffect
         {
             float step = dt > 0f ? dt : (float)(time - _lastTime);
             float frameUnits = Math.Clamp(step * 60f, 0f, 8f);
-            float rate = 0.35f + Math.Clamp(_speed, 0f, 1f) * 2.15f;
+            float rate = Fx.Rate(_speed, 1.3f);
             float limit = Math.Max(10f, _rows + 4f);
             for (int c = 0; c < MaxCols; c++)
             {
@@ -205,6 +210,13 @@ public sealed class RainEffect : LightEffect
         _lastTime = time;
     }
 
+    private RgbColor ColorForCol(int col, float t)
+    {
+        return _c.Mode == 0 ? _c.C1
+            : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, _colHue[col])
+            : Fx.PaletteAt(_c.Pal, _c.PalCount, col * 0.17f + t * 0.15f, _c.Bounce);
+    }
+
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
@@ -215,18 +227,20 @@ public sealed class RainEffect : LightEffect
             return;
         }
 
-        float speedMul = _style == 1 ? 1.45f : _style == 2 ? 1.15f : 1f;
+        float speedMul = _style == 1 ? 1.25f : _style == 2 ? 1.35f : 1f;
         Advance(ctx.Time, ctx.Dt, speedMul);
 
-        float tail = _style == 1 ? 5.5f : 2.5f;
+        float tail = MathF.Max(0.5f, _trailKeyUnits * (_style == 2 ? 1.25f : 1.0f));
         float t = (float)(ctx.Time * Fx.Rate(_speed));
         int maxRow = Math.Max(0, _rows - 1);
+        float rowScale = Math.Max(1, _rows - 1);
+        bool hasTilt = MathF.Abs(_angle) > 0.01f;
         int count = Math.Min(frame.Length, leds.Length);
 
         for (int i = 0; i < count; i++)
         {
             int col = _keyCol[i];
-            if ((uint)col >= MaxCols || !_colActive[col])
+            if ((uint)col >= MaxCols)
             {
                 frame[i] = bg;
                 continue;
@@ -234,33 +248,76 @@ public sealed class RainEffect : LightEffect
 
             var l = leds[i];
             float rowPos = _reverse ? maxRow - l.Row : l.Row;
-            if (_style == 2)
+            if (hasTilt)
             {
-                float skew = (Fx.AngleU(_dir, l.X, l.Y) - l.Y) * Math.Max(1, _rows - 1);
+                float skew = (Fx.AngleU(_dir, l.X, l.Y) - l.Y) * rowScale;
                 rowPos += skew * 0.5f;
             }
 
-            float d = _dropRow[col] - rowPos;
-            if (d < 0f || d >= tail)
+            float dropInten = 0f;
+            if (_colActive[col])
+            {
+                float d = _dropRow[col] - rowPos;
+                if (d >= 0f && d < tail)
+                {
+                    float norm = 1f - d / tail;
+                    dropInten = norm;
+                }
+            }
+
+            // splash（样式 1）：雨滴落至底行时在相邻 1–2 键宽内激起水花并消散。
+            float splashInten = 0f;
+            int splashCol = col;
+            if (_style == 1)
+            {
+                int rowFromBottom = _reverse ? l.Row : (maxRow - l.Row);
+                if (rowFromBottom <= 1)
+                {
+                    int minSrc = Math.Max(0, col - 2);
+                    int maxSrc = Math.Min(MaxCols - 1, col + 2);
+                    for (int src = minSrc; src <= maxSrc; src++)
+                    {
+                        if (!_colActive[src]) continue;
+                        float age = _dropRow[src] - maxRow;
+                        if (age < 0f || age >= SplashSpan) continue;
+                        float s = age / SplashSpan;
+                        int dist = Math.Abs(col - src);
+                        float cand = 0f;
+                        if (dist == 0)
+                        {
+                            float fade = 1f - s;
+                            cand = fade * fade * (rowFromBottom == 0 ? 1.0f : 0.45f);
+                        }
+                        else if (dist == 1)
+                        {
+                            // 在触底后迅速扩散到左右 1 键宽，随后消散
+                            float env = MathF.Sin(s * MathF.PI);
+                            cand = env * (rowFromBottom == 0 ? 0.85f : 0.38f);
+                        }
+                        else if (dist == 2 && rowFromBottom == 0 && s > 0.2f)
+                        {
+                            float env = MathF.Sin((s - 0.2f) / 0.8f * MathF.PI);
+                            cand = env * 0.42f;
+                        }
+                        if (cand > splashInten)
+                        {
+                            splashInten = cand;
+                            splashCol = src;
+                        }
+                    }
+                }
+            }
+
+            if (dropInten <= 0f && splashInten <= 0f)
             {
                 frame[i] = bg;
                 continue;
             }
 
-            float norm = 1f - d / tail;
-            float f = 0.2f + norm * 0.8f;
-            if (_style == 1)
-            {
-                float flick = 0.82f + 0.18f * Fx.Hash(col * 37 + (int)(d * 3f) * 101 + (int)MathF.Floor(t * 14f) * 13);
-                f *= flick;
-            }
-
-            float h = _colHue[col];
-            RgbColor colRgb = _c.Mode == 0 ? _c.C1
-                : _c.Mode == 1 ? RgbColor.Lerp(_c.C1, _c.C2, h)
-                : Fx.PaletteAt(_c.Pal, _c.PalCount, col * 0.17f + t * 0.15f, _c.Bounce);
-
-            frame[i] = Fx.Lit(_c, colRgb, MathF.Min(1f, f));
+            bool useSplash = splashInten >= dropInten;
+            float f = MathF.Min(1f, useSplash ? splashInten : dropInten);
+            RgbColor colRgb = ColorForCol(useSplash ? splashCol : col, t);
+            frame[i] = Fx.Lit(_c, colRgb, f);
         }
     }
 }

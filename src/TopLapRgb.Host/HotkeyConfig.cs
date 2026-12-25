@@ -512,11 +512,11 @@ public static class HotkeyConfigJson
         public int IdleFadeSeconds { get; set; } = 2;
         public int WakeFadeSeconds { get; set; } = 2;
         public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-        public int IdleEcoMaxFps { get; set; } = 10;
+        public int IdleEcoMaxFps { get; set; } = 12;
         public double IdleEcoBrightnessCap { get; set; } = 0.35;
         public double IdleEcoSpeedScale { get; set; } = 0.5;
         public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-        public int DcMaxFps { get; set; } = 15;
+        public int DcMaxFps { get; set; } = 12;
         public double DcBrightnessCap { get; set; } = 0.5;
         public double DcSpeedScale { get; set; } = 0.7;
         public bool OpenInAppWindow { get; set; } = true;

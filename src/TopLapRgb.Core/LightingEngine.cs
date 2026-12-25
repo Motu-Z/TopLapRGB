@@ -13,6 +13,8 @@ public sealed class LightingEngine
         public float Opacity = 1f;
         public bool LumaKey;
         public bool Visible = true;
+        public int AttachedLayoutKey;
+        public bool LayoutAttached;
     }
 
     private readonly KeyboardLayout _layout;
@@ -33,7 +35,7 @@ public sealed class LightingEngine
     private int _idleFadeSeconds;
     private int _wakeFadeSeconds;
     private string _idleAction = LightingOptions.IdleActionOff;
-    private int _ecoMaxFps = 10;
+    private int _ecoMaxFps = 12;
     private float _ecoCap = 0.35f;
     private float _ecoSpeed = 0.5f;
     private double _wakeStartTime = double.NaN;
@@ -45,7 +47,7 @@ public sealed class LightingEngine
     private RunMode _runMode = RunMode.ActiveSoftware;
     private PowerEnv _powerEnv = PowerEnv.AC;
     private DcPolicy _dcPolicy = DcPolicy.Normal;
-    private int _dcMaxFps = 15;
+    private int _dcMaxFps = 12;
     private float _dcCap = 0.5f;
     private float _dcSpeed = 0.7f;
 
@@ -105,12 +107,12 @@ public sealed class LightingEngine
     {
         _brightness = (float)Math.Clamp(state.Brightness, 0, 1);
         _targetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
-        _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, 0.25, 2.0);
+        _globalSpeed = (float)Math.Clamp(state.GlobalSpeedScale, Fx.SpeedMin, Fx.SpeedMax);
         _idleTimeout = Math.Max(0, state.IdleTimeoutSeconds);
         _idleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         _wakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
         _idleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
-        _ecoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 10 : state.IdleEcoMaxFps, 1, 30);
+        _ecoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 12 : state.IdleEcoMaxFps, 1, 30);
         _ecoCap = (float)Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
         _ecoSpeed = (float)Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
         if (_wakeFadeSeconds <= 0) _wakeStartTime = double.NaN;
@@ -118,9 +120,9 @@ public sealed class LightingEngine
         _runMode = state.RunMode;
         _powerEnv = state.PowerEnv;
         _dcPolicy = state.DcPolicy;
-        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 15 : state.DcMaxFps, 1, 30);
+        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 12 : state.DcMaxFps, 1, 30);
         _dcCap = (float)Math.Clamp(state.DcBrightnessCap, 0, 1);
-        _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
+        _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, Fx.SpeedMin, Fx.SpeedMax);
         MarkUserActivity(_lastTime);
 
         var existing = new Dictionary<string, CompiledLayer>(_layers.Count);
@@ -141,7 +143,12 @@ public sealed class LightingEngine
             cl.LumaKey = ls.LumaKey;
             cl.Mask = ls.Mask == null ? null : KeyMask.FromIndices(_count, ls.Mask);
             cl.Effect.Configure(new ParamReader(cl.Effect.Schema, ls.Params));
-            cl.Effect.AttachLayout(_leds, _layoutKey);
+            if (!cl.LayoutAttached || cl.AttachedLayoutKey != _layoutKey)
+            {
+                cl.Effect.AttachLayout(_leds, _layoutKey);
+                cl.AttachedLayoutKey = _layoutKey;
+                cl.LayoutAttached = true;
+            }
             if (cl.Effect.SupportsKeyColors) cl.Effect.SetKeyColors(ls.KeyColors);
             next.Add(cl);
         }
@@ -150,7 +157,7 @@ public sealed class LightingEngine
         bool screenConsumers = false;
         foreach (var layer in next)
         {
-            if (!layer.Visible) continue;
+            if (!layer.Visible || layer.Opacity <= 0f) continue;
             if (layer.Effect.RequiresAudio) audioConsumers = true;
             if (layer.Effect.RequiresScreen) screenConsumers = true;
         }
@@ -365,7 +372,7 @@ public sealed class LightingEngine
         for (int i = 0; i < _count; i++)
         {
             var c = _accum[i];
-            // 叠在黑色上：预乘 RGB 即最终光强；Alpha 强制不透明。
+            // 图层透明处无光；输出至物理键盘时统一按不透明纯黑（熄灯）输出。
             var lin = new LinearRgba(
                 Math.Clamp(c.R * brightness, 0f, 1f),
                 Math.Clamp(c.G * brightness, 0f, 1f),

@@ -14,7 +14,7 @@ public class CompositorTests
     private static LayerState Solid(string id, string color) => new()
     {
         Id = id,
-        Effect = "static",
+        Effect = "static-solid",
         Params = new() { ["color"] = color },
     };
 
@@ -24,7 +24,7 @@ public class CompositorTests
         var bottom = new LayerState
         {
             Id = "base",
-            Effect = "static",
+            Effect = "static-solid",
             Params = new() { ["color"] = "#ff0000" },
         };
         var top = new LayerState
@@ -54,7 +54,7 @@ public class CompositorTests
         var top = new LayerState
         {
             Id = "top",
-            Effect = "static",
+            Effect = "static-solid",
             LumaKey = true,
             Params = new() { ["color"] = "#804020" },
         };

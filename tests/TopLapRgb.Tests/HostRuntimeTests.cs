@@ -591,7 +591,7 @@ public class HostRuntimeTests
                 new LayerState
                 {
                     Id = "l1",
-                    Effect = "static",
+                    Effect = "static-solid",
                     Params = new Dictionary<string, string> { ["color"] = "#ff0000" },
                 },
             ],
@@ -634,7 +634,7 @@ public class HostRuntimeTests
 
         var preserved = runtime.GetStateSnapshot();
         Assert.Equal(1, preserved.IdleTimeoutSeconds);
-        Assert.Equal("static", preserved.Layers[0].Effect);
+        Assert.Equal("static-solid", preserved.Layers[0].Effect);
 
         runtime.Trigger(0, true);
         Assert.True(await WaitUntil(() =>
@@ -660,7 +660,7 @@ public class HostRuntimeTests
                 new LayerState
                 {
                     Id = "l1",
-                    Effect = "static",
+                    Effect = "static-solid",
                     Params = new Dictionary<string, string> { ["color"] = "#ff0000" },
                 },
             ],
@@ -2124,7 +2124,7 @@ public class HostRuntimeTests
             snapshot = runtime.GetStateSnapshot();
             Assert.Equal(initialPower, snapshot.PowerEnv);
             Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
-            Assert.Equal(15, snapshot.DcMaxFps);
+            Assert.Equal(12, snapshot.DcMaxFps);
             Assert.Equal(0, snapshot.DcBrightnessCap);
             Assert.Equal(0.1, snapshot.DcSpeedScale);
             Assert.Equal(0, snapshot.PreferredPort);
@@ -4655,7 +4655,7 @@ public class HostRuntimeTests
         var doc = DocumentForDevices((aux, layout));
         doc.Devices[aux.Key.Value].Layers =
         [
-            new LayerState { Id = "l1", Effect = "static", Visible = true, Params = new Dictionary<string, string> { ["color"] = "#ffffff" } },
+            new LayerState { Id = "l1", Effect = "static-solid", Visible = true, Params = new Dictionary<string, string> { ["color"] = "#ffffff" } },
         ];
         await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
@@ -4679,7 +4679,7 @@ public class HostRuntimeTests
             Assert.Equal("LightBar", caps.GetProperty("formFactor").GetString());
             Assert.Equal(1f, caps.GetProperty("defaultCoordRect").GetProperty("w").GetSingle());
             Assert.Equal(aux.Key.Value, caps.GetProperty("defaultName").GetString());
-            Assert.Contains("static", caps.GetProperty("supportedEffects").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Contains("static-solid", caps.GetProperty("supportedEffects").EnumerateArray().Select(e => e.GetString()).ToArray());
             Assert.False(caps.GetProperty("supportsFirmwareRead").GetBoolean());
             Assert.False(caps.GetProperty("supportsCalibration").GetBoolean());
         }
@@ -4842,7 +4842,7 @@ public class HostRuntimeTests
             {
                 SyncMode = "linked",
                 Brightness = 0.3,
-                Layers = [new LayerState { Id = "l1", Effect = "static", Visible = true }],
+                Layers = [new LayerState { Id = "l1", Effect = "static-solid", Visible = true }],
             }));
             Assert.Equal(0.3, runtime.GetDeviceState(b.Key.Value)!.Brightness, 6);
             Assert.Equal("linked", runtime.GetDeviceState(b.Key.Value)!.SyncMode);

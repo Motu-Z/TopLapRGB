@@ -100,6 +100,22 @@ public enum DcPolicy
 
 internal static class Fx
 {
+    /// <summary>全局唯一调色盘颜色数上限（契约 §1.3）。</summary>
+    public const int MaxPaletteColors = 7;
+
+    /// <summary>static-zone 自定义分区数量上限（契约 §3.1）。</summary>
+    public const int MaxCustomZones = 9;
+
+    /// <summary>前端统一速率倍率契约范围与默认值（契约 §1.6）。</summary>
+    public const float SpeedMin = 0.1f;
+    public const float SpeedMax = 2.0f;
+    public const float DecaySpeedMax = 5.0f;
+    public const float SpeedStep = 0.1f;
+    public const float SpeedDefault = 1.0f;
+
+    /// <summary>默认基础周期频率（cycles/sec），乘以 speed 倍率得到实际速率。</summary>
+    public const float DefaultBaseHz = 0.45f;
+
     public const string GroupColor = "色彩";
     public const string GroupMotion = "动态";
 
@@ -134,8 +150,9 @@ internal static class Fx
         RgbColor.FromHex("#38d996"), RgbColor.FromHex("#4aa8ff"),
     ];
 
-    // cycles per second for normalized speed dial 0..1
-    public static float Rate(float speed) => 0.12f + Math.Clamp(speed, 0f, 1f) * 0.72f;
+    /// <summary>将前端倍率 speed（0.1~2.0x，默认 1.0x）转换为灯效实际周期频率（Hz）。</summary>
+    public static float Rate(float speed, float baseHz = DefaultBaseHz) =>
+        baseHz * Math.Clamp(float.IsFinite(speed) ? speed : SpeedDefault, SpeedMin, SpeedMax);
 
     public static float HueOf(RgbColor c)
     {
@@ -185,6 +202,7 @@ internal static class Fx
 
     public static int ParsePalette(string? raw, Span<RgbColor> dest, ReadOnlySpan<RgbColor> fallback)
     {
+        int cap = Math.Min(dest.Length, MaxPaletteColors);
         int n = 0;
         if (!string.IsNullOrWhiteSpace(raw))
         {
@@ -196,7 +214,14 @@ internal static class Fx
                     if (i > start)
                     {
                         var tok = raw.AsSpan(start, i - start).Trim();
-                        if (tok.Length > 0 && n < dest.Length) dest[n++] = RgbColor.FromHex(tok.ToString());
+                        if (tok.Length > 0 && n < cap)
+                        {
+                            string sTok = tok.ToString();
+                            if (RgbColor.TryFromHex(sTok, out var parsed))
+                                dest[n++] = parsed;
+                            else
+                                System.Diagnostics.Trace.TraceWarning($"[TopLapRgb] Ignored invalid palette color token '{sTok}'.");
+                        }
                     }
                     start = i + 1;
                 }
@@ -204,9 +229,9 @@ internal static class Fx
         }
         if (n == 0)
         {
-            for (int i = 0; i < fallback.Length && i < dest.Length; i++) dest[n++] = fallback[i];
+            for (int i = 0; i < fallback.Length && i < cap; i++) dest[n++] = fallback[i];
         }
-        return Math.Clamp(n, 1, 7);
+        return Math.Clamp(n, 1, MaxPaletteColors);
     }
 
     public static RgbColor PaletteAt(ReadOnlySpan<RgbColor> pal, int count, float t, bool bounce)
@@ -250,10 +275,22 @@ internal static class Fx
 
     public static RgbColor Lit(ColorSet c, RgbColor col, float inten) => Lit(c.Bg, col, inten);
 
+    /// <summary>光能叠加：预乘线性光相加，重叠光点只增亮不互相压暗；结果 Alpha 同步承载总光量供引擎出口还原。</summary>
     public static void Glow(ref RgbColor dst, RgbColor col, float inten)
     {
-        if (inten <= 0f) return;
-        dst = Lit(dst, col, inten);
+        if (!(inten > 0f)) return;
+        if (inten > 1f) inten = 1f;
+        var dl = LinearRgba.FromRgb(dst);
+        float aOut = MathF.Min(1f, dl.A + inten);
+        float inv = 1f / aOut;
+        float r = MathF.Min(dl.R + LinearRgba.SrgbToLinear(col.R) * inten, aOut) * inv;
+        float g = MathF.Min(dl.G + LinearRgba.SrgbToLinear(col.G) * inten, aOut) * inv;
+        float b = MathF.Min(dl.B + LinearRgba.SrgbToLinear(col.B) * inten, aOut) * inv;
+        dst = new RgbColor(
+            RgbColor.ToByte(LinearRgba.ToSrgb(r) * 255f),
+            RgbColor.ToByte(LinearRgba.ToSrgb(g) * 255f),
+            RgbColor.ToByte(LinearRgba.ToSrgb(b) * 255f),
+            RgbColor.ToByte(aOut * 255f));
     }
 }
 
@@ -264,7 +301,7 @@ internal sealed class ColorSet
     public RgbColor Bg = RgbColor.Transparent;
     public bool Bounce = true;
     public int Mode;
-    public readonly RgbColor[] Pal = new RgbColor[7];
+    public readonly RgbColor[] Pal = new RgbColor[Fx.MaxPaletteColors];
     public int PalCount = 2;
 
     public void Load(ParamReader p, ReadOnlySpan<RgbColor> fallbackPalette, bool hasBg = true, bool hasLoop = true)
@@ -283,7 +320,7 @@ internal sealed class ColorSet
         else
         {
             PalCount = 0;
-            for (int i = 0; i < fallbackPalette.Length && i < 7; i++) Pal[PalCount++] = fallbackPalette[i];
+            for (int i = 0; i < fallbackPalette.Length && i < Fx.MaxPaletteColors; i++) Pal[PalCount++] = fallbackPalette[i];
         }
         if (PalCount < 1)
         {

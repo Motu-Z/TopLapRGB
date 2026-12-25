@@ -33,7 +33,7 @@ public class LogLevelTests
             CoordRect = new CoordRect(),
             Brightness = 1,
             Enabled = true,
-            Layers = [new LayerState { Id = "l1", Effect = "static", Params = new() { ["color"] = "#ff0000" } }],
+            Layers = [new LayerState { Id = "l1", Effect = "static-solid", Params = new() { ["color"] = "#ff0000" } }],
         };
         var logs = new List<string>();
         int persistCount = 0;
@@ -116,7 +116,7 @@ public class LogLevelTests
         g.LogLevel = "Error";
         runtime.ApplyGlobalState(g);
         var n = runtime.GetGlobalStateSnapshot();
-        Assert.Equal(10, n.IdleEcoMaxFps);
+        Assert.Equal(12, n.IdleEcoMaxFps);
         Assert.Equal(0.05, n.IdleEcoBrightnessCap, 6);
         Assert.Equal("GDI", n.ScreenBackendPref);
         Assert.Equal("error", n.LogLevel);

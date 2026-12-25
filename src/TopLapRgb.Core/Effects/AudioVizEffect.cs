@@ -10,14 +10,15 @@ public sealed class AudioVizEffect : LightEffect
     [
         S.Enum("style", "样式", Styles, "mirror"),
         S.Mode(Opts.Color3, "multi"),
-        S.Direction("90"),
-        S.Color("color", "低频主色", "#00e5ff"),
-        S.Color("color2", "高频辅色", "#ff2d7a"),
+        S.Direction("90", S.When("style", "bars", "mirror")),
+        S.Color("color", "低频主色", "#00e5ff", S.When("colorMode", "single", "dual")),
+        S.Color("color2", "高频辅色", "#ff2d7a", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
         S.Loop(),
         S.BgColor(),
         S.Slider("gain", "增益", "1.0", 0.1, 3.0, 0.1),
-        S.Slider("decay", "衰减", "4", 0.5, 12, 0.5),
+        S.Slider("attack", "上升响应", "0.1", 0.05, 1.0, 0.05),
+        S.Slider("release", "回落衰减", "0.4", 0.1, 2.0, 0.05),
         S.Slider("noiseFloor", "噪声门限", "0.05", 0, 0.5, 0.01),
     ];
 
@@ -39,7 +40,8 @@ public sealed class AudioVizEffect : LightEffect
     private int _preparedBands;
     private int _style;
     private float _gain = 1.0f;
-    private float _decay = 4f;
+    private float _attack = 0.1f;
+    private float _release = 0.4f;
     private float _noise = 0.05f;
     private float _dir = 90f;
     private float _wavePhase;
@@ -62,7 +64,8 @@ public sealed class AudioVizEffect : LightEffect
         _c.Load(p, Fx.Rainbow);
         _style = p.GetEnum("style");
         _gain = MathF.Max(0f, p.GetFloat("gain"));
-        _decay = MathF.Max(0.1f, p.GetFloat("decay"));
+        _attack = Math.Clamp(p.GetFloat("attack"), 0.05f, 1.0f);
+        _release = Math.Clamp(p.GetFloat("release"), 0.1f, 2.0f);
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
         _dir = p.GetFloat("direction");
         EnsureBandTables(_preparedBands > 0 ? _preparedBands : MaxBands);
@@ -193,9 +196,9 @@ public sealed class AudioVizEffect : LightEffect
         float punchFactor = 1f - MathF.Pow(rawPunch > _punch ? 0.72f : 0.94f, frameUnits);
         _punch += (rawPunch - _punch) * punchFactor;
 
-        float rateMul = gainNorm * 1.35f;
-        float attackStep = (0.075f + _punch * 0.12f) * frameUnits * rateMul;
-        float releaseStep = (0.025f + _punch * 0.065f) * frameUnits * rateMul * (_decay / 4f);
+        // attack / release 与 gain 完全解耦
+        float attackStep = dt > 0f ? Math.Clamp(dt / _attack, 0f, 1f) : 1f;
+        float releaseStep = dt > 0f ? Math.Clamp(dt / _release, 0f, 1f) : 1f;
         for (int i = 0; i < bands; i++)
         {
             float target = _smoothBuf[i];
@@ -221,7 +224,7 @@ public sealed class AudioVizEffect : LightEffect
                 if (_beat < 0.7f) _beatIndex++;
                 _beat = 1f;
             }
-            else if (dt > 0f) _beat *= MathF.Exp(-dt * _decay * 1.5f);
+            else if (dt > 0f) _beat *= MathF.Exp(-dt / _release * 3.0f);
             if (dt > 0f) _lowAvg = low + (_lowAvg - low) * MathF.Exp(-dt * 2.5f);
         }
         if (_style == 3) _wavePhase += dt * (0.25f + _energy * 3f);
@@ -244,8 +247,8 @@ public sealed class AudioVizEffect : LightEffect
                 float v = _bands[band];
                 int rows = l.Rows > 0 ? l.Rows : 7;
                 float rowFromBottom = along * Math.Max(1, rows - 1);
-                float fill = Math.Clamp(v * (rows * 1.23f) - rowFromBottom, 0f, 1f);
-                level = fill > 0.01f ? MathF.Pow(fill, 0.82f) : 0f;
+                float fill = Math.Clamp(v * rows - rowFromBottom, 0f, 1f);
+                level = fill > 0.01f ? fill : 0f;
                 float mixT = Math.Clamp((bar + 0.5f) / Bars, 0f, 1f);
                 col = MixColor(_style == 1 ? mixT * 0.7f + v * 0.3f : mixT);
             }
@@ -264,7 +267,7 @@ public sealed class AudioVizEffect : LightEffect
             else
             {
                 float w = 0.5f + 0.5f * MathF.Sin((l.X * 2.5f - _wavePhase) * MathF.Tau);
-                level = (0.12f + 0.88f * _energy) * (0.35f + 0.65f * w);
+                level = _energy * (0.35f + 0.65f * w);
                 col = MixColor(w);
             }
             level = Math.Clamp(level, 0f, 1f);

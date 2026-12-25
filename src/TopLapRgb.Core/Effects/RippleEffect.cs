@@ -4,19 +4,22 @@ public sealed class RippleEffect : LightEffect
 {
     public const string EffectId = "ripple";
 
+    /// <summary>专注二维水波纹形状（cross/row/col 已拆出至 BeamEffect）。</summary>
+    private static readonly string[] Shapes2D = ["circle", "square", "diamond"];
+
+    private const float KeyUnitNorm = 1f / 22f;
+
     private static readonly ParamDef[] Defs =
     [
-        S.Enum("shape", "扩散形状", Shape.Options, "circle"),
-        S.Enum("falloff", "衰减曲线", Falloff.Options, "linear"),
         S.Mode(Opts.Color3, "single"),
-        S.Color("color", "涟漪色", "#00e5ff"),
-        S.Color("color2", "次色", "#ff2d92"),
+        S.Color("color", "涟漪色", "#00e5ff", S.When("colorMode", "single", "dual")),
+        S.Color("color2", "次色", "#ff2d92", S.When("colorMode", "dual")),
         S.Palette(S.Rainbow, ["multi"]),
-        S.Slider("width", "环宽", "0.10", 0.01, 0.2, 0.01),
+        S.Loop(),
+        S.Speed("扩散速度", "1.0"),
         S.Bool("interference", "水波干涉", "false"),
-        S.Slider("wavelength", "波长", "0.12", 0.02, 0.4, 0.01, S.When("interference", "true")),
-        S.Enum("retriggerMode", "重触发", Opts.Retrigger, "stack", Fx.GroupColor),
-        S.Speed("扩散速度", "0.45"),
+        S.Enum("shape", "扩散形状", Shapes2D, "circle"),
+        S.Slider("width", "环宽", "2.0", 0.5, 8.0, 0.1),
         S.BgColor(),
     ];
 
@@ -35,54 +38,49 @@ public sealed class RippleEffect : LightEffect
     private int _count;
     private int _seq;
     private readonly ColorSet _c = new();
-    private ShapeKind _shape;
-    private FalloffKind _falloff;
-    private float _width = 0.10f;
+    private ShapeKind _shape = ShapeKind.Circle;
+    private float _widthKeyUnits = 2.0f;
     private bool _interference;
-    private float _wavelength = 0.12f;
-    private int _retrigger;
-    private float _speed = 0.45f;
+    private float _speed = Fx.SpeedDefault;
     private float[] _ampR = [];
     private float[] _ampG = [];
     private float[] _ampB = [];
 
     public override string Id => EffectId;
-    public override string Name => "按键涟漪";
+    public override string Name => "涟漪";
     public override IReadOnlyList<ParamDef> Schema => Defs;
+
+    public override void Attach(int ledCount)
+    {
+        if (ledCount <= 0) return;
+        if (_ampR.Length != ledCount)
+        {
+            _ampR = new float[ledCount];
+            _ampG = new float[ledCount];
+            _ampB = new float[ledCount];
+        }
+    }
 
     public override void Configure(ParamReader p)
     {
         _c.Load(p, Fx.Rainbow);
-        _shape = (ShapeKind)p.GetEnum("shape");
-        _falloff = (FalloffKind)p.GetEnum("falloff");
-        _width = MathF.Max(0.02f, p.GetFloat("width"));
+        _shape = p.GetEnum("shape") switch
+        {
+            1 => ShapeKind.Square,
+            2 => ShapeKind.Diamond,
+            _ => ShapeKind.Circle,
+        };
+        _widthKeyUnits = Math.Clamp(p.GetFloat("width"), 0.5f, 8.0f);
         _interference = p.GetBool("interference");
-        _wavelength = MathF.Max(0.01f, p.GetFloat("wavelength"));
-        _retrigger = p.GetEnum("retriggerMode");
-        _speed = p.GetFloat("speed");
+        _speed = Math.Clamp(p.GetFloat("speed"), Fx.SpeedMin, Fx.SpeedMax);
     }
 
     public override void Trigger(int ledIndex, int zone, float x, float y, double time)
     {
-        if (_retrigger == 1)
-        {
-            for (int i = 0; i < Capacity; i++)
-            {
-                if (!_pulses[i].Active || _pulses[i].Led != ledIndex) continue;
-                _pulses[i].Start = time;
-                _pulses[i].X = x;
-                _pulses[i].Y = y;
-                return;
-            }
-        }
         if (!_pulses[_next].Active) _count++;
         _pulses[_next] = new Pulse { Led = ledIndex, X = x, Y = y, Start = time, Slot = _seq++, Active = true };
         _next = (_next + 1) % Capacity;
     }
-
-    public override void Release(int ledIndex, double time) { }
-
-    public override void ReleaseAll() { }
 
     public override void Reset()
     {
@@ -94,17 +92,16 @@ public sealed class RippleEffect : LightEffect
     public override void Render(Span<RgbColor> frame, EffectContext ctx)
     {
         var leds = ctx.Leds;
-        frame.Fill(_c.Bg);
+        int ledCount = Math.Min(frame.Length, leds.Length);
+        frame[..ledCount].Fill(_c.Bg);
+        if (_count == 0) return;
 
         float aspect = ctx.Aspect;
-        float expand = (0.12f + Math.Clamp(_speed, 0f, 1f) * 0.75f) * aspect;
-        bool compact = _shape is ShapeKind.Circle or ShapeKind.Diamond or ShapeKind.Square;
-        float maxR = compact ? 0.85f * aspect
-            : _shape == ShapeKind.Column ? 1.05f
-            : 1.05f * aspect;
-        float width = MathF.Max(_width, 0.02f);
+        float expand = Fx.Rate(_speed, 0.48f) * aspect;
+        float maxR = 0.85f * aspect;
+        float width = _widthKeyUnits * KeyUnitNorm * aspect;
         float tailWidth = width * 1.45f;
-        int ledCount = Math.Min(frame.Length, leds.Length);
+
         for (int i = 0; i < Capacity; i++)
         {
             ref var slot = ref _pulses[i];
@@ -117,11 +114,13 @@ public sealed class RippleEffect : LightEffect
             }
         }
         if (_count == 0) return;
+
         if (_interference)
         {
-            RenderInterference(frame, ctx, expand, maxR, width, tailWidth);
+            RenderInterference(frame, ctx, ledCount, expand, maxR, width, tailWidth);
             return;
         }
+
         for (int p = 0; p < Capacity; p++)
         {
             var pulse = _pulses[p];
@@ -130,16 +129,15 @@ public sealed class RippleEffect : LightEffect
             if (age < 0) continue;
             float radius = (float)age * expand;
             if (radius > maxR) continue;
-            float fade = Falloff.Eval(_falloff, radius / maxR);
-            int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
-            float px = pulse.X, py = pulse.Y;
-            float originBoost = age < 0.16 ? (1f - (float)(age / 0.16)) : 0f;
+            float fade = Falloff.Eval(FalloffKind.Linear, radius / maxR);
+            float originBoost = age < 0.16 ? 1f - (float)(age / 0.16) : 0f;
             var col = PulseFx.ColorAt(_c, pulse.Slot);
+
             for (int i = 0; i < ledCount; i++)
             {
                 float inten = 0f;
                 var l = leds[i];
-                float dist = Shape.EvalDistance(_shape, (l.X - px) * aspect, l.Y - py, l.Row == pRow, 0.045f * aspect);
+                float dist = Shape.EvalDistance(_shape, (l.X - pulse.X) * aspect, l.Y - pulse.Y, false);
                 if (!float.IsPositiveInfinity(dist))
                 {
                     float signed = dist - radius;
@@ -155,29 +153,18 @@ public sealed class RippleEffect : LightEffect
         }
     }
 
-    // 带符号波幅按通道叠加后平方映射亮度，保留相消暗纹与彩色干涉条纹；缓冲按 ledCount 复用避免 GC。
-    private void RenderInterference(Span<RgbColor> frame, EffectContext ctx, float expand, float maxR, float width, float tailWidth)
+    // 缓冲已在 Attach 预分配，Render 热路径零堆分配；输出经 Fx.Lit 保留背景 Alpha 合成。
+    private void RenderInterference(Span<RgbColor> frame, EffectContext ctx, int ledCount, float expand, float maxR, float width, float tailWidth)
     {
+        if (_ampR.Length < ledCount) return;
         const float twoPi = 2f * MathF.PI;
+        Array.Clear(_ampR, 0, ledCount);
+        Array.Clear(_ampG, 0, ledCount);
+        Array.Clear(_ampB, 0, ledCount);
+
         var leds = ctx.Leds;
-        int ledCount = Math.Min(frame.Length, leds.Length);
-        if (_ampR.Length != ledCount)
-        {
-            _ampR = new float[ledCount];
-            _ampG = new float[ledCount];
-            _ampB = new float[ledCount];
-        }
-        else
-        {
-            Array.Clear(_ampR, 0, ledCount);
-            Array.Clear(_ampG, 0, ledCount);
-            Array.Clear(_ampB, 0, ledCount);
-        }
-        var ampR = _ampR;
-        var ampG = _ampG;
-        var ampB = _ampB;
         float aspect = ctx.Aspect;
-        float wavelength = _wavelength;
+        float wavelength = MathF.Max(width * 1.2f, KeyUnitNorm * aspect);
 
         for (int p = 0; p < Capacity; p++)
         {
@@ -187,41 +174,43 @@ public sealed class RippleEffect : LightEffect
             if (age < 0) continue;
             float radius = (float)age * expand;
             if (radius > maxR) continue;
-            float fade = Falloff.Eval(_falloff, radius / maxR);
-            int pRow = (uint)pulse.Led < (uint)leds.Length ? leds[pulse.Led].Row : -1;
-            float px = pulse.X, py = pulse.Y;
+            float fade = Falloff.Eval(FalloffKind.Linear, radius / maxR);
+            float originBoost = age < 0.16 ? 1f - (float)(age / 0.16) : 0f;
             var col = PulseFx.ColorAt(_c, pulse.Slot);
             float cr = col.R / 255f, cg = col.G / 255f, cb = col.B / 255f;
+
             for (int i = 0; i < ledCount; i++)
             {
                 var l = leds[i];
-                float dist = Shape.EvalDistance(_shape, (l.X - px) * aspect, l.Y - py, l.Row == pRow, 0.045f * aspect);
-                if (float.IsPositiveInfinity(dist)) continue;
-                float signed = dist - radius;
-                float sigma = signed >= 0f ? width : tailWidth;
-                float norm = signed / sigma;
-                if (norm * norm > 9f) continue;
-                float envelope = MathF.Exp(-norm * norm * 2.2f) * fade;
-                float amp = MathF.Cos(signed / wavelength * twoPi) * envelope;
-                ampR[i] += amp * cr;
-                ampG[i] += amp * cg;
-                ampB[i] += amp * cb;
+                float dist = Shape.EvalDistance(_shape, (l.X - pulse.X) * aspect, l.Y - pulse.Y, false);
+                float env = 0f;
+                if (!float.IsPositiveInfinity(dist))
+                {
+                    float signed = dist - radius;
+                    float sigma = signed >= 0f ? width : tailWidth;
+                    float norm = signed / sigma;
+                    if (norm * norm <= 9f)
+                        env = MathF.Cos(signed / wavelength * twoPi) * MathF.Exp(-norm * norm * 2.2f) * fade;
+                }
+                if (i == pulse.Led && originBoost > MathF.Abs(env)) env = originBoost;
+                _ampR[i] += env * cr;
+                _ampG[i] += env * cg;
+                _ampB[i] += env * cb;
             }
         }
 
-        var bg = _c.Bg;
         for (int i = 0; i < ledCount; i++)
         {
-            float r = ampR[i] * ampR[i];
-            float g = ampG[i] * ampG[i];
-            float b = ampB[i] * ampB[i];
-            if (r > 1f) r = 1f;
-            if (g > 1f) g = 1f;
-            if (b > 1f) b = 1f;
-            frame[i] = new RgbColor(
-                (byte)Math.Clamp((int)MathF.Round(bg.R + (255 - bg.R) * r), 0, 255),
-                (byte)Math.Clamp((int)MathF.Round(bg.G + (255 - bg.G) * g), 0, 255),
-                (byte)Math.Clamp((int)MathF.Round(bg.B + (255 - bg.B) * b), 0, 255));
+            float r = Math.Clamp(MathF.Abs(_ampR[i]), 0f, 1f);
+            float g = Math.Clamp(MathF.Abs(_ampG[i]), 0f, 1f);
+            float b = Math.Clamp(MathF.Abs(_ampB[i]), 0f, 1f);
+            float inten = MathF.Max(r, MathF.Max(g, b));
+            if (inten <= 0.005f) continue;
+            var col = new RgbColor(
+                RgbColor.ToByte(r / inten * 255f),
+                RgbColor.ToByte(g / inten * 255f),
+                RgbColor.ToByte(b / inten * 255f));
+            frame[i] = Fx.Lit(_c, col, inten);
         }
     }
 }

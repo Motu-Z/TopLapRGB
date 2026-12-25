@@ -1,4 +1,5 @@
 using TopLapRgb.Core;
+using TopLapRgb.Core.Effects;
 using TopLapRgb.Host;
 using Xunit;
 
@@ -30,7 +31,7 @@ public class ContractV22Tests
     private static LayerState StaticLayer(string color, int[]? mask = null, Dictionary<int, string>? keyColors = null) => new()
     {
         Id = "l1",
-        Effect = "static",
+        Effect = StaticSolidEffect.EffectId,
         Visible = true,
         Blend = "Normal",
         Opacity = 1,
@@ -50,7 +51,15 @@ public class ContractV22Tests
         Assert.Contains("wave", all);
         Assert.Contains("audio-viz", all);
         Assert.Contains("screen-ambient", all);
-        Assert.Contains("sys-telemetry", all);
+        Assert.DoesNotContain("sys-telemetry", all);
+        Assert.Contains("static-solid", all);
+        Assert.Contains("static-gradient", all);
+        Assert.Contains("static-zone", all);
+        Assert.Contains("reactive-key", all);
+        Assert.Contains("reactive-zone", all);
+        Assert.Contains("beam", all);
+        Assert.Contains("flow", all);
+        Assert.Contains("rainbow", all);
 
         string[] noSources = EffectSupport.Resolve(effects, perKey, audio: false, screen: false, telemetry: false);
         Assert.Contains("wave", noSources);
@@ -74,15 +83,20 @@ public class ContractV22Tests
         var unadapted = new DeviceCapabilities(HwCapability.None, 0, DeviceFormFactor.Other);
         Assert.Empty(EffectSupport.Resolve(effects, unadapted, true, true, true));
 
-        var oneZone = new DeviceCapabilities(HwCapability.None, 1, DeviceFormFactor.LightBar);
+        var oneZone = new DeviceCapabilities(HwCapability.OneZone, 1, DeviceFormFactor.Keyboard);
         string[] one = EffectSupport.Resolve(effects, oneZone, true, true, true);
-        Assert.Equal(["static"], one);
+        Assert.Equal(EffectSupport.NonPerKeyAllowedEffects, one);
 
-        var fourZone = new DeviceCapabilities(HwCapability.None, 3, DeviceFormFactor.LightBar);
+        var fourZone = new DeviceCapabilities(HwCapability.FourZone, 4, DeviceFormFactor.Keyboard);
         string[] four = EffectSupport.Resolve(effects, fourZone, true, true, true);
-        Assert.Contains("breathing", four);
-        Assert.Contains("color-cycle", four);
-        Assert.DoesNotContain("wave", four);
+        Assert.Equal(EffectSupport.NonPerKeyAllowedEffects, four);
+        Assert.Contains("wave", four);
+        Assert.Contains("rainbow", four);
+        Assert.DoesNotContain("color-cycle", four);
+        Assert.DoesNotContain("static", four);
+
+        var oneByCount = new DeviceCapabilities(HwCapability.None, 1, DeviceFormFactor.LightBar);
+        Assert.Equal(EffectSupport.NonPerKeyAllowedEffects, EffectSupport.Resolve(effects, oneByCount, true, true, true));
     }
 
     [Fact]
@@ -141,7 +155,7 @@ public class ContractV22Tests
             Assert.Equal(100, old.Global.MasterBrightness);
             Assert.Equal(2, old.Global.IdleFadeSeconds);
             Assert.Equal("off", old.Global.IdleAction);
-            Assert.Equal(10, old.Global.IdleEcoMaxFps);
+            Assert.Equal(12, old.Global.IdleEcoMaxFps);
             Assert.Equal(0.35, old.Global.IdleEcoBrightnessCap, 6);
             Assert.Equal(0.5, old.Global.IdleEcoSpeedScale, 6);
             Assert.Equal("Auto", old.Global.ScreenBackendPref);
@@ -286,5 +300,98 @@ public class ContractV22Tests
         });
         Assert.Equal(keyboard.Key.Value, runtime.GetGlobalStateSnapshot().PrimaryDeviceKey);
         await runtime.StopAsync();
+    }
+
+    [Fact]
+    public void EffectSupport_NonPerKeyHidesCoordinateStylesAndParams()
+    {
+        var byId = EffectCatalog.CreateAll().ToDictionary(e => e.Id, StringComparer.Ordinal);
+        foreach (var cap in new[] { HwCapability.OneZone, HwCapability.FourZone })
+        {
+            Assert.Equal(["cloud", "drift"], EffectSupport.FilterStyles("flow", byId["flow"].Schema.Single(d => d.Key == "style").Options!, cap));
+            Assert.Equal(["linear", "mirror"], EffectSupport.FilterStyles("wave", byId["wave"].Schema.Single(d => d.Key == "style").Options!, cap));
+            Assert.Equal(["sync", "linear"], EffectSupport.FilterStyles("rainbow", byId["rainbow"].Schema.Single(d => d.Key == "style").Options!, cap));
+
+            string[] hidden = ["radius", "arms", "twist", "centerX", "centerY", "interference", "width", "trail", "angle"];
+            foreach (string id in new[] { "flow", "wave", "rainbow", "vortex", "beam" })
+            {
+                var schema = EffectSupport.FilterSchema(byId[id], cap);
+                Assert.All(hidden, k => Assert.DoesNotContain(schema, d => d.Key == k));
+                var styleDef = schema.FirstOrDefault(d => d.Key == "style");
+                if (styleDef is { Options: not null })
+                {
+                    Assert.NotEmpty(styleDef.Options);
+                    Assert.Contains(styleDef.Default, styleDef.Options);
+                    Assert.DoesNotContain("wisp", styleDef.Options);
+                    Assert.DoesNotContain("bars", styleDef.Options);
+                    Assert.DoesNotContain("cliff", styleDef.Options);
+                    Assert.DoesNotContain("rotate", styleDef.Options);
+                    Assert.DoesNotContain("expand", styleDef.Options);
+                }
+            }
+        }
+
+        // per-key 设备不过滤
+        var perKeySchema = EffectSupport.FilterSchema(byId["vortex"], HwCapability.PerKey);
+        Assert.Contains(perKeySchema, d => d.Key == "arms");
+        Assert.Equal(["spiral", "pinwheel", "radar", "rings"], EffectSupport.FilterStyles("vortex", ["spiral", "pinwheel", "radar", "rings"], HwCapability.PerKey));
+    }
+
+    [Fact]
+    public void Catalog_ContractInvariants_SpeedPaletteEnumAndRetiredIds()
+    {
+        var all = EffectCatalog.CreateAll();
+        string[] retired = ["strobe", "sys-telemetry", "static", "reactive", "aurora", "color-cycle"];
+        foreach (string id in retired) Assert.False(EffectCatalog.Contains(id), $"retired id still registered: {id}");
+        string[] expectedNew = ["static-solid", "static-gradient", "static-zone", "custom-paint", "reactive-key", "reactive-zone", "beam", "flow", "rainbow"];
+        foreach (string id in expectedNew) Assert.True(EffectCatalog.Contains(id), $"missing new id: {id}");
+
+        foreach (var fx in all)
+        {
+            var keys = fx.Schema.Select(d => d.Key).ToList();
+            Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
+            foreach (var d in fx.Schema)
+            {
+                if (d.Kind == ParamKind.Enum)
+                {
+                    Assert.NotNull(d.Options);
+                    Assert.NotEmpty(d.Options!);
+                    Assert.Contains(d.Default, d.Options!);
+                }
+                if (d.Key == "speed")
+                {
+                    Assert.Equal(0.1, d.Min, 6);
+                    Assert.Equal(2.0, d.Max, 6);
+                    Assert.Equal(0.1, d.Step, 6);
+                    Assert.Equal("1.0", d.Default);
+                }
+                if (d.Key == "decaySpeed")
+                {
+                    Assert.Equal(0.1, d.Min, 6);
+                    Assert.Equal(5.0, d.Max, 6);
+                    Assert.Equal(0.1, d.Step, 6);
+                    Assert.Equal("1.0", d.Default);
+                }
+                if (d.Key == "paletteLoop") Assert.Equal("bounce", d.Default);
+                if (d.Kind == ParamKind.Palette) Assert.True(d.Max <= 7, $"{fx.Id} palette max {d.Max} > 7");
+                if (d.Key == "color" && fx.Schema.Any(x => x.Key == "colorMode"))
+                    Assert.Equal("colorMode", d.VisibleWhen?.Key);
+                if (d.Key == "color2")
+                    Assert.True(d.VisibleWhen?.Key == "colorMode" && d.VisibleWhen.Values.SequenceEqual(["dual"]), $"{fx.Id} color2 visibleWhen");
+            }
+            var mode = fx.Schema.FirstOrDefault(d => d.Key == "colorMode");
+            if (mode?.Options != null && mode.Options.Contains("multi"))
+            {
+                Assert.Contains(fx.Schema, d => d.Key == "palette");
+                Assert.Contains(fx.Schema, d => d.Key == "paletteLoop");
+            }
+        }
+    }
+
+    [Fact]
+    public void LayerState_DefaultEffectIsRegisteredInCatalog()
+    {
+        Assert.Equal("static-solid", new LayerState().Effect);
+        Assert.True(EffectCatalog.Contains(new LayerState().Effect));
     }
 }
