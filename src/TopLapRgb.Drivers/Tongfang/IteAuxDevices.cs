@@ -264,7 +264,7 @@ internal sealed class IteLightbarDevice : IteAuxDevice
         IsBuiltIn: true,
         SupportsLayers: true,
         SupportsMask: false,
-        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "笔记本灯带" : deviceName.Trim(),
+        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Lightbar" : deviceName.Trim(),
         SupportedEffects: IteAuxProtocol.LightbarEffects,
         EffectParams: new Dictionary<string, EffectParamSupport>
         {
@@ -292,7 +292,7 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
 
     private static DeviceCapabilities LogoCapabilities(bool lettering, string? deviceName)
     {
-        string defaultName = string.IsNullOrWhiteSpace(deviceName) ? "笔记本 Logo" : deviceName.Trim();
+        string defaultName = string.IsNullOrWhiteSpace(deviceName) ? "USB Logo" : deviceName.Trim();
         if (lettering)
         {
             return new DeviceCapabilities(

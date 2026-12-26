@@ -37,6 +37,8 @@ public abstract class LightEffect
     public virtual bool RequiresTelemetry => false;
     public virtual bool IsStatic => false;
     public virtual bool SupportsKeyColors => false;
+    /// <summary>双色模式下次色仅作暗部/谷底修饰，不视为独立可见色。</summary>
+    public virtual bool DualSecondaryIsShading => false;
     public abstract IReadOnlyList<ParamDef> Schema { get; }
 
     public abstract void Configure(ParamReader p);

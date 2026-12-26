@@ -69,6 +69,15 @@ public static class EffectCatalog
         return new StaticSolidEffect();
     }
 
+    /// <summary>双色模式下次色是否仅作暗部修饰（未知效果按否处理）。</summary>
+    public static bool IsDualSecondaryShading(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        Func<LightEffect>? factory;
+        lock (Gate) Map.TryGetValue(id, out factory);
+        return factory != null && factory().DualSecondaryIsShading;
+    }
+
     public static bool Contains(string? id)
     {
         if (string.IsNullOrEmpty(id)) return false;

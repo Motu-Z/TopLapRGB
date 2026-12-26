@@ -92,7 +92,9 @@ public sealed partial class TopLapRgbServer
                     ResolveCapabilities(v.Capabilities, v.DeviceKey, effects, audioAvailable, screenAvailable, telemetryAvailable),
                     v.Firmware.State,
                     ToLayoutPayload(v.Layout),
-                    v.State)).ToArray();
+                    v.State,
+                    v.NativeColor,
+                    v.NativeEffect)).ToArray();
                 var payload = new StateResponsePayload(
                     _runtime.TopologyEpoch,
                     _runtime.PowerEnv.ToString(),
@@ -100,7 +102,8 @@ public sealed partial class TopLapRgbServer
                     capabilities,
                     global,
                     _runtime.Effects.Select(e => new EffectPayload(e.Id, e.Name, e.MinCap, e.Schema)).ToArray(),
-                    devices);
+                    devices,
+                    GetUnadaptedDevices());
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(payload, HostJsonContext.Default.StateResponsePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
@@ -595,6 +598,7 @@ public sealed partial class TopLapRgbServer
 
     private void OnDevicesChanged(int epoch)
     {
+        InvalidateUnadaptedDevices();
         var views = _runtime.GetDeviceViews();
         int[] counts = views.Select(v => v.Layout.Leds.Length).ToArray();
         WsClient[] targets;
@@ -616,6 +620,11 @@ public sealed partial class TopLapRgbServer
         BroadcastEvent(JsonSerializer.Serialize(
             new DeviceStateEventPayload("device-state", change.DeviceKey, change.Attached, change.Faulted, change.Reason),
             HostJsonContext.Default.DeviceStateEventPayload));
+
+    private void OnNativeRequestChanged(string deviceKey, string color, string? effect) =>
+        BroadcastEvent(JsonSerializer.Serialize(
+            new NativeColorEventPayload("native-color", deviceKey, color, effect),
+            HostJsonContext.Default.NativeColorEventPayload));
 
     private void OnStateDirty(string reason) =>
         BroadcastEvent(JsonSerializer.Serialize(new StateDirtyEventPayload("state-dirty", reason), HostJsonContext.Default.StateDirtyEventPayload));

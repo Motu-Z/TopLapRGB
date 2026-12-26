@@ -24,7 +24,10 @@ internal sealed record DeviceStateResponsePayload(
     DeviceCapabilities Capabilities,
     FirmwareState Firmware,
     LayoutPayload Layout,
-    DeviceLightingState State);
+    DeviceLightingState State,
+    string? NativeColor,
+    string? NativeEffect);
+internal sealed record UnadaptedDevicePayload(string Name, string VendorId, string ProductId);
 internal sealed record StateResponsePayload(
     int TopologyEpoch,
     string PowerEnv,
@@ -32,7 +35,8 @@ internal sealed record StateResponsePayload(
     CapabilitiesPayload Capabilities,
     GlobalLightingState Global,
     EffectPayload[] Effects,
-    DeviceStateResponsePayload[] Devices);
+    DeviceStateResponsePayload[] Devices,
+    UnadaptedDevicePayload[] UnadaptedDevices);
 internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
 internal sealed record FirmwareSavePayload(bool Persist);
 internal sealed record ControlErrorPayload(string Error, string Message);
@@ -41,6 +45,7 @@ internal sealed record HwEventPayload(string Type, string Level, string Message)
 internal sealed record ShutdownEventPayload(string Type);
 internal sealed record DevicesChangedEventPayload(string Type, int TopologyEpoch);
 internal sealed record DeviceStateEventPayload(string Type, string DeviceKey, bool Attached, bool Faulted, string Reason);
+internal sealed record NativeColorEventPayload(string Type, string DeviceKey, string Color, string? Effect);
 internal sealed record CalibrationStartRequest(string Mode, string? DeviceKey = null);
 internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null, string? DeviceKey = null);
 internal sealed record CalibrationExportRequest(string? Note = null, string? DeviceKey = null);
@@ -134,6 +139,7 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(ShutdownEventPayload))]
 [JsonSerializable(typeof(DevicesChangedEventPayload))]
 [JsonSerializable(typeof(DeviceStateEventPayload))]
+[JsonSerializable(typeof(NativeColorEventPayload))]
 [JsonSerializable(typeof(CalibrationStartRequest))]
 [JsonSerializable(typeof(CalibrationStepRequest))]
 [JsonSerializable(typeof(CalibrationExportRequest))]

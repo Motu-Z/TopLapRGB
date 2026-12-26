@@ -40,7 +40,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             IsBuiltIn: true,
             SupportsLayers: true,
             SupportsMask: false,
-            DefaultName: "笔记本 Logo",
+            DefaultName: "EC Logo",
             SupportedEffects: ["static", "breathing", "color-cycle"],
             EffectParams: new Dictionary<string, EffectParamSupport>
             {

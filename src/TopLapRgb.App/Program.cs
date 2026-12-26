@@ -6,6 +6,7 @@ using TopLapRgb.Drivers.Langtu;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
+using TopLapRgb.Platform.Windows.Hid;
 using TopLapRgb.Platform.Windows.LampArray;
 
 namespace TopLapRgb.App;
@@ -297,6 +298,42 @@ internal static class Program
             return found;
         }
 
+        // 未适配外接 HID 键盘仅用于设置页信息展示：排除驱动已接管接口、无标准键盘用法的设备及内部触控板。
+        IReadOnlyList<UnadaptedHidDevice> DetectUnadaptedDevices()
+        {
+            var groups = new Dictionary<(ushort Vid, ushort Pid), (string? Name, bool Keyboard, bool Internal)>();
+            foreach (var descriptor in HidEnumerator.Enumerate())
+            {
+                bool adapted = false;
+                foreach (var entry in drivers)
+                {
+                    if (entry.InterfacePathFilter(descriptor.Path))
+                    {
+                        adapted = true;
+                        break;
+                    }
+                }
+                if (adapted) continue;
+                string? name = descriptor.DeviceName;
+                bool isInternal = !string.IsNullOrEmpty(name) && name.Contains("HIDI2C", StringComparison.OrdinalIgnoreCase);
+                bool isKeyboard = descriptor.UsagePage == 0x01 && descriptor.Usage == 0x06;
+                var key = (descriptor.VendorId, descriptor.ProductId);
+                groups.TryGetValue(key, out var group);
+                string? groupName = string.IsNullOrWhiteSpace(group.Name) ? name : group.Name;
+                groups[key] = (groupName, group.Keyboard || isKeyboard, group.Internal || isInternal);
+            }
+            var result = new List<UnadaptedHidDevice>();
+            foreach (var (key, group) in groups)
+            {
+                if (!group.Keyboard || group.Internal) continue;
+                string name = (group.Name ?? "").Trim();
+                if (name.Length == 0) name = "HID Keyboard";
+                result.Add(new UnadaptedHidDevice(name, key.Vid, key.Pid));
+            }
+            return result.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(d => d.VendorId).ThenBy(d => d.ProductId).ToArray();
+        }
+
         server = new TopLapRgbServer(new TopLapRgbServerOptions
         {
             State = document,
@@ -358,6 +395,7 @@ internal static class Program
                 return null;
             },
             DeviceDiscoverer = DiscoverDevices,
+            UnadaptedDevices = DetectUnadaptedDevices,
         });
         hotkeys = server.Runtime.GetHotkeys();
 

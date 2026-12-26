@@ -30,6 +30,8 @@ public sealed class TopLapRgbServerOptions
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
     public Func<string, bool>? InterfacePathFilter { get; init; }
+    /// <summary>已检测到但未被任何驱动适配的外接 HID 键盘（仅信息展示，不参与运行时设备槽）。</summary>
+    public Func<IReadOnlyList<UnadaptedHidDevice>>? UnadaptedDevices { get; init; }
     public Action<LightingStateDocument>? StateChanged { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
@@ -38,6 +40,9 @@ public sealed class TopLapRgbServerOptions
     public int PreferredPort { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
 }
+
+/// <summary>未适配的外接 HID 键盘信息（VID/PID 为原始 USB 标识）。</summary>
+public sealed record UnadaptedHidDevice(string Name, ushort VendorId, ushort ProductId);
 
 /// <summary>进程内 127.0.0.1 HTTP + WebSocket 控制台宿主（基于 TcpListener），薄适配 TopLapRgbRuntime。</summary>
 public sealed partial class TopLapRgbServer : IAsyncDisposable
@@ -58,6 +63,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     private const int AutoPortProbeAttempts = 8;
     private const string JsonContentType = "application/json; charset=utf-8";
     private const string HtmlContentType = "text/html; charset=utf-8";
+    private const long UnadaptedRefreshIntervalMs = 2000;
 
     private static readonly Lazy<Dictionary<string, string>> ResourceMap = new(BuildResourceMap);
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -72,6 +78,9 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     private readonly List<WsClient> _clients = new();
     private readonly ConcurrentDictionary<Task, byte> _connections = new();
     private readonly object _gate = new();
+    private readonly object _unadaptedGate = new();
+    private UnadaptedDevicePayload[]? _unadaptedCache;
+    private long _unadaptedFetchedAtMs;
     private int _topologyEpoch;
     private int[] _deviceLedCounts = [];
     private RgbColor[][] _latestFrames = [];
@@ -120,6 +129,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         _runtime.CalibrationChanged += OnCalibrationChanged;
         _runtime.DevicesChanged += OnDevicesChanged;
         _runtime.DeviceStateChanged += OnDeviceStateChanged;
+        _runtime.NativeRequestChanged += OnNativeRequestChanged;
         _runtime.Log += OnRuntimeLog;
         if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
         var views = _runtime.GetDeviceViews();
@@ -214,6 +224,11 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             Log = Report,
         };
         monitor.DeviceArrived += _runtime.NotifyHardwareChanged;
+        monitor.InterfaceArrived += _ =>
+        {
+            InvalidateUnadaptedDevices();
+            OnStateDirty("devices");
+        };
         if (_options.DeviceDiscoverer != null) monitor.InterfaceArrived += path => _runtime.NotifyDeviceDiscovery(path);
         if (monitor.Start())
         {
@@ -222,6 +237,35 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         }
         Report("设备热插拔监听不可用：" + monitor.LastError, LogSeverity.Warn);
         monitor.Dispose();
+    }
+
+    private UnadaptedDevicePayload[] GetUnadaptedDevices()
+    {
+        var provider = _options.UnadaptedDevices;
+        if (provider == null) return [];
+        lock (_unadaptedGate)
+        {
+            long now = Environment.TickCount64;
+            if (_unadaptedCache != null && now - _unadaptedFetchedAtMs < UnadaptedRefreshIntervalMs) return _unadaptedCache;
+            IReadOnlyList<UnadaptedHidDevice> raw;
+            try { raw = provider(); }
+            catch { raw = []; }
+            _unadaptedCache = raw
+                .Where(d => d != null)
+                .Select(d => new UnadaptedDevicePayload(d.Name, d.VendorId.ToString("X4"), d.ProductId.ToString("X4")))
+                .ToArray();
+            _unadaptedFetchedAtMs = now;
+            return _unadaptedCache;
+        }
+    }
+
+    private void InvalidateUnadaptedDevices()
+    {
+        lock (_unadaptedGate)
+        {
+            _unadaptedCache = null;
+            _unadaptedFetchedAtMs = 0;
+        }
     }
 
     public void ApplyState(LightingState state) => _runtime.ApplyState(state);
@@ -288,6 +332,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
         _runtime.CalibrationChanged -= OnCalibrationChanged;
         _runtime.DevicesChanged -= OnDevicesChanged;
         _runtime.DeviceStateChanged -= OnDeviceStateChanged;
+        _runtime.NativeRequestChanged -= OnNativeRequestChanged;
         _runtime.Log -= OnRuntimeLog;
         if (_options.StateChanged != null) _runtime.StateChanged -= _options.StateChanged;
     }

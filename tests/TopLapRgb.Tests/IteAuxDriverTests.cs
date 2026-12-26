@@ -105,7 +105,7 @@ public sealed class IteAuxDriverTests
         using var icon = new IteUsbLogoDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7000))), new DeviceKey("k:icon"), lettering: false);
         Assert.Equal(["static", "breathing"], icon.Capabilities.SupportedEffects!);
         Assert.Equal(new EffectParamSupport("rgb", false, true, false), icon.Capabilities.EffectParams!["breathing"]);
-        Assert.Equal("笔记本 Logo", icon.Capabilities.DefaultName);
+        Assert.Equal("USB Logo", icon.Capabilities.DefaultName);
         Assert.Equal(new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸" }, icon.Capabilities.NativeEffects);
         Assert.Equal("七彩跑马", lettering.Capabilities.NativeEffects!["color-cycle"]);
         using var named = new IteLightbarDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7001))), new DeviceKey("k:named"), "ITE Lamp");

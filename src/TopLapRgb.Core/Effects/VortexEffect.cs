@@ -37,6 +37,7 @@ public sealed class VortexEffect : LightEffect
 
     public override string Id => EffectId;
     public override string Name => "漩涡";
+    public override bool DualSecondaryIsShading => true;
     public override IReadOnlyList<ParamDef> Schema => Defs;
 
     public override void Configure(ParamReader p)

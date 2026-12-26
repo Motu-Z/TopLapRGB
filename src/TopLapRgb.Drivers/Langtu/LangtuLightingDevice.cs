@@ -40,7 +40,7 @@ public sealed class LangtuLightingDevice : ILightingDevice
             SupportsIdleControl: false,
             SupportsLayers: true,
             SupportsMask: true,
-            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "外置键盘" : deviceName.Trim());
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "LANGTU Keyboard" : deviceName.Trim());
     }
 
     public DeviceKey Key { get; }

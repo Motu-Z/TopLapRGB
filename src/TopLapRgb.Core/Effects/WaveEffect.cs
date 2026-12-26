@@ -31,6 +31,7 @@ public sealed class WaveEffect : LightEffect
 
     public override string Id => EffectId;
     public override string Name => "波浪";
+    public override bool DualSecondaryIsShading => true;
     public override string MinCap => "1zone";
     public override IReadOnlyList<ParamDef> Schema => Defs;
 

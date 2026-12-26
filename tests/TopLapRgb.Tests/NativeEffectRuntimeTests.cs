@@ -171,6 +171,235 @@ public sealed class NativeEffectRuntimeTests
         await runtime.StopAsync();
     }
 
+    [Fact]
+    public async Task Runtime_LinkedUnsupportedEffectMapsToSmoothNativeEffect()
+    {
+        var keyboard = new FakeLightingDevice(key: "hid:FAKE:4002:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard),
+        };
+        var logo = new FakeNativeDevice();
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0, PrimaryDeviceKey = keyboard.Key.Value } };
+        doc.Devices[keyboard.Key.Value] = State(1.0, [Layer("wave", "#112233", 0.5)]);
+        var linked = State(1.0, [Layer("static", "#FFFFFF", 0.5)]);
+        linked.SyncMode = "linked";
+        doc.Devices[logo.Key.Value] = linked;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = TestLayouts.WithLeds(4) },
+                new RuntimeDeviceOptions { Device = logo, Layout = LogoLayout() },
+            ],
+        });
+
+        runtime.Start();
+        // 动态复杂效果超出附属灯能力：下发一次呼吸并取主键盘主色，平滑动画交给硬件自己跑。
+        Assert.Equal(new NativeEffectRequest("breathing", "#112233", 0.5f, 1f, true), Assert.Single(logo.Applied));
+
+        // 主键盘切换到静态源：只在效果变化时重发一次静态，不再周期写入。
+        var gradient = new LayerState
+        {
+            Id = "l1",
+            Effect = "static-gradient",
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["palette"] = "#112233,#112233,#112233",
+                ["speed"] = "0.5",
+            },
+        };
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, State(1.0, [gradient])));
+        Assert.Equal(2, logo.AppliedCount);
+        Assert.Equal(new NativeEffectRequest("static", "#112233", 0.5f, 1f, true), logo.LastApplied);
+        Assert.NotEqual("color-cycle", logo.LastApplied.Effect);
+
+        await Task.Delay(900);
+        Assert.Equal(2, logo.AppliedCount);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_LinkedMultiColorFollowUsesNativeColorCycleWhenSupported()
+    {
+        var keyboard = new FakeLightingDevice(key: "hid:FAKE:4003:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard),
+        };
+        var logo = new FakeNativeDevice();
+        var primaryLayer = new LayerState
+        {
+            Id = "l1",
+            Effect = "breathing",
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["color"] = "#FFFFFF",
+                ["colorMode"] = "multi",
+                ["palette"] = "#3344CC,#22AA33,#AA1122",
+                ["speed"] = "0.5",
+            },
+        };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0, PrimaryDeviceKey = keyboard.Key.Value } };
+        doc.Devices[keyboard.Key.Value] = State(1.0, [primaryLayer]);
+        var linked = State(1.0, [Layer("static", "#FFFFFF", 0.5)]);
+        linked.SyncMode = "linked";
+        doc.Devices[logo.Key.Value] = linked;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = TestLayouts.WithLeds(4) },
+                new RuntimeDeviceOptions { Device = logo, Layout = LogoLayout() },
+            ],
+        });
+
+        runtime.Start();
+        // 呼吸 + 多色：先看颜色，即使 breathing 双方都支持也下发原生 color-cycle，颜色取饱和度最高的一色（不做平均）。
+        Assert.Equal(new NativeEffectRequest("color-cycle", "#AA1122", 0.5f, 1f, true), Assert.Single(logo.Applied));
+        var view = runtime.GetDeviceViews().Single(v => v.DeviceKey == logo.Key.Value);
+        Assert.Equal(logo.LastApplied.Color, view.NativeColor);
+        Assert.Equal("color-cycle", view.NativeEffect);
+
+        // 不按帧或周期重复写 EC/HID。
+        await Task.Delay(900);
+        Assert.Equal(1, logo.AppliedCount);
+
+        // 配色变化：重发一次对应颜色。
+        var nextLayer = new LayerState
+        {
+            Id = "l1",
+            Effect = "breathing",
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["color"] = "#FFFFFF",
+                ["colorMode"] = "multi",
+                ["palette"] = "#FF0000,#00FF00",
+                ["speed"] = "0.5",
+            },
+        };
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, State(1.0, [nextLayer])));
+        Assert.Equal(2, logo.AppliedCount);
+        Assert.Equal(new NativeEffectRequest("color-cycle", "#FF0000", 0.5f, 1f, true), logo.LastApplied);
+        await Task.Delay(900);
+        Assert.Equal(2, logo.AppliedCount);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_LinkedMultiColorFollowFallsBackToMostSaturatedColor()
+    {
+        var keyboard = new FakeLightingDevice(key: "hid:FAKE:4004:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard),
+        };
+        var logo = new FakeNativeDevice(["static", "breathing"]);
+        var primaryLayer = new LayerState
+        {
+            Id = "l1",
+            Effect = "breathing",
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["color"] = "#FFFFFF",
+                ["colorMode"] = "multi",
+                ["palette"] = "#3344CC,#22AA33,#AA1122",
+                ["speed"] = "0.5",
+            },
+        };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0, PrimaryDeviceKey = keyboard.Key.Value } };
+        doc.Devices[keyboard.Key.Value] = State(1.0, [primaryLayer]);
+        var linked = State(1.0, [Layer("static", "#FFFFFF", 0.5)]);
+        linked.SyncMode = "linked";
+        doc.Devices[logo.Key.Value] = linked;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = TestLayouts.WithLeds(4) },
+                new RuntimeDeviceOptions { Device = logo, Layout = LogoLayout() },
+            ],
+        });
+
+        runtime.Start();
+        // 附属灯不支持混色：呼吸 + 多色仍退回呼吸，颜色取饱和度最高的一色（非平均色、非首色）。
+        Assert.Equal(new NativeEffectRequest("breathing", "#AA1122", 0.5f, 1f, true), Assert.Single(logo.Applied));
+
+        // 静态多色渐变：退回静态，同样取饱和度最高的一色。
+        var gradient = new LayerState
+        {
+            Id = "l1",
+            Effect = "static-gradient",
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["palette"] = "#3344CC,#AA1122",
+                ["speed"] = "0.5",
+            },
+        };
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, State(1.0, [gradient])));
+        Assert.Equal(2, logo.AppliedCount);
+        Assert.Equal(new NativeEffectRequest("static", "#AA1122", 0.5f, 1f, true), logo.LastApplied);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_LinkedDualFollowTreatsShadingSecondaryAsSingleColor()
+    {
+        var keyboard = new FakeLightingDevice(key: "hid:FAKE:4005:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard),
+        };
+        var logo = new FakeNativeDevice();
+        LayerState Dual(string effect, string color, string color2) => new()
+        {
+            Id = "l1",
+            Effect = effect,
+            Visible = true,
+            Params = new Dictionary<string, string>
+            {
+                ["color"] = color,
+                ["color2"] = color2,
+                ["colorMode"] = "dual",
+                ["speed"] = "0.5",
+            },
+        };
+        var doc = new LightingStateDocument { Global = new GlobalLightingState { WakeFadeSeconds = 0, PrimaryDeviceKey = keyboard.Key.Value } };
+        doc.Devices[keyboard.Key.Value] = State(1.0, [Dual("vortex", "#00e5ff", "#12204a")]);
+        var linked = State(1.0, [Layer("static", "#FFFFFF", 0.5)]);
+        linked.SyncMode = "linked";
+        doc.Devices[logo.Key.Value] = linked;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = TestLayouts.WithLeds(4) },
+                new RuntimeDeviceOptions { Device = logo, Layout = LogoLayout() },
+            ],
+        });
+
+        runtime.Start();
+        // 漩涡的次色仅作暗部修饰：按主色跟随，不走混色循环。
+        Assert.Equal(new NativeEffectRequest("breathing", "#00E5FF", 0.5f, 1f, true), Assert.Single(logo.Applied));
+
+        // 呼吸的双色是两色交替显示：仍走混色循环。
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, State(1.0, [Dual("breathing", "#ff6a1a", "#1e6bff")])));
+        Assert.Equal(2, logo.AppliedCount);
+        Assert.Equal(new NativeEffectRequest("color-cycle", "#FF6A1A", 0.5f, 1f, true), logo.LastApplied);
+        await runtime.StopAsync();
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && sw.ElapsedMilliseconds < timeoutMs) await Task.Delay(20);
+    }
+
     private static KeyboardLayout LogoLayout() => KeyboardLayout.CreateLinearZones("ec-logo-1", "Logo", 1);
 
     private static LayerState Layer(string effect, string color, double speed, bool visible = true) => new()
@@ -210,22 +439,28 @@ public sealed class NativeEffectRuntimeTests
 
         public DeviceKey Key { get; } = new("hid:FAKE:5001:0:0");
         public string DriverId => "fake-native";
-        public DeviceCapabilities Capabilities { get; } = new(
-            HwCapability.None,
-            1,
-            DeviceFormFactor.Logo,
-            IsBuiltIn: true,
-            SupportsLayers: true,
-            SupportsMask: false,
-            DefaultName: "Fake Logo",
-            SupportedEffects: ["static", "breathing", "color-cycle"],
-            EffectParams: new Dictionary<string, EffectParamSupport>
-            {
-                ["static"] = new("rgb", false, true),
-                ["breathing"] = new("rgb", true, true),
-                ["color-cycle"] = new("none", true, true),
-            },
-            BrightnessSteps: 4);
+
+        public FakeNativeDevice(string[]? supportedEffects = null)
+        {
+            Capabilities = new DeviceCapabilities(
+                HwCapability.None,
+                1,
+                DeviceFormFactor.Logo,
+                IsBuiltIn: true,
+                SupportsLayers: true,
+                SupportsMask: false,
+                DefaultName: "Fake Logo",
+                SupportedEffects: supportedEffects ?? ["static", "breathing", "color-cycle"],
+                EffectParams: new Dictionary<string, EffectParamSupport>
+                {
+                    ["static"] = new("rgb", false, true),
+                    ["breathing"] = new("rgb", true, true),
+                    ["color-cycle"] = new("none", true, true),
+                },
+                BrightnessSteps: 4);
+        }
+
+        public DeviceCapabilities Capabilities { get; }
         public IFirmwareController? Firmware => null;
         public bool FailApply { get; set; }
         public List<NativeEffectRequest> Applied { get; } = [];
@@ -234,6 +469,8 @@ public sealed class NativeEffectRuntimeTests
         public int SubmitCalls => Volatile.Read(ref _submitCalls);
         public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
         public bool Faulted { get { lock (_gate) return _faulted; } }
+        public int AppliedCount { get { lock (_gate) return Applied.Count; } }
+        public NativeEffectRequest LastApplied { get { lock (_gate) return Applied[^1]; } }
 
         public bool BeginSoftwareStreaming()
         {
