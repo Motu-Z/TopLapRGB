@@ -681,21 +681,18 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         lock (_gate)
         {
             if (_disposed) return false;
-            _software = false;
             if (_faulted) return false;
             if (IsChannelAbandoned)
             {
                 FaultLocked();
                 return false;
             }
-            bool ok = HandBackToFirmwareLocked();
-            if (ok)
-            {
-                TongfangModeMarker.Clear();
-                _controlState = DeviceControlState.FirmwareActive;
-                _forceFullFrame = true;
-            }
-            return ok;
+            if (!HandBackToFirmwareLocked()) return false;
+            _software = false;
+            TongfangModeMarker.Clear();
+            _controlState = DeviceControlState.FirmwareActive;
+            _forceFullFrame = true;
+            return true;
         }
     }
 
@@ -743,7 +740,6 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         lock (_gate)
         {
             if (_disposed) return false;
-            _software = false;
             if (IsChannelAbandoned)
             {
                 FaultLocked();
@@ -757,6 +753,8 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
             else
                 writes = FirmwareCodec.BuildEffectWrites(FallbackNativeEffect(), Brightness(), 5, 0, null, persist: false, _firmwareVersion, _featureReportLength, _outputReportLength);
             if (!WriteAll(writes, ignoreFault: true)) return false;
+            _software = false;
+            _faulted = false;
             TongfangModeMarker.Clear();
             _controlState = DeviceControlState.FirmwareActive;
             _forceFullFrame = true;

@@ -957,6 +957,46 @@ public class TongfangDeviceTests
     }
 
     [Fact]
+    public void Keyboard_HandBack_ValidationFailure_KeepsStreamingStateForRetry()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 });
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 51, 5, 25, 8, 2, 0 });
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 51, 5, 25, 8, 2, 0 });
+        Assert.False(keyboard.HandBackToFirmware());
+        Assert.False(keyboard.Faulted);
+        Assert.True(keyboard.SoftwareStreaming);
+
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 2, 5, 25, 8, 2, 0 });
+        Assert.True(keyboard.HandBackToFirmware());
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Equal("fw-2", keyboard.State.ActivePreset);
+    }
+
+    [Fact]
+    public void Keyboard_HandBackBestEffort_ClearsFaultedState()
+    {
+        using var marker = new TempMarkerScope();
+        var channel = TongfangTestData.Channel(firmware: 0x22, effect: 3);
+        channel.FeatureResponses.Enqueue(new byte[] { 0, 0x88, 2, 3, 5, 25, 8, 2, 0 });
+        using var result = TongfangProbe.Probe(TongfangTestData.Channels(), null, null, _ => channel);
+        var keyboard = result.Keyboard!;
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        channel.FailWrites = true;
+        Assert.False(keyboard.WriteSoftwareFrame(TongfangTestData.Frame()));
+        Assert.True(keyboard.Faulted);
+        channel.FailWrites = false;
+        Assert.True(keyboard.HandBackBestEffort());
+        Assert.False(keyboard.Faulted);
+        Assert.False(keyboard.SoftwareStreaming);
+    }
+
+    [Fact]
     public void Keyboard_WriteFailureReadbackSoftwareMarker_RestoresSoftwareState()
     {
         using var marker = new TempMarkerScope();

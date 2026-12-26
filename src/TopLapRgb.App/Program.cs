@@ -362,22 +362,30 @@ internal static class Program
         hotkeys = server.Runtime.GetHotkeys();
 
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        object handBackGate = new();
         void HandBackNow()
         {
-            ILightingDevice[] snapshot;
-            lock (activeDevicesGate) snapshot = activeDevices.ToArray();
-            foreach (var current in snapshot)
+            lock (handBackGate)
             {
-                try
+                ILightingDevice[] snapshot;
+                lock (activeDevicesGate) snapshot = activeDevices.ToArray();
+                foreach (var current in snapshot)
                 {
-                    if (current.SoftwareStreaming || current.Faulted)
+                    bool needsHandBack = current.SoftwareStreaming || current.Faulted
+                        || current is IDeviceIdleControl { IsIdleSleeping: true };
+                    if (!needsHandBack) continue;
+                    try
                     {
-                        if (!current.HandBackToFirmware())
-                            current.HandBackBestEffort();
+                        bool handed = current.HandBackToFirmware() || current.HandBackBestEffort();
+                        if (!handed && !current.Faulted) handed = current.HandBackToFirmware();
+                        if (!handed) AppLog.Error("[退出交还] 固件接管未确认：" + current.DriverId);
                     }
-                }
-                catch
-                {
+                    catch (Exception ex)
+                    {
+                        AppLog.Error("[退出交还] 异常：" + ex.GetType().Name + " " + ex.Message);
+                        try { current.HandBackBestEffort(); }
+                        catch { }
+                    }
                 }
             }
         }
