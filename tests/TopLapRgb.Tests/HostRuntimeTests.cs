@@ -2132,6 +2132,30 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Server_StateIncludesUnadaptedDevices()
+    {
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            UnadaptedDevices = () => [new UnadaptedHidDevice("HID Keyboard", 0x1234, 0x5678)],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        using var req = new HttpRequestMessage(HttpMethod.Get, server.Url + "/api/state");
+        req.Headers.Add("X-Token", "test-token");
+        using var resp = await http.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var item = Assert.Single(doc.RootElement.GetProperty("unadaptedDevices").EnumerateArray());
+        Assert.Equal("HID Keyboard", item.GetProperty("name").GetString());
+        Assert.Equal("1234", item.GetProperty("vendorId").GetString());
+        Assert.Equal("5678", item.GetProperty("productId").GetString());
+        await server.StopAsync();
+    }
+
+    [Fact]
     public async Task Server_PostState_RemovedAndGlobalRejectsOversizedBody()
     {
         var layout = TestLayouts.Generic();
@@ -4923,5 +4947,93 @@ public class HostRuntimeTests
         }
 
         public void Sample(Span<RgbColor> grid) => grid.Clear();
+    }
+    [Fact]
+    public async Task Runtime_StopAsync_HandsBackWhenDeviceIdleSleeping()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var device = new FakeRecoveryLightingDevice();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(StaticLayerState(30, 1), layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.IsIdleSleeping, 4000));
+        Assert.False(device.SoftwareStreaming);
+        await runtime.StopAsync();
+        Assert.True(device.HandBackCalls >= 1);
+        Assert.False(device.IsIdleSleeping);
+    }
+
+    [Fact]
+    public async Task Runtime_StopAsync_WhenHandBackFails_FallsBackToBestEffort()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        keyboard.FailHandBack = true;
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        await runtime.StopAsync();
+        Assert.True(keyboard.HandBackCalls >= 1);
+        Assert.Equal(1, keyboard.HandBackBestEffortCalls);
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Contains(Snapshot(logs), l => l.Contains("常规交还未通过"));
+        Assert.DoesNotContain(Snapshot(logs), l => l.Contains("交还固件失败"));
+    }
+
+    [Fact]
+    public async Task Runtime_SlowHardwareWrite_KeepsRenderCadence()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        keyboard.SubmitDelayMs = 80;
+        var layout = TestLayouts.Generic();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(layout, WaveLayerState(30, 0), keyboard, () => true, logs);
+        int frames = 0;
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        int start = Volatile.Read(ref frames);
+        await Task.Delay(1000);
+        int count = Volatile.Read(ref frames) - start;
+        Assert.InRange(count, 24, 34);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_SlowFrame_ReportsRenderCauseWithRateLimit()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        var layout = TestLayouts.Generic();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(layout, WaveLayerState(30, 0), keyboard, () => true, logs);
+        int callbacks = 0;
+        runtime.FrameRendered += (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref callbacks) <= 3) Thread.Sleep(110);
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => Snapshot(logs).Any(l => l.Contains("帧间隔异常")), 4000));
+        await Task.Delay(300);
+        var slowLogs = Snapshot(logs).Where(l => l.Contains("帧间隔异常")).ToArray();
+        Assert.Single(slowLogs);
+        Assert.Contains("渲染耗时高", slowLogs[0]);
+        Assert.Contains("唤醒迟到=", slowLogs[0]);
+        Assert.Contains("上帧耗时=", slowLogs[0]);
+        Assert.Contains("取帧延迟=", slowLogs[0]);
+        await runtime.StopAsync();
     }
 }

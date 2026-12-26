@@ -61,7 +61,9 @@ public sealed record RuntimeDeviceView(
     DeviceCapabilities Capabilities,
     KeyboardLayout Layout,
     IFirmwareController Firmware,
-    DeviceLightingState State);
+    DeviceLightingState State,
+    string? NativeColor,
+    string? NativeEffect);
 
 public sealed record RuntimeDeviceStateChange(string DeviceKey, bool Attached, bool Faulted, string Reason);
 
@@ -112,7 +114,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         public bool HasSubmittedFrame;
         public NativeEffectRequest? LastNativeRequest;
         public double LastSubmitTime;
-        public bool HwPending;
+        public int HwPending;
+        public readonly object IoGate = new();
+        public SlotOutputPump? Pump;
+        public int OutputEpoch;
         public int LastHardwareEpoch;
         public bool ForceFrame;
         public bool HasLastFrame;
@@ -160,7 +165,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly CancellationTokenSource? _persistCts;
     private readonly object _gate = new(); // 仅内存态：状态文档、槽位列表、引擎、帧调度标志
     private readonly object _calibrationFlashGate = new();
-    private readonly SemaphoreSlim _wake = new(0, 1);
+    private readonly PrecisionWaiter _wake = new();
     private readonly CancellationTokenSource _loopCts = new();
     private readonly FrameBudgetSampler _frameBudget = new();
     private readonly PowerStateDebouncer _powerDebounce = new(8.0);
@@ -178,7 +183,14 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private bool _discoveryRunning; // _gate
     private string? _discoveryPath; // _gate
     private Task? _discoveryTask; // _gate
-    private Task? _loopTask;
+    private Thread? _loopThread;
+    private volatile bool _started;
+    private const long SlowFrameReportMinIntervalMs = 5000;
+    private double _lastWakeLateMs;
+    private double _lastRenderStartMs;
+    private double _lastFrameWorkMs;
+    private long _lastSlowFrameReportMs;
+    private int _slowFrameSuppressed;
     private double _nextFrame; // _gate
     private volatile bool _hardwareSuspended; // 由全局生命周��方法在 _gate 内设置；硬件路径只读
     private int _frameNowRequested;
@@ -301,6 +313,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     public event Action? ExternalControlDetected;
     public event Action<int>? DevicesChanged;
     public event Action<RuntimeDeviceStateChange>? DeviceStateChanged;
+    /// <summary>原厂直控设备实际下发请求变化（deviceKey, #rrggbb, 效果 id）。</summary>
+    public event Action<string, string, string?>? NativeRequestChanged;
     public event Action<string>? Log;
 
     public bool HardwareAttached
@@ -387,12 +401,19 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             bool faulted;
             DeviceCapabilities capabilities;
             string driverId;
+            string? nativeColor = null;
+            string? nativeEffect = null;
             lock (s.Slot.HwGate)
             {
                 attached = s.Slot.Device != null;
                 faulted = s.Slot.Faulted;
                 capabilities = s.Slot.Capabilities;
                 driverId = s.Slot.DriverId;
+                if (s.Slot.Device is INativeEffectDevice && s.Slot.LastNativeRequest is { } native)
+                {
+                    nativeColor = native.Color;
+                    nativeEffect = native.Effect;
+                }
             }
             views.Add(new RuntimeDeviceView(
                 s.Index,
@@ -404,7 +425,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 capabilities,
                 s.Layout,
                 s.Firmware,
-                s.State));
+                s.State,
+                nativeColor,
+                nativeEffect));
         }
         return views;
     }
@@ -453,6 +476,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         slot.LastLinearFrame = new LinearRgba[count];
         slot.HwFrame = new LinearRgba[count];
         slot.LastSubmittedFrame = new LinearRgba[count];
+        slot.Pump = new SlotOutputPump(this, slot);
         return slot;
     }
 
@@ -902,6 +926,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     public void Start()
     {
+        ProcessScheduling.DisablePowerThrottling();
         if (_rawInput != null)
         {
             _rawInput.KeyChanged += OnRawKeyChanged;
@@ -914,7 +939,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             BeginWakeFadeAllLocked();
         }
         StartHotkeys();
-        _loopTask = Task.Run(() => FrameLoopAsync(_loopCts.Token));
+        _started = true;
+        StartSlotPumps();
+        _loopThread = new Thread(() => FrameLoop(_loopCts.Token))
+        {
+            IsBackground = true,
+            Name = "TopLapRgb.FrameLoop",
+            Priority = ThreadPriority.AboveNormal,
+        };
+        _loopThread.Start();
         bool hasHardware = false;
         foreach (var slot in slots)
         {
@@ -1413,6 +1446,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     {
         List<string>? reports = null;
         DeviceSlot? replaced = null;
+        DeviceSlot? attached = null;
         bool topologyChanged = false;
         lock (_gate)
         {
@@ -1434,6 +1468,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 existing = CreateSlotForAttachLocked(device, layout, leaseWarning);
                 _slots.Add(existing);
+                attached = existing;
                 existing.State = AssignStateLocked(existing);
                 EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(existing);
@@ -1462,7 +1497,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 old.HardwareGeneration++;
                 InvalidateSubmittedFrameLocked(old);
                 old.HardwareEpoch++;
-                old.HwPending = false;
+                Interlocked.Increment(ref old.OutputEpoch);
+                old.Pump?.DiscardPending();
                 ResizeSlotBuffersLocked(old);
             }
             lock (_gate)
@@ -1475,6 +1511,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 BeginWakeFadeLocked(old);
             }
         }
+        if (attached != null && _started) attached.Pump?.Start();
         FlushReports(reports);
         int? epoch = null;
         if (topologyChanged)
@@ -1541,11 +1578,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _stopping = true;
         }
         _loopCts.Cancel();
-        if (_loopTask != null)
+        _wake.Wake();
+        if (_loopThread != null)
         {
-            try { await _loopTask.ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+            try { _loopThread.Join(3000); }
+            catch { }
         }
+        StopSlotPumps();
         if (_rawInput != null)
         {
             _rawInput.KeyChanged -= OnRawKeyChanged;
@@ -1581,21 +1620,24 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
 
-    private async Task FrameLoopAsync(CancellationToken token)
+    private void FrameLoop(CancellationToken token)
     {
+        using var registration = token.Register(() => _wake.Wake());
         double nextPoll = 0;
         try
         {
             while (!token.IsCancellationRequested)
             {
                 if (!RunCycle(ref nextPoll, out double delaySeconds)) break;
-                int delayMs = (int)Math.Ceiling(delaySeconds * 1000);
-                if (delayMs < 1) delayMs = 1;
-                await _wake.WaitAsync(delayMs, token).ConfigureAwait(false);
+                if (token.IsCancellationRequested) break;
+                double expectedWakeAt = _clock.Elapsed.TotalSeconds + delaySeconds;
+                if (!_wake.Wait(TimeSpan.FromSeconds(delaySeconds), token)) break;
+                _lastWakeLateMs = Math.Max(0.0, (_clock.Elapsed.TotalSeconds - expectedWakeAt) * 1000.0);
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
+            Report("帧循环异常：" + ex.GetType().Name + " " + ex.Message);
         }
         finally
         {
@@ -1661,8 +1703,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             now = _clock.Elapsed.TotalSeconds;
             if (powerEdge) NotifyDevicePowerSourceChanged();
-            RunDeviceMaintenance();
-            now = _clock.Elapsed.TotalSeconds;
         }
 
         bool demand = _frameDemand == null || _frameDemand();
@@ -1686,11 +1726,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         bool[] submit = new bool[slots.Length];
         bool[] emit = new bool[slots.Length];
         bool[] enterIdleSleep = new bool[slots.Length];
-        bool[] wokeFromIdle = new bool[slots.Length];
         double[] wakeIdleLevels = new double[slots.Length];
         double frameStartMs = 0;
         double frameMs = 0;
         double minSubmitInterval = 0.1;
+        double frameIntervalMs = 0;
         int frameEpoch = 0;
         bool rendered = false;
         bool recorded = false;
@@ -1703,6 +1743,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 _nextFrame = 0;
                 _forceFrameAll = true;
+                _lastRenderStartMs = 0;
             }
             bool demandEdge = demand && !_demandActive;
             _demandActive = demand;
@@ -1710,10 +1751,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             bool activeSoftware = _document.Global.RunMode == RunMode.ActiveSoftware;
             int fps = slots.Length > 0 ? slots[0].Engine.EffectiveFpsAt(now) : 15;
             minSubmitInterval = 1.0 / Math.Max(1, fps);
+            frameIntervalMs = minSubmitInterval * 1000.0;
             if (!hasSink && !hasHardwareOutput)
             {
                 _nextFrame = 0;
-                foreach (var slot in slots) slot.HwPending = false;
+                _lastRenderStartMs = 0;
+                foreach (var slot in slots) slot.Pump?.DiscardPending();
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                 return true;
             }
@@ -1728,13 +1771,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     idleToggled = true;
                     _idleSnapshot = CloneDocumentLocked();
                     _nextFrame = 0;
+                    _lastRenderStartMs = 0;
                 }
                 else
                 {
                     bool anyPending = false;
-                    foreach (var slot in slots) anyPending |= slot.HwPending;
+                    foreach (var slot in slots) anyPending |= Volatile.Read(ref slot.HwPending) != 0;
                     if (!anyPending && _idleSettled)
                     {
+                        _lastRenderStartMs = 0;
                         delaySeconds = ComputeDelay(now, nextPoll, pollOnly: true);
                         return true;
                     }
@@ -1746,10 +1791,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 _idleSettled = false;
                 idleToggled = true;
                 for (int i = 0; i < slots.Length; i++)
-                {
-                    wokeFromIdle[i] = true;
                     wakeIdleLevels[i] = slots[i].Engine.LastIdleLevel;
-                }
                 var snapshot = _idleSnapshot;
                 _idleSnapshot = null;
                 if (snapshot != null)
@@ -1760,6 +1802,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 }
                 for (int i = 0; i < slots.Length; i++) slots[i].Engine.BeginWakeFade(now, wakeIdleLevels[i]);
                 _nextFrame = 0;
+                _lastRenderStartMs = 0;
+                _forceFrameAll = true;
             }
             if (_nextFrame > 0 && now < _nextFrame)
             {
@@ -1806,14 +1850,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 bool hardwareForced = hwOut && (!slot.SoftwareOutput || slot.HardwareEpoch != slot.LastHardwareEpoch);
                 bool forced = _forceFrameAll || slot.ForceFrame || hardwareForced;
                 slot.ForceFrame = false;
-                if (!hwOut) slot.HwPending = false;
+                if (!hwOut) slot.Pump?.DiscardPending();
                 if (changed || forced)
                 {
                     if (hwOut)
                     {
                         if (slot.State.Enabled) slot.LinearFrame.AsSpan().CopyTo(slot.HwFrame);
                         else slot.HwFrame.AsSpan().Clear();
-                        slot.HwPending = true;
                         slot.LastHardwareEpoch = slot.HardwareEpoch;
                     }
                     submit[i] = hwOut;
@@ -1827,7 +1870,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             if (idleOff && !idleFadeActive) _idleSettled = true;
             _forceFrameAll = false;
-            delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
         }
 
         if (idleToggled)
@@ -1840,17 +1882,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             if (enterIdleSleep[i] && slots[i].Device is IDeviceIdleControl idleControl && !calibrationActive)
             {
-                if (TryEnterDeviceIdleSleep(slots[i], idleControl))
-                {
-                    slots[i].HwPending = false;
-                    submit[i] = false;
-                }
-                else
-                {
-                    submit[i] = slots[i].HwPending;
-                }
+                if (TryEnterDeviceIdleSleep(slots[i], idleControl)) submit[i] = false;
             }
-            if (wokeFromIdle[i]) WakeDeviceFromIdle(slots[i]);
         }
 
         if (_calibration.CheckTimeout(out var expiredCal) && expiredCal != null)
@@ -1868,16 +1901,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             for (int i = 0; i < slots.Length; i++)
             {
                 submit[i] = false;
-                slots[i].HwPending = false;
+                slots[i].Pump?.DiscardPending();
             }
         }
 
         for (int i = 0; i < slots.Length; i++)
         {
-            if (submit[i] || slots[i].HwPending)
-            {
-                if (SubmitHardware(slots[i], minSubmitInterval)) slots[i].HwPending = false;
-            }
+            if (submit[i]) PostHardwareFrame(slots[i], minSubmitInterval);
         }
         DrainDeviceStateEvents();
         if (recorded) frameMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
@@ -1895,7 +1925,46 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             string? budgetReport = _frameBudget.TakeReport(now, force: false);
             if (budgetReport != null) Report(budgetReport);
         }
+        if (rendered && recorded)
+        {
+            double workMs = _clock.Elapsed.TotalMilliseconds - frameStartMs;
+            double gapMs = _lastRenderStartMs > 0 ? frameStartMs - _lastRenderStartMs : 0;
+            bool hadPreviousFrame = _lastRenderStartMs > 0;
+            _lastRenderStartMs = frameStartMs;
+            if (hadPreviousFrame && gapMs > frameIntervalMs * 2.0)
+                ReportSlowFrame(gapMs, frameIntervalMs, _lastFrameWorkMs, slots);
+            _lastFrameWorkMs = workMs;
+        }
+        double endNow = _clock.Elapsed.TotalSeconds;
+        lock (_gate) delaySeconds = ComputeDelay(endNow, nextPoll, pollOnly: false);
         return true;
+    }
+
+    private void ReportSlowFrame(double gapMs, double intervalMs, double renderMs, DeviceSlot[] slots)
+    {
+        long nowMs = Environment.TickCount64;
+        if (nowMs - _lastSlowFrameReportMs < SlowFrameReportMinIntervalMs)
+        {
+            _slowFrameSuppressed++;
+            return;
+        }
+        _lastSlowFrameReportMs = nowMs;
+        int suppressed = _slowFrameSuppressed;
+        _slowFrameSuppressed = 0;
+        int pendingSlots = 0;
+        int maxPickupLagMs = 0;
+        foreach (var slot in slots)
+        {
+            if (Volatile.Read(ref slot.HwPending) != 0) pendingSlots++;
+            int lag = slot.Pump?.LastPickupLagMs ?? 0;
+            if (lag > maxPickupLagMs) maxPickupLagMs = lag;
+        }
+        string cause = renderMs > intervalMs && renderMs >= _lastWakeLateMs ? "渲染耗时高"
+            : pendingSlots > 0 || maxPickupLagMs > (int)intervalMs ? "输出队列积压"
+            : "唤醒晚了";
+        string message = $"帧间隔异常（{cause}）：间隔={gapMs:F1}ms 目标={intervalMs:F1}ms 唤醒迟到={_lastWakeLateMs:F1}ms 上帧耗时={renderMs:F1}ms 输出待写={pendingSlots} 取帧延迟={maxPickupLagMs}ms";
+        if (suppressed > 0) message += $" 另抑制={suppressed}帧";
+        Report(message);
     }
 
     private void BeginSignalFrameLocked()

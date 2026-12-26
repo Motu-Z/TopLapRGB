@@ -1,4 +1,4 @@
-﻿using TopLapRgb.Core;
+using TopLapRgb.Core;
 
 namespace TopLapRgb.Tests;
 
@@ -12,6 +12,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
     private int _reenterCalls;
     private int _stopCalls;
     private int _handBackCalls;
+    private int _handBackBestEffortCalls;
     private int _submitCalls;
     private int _saveCalls;
     private int _disposeCalls;
@@ -29,6 +30,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
     public IFirmwareController? Firmware { get; set; }
     public bool FailWrites { get; set; }
     public bool FailHandBack { get; set; }
+    public bool FailBestEffort { get; set; }
     public bool FailSave { get; set; }
     public int SubmitDelayMs { get; set; }
     public ManualResetEventSlim WriteEntered { get; } = new(false);
@@ -40,6 +42,7 @@ internal sealed class FakeLightingDevice : ILightingDevice
     public int ReenterCalls => Volatile.Read(ref _reenterCalls);
     public int StopCalls => Volatile.Read(ref _stopCalls);
     public int HandBackCalls => Volatile.Read(ref _handBackCalls);
+    public int HandBackBestEffortCalls => Volatile.Read(ref _handBackBestEffortCalls);
     public int SubmitCalls => Volatile.Read(ref _submitCalls);
     public int SaveCalls => Volatile.Read(ref _saveCalls);
     public int DisposeCalls => Volatile.Read(ref _disposeCalls);
@@ -86,6 +89,17 @@ internal sealed class FakeLightingDevice : ILightingDevice
         lock (_gate)
         {
             if (FailHandBack) return false;
+            _streaming = false;
+            return true;
+        }
+    }
+
+    public bool HandBackBestEffort()
+    {
+        Interlocked.Increment(ref _handBackBestEffortCalls);
+        lock (_gate)
+        {
+            if (FailBestEffort) return false;
             _streaming = false;
             return true;
         }
@@ -254,6 +268,7 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     private int _submitCalls;
     private int _exitIdleCalls;
     private int _enterIdleCalls;
+    private int _handBackCalls;
     private int _rawWrites;
     private int _applyOverrideCalls;
     private IReadOnlyDictionary<string, int> _overrides = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -268,6 +283,7 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     public int SubmitCalls => Volatile.Read(ref _submitCalls);
     public int ExitIdleCalls => Volatile.Read(ref _exitIdleCalls);
     public int EnterIdleCalls => Volatile.Read(ref _enterIdleCalls);
+    public int HandBackCalls => Volatile.Read(ref _handBackCalls);
     public int RawWrites => Volatile.Read(ref _rawWrites);
     public int ApplyOverrideCalls => Volatile.Read(ref _applyOverrideCalls);
     public IReadOnlyDictionary<string, int> LastOverrides => _overrides;
@@ -297,7 +313,12 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
 
     public bool HandBackToFirmware()
     {
-        StopSoftwareStreaming();
+        Interlocked.Increment(ref _handBackCalls);
+        lock (_gate)
+        {
+            _idleSleeping = false;
+            _streaming = false;
+        }
         return true;
     }
 

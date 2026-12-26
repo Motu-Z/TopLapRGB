@@ -311,7 +311,10 @@ public sealed partial class TopLapRgbRuntime
                 if (_hardwareOutputEnabled && slot.Device != null && slot.Device.SoftwareStreaming
                     && !_hardwareSuspended && !slot.Faulted)
                 {
-                    if (!slot.Device.ReenterSoftwareStreaming())
+                    BumpOutputEpochLocked(slot);
+                    bool reentered;
+                    lock (slot.IoGate) reentered = slot.Device.ReenterSoftwareStreaming();
+                    if (!reentered)
                     {
                         if (slot.Device.Faulted) StopHardwareWithoutHandBackLocked(slot, ref reports);
                         else AddReport(ref reports, "ACPI 热键后重进软件流失败");

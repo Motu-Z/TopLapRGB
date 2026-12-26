@@ -112,7 +112,18 @@ public sealed partial class TopLapRgbRuntime
                 error = "硬件输出已隔离，无法启动校准";
                 return false;
             }
-            if (target.Device == null || (!target.Device.SoftwareStreaming && !target.Device.BeginSoftwareStreaming()))
+            if (target.Device == null)
+            {
+                snapshot = null;
+                status = CalibrationOperationStatus.BeginFailed;
+                error = "进入软件灯效模式失败，无法启动校准";
+                return false;
+            }
+            BumpOutputEpochLocked(target);
+            bool streaming;
+            lock (target.IoGate)
+                streaming = target.Device.SoftwareStreaming || target.Device.BeginSoftwareStreaming();
+            if (!streaming)
             {
                 snapshot = null;
                 status = CalibrationOperationStatus.BeginFailed;
@@ -593,8 +604,11 @@ public sealed partial class TopLapRgbRuntime
             var frame = KeyCalibrationSession.BuildColorCheckFrame(slot.CalibrationLayout);
             lock (slot.HwGate)
             {
-                if (slot.Device != null && slot.Device.SoftwareStreaming)
-                    slot.Device.SubmitFrame(frame);
+                lock (slot.IoGate)
+                {
+                    if (slot.Device != null && slot.Device.SoftwareStreaming)
+                        slot.Device.SubmitFrame(frame);
+                }
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.Sweep)
@@ -602,8 +616,11 @@ public sealed partial class TopLapRgbRuntime
             var rawFrame = _calibration.BuildCurrentRawSweepFrame();
             lock (slot.HwGate)
             {
-                if (slot.Device is IRawSlotTestable raw)
-                    raw.TryWriteRawSlotFrame(rawFrame);
+                lock (slot.IoGate)
+                {
+                    if (slot.Device is IRawSlotTestable raw)
+                        raw.TryWriteRawSlotFrame(rawFrame);
+                }
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.Verify)
@@ -611,8 +628,11 @@ public sealed partial class TopLapRgbRuntime
             var rawFrame = _calibration.BuildCurrentRawVerifyFrame();
             lock (slot.HwGate)
             {
-                if (slot.Device is IRawSlotTestable raw)
-                    raw.TryWriteRawSlotFrame(rawFrame);
+                lock (slot.IoGate)
+                {
+                    if (slot.Device is IRawSlotTestable raw)
+                        raw.TryWriteRawSlotFrame(rawFrame);
+                }
             }
         }
         else if (snapshot.Phase == KeyCalibrationPhase.UnlitCapture)
@@ -641,14 +661,20 @@ public sealed partial class TopLapRgbRuntime
                     lock (slot.HwGate)
                     {
                         if (!IsCalibrationWriteValid(generation)) return;
-                        if (slot.Device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
+                        lock (slot.IoGate)
+                        {
+                            if (slot.Device is IRawSlotTestable r1) r1.TryWriteRawSlotFrame(off);
+                        }
                     }
                     Thread.Sleep(140);
                     if (!IsCalibrationWriteValid(generation)) return;
                     lock (slot.HwGate)
                     {
                         if (!IsCalibrationWriteValid(generation)) return;
-                        if (slot.Device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                        lock (slot.IoGate)
+                        {
+                            if (slot.Device is IRawSlotTestable r2) r2.TryWriteRawSlotFrame(lit);
+                        }
                     }
                     Thread.Sleep(140);
                 }
@@ -662,8 +688,11 @@ public sealed partial class TopLapRgbRuntime
         if (slot == null) return;
         lock (slot.HwGate)
         {
-            if (slot.Device is IRawSlotTestable raw)
-                raw.TryWriteRawSlotFrame(new byte[raw.RawFrameSize]);
+            lock (slot.IoGate)
+            {
+                if (slot.Device is IRawSlotTestable raw)
+                    raw.TryWriteRawSlotFrame(new byte[raw.RawFrameSize]);
+            }
         }
     }
 
