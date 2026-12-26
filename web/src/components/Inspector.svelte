@@ -1,6 +1,6 @@
 <script lang="ts">
-  import CustomSelect from './CustomSelect.svelte';
   import ColorField from './ColorField.svelte';
+  import ParamRow from './ParamRow.svelte';
   import {
     BLEND_MODES,
     CUSTOM_ZONE_MAX,
@@ -8,47 +8,19 @@
     canonicalZoneLabel,
     filterSchemaForCap,
     fmtNum,
-    formatSliderValue,
     isCustomPaintLayer,
     isSimplifiedCaps,
-    PALETTE_FALLBACK,
-    PALETTE_MAX,
-    PALETTE_MIN,
     paramVisible,
+    pctFill,
   } from '../lib/meta';
-  import { effectDefaultsPalette, parsePalette } from '../lib/effects';
+  import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
   import { store } from '../lib/store.svelte';
-  import type { LayerState, ParamDef } from '../lib/types';
-
-  const PRESET_COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00b7ff', '#5856d6', '#b14dff'];
-  const PRESET_RGB = PRESET_COLORS.map((hex) => ({
-    hex,
-    rgb: [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)] as const,
-  }));
-
-  // 原厂按最近预置色匹配，高亮也取最近色。
-  function nearestPresetColor(value: string): string {
-    const m = /^#?([0-9a-f]{6})/i.exec((value || '').trim());
-    if (!m) return '';
-    const r = parseInt(m[1].slice(0, 2), 16);
-    const g = parseInt(m[1].slice(2, 4), 16);
-    const b = parseInt(m[1].slice(4, 6), 16);
-    let best = '';
-    let bestDist = Infinity;
-    for (const s of PRESET_RGB) {
-      const dr = r - s.rgb[0], dg = g - s.rgb[1], db = b - s.rgb[2];
-      const dist = dr * dr + dg * dg + db * db;
-      if (dist < bestDist) { bestDist = dist; best = s.hex; }
-    }
-    return best;
-  }
+  import type { ParamDef } from '../lib/types';
 
   let newZoneName = $state('');
 
   const dev = $derived(store.active);
   const caps = $derived(dev?.capabilities ?? null);
-  const multi = $derived(store.devices.length > 1);
-  const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const linked = $derived(store.activeLinked);
   const primary = $derived(store.primary);
   const layer = $derived(store.selectedLayer);
@@ -59,13 +31,6 @@
     const v = parseFloat(String(layer?.params?.['speed'] ?? '0.5'));
     return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
   });
-  const briSteps = $derived(caps?.brightnessSteps ?? null);
-  const briStepPercents = $derived.by(() => {
-    const n = briSteps;
-    if (n == null || n <= 0) return [];
-    return Array.from({ length: n + 1 }, (_, i) => Math.round((i / n) * 100));
-  });
-  const briSliderStep = $derived(briSteps && briSteps > 0 ? Math.round(100 / briSteps) : 1);
   const fx = $derived(store.effectOf(layer?.fxId));
   const schema = $derived(filterSchemaForCap(fx, caps?.primary));
   function allowedByCaps(p: ParamDef): boolean {
@@ -75,7 +40,8 @@
     if (p.key === 'direction' && activeFxSupport.direction === false) return false;
     return true;
   }
-  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
+  const motionDefs = $derived(schema.filter((p) => p.group === '动态' && p.key !== 'style' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
+  const styleDefs = $derived(schema.filter((p) => p.group === '动态' && p.key === 'style' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
   const colorDefs = $derived(schema.filter((p) => p.group === '色彩' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
   const otherDefs = $derived(schema.filter((p) => p.group !== '动态' && p.group !== '色彩' && paramVisible(p, layer?.params, schema) && allowedByCaps(p)));
   const showPaintTools = $derived(store.canEditActive && !!dev && dev.capabilities.formFactor === 'Keyboard' && isCustomPaintLayer(layer));
@@ -100,39 +66,10 @@
         ? store.t('roleMain')
         : store.t('roleOverlay')
   );
-  const pctStyle = (val: number, min: number, max: number) => `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
 
   function setParam(key: string, value: string) {
     if (!layer || !store.canEditActive) return;
     layer.params[key] = value;
-  }
-
-  function pickOption(def: ParamDef, opt: string) {
-    if (!layer || !store.canEditActive) return;
-    layer.params[def.key] = opt;
-  }
-
-  function updatePaletteColor(key: string, idx: number, hex: string) {
-    if (!layer || !store.canEditActive) return;
-    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
-    pal[idx] = hex;
-    layer.params[key] = pal.join(',');
-  }
-  function addPaletteColor(key: string, def: ParamDef) {
-    if (!layer || !store.canEditActive) return;
-    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
-    const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX));
-    if (pal.length >= max) return;
-    pal.push(PALETTE_FALLBACK[pal.length % PALETTE_FALLBACK.length]);
-    layer.params[key] = pal.join(',');
-  }
-  function delPaletteColor(key: string, idx: number, def: ParamDef) {
-    if (!layer || !store.canEditActive) return;
-    const pal = parsePalette(layer.params[key], effectDefaultsPalette(fx));
-    const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN));
-    if (pal.length <= min) return;
-    pal.splice(idx, 1);
-    layer.params[key] = pal.join(',');
   }
 
   function addZoneFromSelection() {
@@ -142,202 +79,19 @@
       store.showToast(`${store.t('zoneSavedPrefix')}${z.name}${store.t('zoneSavedSuffix')}`);
     }
   }
-
-  function sliderText(def: ParamDef, v: number): string {
-    return formatSliderValue(fx?.id, def, v, store.lang);
-  }
-
-  function setDeviceBri(v: number) {
-    if (!dev) return;
-    store.setDeviceBrightnessPercent(dev.deviceKey, v);
-  }
 </script>
-
-{#snippet paramRow(def: ParamDef, target: LayerState)}
-  {@const label = store.tt(def.label)}
-  {@const val = String(target.params[def.key] ?? def.default ?? '')}
-  {#if def.kind === 'enum'}
-    {@const opts = def.options || []}
-    {#if opts.length <= 4}
-      <div class="insp-row stack">
-        <span class="insp-label">{label}</span>
-        <div class="segmented" data-cols={opts.length}>
-          {#each opts as o}
-            <button type="button" class="seg-pill" class:is-current={val === o} onclick={() => pickOption(def, o)}>
-              {store.tt(o, fx?.id, def.key)}
-            </button>
-          {/each}
-        </div>
-      </div>
-    {:else}
-      <div class="insp-row stack">
-        <span class="insp-label">{label}</span>
-        <CustomSelect
-          compact
-          value={val}
-          disabled={!store.canEditActive}
-          ariaLabel={label}
-          options={opts.map((o) => ({ value: o, label: store.tt(o, fx?.id, def.key) }))}
-          onchange={(next) => pickOption(def, next)}
-        />
-      </div>
-    {/if}
-  {:else if def.kind === 'bool'}
-    <div class="insp-row">
-      <span class="insp-label">{label}</span>
-      <div class="insp-control">
-        <button type="button" class="md-switch" role="switch" aria-checked={val === 'true'} aria-label={label} onclick={() => setParam(def.key, val === 'true' ? 'false' : 'true')}></button>
-      </div>
-    </div>
-  {:else if def.kind === 'color'}
-    <div class="insp-row" class:stack={activeFxSupport?.color === 'preset' && def.key === 'color'}>
-      <span class="insp-label">
-        {#if activeFxSupport?.color === 'preset' && def.key === 'color'}{label}{store.t('inspPresetColorsSuffix')}{:else}{label}{/if}
-      </span>
-      <div class="insp-control">
-        {#if activeFxSupport?.color === 'preset' && def.key === 'color'}
-          {@const currentPreset = nearestPresetColor(val)}
-          <div class="preset-color-dots" role="group" aria-label={store.t('presetColors')}>
-            {#each PRESET_COLORS as c}
-              <button
-                type="button"
-                class="preset-color-dot"
-                class:is-current={currentPreset === c}
-                style={`background:${c}`}
-                aria-label={c}
-                aria-pressed={currentPreset === c}
-                onclick={() => setParam(def.key, c)}
-              ></button>
-            {/each}
-          </div>
-        {:else}
-          <ColorField value={val} alpha={def.key === 'bgColor'} label={label} onchange={(hex) => setParam(def.key, hex)} />
-        {/if}
-      </div>
-    </div>
-  {:else if def.kind === 'palette'}
-    {@const pal = parsePalette(val, effectDefaultsPalette(fx))}
-    {@const max = Math.min(PALETTE_MAX, Math.max(PALETTE_MIN, def.max ?? PALETTE_MAX))}
-    {@const min = Math.max(PALETTE_MIN, Math.min(PALETTE_MAX, def.min ?? PALETTE_MIN))}
-    <div class="insp-row stack">
-      {#if def.label !== '调色盘'}
-        <span class="insp-label">{label}</span>
-      {/if}
-      <div class="palette-row">
-        {#each pal as c, i}
-          <span class="swatch-chip">
-            <ColorField value={c} compact label={`${label} ${i + 1}`} onchange={(hex) => updatePaletteColor(def.key, i, hex)} />
-            {#if pal.length > min}
-              <button type="button" class="swatch-remove" aria-label={store.t('removeColor')} onclick={() => delPaletteColor(def.key, i, def)}>×</button>
-            {/if}
-          </span>
-        {/each}
-        {#if pal.length < max}
-          <button type="button" class="icon-btn" title={store.t('addColor')} aria-label={store.t('addColor')} onclick={() => addPaletteColor(def.key, def)}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-          </button>
-        {/if}
-      </div>
-    </div>
-  {:else}
-    {@const numV = parseFloat(val) || 0}
-    {@const min = def.min ?? 0}
-    {@const max = def.max ?? 100}
-    {@const step = def.step ?? 1}
-    <div class="insp-row">
-      <span class="insp-label">{label}</span>
-      <div class="slider-wrap">
-        <input type="range" class="md-slider" min={min} max={max} {step} value={numV} disabled={!store.canEditActive} style={pctStyle(numV, min, max)} oninput={(e) => setParam(def.key, (e.currentTarget as HTMLInputElement).value)} />
-        <span class="slider-val">{sliderText(def, numV)}</span>
-      </div>
-    </div>
-  {/if}
-{/snippet}
 
 <div class="card inspector">
   {#if dev}
-    <details class="insp-fold insp-dev-fold">
-      <summary>
-        <span class="insp-dev-name">{store.deviceLabel(dev)}</span>
-        {#if multi && devIsPrim}
-          <span class="dev-primary-badge">{store.t('devPrimary')}</span>
-        {:else if linked && primary}
-          <span class="insp-dev-state">{store.t('devFollow')}</span>
-        {/if}
-        <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>
-      </summary>
-      <div class="insp-fold-body">
-        {#if multi && !devIsPrim && !linked}
-          <div class="insp-head-actions">
-            <button type="button" class="insp-chip-btn" onclick={() => store.setDeviceSync(dev.deviceKey, 'linked')}>{store.t('devFollow')}</button>
-            <button type="button" class="insp-chip-btn" onclick={() => store.setPrimaryDevice(dev.deviceKey)}>{store.t('devSetPrimary')}</button>
-          </div>
-        {/if}
-
-        <div class="insp-row">
-          <span class="insp-label">{store.t('deviceEnabled')}</span>
-          <div class="insp-control">
-            <button type="button" class="md-switch" role="switch" aria-checked={dev.enabled} aria-label={store.t('deviceEnabled')} onclick={() => store.setDeviceEnabled(dev.deviceKey, !dev.enabled)}></button>
-          </div>
-        </div>
-
-        {#if briStepPercents.length === 5}
-          <div class="insp-row stack">
-            <span class="insp-label">{store.t('deviceBrightness')} <span class="aux-badge">{store.t('step4Badge')}</span></span>
-            <div class="segmented step-bri-seg" data-cols="5">
-              {#each briStepPercents as pct}
-                <button
-                  type="button"
-                  class="seg-pill"
-                  class:is-current={Math.round((dev.brightness * 100) / 25) * 25 === pct}
-                  disabled={!dev.enabled}
-                  onclick={() => setDeviceBri(pct)}
-                >{pct}%</button>
-              {/each}
-            </div>
-          </div>
-        {:else}
-          <div class="insp-row">
-            <span class="insp-label">{store.t('deviceBrightness')}</span>
-            <div class="slider-wrap">
-              <input
-                type="range"
-                class="md-slider"
-                min="0"
-                max="100"
-                step={briSliderStep}
-                value={store.deviceBrightnessPercent}
-                disabled={!dev.enabled}
-                style={pctStyle(store.deviceBrightnessPercent, 0, 100)}
-                oninput={(e) => setDeviceBri(Number((e.currentTarget as HTMLInputElement).value))}
-              />
-              <span class="slider-val">{store.deviceBrightnessPercent}%</span>
-            </div>
-          </div>
-        {/if}
-
-        {#if !dev.capabilities.supportsLayers}
-          <p class="aux-note">{store.t('auxDeviceNote')}</p>
-        {/if}
-      </div>
-    </details>
-
     {#if linked && primary}
-      <div class="linked-banner">
-        <span class="linked-banner-title">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1"/></svg>
-          <span>{store.t('followPrefix')}{store.deviceLabel(primary)}{store.t('followSuffix')}</span>
-        </span>
-        <div class="linked-banner-actions">
-          <button type="button" class="set-btn primary" onclick={() => store.selectDevice(primary.deviceKey)}>{store.t('devGoPrimary')}</button>
-          <button type="button" class="set-btn" onclick={() => store.setDeviceSync(dev.deviceKey, 'independent')}>{store.t('devUnlink')}</button>
-          <button type="button" class="set-btn" onclick={() => store.setPrimaryDevice(dev.deviceKey)}>{store.t('devSetPrimary')}</button>
-        </div>
+      <div class="insp-follow-note">
+        <span class="insp-follow-text">{store.t('inspFollowHint')}</span>
+        <button type="button" class="btn-text" onclick={() => store.setDeviceSync(dev.deviceKey, 'independent')}>{store.t('inspEditIndependently')}</button>
       </div>
     {/if}
 
     {#if layer}
-      <div class={!store.canEditActive ? 'insp-readonly' : ''}>
+      <div class="insp-body" class:insp-readonly={!store.canEditActive}>
         <div class="insp-head">
           <div>
             <h3 class="insp-title">{isNative ? store.nativeEffectLabel(layer.fxId) : fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}</h3>
@@ -376,7 +130,7 @@
               <div class="insp-row">
                 <span class="insp-label">{store.t('nativeSpeed')}</span>
                 <div class="slider-wrap">
-                  <input type="range" class="md-slider" min="0" max="1" step="0.05" value={nativeSpeed} disabled={!store.canEditActive} style={pctStyle(nativeSpeed, 0, 1)} oninput={(e) => setParam('speed', (e.currentTarget as HTMLInputElement).value)} />
+                  <input type="range" class="md-slider" min="0" max="1" step="0.05" value={nativeSpeed} disabled={!store.canEditActive} style={pctFill(nativeSpeed, 0, 1)} oninput={(e) => setParam('speed', (e.currentTarget as HTMLInputElement).value)} />
                   <span class="slider-val">{fmtNum(nativeSpeed, 0.05)}</span>
                 </div>
               </div>
@@ -387,27 +141,38 @@
           {#if motionDefs.length}
             <section class="insp-sec">
               <h4>{store.t('secMotion')}</h4>
-              {#each motionDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+              {#each motionDefs as def (def.key)}
+                <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+              {/each}
             </section>
           {/if}
-          {#if colorDefs.length}
+          {#if styleDefs.length || colorDefs.length}
             <section class="insp-sec">
-              <h4>{store.t('secColor')}</h4>
-              {#each colorDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+              {#each styleDefs as def (def.key)}
+                <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+              {/each}
+              {#if colorDefs.length}
+                <h4 class:has-top={styleDefs.length > 0}>{store.t('secColor')}</h4>
+                {#each colorDefs as def (def.key)}
+                  <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+                {/each}
+              {/if}
             </section>
           {/if}
         </div>
 
         {#if otherDefs.length}
-          <section class="insp-sec">
+          <section class="insp-sec span-full">
             <h4>{store.t('secOther')}</h4>
-            {#each otherDefs as def (def.key)}{@render paramRow(def, layer)}{/each}
+            {#each otherDefs as def (def.key)}
+              <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+            {/each}
           </section>
         {/if}
         {/if}
 
         {#if showPaintTools}
-          <section class="insp-sec">
+          <section class="insp-sec span-full">
             <h4>{store.t('secPaint')}</h4>
             <div class="paint-session-actions">
               {#if !store.paintSessionActive}
@@ -479,7 +244,7 @@
             <div class="insp-row" style="margin-top:10px">
               <span class="insp-label">{store.t('opacity')}</span>
               <div class="slider-wrap">
-                <input type="range" class="md-slider" min="0" max="100" step="1" value={layer?.opacity ?? 100} disabled={!store.canEditActive} style={pctStyle(layer?.opacity ?? 100, 0, 100)} oninput={(e) => { if (layer && store.canEditActive) layer.opacity = Number((e.currentTarget as HTMLInputElement).value); }} />
+                <input type="range" class="md-slider" min="0" max="100" step="1" value={layer?.opacity ?? 100} disabled={!store.canEditActive} style={pctFill(layer?.opacity ?? 100, 0, 100)} oninput={(e) => { if (layer && store.canEditActive) layer.opacity = Number((e.currentTarget as HTMLInputElement).value); }} />
                 <span class="slider-val">{layer?.opacity ?? 100}%</span>
               </div>
             </div>

@@ -12,7 +12,7 @@ import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
   DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
   HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
-  IdleBehavior, SyncMode, ThemePref, UIRunMode, ViewId, WireLayerState,
+  IdleBehavior, SyncMode, ThemePref, UIRunMode, UnadaptedDevice, ViewId, WireLayerState,
   QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
 const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'battery'];
@@ -55,6 +55,8 @@ interface DeviceUi {
   brightness: number;
   layers: LayerState[];
   selectedId: number;
+  nativeColor: string | null;
+  nativeEffect: string | null;
 }
 
 const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
@@ -66,6 +68,7 @@ const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
 const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
 const PRESET_KEY = 'tlr.presets';
+export const AUX_VIEW_KEY = '__aux__';
 const PRESET_BAK_KEY = 'tlr.presets.bak';
 const PAINT_PRESETS_KEY = 'tlr.paintPresets';
 const SKIP_KEY = 'tlr.skipHome';
@@ -301,6 +304,7 @@ class AppStore {
   idleBehavior = $state<IdleBehavior>('Blackout');
   _masterBrightness = $state(100);
   primaryDeviceKey = $state<string | null>(null);
+  unadaptedDevices = $state<UnadaptedDevice[]>([]);
   syncCanvasAspect = $state(16 / 9);
   powerEnv = $state<PowerEnv>('AC');
   targetFps = $state(15);
@@ -345,8 +349,16 @@ class AppStore {
   private pendingGlobalJson = '';
   private pendingDeviceJsons = new Map<string, string>();
 
+  get keyboards(): DeviceUi[] {
+    return this.devices.filter((d) => d.capabilities.formFactor === 'Keyboard');
+  }
+  get auxDevices(): DeviceUi[] {
+    return this.devices.filter((d) => d.capabilities.formFactor !== 'Keyboard');
+  }
+  /** 当前选中项：普通设备取自身；「辅助灯光」合并视图为哨兵键时回退到主键盘供外围读取。 */
   get active(): DeviceUi | undefined {
-    return this.devices.find((d) => d.deviceKey === this.activeKey) ?? this.devices[0];
+    const sel = this.devices.find((d) => d.deviceKey === this.activeKey);
+    return sel ?? this.keyboards[0] ?? this.devices[0];
   }
   get activeDeviceKey(): string { return this.active?.deviceKey ?? ''; }
   get primary(): DeviceUi | undefined {
@@ -394,9 +406,20 @@ class AppStore {
     const ne = d?.capabilities?.nativeEffects;
     return !!ne && Object.keys(ne).length > 0;
   }
-  nativeEffectLabel(id: string, lang: string = this.lang): string {
-    const label = this.active?.capabilities?.nativeEffects?.[id];
+  nativeEffectLabel(id: string, lang: string = this.lang, d: DeviceUi | null | undefined = this.active): string {
+    const label = d?.capabilities?.nativeEffects?.[id];
     return label ? (lang === 'en' ? NATIVE_EFFECT_NAME_EN[label] || label : label) : id;
+  }
+  /** 与后端取「首个可见图层」一致：UI 图层栈末端是主层。 */
+  mainLayerOf(d: DeviceUi | undefined): LayerState | undefined {
+    if (!d) return undefined;
+    for (let i = d.layers.length - 1; i >= 0; i--) {
+      if (d.layers[i].enabled) return d.layers[i];
+    }
+    return d.layers[d.layers.length - 1];
+  }
+  private selectedLayerOf(d: DeviceUi): LayerState | undefined {
+    return d.layers.find((l) => l.id === d.selectedId) ?? d.layers[d.layers.length - 1];
   }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
   get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
@@ -825,6 +848,8 @@ class AppStore {
       brightness: 1,
       layers: [],
       selectedId: 0,
+      nativeColor: null,
+      nativeEffect: null,
     };
     this.applyDeviceWire(device, e.state, keepSelection);
     return device;
@@ -842,6 +867,8 @@ class AppStore {
     const built = buildKeys(e.layout);
     ui.keys = built.keys;
     ui.canvasH = built.height;
+    ui.nativeColor = e.nativeColor ?? null;
+    ui.nativeEffect = e.nativeEffect ?? null;
   }
 
   private applyBootstrapResponse(b: Bootstrap, initial: boolean): void {
@@ -904,12 +931,17 @@ class AppStore {
     }
     for (const key of [...this.confirmedDeviceJson.keys()]) if (!seen.has(key)) this.confirmedDeviceJson.delete(key);
     this.devices = next;
-    if (!this.activeKey || !seen.has(this.activeKey)) this.activeKey = next[0]?.deviceKey ?? '';
+    this.unadaptedDevices = Array.isArray(b.unadaptedDevices)
+      ? b.unadaptedDevices.filter((d) => d && typeof d.name === 'string' && typeof d.vendorId === 'string' && typeof d.productId === 'string')
+      : [];
+    const auxKeyValid = this.activeKey === AUX_VIEW_KEY && next.some((d) => d.capabilities.formFactor !== 'Keyboard');
+    if (!this.activeKey || (!auxKeyValid && !seen.has(this.activeKey))) this.activeKey = next[0]?.deviceKey ?? '';
     this.paintVersion++;
   }
 
   selectDevice(key: string): void {
-    if (!key || key === this.activeKey || !this.devices.some((d) => d.deviceKey === key)) return;
+    if (!key || key === this.activeKey) return;
+    if (key !== AUX_VIEW_KEY && !this.devices.some((d) => d.deviceKey === key)) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     if (this.pendingDeviceJsons.size || this.pendingGlobalJson) this.flushSave();
@@ -941,15 +973,9 @@ class AppStore {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d || d.syncMode === mode || key === this.primaryDeviceKey) return;
     d.syncMode = mode === 'linked' ? 'linked' : 'independent';
-    const prim = this.primary;
     if (this.active && this.active.deviceKey === key) {
       this.normalizeBoardMode();
       this.paintVersion++;
-    }
-    if (d.syncMode === 'linked' && prim) {
-      this.showToast(`${this.t('syncLinkedPrefix')}${this.deviceLabel(prim)}${this.t('syncLinkedSuffix')}`);
-    } else if (mode === 'independent') {
-      this.showToast(this.t('syncUnlinked'));
     }
     this.scheduleSave();
   }
@@ -1104,7 +1130,7 @@ class AppStore {
   private handleSocketEvent(payload: Uint8Array): void {
     let msg: {
       type?: string; reason?: string; level?: string; message?: string; topologyEpoch?: number;
-      deviceKey?: string; attached?: boolean; faulted?: boolean;
+      deviceKey?: string; attached?: boolean; faulted?: boolean; color?: string; effect?: string | null;
     } & Partial<CalibrationEvent>;
     try {
       msg = JSON.parse(new TextDecoder().decode(payload));
@@ -1129,6 +1155,14 @@ class AppStore {
         }
       }
       if (msg.reason === 'recovered' || msg.reason === 'attached' || msg.reason === 'detached') void this.pullState();
+    } else if (msg.type === 'native-color') {
+      if (typeof msg.deviceKey === 'string' && typeof msg.color === 'string') {
+        const d = this.devices.find((x) => x.deviceKey === msg.deviceKey);
+        if (d) {
+          d.nativeColor = msg.color;
+          d.nativeEffect = typeof msg.effect === 'string' ? msg.effect : null;
+        }
+      }
     } else if (msg.type === 'hw-event' && typeof msg.message === 'string' && msg.message) {
       this.toast(msg.message);
     } else if (msg.type === 'shutdown') {
@@ -1141,6 +1175,11 @@ class AppStore {
       const key = typeof msg.deviceKey === 'string' ? msg.deviceKey : null;
       if (!key || !this.activeDeviceKey || key === this.activeDeviceKey) this.applyCalibrationEvent(msg as CalibrationEvent);
     }
+  }
+
+  /** 主动拉取一次最新状态（例如进入设置页刷新未适配设备列表）。 */
+  async refreshState(): Promise<void> {
+    await this.pullState();
   }
 
   private async pullState(): Promise<void> {
@@ -1419,24 +1458,22 @@ class AppStore {
   }
 
   /* ---------- layer ops ---------- */
-  applyEffectToSelected(fxId: string): void {
-    const l = this.selectedLayer;
-    const a = this.active;
-    if (!l || !a || !this.canEditActive || this.activeLinked) return;
-    if (this.isNativeEffectDevice(a)) {
-      if (!(a.capabilities.supportedEffects || []).includes(fxId)) return;
+  private applyEffectToDevice(d: DeviceUi, fxId: string): boolean {
+    const l = this.selectedLayerOf(d);
+    if (!l) return false;
+    const supported = d.capabilities.supportedEffects || [];
+    if (this.isNativeEffectDevice(d)) {
+      if (!supported.includes(fxId)) return false;
       l.fxId = fxId;
       if (!('color' in l.params)) l.params.color = '#ffffff';
       if (!('speed' in l.params)) l.params.speed = '0.5';
       l.mask = null;
       l.keyColors = {};
-      this.paintVersion++;
-      this.normalizeBoardMode();
-      return;
+      return true;
     }
     const fx = this.effectOf(fxId);
-    if (!fx || !this.isEffectSupported(fx)) return;
-    const cap = a.capabilities.primary;
+    if (!fx || !supported.includes(fx.id)) return false;
+    const cap = d.capabilities.primary;
     this.effectParamCache[l.fxId] = { ...l.params };
     l.fxId = fx.id;
     const cached = this.effectParamCache[fx.id];
@@ -1444,8 +1481,34 @@ class AppStore {
     for (const k of Object.keys(l.params)) l.params[k] = normalizeParamValue(fx, k, l.params[k], cap);
     l.mask = null;
     l.keyColors = {};
+    return true;
+  }
+
+  applyEffectToSelected(fxId: string): void {
+    const a = this.active;
+    if (!a || !this.canEditActive || this.activeLinked) return;
+    if (!this.applyEffectToDevice(a, fxId)) return;
     this.paintVersion++;
     this.normalizeBoardMode();
+  }
+
+  /** 附属灯行内直接改自己的图层，不切换 active。 */
+  setDeviceEffect(key: string, fxId: string): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d || !d.enabled || this.isLinked(d)) return;
+    if (!this.applyEffectToDevice(d, fxId)) return;
+    this.paintVersion++;
+    this.scheduleSave();
+  }
+
+  setDeviceLayerParam(key: string, paramKey: string, value: string): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d || !d.enabled) return;
+    const l = this.selectedLayerOf(d);
+    if (!l) return;
+    l.params[paramKey] = value;
+    this.paintVersion++;
+    this.scheduleSave();
   }
 
   addOverlayLayer(fxId: string): void {

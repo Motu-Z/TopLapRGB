@@ -1,4 +1,4 @@
-import type { BlendMode, EffectDef, LayerState, ParamDef } from './types';
+import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef } from './types';
 import { gradCss } from './effects';
 
 export const BLEND_MODES: { id: BlendMode; zh: string; en: string }[] = [
@@ -448,6 +448,62 @@ export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {
   涟漪: 'Ripple',
   七彩跑马: 'Color Marquee',
 };
+
+// 与后端 MapDirectNativeEffect 保持一致：只有这些效果可原样直通原厂直控设备。
+export const NATIVE_DIRECT_MAP: Record<string, string> = {
+  'static': 'static',
+  'static-solid': 'static',
+  breathing: 'breathing',
+  wave: 'wave',
+  rain: 'rain',
+  'color-cycle': 'color-cycle',
+};
+
+/** 原厂效果 id 映射到设备硬件能力里的简化效果 id；无法直通返回 null。 */
+export function nativeDirectEffect(fxId: string): string | null {
+  return NATIVE_DIRECT_MAP[fxId] ?? null;
+}
+
+/** 按 RGB 粗略命名颜色，用于附属灯状态文案（如「呼吸 · 冰蓝」）。 */
+export function colorName(hex: string | null | undefined, lang: 'zh' | 'en'): string {
+  const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
+  if (!m) return lang === 'en' ? 'White' : '白色';
+  const r = parseInt(m[1].slice(0, 2), 16) / 255;
+  const g = parseInt(m[1].slice(2, 4), 16) / 255;
+  const b = parseInt(m[1].slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (l < 0.12) return lang === 'en' ? 'Black' : '黑色';
+  if (s < 0.12) return lang === 'en' ? (l > 0.82 ? 'White' : 'Gray') : (l > 0.82 ? '白色' : '灰色');
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const bands: [number, string, string][] = [
+    [12, '红色', 'Red'],
+    [38, '橙色', 'Orange'],
+    [65, '黄色', 'Yellow'],
+    [150, '绿色', 'Green'],
+    [185, '青色', 'Cyan'],
+    [205, '冰蓝', 'Ice Blue'],
+    [255, '蓝色', 'Blue'],
+    [290, '紫色', 'Purple'],
+    [335, '粉色', 'Pink'],
+    [360, '红色', 'Red'],
+  ];
+  for (const [end, zh, en] of bands) {
+    if (h < end) return lang === 'en' ? en : zh;
+  }
+  return lang === 'en' ? 'Red' : '红色';
+}
+
+export function pctFill(val: number, min: number, max: number): string {
+  return `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
+}
 
 export function nativeEffectName(label: string, lang: string): string {
   return lang === 'en' ? NATIVE_EFFECT_NAME_EN[label] || label : label;

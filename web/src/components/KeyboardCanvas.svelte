@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { CANVAS_W } from '../lib/keyboard';
+  import { isSimplifiedCaps } from '../lib/meta';
   import { getFrame, getSeq } from '../lib/frame';
   import { store } from '../lib/store.svelte';
   import type { KeyGeom } from '../lib/types';
@@ -44,6 +45,7 @@
   function onPointerDown(e: PointerEvent) {
     if (!canvasEl) return;
     if (mode === 'avatar') return;
+    if (isSimplifiedCaps(store.active?.capabilities)) return;
     // Mouse: only primary / secondary buttons.
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
     const k = hitKey(e);
@@ -145,6 +147,23 @@
       const layer = store.selectedLayer;
       const mask = modeNow === 'mask' && layer && layer.mask !== null ? layer.mask : null;
       const offBase: [number, number, number] = dark ? [30, 38, 52] : [224, 232, 237];
+      // 四区 / 单区硬件只按分区出光，预览按分区平均色整片同步着色。
+      const cap = store.active?.capabilities.primary ?? 'None';
+      const zoneCount = cap === 'FourZone' ? 4 : cap === 'OneZone' ? 1 : 0;
+      let zoneCols: [number, number, number][] | null = null;
+      if (zoneCount > 0 && frame) {
+        const sums = Array.from({ length: zoneCount }, () => [0, 0, 0, 0]);
+        for (const k of keys) {
+          const o = k.idx * 3;
+          if (frame.length < o + 3) continue;
+          const z = zoneCount === 1 ? 0 : Math.max(0, Math.min(3, k.zone | 0));
+          sums[z][0] += frame[o];
+          sums[z][1] += frame[o + 1];
+          sums[z][2] += frame[o + 2];
+          sums[z][3]++;
+        }
+        zoneCols = sums.map(([r, g, b, n]) => (n ? [r / n, g / n, b / n] : [0, 0, 0]) as [number, number, number]);
+      }
 
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
@@ -153,7 +172,11 @@
         let g = 0;
         let b = 0;
         let lit = 1;
-        if (frame && frame.length >= (k.idx + 1) * 3) {
+        if (zoneCols) {
+          const z = zoneCount === 1 ? 0 : Math.max(0, Math.min(3, k.zone | 0));
+          [r, g, b] = zoneCols[z];
+          lit = 0.14 + 0.86 * (Math.max(r, g, b) / 255);
+        } else if (frame && frame.length >= (k.idx + 1) * 3) {
           const o = k.idx * 3;
           r = frame[o];
           g = frame[o + 1];
@@ -215,7 +238,7 @@
       const dark = store.isDark();
       const devIdx = store.devIdx;
       const frame = getFrame(devIdx);
-      const key = `${devIdx}|${getSeq(devIdx)}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
+      const key = `${devIdx}|${getSeq(devIdx)}|${store.active?.deviceKey ?? ''}|${store.active?.capabilities.primary ?? ''}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
       if (key === lastKey) return;
       lastKey = key;
       if (mode === 'avatar') {
@@ -249,6 +272,7 @@
     width={CANVAS_W}
     height={store.canvasH}
     data-mode={store.boardMode}
+    data-cap={store.active?.capabilities.primary ?? 'None'}
     aria-label={store.t('canvasAria')}
     oncontextmenu={onContextMenu}
     onpointerdown={onPointerDown}

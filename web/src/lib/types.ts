@@ -194,6 +194,14 @@ export interface DeviceStateResponse {
   firmware: FirmwareState;
   layout: Layout;
   state: DeviceLightingState;
+  nativeColor?: string | null;
+  nativeEffect?: string | null;
+}
+
+export interface UnadaptedDevice {
+  name: string;
+  vendorId: string;
+  productId: string;
 }
 
 export interface StateResponse {
@@ -204,6 +212,7 @@ export interface StateResponse {
   global: GlobalLightingState;
   effects: EffectDef[];
   devices: DeviceStateResponse[];
+  unadaptedDevices?: UnadaptedDevice[];
 }
 
 export interface DevicesChangedEvent {

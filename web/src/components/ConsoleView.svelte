@@ -1,28 +1,44 @@
 <script lang="ts">
   import KeyboardCanvas from './KeyboardCanvas.svelte';
+  import AuxLightingView from './AuxLightingView.svelte';
   import EffectGallery from './EffectGallery.svelte';
   import LayerStack from './LayerStack.svelte';
   import Inspector from './Inspector.svelte';
   import DeviceIcon from './DeviceIcon.svelte';
   import { isSimplifiedCaps } from '../lib/meta';
-  import { store } from '../lib/store.svelte';
-  import { getFrame, getSeq } from '../lib/frame';
+  import { AUX_VIEW_KEY, store } from '../lib/store.svelte';
+  import type { DeviceFormFactor } from '../lib/types';
 
   let boardCollapsed = $state(false);
   let devMenuOpen = $state(false);
   let sideEl = $state<HTMLElement>();
   let sideDocked = $state(false);
-  let liveColors = $state<string[]>([]);
 
+  const keyboards = $derived(store.keyboards);
+  const hasKeyboard = $derived(keyboards.length > 0);
   const dev = $derived(store.active);
-  const multi = $derived(store.devices.length > 1);
-  const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
-  const linked = $derived(!!dev && store.isLinked(dev));
-  const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
-
-  const previewKind = $derived(
-    dev && dev.enabled && store.runMode === 'ActiveSoftware' ? dev.capabilities.formFactor : null
+  const auxDevices = $derived(store.auxDevices);
+  const auxActive = $derived(
+    auxDevices.length > 0
+      && (store.activeKey === AUX_VIEW_KEY
+        || (!!dev && dev.capabilities.formFactor !== 'Keyboard'))
   );
+  const multi = $derived(keyboards.length > 1);
+  const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
+  const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
+  const solo = $derived(auxActive);
+  // 四区 / 单区与无遮罩能力的键盘不提供触发测试、选区遮罩与蒙版工具条。
+  const perKey = $derived(
+    !solo && hasKeyboard && !!dev && dev.capabilities.formFactor === 'Keyboard' && !simplified && store.runMode === 'ActiveSoftware'
+  );
+  const triggerForm = $derived((auxActive
+    ? 'LightBar'
+    : dev?.capabilities.formFactor ?? 'Other') as DeviceFormFactor);
+  const triggerName = $derived(auxActive
+    ? store.t('auxLightsTitle')
+    : dev
+      ? store.deviceLabel(dev)
+      : store.t('boardTitle'));
 
   function dotClass(d: (typeof store.devices)[number]): string {
     if (!d.attached || !d.enabled) return 'is-off';
@@ -49,38 +65,6 @@
     if (e.key === 'Escape' && devMenuOpen) devMenuOpen = false;
   }
 
-  // 灯带 / Logo 预览直接读后端帧流。
-  $effect(() => {
-    const d = store.active;
-    if (!d || !d.enabled || store.runMode !== 'ActiveSoftware' || (previewKind !== 'LightBar' && previewKind !== 'Logo')) {
-      liveColors = [];
-      return;
-    }
-    const idx = d.devIdx;
-    const count = previewKind === 'LightBar' ? 16 : 1;
-    let raf = 0;
-    let lastSeq = -1;
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      const seq = getSeq(idx);
-      if (seq === lastSeq) return;
-      lastSeq = seq;
-      const frame = getFrame(idx);
-      const cols: string[] = [];
-      for (let i = 0; i < count; i++) {
-        if (frame && frame.length >= (i + 1) * 3) {
-          const o = i * 3;
-          cols.push(`rgb(${frame[o]},${frame[o + 1]},${frame[o + 2]})`);
-        } else {
-          cols.push('rgb(24,30,40)');
-        }
-      }
-      liveColors = cols;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  });
-
   $effect(() => {
     const el = sideEl;
     if (!el) return;
@@ -104,94 +88,129 @@
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
 <section class="console-stage">
-  <div class="console-inner">
+  <div class="console-inner" class:is-solo={solo}>
     <div class="console-main">
-      <section class="console-block" class:is-collapsed={boardCollapsed} aria-label={dev?.capabilities.formFactor === 'Keyboard' ? store.t('boardTitle') : store.t('previewTitle')}>
+      <section class="console-block" class:is-collapsed={boardCollapsed && !solo} aria-label={store.t('boardTitle')}>
         <div class="console-head">
           <div class="console-head-left">
-            <div class="sec-heading-btn">
-              <h2 class="sec-heading">{dev?.capabilities.formFactor === 'Keyboard' ? store.t('boardTitle') : store.t('previewTitle')}</h2>
+            <div class="dev-switch-wrap" id="dev-switch-wrap">
+              <button
+                type="button"
+                class="dev-switch-trigger"
+                aria-haspopup="true"
+                aria-expanded={devMenuOpen}
+                onclick={() => devMenuOpen = !devMenuOpen}
+              >
+                <span class="dev-switch-bar" aria-hidden="true"></span>
+                <span class="dev-switch-trigger-icon">
+                  <DeviceIcon form={triggerForm} size={15} />
+                  {#if !solo && dev}<span class="dev-switch-trigger-dot {dotClass(dev)}"></span>{/if}
+                </span>
+                <span class="dev-switch-trigger-name">{triggerName}</span>
+                {#if !solo && devIsPrim}<span class="dev-switch-trigger-tag">{store.t('devPrimary')}</span>{/if}
+                <span class="dev-switch-chev">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                </span>
+              </button>
+
+              {#if devMenuOpen}
+                <div class="dev-switch-popover" role="dialog" aria-label={store.t('devSwitchChoose')}>
+                  <div class="dev-pop-header">
+                    <span>{store.t('devSwitchChoose')}</span>
+                    <span>{store.devices.length}{store.t('devCountSuffix')}</span>
+                  </div>
+                  <div class="dev-pop-scroll">
+                    {#if keyboards.length}
+                      <div class="dev-pop-group">{store.t('devGroupKeyboards')}</div>
+                      {#each keyboards as d (d.deviceKey)}
+                        {@const cur = !auxActive && d.deviceKey === dev?.deviceKey}
+                        {@const isPrim = d.deviceKey === store.primaryDeviceKey}
+                        <div class="dev-pop-row" class:is-current={cur} role="button" tabindex="0" onclick={() => pickDevice(d.deviceKey)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(d.deviceKey); } }}>
+                          <span class="dev-pop-icon">
+                            <DeviceIcon form={d.capabilities.formFactor} size={17} />
+                            <span class="dev-pop-dot {dotClass(d)}"></span>
+                          </span>
+                          <span class="dev-pop-meta">
+                            <span class="dev-pop-name">{store.deviceLabel(d)}</span>
+                            <span class="dev-pop-sub">{store.deviceStatusText(d)}</span>
+                          </span>
+                          {#if multi}
+                            {#if isPrim}
+                              <span class="dev-primary-badge">{store.t('devPrimary')}</span>
+                            {:else}
+                              <button type="button" class="dev-set-primary-btn" onclick={(e) => setPrimary(e, d.deviceKey)}>{store.t('devSetPrimary')}</button>
+                            {/if}
+                          {/if}
+                        </div>
+                      {/each}
+                    {/if}
+
+                    {#if auxDevices.length}
+                      <div class="dev-pop-group">{store.t('devGroupAux')}</div>
+                      <div class="dev-pop-row" class:is-current={auxActive} role="button" tabindex="0" onclick={() => pickDevice(AUX_VIEW_KEY)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(AUX_VIEW_KEY); } }}>
+                        <span class="dev-pop-icon">
+                          <DeviceIcon form="LightBar" size={17} />
+                        </span>
+                        <span class="dev-pop-meta">
+                          <span class="dev-pop-name">{store.t('auxLightsTitle')}</span>
+                          <span class="dev-pop-sub">{auxDevices.map((d) => store.deviceLabel(d)).join(' · ')}</span>
+                        </span>
+                        <span class="dev-pop-count">{auxDevices.length}{store.t('devCountSuffix')}</span>
+                      </div>
+                    {/if}
+
+                    <div class="dev-pop-sep" aria-hidden="true"></div>
+                    <div class="dev-pop-row is-reserved" aria-disabled="true">
+                      <span class="dev-pop-icon">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+                      </span>
+                      <span class="dev-pop-meta">
+                        <span class="dev-pop-name">{store.t('allCanvasTitle')}</span>
+                        <span class="dev-pop-sub">{store.t('allCanvasDesc')}</span>
+                      </span>
+                      <span class="dev-pop-tag">{store.t('allCanvasSoon')}</span>
+                    </div>
+                  </div>
+                </div>
+              {/if}
+            </div>
+
+            {#if !solo}
               <button type="button" class="sec-collapse-btn" aria-expanded={!boardCollapsed} aria-label={store.t('toggleSection')} onclick={() => boardCollapsed = !boardCollapsed}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
-            </div>
-
-            {#if multi && dev}
-              <div class="dev-switch-wrap" id="dev-switch-wrap">
-                <button
-                  type="button"
-                  class="dev-switch-trigger"
-                  aria-haspopup="true"
-                  aria-expanded={devMenuOpen}
-                  onclick={() => devMenuOpen = !devMenuOpen}
-                >
-                  <span class="dev-switch-trigger-icon">
-                    <DeviceIcon form={dev.capabilities.formFactor} size={15} />
-                    <span class="dev-switch-trigger-dot {dotClass(dev)}"></span>
-                  </span>
-                  <span class="dev-switch-trigger-name">{store.deviceLabel(dev)}</span>
-                  {#if devIsPrim}<span class="dev-switch-trigger-tag">{store.t('devPrimary')}</span>{/if}
-                  <span class="dev-switch-chev">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-                  </span>
-                </button>
-
-                {#if devMenuOpen}
-                  <div class="dev-switch-popover" role="dialog" aria-label={store.t('devSwitchChoose')}>
-                    <div class="dev-pop-header">
-                      <span>{store.t('devSwitchChoose')}</span>
-                      <span>{store.devices.length}{store.t('devCountSuffix')}</span>
-                    </div>
-                    {#each store.devices as d (d.deviceKey)}
-                      {@const cur = d.deviceKey === dev.deviceKey}
-                      {@const isPrim = d.deviceKey === store.primaryDeviceKey}
-                      <div class="dev-pop-row" class:is-current={cur} role="button" tabindex="0" onclick={() => pickDevice(d.deviceKey)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(d.deviceKey); } }}>
-                        <span class="dev-pop-icon">
-                          <DeviceIcon form={d.capabilities.formFactor} size={17} />
-                          <span class="dev-pop-dot {dotClass(d)}"></span>
-                        </span>
-                        <span class="dev-pop-meta">
-                          <span class="dev-pop-name">{store.deviceLabel(d)}</span>
-                          <span class="dev-pop-sub">{store.deviceStatusText(d)}</span>
-                        </span>
-                        {#if isPrim && multi}
-                          <span class="dev-primary-badge">{store.t('devPrimary')}</span>
-                        {:else}
-                          <button type="button" class="dev-set-primary-btn" onclick={(e) => setPrimary(e, d.deviceKey)}>{store.t('devSetPrimary')}</button>
-                        {/if}
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
             {/if}
           </div>
 
-          <div class="console-tools">
-            {#if store.paintSessionActive}
-              <span class="paint-session-badge">
-                <span>{store.t('painting')}</span>
-                <button type="button" class="btn-text" onclick={() => store.savePaintSession()}>{store.t('saveAndExit')}</button>
-                <button type="button" class="btn-text danger" onclick={() => store.cancelPaintSession()}>{store.t('cancel')}</button>
+          {#if perKey}
+            <div class="console-tools">
+              {#if store.paintSessionActive}
+                <span class="paint-session-badge">
+                  <span>{store.t('painting')}</span>
+                  <button type="button" class="btn-text" onclick={() => store.savePaintSession()}>{store.t('saveAndExit')}</button>
+                  <button type="button" class="btn-text danger" onclick={() => store.cancelPaintSession()}>{store.t('cancel')}</button>
+                </span>
+              {:else}
+                <div class="segmented" data-cols="2" role="group" aria-label={store.t('canvasMode')}>
+                  <button type="button" class="seg-pill" class:is-current={store.boardMode === 'trigger'} onclick={() => store.setBoardMode('trigger')}>{store.t('modeTrigger')}</button>
+                  <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
+                </div>
+              {/if}
+
+              <span class="console-brush" hidden={store.boardMode !== 'mask'}>
+                <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
+                <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
+                <button type="button" class="btn-text" onclick={() => store.applyMaskOp('clear')}>{store.t('maskClear')}</button>
               </span>
-            {:else}
-              <div class="segmented" data-cols="2" role="group" aria-label={store.t('canvasMode')}>
-                <button type="button" class="seg-pill" class:is-current={store.boardMode === 'trigger'} onclick={() => store.setBoardMode('trigger')}>{store.t('modeTrigger')}</button>
-                <button type="button" class="seg-pill" class:is-current={store.boardMode === 'mask'} disabled={!store.canMask() || simplified} onclick={() => store.setBoardMode('mask')}>{store.t('modeMask')}</button>
-              </div>
-            {/if}
-
-            <span class="console-brush" hidden={store.boardMode !== 'mask' || simplified}>
-              <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
-              <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
-              <button type="button" class="btn-text" onclick={() => store.applyMaskOp('clear')}>{store.t('maskClear')}</button>
-            </span>
-          </div>
+            </div>
+          {/if}
         </div>
 
-        <div class="card board-card">
-          <div class="board-well" class:is-paint-target={store.boardMode === 'paint'}>
-            {#if dev}
+        {#if auxActive && store.runMode === 'ActiveSoftware'}
+          <AuxLightingView />
+        {:else}
+          <div class="card board-card">
+            <div class="board-well" class:is-paint-target={store.boardMode === 'paint'}>
               {#if store.runMode === 'FirmwareNative'}
                 <div class="mode-state-card">
                   <h3>{store.t('firmwareNativeMode')}</h3>
@@ -204,43 +223,36 @@
                   <p>{store.idleBehavior === 'HandBack' ? store.t('idleHandBackDesc') : store.t('idleBlackoutDesc')}</p>
                   <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>{store.t('switchToSoftware')}</button>
                 </div>
+              {:else if !hasKeyboard}
+                <div class="board-empty">
+                  <span class="board-empty-icon">
+                    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6.5 10h1M10 10h1M13.5 10h1M17 10h.5M7 14h10"/></svg>
+                  </span>
+                  <h3>{store.t('noKeyboardTitle')}</h3>
+                  <p>{store.t('noKeyboardDesc')}</p>
+                </div>
+              {:else if !dev}
+                <div class="canvas-offline-note">{store.t('loading')}</div>
               {:else if !dev.enabled}
                 <div class="canvas-offline-note">{store.t('deviceDisabledNote')}</div>
-              {:else if dev.capabilities.formFactor === 'LightBar'}
-                <div class="lightbar-preview">
-                  <div class="lightbar-strip">
-                    {#each Array.from({ length: 16 }, (_, i) => i) as i (i)}
-                      {@const c = liveColors[i] || 'rgb(24,30,40)'}
-                      <div class="lightbar-seg" style={`background:${c};box-shadow:0 0 10px ${c}`}></div>
-                    {/each}
-                  </div>
-                  <span class="lightbar-meta">{store.deviceLabel(dev)} · 16{store.t('lightbarSuffix')}</span>
-                </div>
-              {:else if dev.capabilities.formFactor === 'Logo'}
-                {@const c = liveColors[0] || 'rgb(24,30,40)'}
-                <div class="logo-preview">
-                  <div class="logo-orb" style={`color:${c};box-shadow:0 0 36px ${c}`}>
-                    <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-                      <circle cx="32" cy="32" r="18" stroke="currentColor" stroke-width="5" opacity="0.9" />
-                      <circle cx="32" cy="32" r="8" fill="currentColor" />
-                    </svg>
-                  </div>
-                  <span class="logo-preview-label">{store.deviceLabel(dev)} · {store.t('logoNativeSuffix')}</span>
-                </div>
               {:else}
                 <KeyboardCanvas mode="board" />
               {/if}
-            {/if}
+            </div>
           </div>
-        </div>
+        {/if}
       </section>
 
-      <EffectGallery />
-      {#if !simplified}<LayerStack />{/if}
+      {#if !solo && hasKeyboard}
+        <EffectGallery />
+        {#if !simplified}<LayerStack />{/if}
+      {/if}
     </div>
 
-    <aside class="console-side" class:is-docked={sideDocked} aria-label={store.t('inspectorAria')} bind:this={sideEl}>
-      <Inspector />
-    </aside>
+    {#if !solo}
+      <aside class="console-side" class:is-docked={sideDocked} aria-label={store.t('inspectorAria')} bind:this={sideEl}>
+        <Inspector />
+      </aside>
+    {/if}
   </div>
 </section>

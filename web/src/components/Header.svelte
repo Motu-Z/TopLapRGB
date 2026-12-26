@@ -19,7 +19,7 @@
   const writeFailed = $derived(store.sync === 'error');
   const syncing = $derived(store.sync === 'pending' || store.sync === 'saving');
   const linkLost = $derived(store.ready && !store.online);
-  const deviceOptions = $derived(store.devices.map((d) => ({
+  const deviceOptions = $derived((store.keyboards.length ? store.keyboards : store.devices).map((d) => ({
     value: d.deviceKey,
     label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));

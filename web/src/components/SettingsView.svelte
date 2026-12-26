@@ -59,7 +59,7 @@
     { key: 'battery', labelKey: 'qmBattery' },
   ];
 
-  const deviceOptions = $derived(store.devices.map((d) => ({
+  const deviceOptions = $derived((store.keyboards.length ? store.keyboards : store.devices).map((d) => ({
     value: d.deviceKey,
     label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));
@@ -78,6 +78,10 @@
       : store.t('modeSoftware')
   );
   const fw = $derived(store.firmware);
+
+  $effect(() => {
+    if (store.settingsTab === 'devices') void store.refreshState();
+  });
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
   const missingSources = $derived(!caps.audioAvailable || !caps.screenAvailable || !caps.telemetryAvailable);
@@ -695,6 +699,31 @@
                 {/each}
               </div>
             </div>
+
+            <details class="card set-card set-unadapted">
+              <summary class="set-unadapted-summary">
+                <span class="set-unadapted-chev" aria-hidden="true">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>
+                </span>
+                <span>{store.t('setUnadaptedTitle')}</span>
+                {#if store.unadaptedDevices.length}<span class="set-unadapted-count">{store.unadaptedDevices.length}</span>{/if}
+              </summary>
+              <div class="set-unadapted-list">
+                {#if store.unadaptedDevices.length}
+                  {#each store.unadaptedDevices as d (`${d.vendorId}:${d.productId}:${d.name}`)}
+                    <div class="set-unadapted-item">
+                      <span class="set-unadapted-icon"><DeviceIcon form="Keyboard" size={17} /></span>
+                      <div class="set-unadapted-meta">
+                        <div class="set-unadapted-name">{d.name}</div>
+                        <div class="set-unadapted-sub">{d.vendorId}:{d.productId} · {store.t('setUnadaptedNotice')}</div>
+                      </div>
+                    </div>
+                  {/each}
+                {:else}
+                  <div class="set-unadapted-empty">{store.t('setUnadaptedEmpty')}</div>
+                {/if}
+              </div>
+            </details>
 
           {:else if store.settingsTab === 'input'}
             <div class="card set-card">
