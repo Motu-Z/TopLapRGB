@@ -3,7 +3,7 @@
   import DeviceIcon from './DeviceIcon.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
-  import { fetchCalibrationLayouts } from '../lib/api';
+  import { fetchCalibrationLayouts, openLogDirectory } from '../lib/api';
   import { FPS_PRESETS, fwPresetName } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
@@ -25,6 +25,7 @@
   let recordingIdx = $state<number | null>(null);
   let stepDraft = $state<number | null>(null);
   let diagOpen = $state(false);
+  let logDirBusy = $state(false);
   let calOpen = $state(false);
   let layoutList = $state<CalibrationLayoutSummary[]>([]);
   let layoutBusy = $state(false);
@@ -267,6 +268,20 @@
       store.showToast(store.t('setDiagCopied'));
     } catch {
       store.showToast(store.t('setDiagCopyFailed'));
+    }
+  }
+
+  async function openLogs() {
+    if (logDirBusy) return;
+    logDirBusy = true;
+    try {
+      await openLogDirectory();
+      store.showToast(store.t('setOpenLogDirDone'));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message.trim() : '';
+      store.showToast(detail || store.t('setOpenLogDirFailed'));
+    } finally {
+      logDirBusy = false;
     }
   }
 
@@ -1063,6 +1078,12 @@
                       <button type="button" class="seg-pill" class:is-current={store.logLevel === level} onclick={() => (store.logLevel = level)}>{level}</button>
                     {/each}
                   </div>
+                </div>
+              </div>
+              <div class="set-row">
+                <span class="set-label">{store.t('setLogDirectory')}</span>
+                <div class="set-control">
+                  <button type="button" class="set-btn" disabled={logDirBusy} onclick={openLogs}>{store.t('setOpenLogDir')}</button>
                 </div>
               </div>
               <div class="set-row">

@@ -127,7 +127,7 @@
 
 {#if auxDevices.length}
   <section class="aux-lights" aria-label={store.t('auxLightsTitle')}>
-    <div class="aux-cards">
+    <div class="aux-cards" class:is-single={auxDevices.length === 1}>
       {#each auxDevices as d (d.deviceKey)}
         {@const linked = store.isLinked(d)}
         {@const l = layerOf(d)}
@@ -201,15 +201,11 @@
               <p class="aux-linked-note">{statusText(d)}</p>
             {:else if l}
               {#if effectOpts.length > 0}
-                <div class="insp-row" class:stack={effectOpts.length <= 4}>
+                <div class="insp-row">
                   <span class="insp-label">{store.t('auxEffectLabel')}</span>
                   <div class="insp-control">
-                    {#if effectOpts.length <= 4}
-                      <div class="segmented" data-cols={effectOpts.length}>
-                        {#each effectOpts as opt (opt)}
-                          <button type="button" class="seg-pill" class:is-current={fxId === opt} onclick={() => setEffect(d, opt)}>{effectLabel(d, opt)}</button>
-                        {/each}
-                      </div>
+                    {#if effectOpts.length === 1}
+                      <span class="aux-effect-value">{effectLabel(d, effectOpts[0])}</span>
                     {:else}
                       <CustomSelect
                         compact

@@ -118,6 +118,14 @@ export async function postHotkeys(config: HotkeyConfig): Promise<HotkeyConfig> {
   return res.json() as Promise<HotkeyConfig>;
 }
 
+export async function openLogDirectory(): Promise<void> {
+  const res = await fetch('/api/logs/open', {
+    method: 'POST',
+    headers: { 'X-Token': token },
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
 export async function startCalibration(mode: CalibrationMode, deviceKey?: string): Promise<CalibrationEvent> {
   const res = await fetch('/api/calibration/start', {
     method: 'POST',
