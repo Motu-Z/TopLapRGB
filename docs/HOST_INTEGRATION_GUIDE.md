@@ -47,21 +47,21 @@
 
 ```csharp
 var leases = new TongfangDeviceLeaseProvider();
-var acquired = leases.TryAcquire(new DeviceKey("hid:048D:600B:FF03:1"), wait);
+var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Interface>"), wait);
 ```
 
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 同方驱动通过 `IDeviceDriverEntry`（`TopLapRgb.Drivers.Tongfang.TongfangDriverEntry`）装配键盘设备并默认布局；`EcLogoDriverEntry` 经 EC 通道装配机械革命苍龙/耀世（X6 主板）Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤。`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（`hid:048D:7001:<UsagePage>:<Interface>:lightbar|:logo`、`hid:048D:7000:<UsagePage>:<Interface>:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。它们的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。
+- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控
 
 宿主需自行持有旧灯效门控，并通过 `server.Runtime.SoftwareOutputChanged`（`Action<bool>`）联动：
 
-- `true`：软件接管生效，停止旧键盘灯效渲染；
-- `false`：软件交还固件，恢复旧键盘灯效渲染。
+- `true`：软件接管生效，停止旧灯效渲染（键盘与附属灯）；
+- `false`：软件交还固件，恢复旧灯效渲染（键盘与附属灯）。
 
 该回调在硬件锁内、当前帧提交前同步触发，订阅者只做轻量赋值，不要阻塞或回调服务器。探测握手前应先停掉旧帧流并等待在途写入结束（建议约 150ms）。
 

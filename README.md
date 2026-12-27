@@ -23,7 +23,7 @@
 
 ## 开始
 
-目前仅支持 Windows x64，仍处于早期阶段。主要适配同方系部分笔记本键盘（机械革命等），并实验性支持标准 HID LampArray、辅助灯（Logo / 灯带）与狼途 LANGTU T98 外接键盘，详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
+目前仅支持 Windows x64，仍处于早期阶段。已接入同方系部分笔记本键盘、标准 HID LampArray、Logo / 灯带附属灯与 LANGTU T98 外接键盘；全部设备为实验性支持，具体标识、DMI 匹配与验证范围详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
 
 从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载所需内容：
 
