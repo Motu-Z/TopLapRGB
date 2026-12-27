@@ -15,12 +15,12 @@
     z-index: 90;
     max-width: min(420px, calc(100vw - 32px));
     padding: 9px 16px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     background: var(--surface);
     color: var(--ink);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-panel);
-    font-size: 13px;
+    font-size: var(--text-body);
     line-height: 1.4;
   }
 </style>

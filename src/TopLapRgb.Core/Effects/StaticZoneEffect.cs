@@ -21,7 +21,7 @@ public sealed class StaticZoneEffect : LightEffect
     private RgbColor _bg = RgbColor.Transparent;
 
     public override string Id => EffectId;
-    public override string Name => "区块";
+    public override string Name => "区域";
     public override string MinCap => "4zone";
     public override bool IsStatic => true;
     public override bool SupportsKeyColors => false;

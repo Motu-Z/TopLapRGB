@@ -70,12 +70,12 @@
     gap: 12px;
     text-align: center;
   }
-  .boot-card h1 { margin: 0; font-size: 17px; font-weight: 650; }
-  .boot-card p { margin: 0; font-size: 13px; color: var(--muted); }
+  .boot-card h1 { margin: 0; font-size: var(--text-section); font-weight: 650; }
+  .boot-card p { margin: 0; font-size: var(--text-body); color: var(--muted); }
   .boot-loading {
     flex-direction: row;
     color: var(--muted);
-    font-size: 13.5px;
+    font-size: var(--text-body);
     border: 0;
     background: transparent;
     box-shadow: none;

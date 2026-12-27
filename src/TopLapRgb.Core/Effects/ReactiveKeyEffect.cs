@@ -37,7 +37,7 @@ public sealed class ReactiveKeyEffect : LightEffect
     private float _decaySpeed = Fx.SpeedDefault;
 
     public override string Id => EffectId;
-    public override string Name => "单键";
+    public override string Name => "单点";
     public override IReadOnlyList<ParamDef> Schema => Defs;
 
     public override void Configure(ParamReader p)

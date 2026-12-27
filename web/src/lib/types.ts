@@ -488,4 +488,6 @@ export type QuickMenuItemId =
   | 'idle'
   | 'idleFade'
   | 'wakeFade'
-  | 'battery';
+  | 'idleAction'
+  | 'battery'
+  | 'batteryLimits';

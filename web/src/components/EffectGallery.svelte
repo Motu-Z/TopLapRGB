@@ -220,7 +220,7 @@
 
 <style>
   .cp-panel { padding: 10px 12px 14px; }
-  .cp-empty { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+  .cp-empty { margin: 0 0 12px; font-size: var(--text-body); color: var(--muted); }
   .cp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .cp-list { margin-top: 12px; display: grid; gap: 6px; }
   .cp-row {
@@ -230,8 +230,8 @@
     gap: 10px;
     padding: 8px 12px;
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: var(--radius-control);
   }
-  .cp-name { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .cp-name { font-size: var(--text-body); font-weight: 600; color: var(--ink); }
   .cp-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 </style>

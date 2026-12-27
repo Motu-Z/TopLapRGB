@@ -1,5 +1,6 @@
 <script lang="ts">
   import ColorField from './ColorField.svelte';
+  import CustomSelect from './CustomSelect.svelte';
   import ParamRow from './ParamRow.svelte';
   import {
     BLEND_MODES,
@@ -18,6 +19,8 @@
   import type { ParamDef } from '../lib/types';
 
   let newZoneName = $state('');
+  let selectionOpen = $state(false);
+  let saveZoneOpen = $state(false);
 
   const dev = $derived(store.active);
   const caps = $derived(dev?.capabilities ?? null);
@@ -55,10 +58,8 @@
       return true;
     })
   );
-  const scopeText = $derived(
-    !layer || layer.mask === null
-      ? `${store.t('allKeysPrefix')}${totalKeys}`
-      : `${layer.mask.size} / ${totalKeys}${store.t('keysSuffix')}`
+  const selectedCount = $derived(
+    !layer ? 0 : layer.mask === null ? totalKeys : layer.mask.size
   );
   const roleText = $derived(
     !layer ? ''
@@ -67,18 +68,102 @@
         : store.t('roleOverlay')
   );
 
+  interface ZonePresetChip {
+    key: string;
+    name: string;
+    keys: number[];
+    builtinId: number | null;
+    customId: string | null;
+  }
+
+  const zonePresets = $derived.by(() => {
+    const list: ZonePresetChip[] = [];
+    for (const z of visibleZones) {
+      if (store.hiddenBuiltinZones.includes(z.id)) continue;
+      const keys = store.keys.filter((k) => k.zone === z.id).map((k) => k.idx);
+      if (!keys.length) continue;
+      list.push({
+        key: `builtin-${z.id}`,
+        name: canonicalZoneLabel(z.name, z.id, store.lang),
+        keys,
+        builtinId: z.id,
+        customId: null,
+      });
+    }
+    for (const cz of store.customZones) {
+      list.push({
+        key: cz.id,
+        name: cz.name,
+        keys: cz.keys,
+        builtinId: null,
+        customId: cz.id,
+      });
+    }
+    return list;
+  });
+  const defaultBuiltinZones = $derived(
+    visibleZones.filter((z) => store.keys.some((k) => k.zone === z.id))
+  );
+  const showRestoreZonePresets = $derived(
+    defaultBuiltinZones.some((z) => store.hiddenBuiltinZones.includes(z.id))
+      || (zonePresets.length === 0 && defaultBuiltinZones.length > 0)
+  );
+
+  function zonePresetActive(keys: number[]): boolean {
+    if (!layer) return false;
+    if (layer.mask === null) return true;
+    return keys.some((i) => layer.mask!.has(i));
+  }
+
+  function removeZonePreset(p: ZonePresetChip) {
+    if (p.builtinId !== null) store.hideBuiltinZonePreset(p.builtinId);
+    else if (p.customId) store.deleteCustomZone(p.customId);
+  }
+
+  function setBlend(id: string) {
+    if (!layer || !store.canEditActive) return;
+    const mode = BLEND_MODES.find((b) => b.id === id);
+    if (mode) layer.blend = mode.id;
+  }
+
   function setParam(key: string, value: string) {
     if (!layer || !store.canEditActive) return;
     layer.params[key] = value;
+  }
+
+  function enterSelectionEdit() {
+    if (!store.canMask()) return;
+    selectionOpen = true;
+    saveZoneOpen = false;
+    store.setBoardMode('mask');
+  }
+
+  function finishSelectionEdit() {
+    selectionOpen = false;
+    saveZoneOpen = false;
+    if (store.boardMode === 'mask') store.setBoardMode('trigger');
+  }
+
+  function toggleSaveZone() {
+    if (store.customZones.length >= CUSTOM_ZONE_MAX) return;
+    saveZoneOpen = !saveZoneOpen;
   }
 
   function addZoneFromSelection() {
     const z = store.importSelectionAsZone(newZoneName);
     if (z) {
       newZoneName = '';
+      saveZoneOpen = false;
       store.showToast(`${store.t('zoneSavedPrefix')}${z.name}${store.t('zoneSavedSuffix')}`);
     }
   }
+
+  $effect(() => {
+    if (selectionOpen && (!store.canMask() || store.boardMode !== 'mask')) {
+      selectionOpen = false;
+      saveZoneOpen = false;
+    }
+  });
 </script>
 
 <div class="card inspector">
@@ -230,15 +315,86 @@
           <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>
         </summary>
         <div class="insp-fold-body insp-fold-grid">
+          {#if dev.capabilities.supportsMask}
+            <div class="insp-fold-col" class:insp-readonly={!store.canMask()}>
+              {#if !selectionOpen}
+                <div class="selection-summary">
+                  <span class="insp-fold-title">{store.t('selection')}</span>
+                  <span class="selection-summary-right">
+                    <span class="selection-count">{selectedCount}/{totalKeys}</span>
+                    <button type="button" class="set-btn selection-edit-btn" disabled={!store.canMask()} onclick={enterSelectionEdit}>{store.t('selectionEdit')}</button>
+                  </span>
+                </div>
+              {:else}
+                <div class="selection-head">
+                  <span class="selection-title">
+                    <span>{store.t('selection')}</span>
+                    <span class="selection-count">{selectedCount}/{totalKeys}</span>
+                  </span>
+                  <button type="button" class="set-btn primary selection-done-btn" onclick={finishSelectionEdit}>{store.t('selectionDone')}</button>
+                </div>
+                <div class="selection-actions">
+                  <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
+                  <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
+                  <button
+                    type="button"
+                    class="btn-text"
+                    disabled={!store.canMask() || store.customZones.length >= CUSTOM_ZONE_MAX}
+                    title={store.customZones.length >= CUSTOM_ZONE_MAX ? store.t('zoneLimitReached') : undefined}
+                    aria-expanded={saveZoneOpen}
+                    onclick={toggleSaveZone}
+                  >{store.t('zoneAddFrequent')}</button>
+                </div>
+                {#if saveZoneOpen}
+                  <div class="cz-add">
+                    <input
+                      type="text"
+                      class="preset-input"
+                      placeholder={store.t('saveMaskAsPlaceholder')}
+                      aria-label={store.t('zoneNameAria')}
+                      bind:value={newZoneName}
+                      onkeydown={(e) => { if (e.key === 'Enter') addZoneFromSelection(); }}
+                    />
+                    <button type="button" class="btn-text" disabled={store.customZones.length >= CUSTOM_ZONE_MAX} title={store.t('zoneLimitReached')} onclick={addZoneFromSelection}>{store.t('importZoneBtn')}</button>
+                  </div>
+                {/if}
+                <div class="zone-preset-head">
+                  <span class="insp-label">{store.t('zonePresets')}</span>
+                  {#if showRestoreZonePresets}
+                    <button type="button" class="btn-text zone-restore-btn" onclick={() => store.restoreBuiltinZonePresets()}>{store.t('zoneRestoreDefaults')}</button>
+                  {/if}
+                </div>
+                <div class="zone-chips" role="group" aria-label={store.t('zones')}>
+                  {#if zonePresets.length}
+                    {#each zonePresets as p (p.key)}
+                      <div class="zone-chip" class:is-current={zonePresetActive(p.keys)}>
+                        <button type="button" class="zone-chip-apply" aria-pressed={zonePresetActive(p.keys)} onclick={() => store.toggleZonePresetMask(p.keys)}>{p.name}</button>
+                        <button type="button" class="zone-chip-del" aria-label={store.t('del')} onclick={() => removeZonePreset(p)}>×</button>
+                      </div>
+                    {/each}
+                  {:else}
+                    <span class="zone-empty-hint">{store.t('zonePresetsEmpty')}</span>
+                  {/if}
+                </div>
+              {/if}
+            </div>
+          {/if}
+
           <div class="insp-fold-col" class:insp-readonly={!store.canEditActive}>
-            <div class="insp-row stack">
+            <div class="insp-fold-title-row">
+              <span class="insp-fold-title">{store.t('blendSection')}</span>
+            </div>
+            <div class="insp-row">
               <span class="insp-label">{store.t('blendMode')}</span>
-              <div class="segmented" data-cols="2">
-                {#each BLEND_MODES as b}
-                  <button type="button" class="seg-pill" class:is-current={layer?.blend === b.id} onclick={() => { if (layer && store.canEditActive) layer.blend = b.id; }}>
-                    {store.lang === 'en' ? b.en : b.zh}
-                  </button>
-                {/each}
+              <div class="insp-control">
+                <CustomSelect
+                  compact
+                  value={layer?.blend ?? 'normal'}
+                  disabled={!store.canEditActive}
+                  ariaLabel={store.t('blendMode')}
+                  options={BLEND_MODES.map((b) => ({ value: b.id, label: store.lang === 'en' ? b.en : b.zh }))}
+                  onchange={setBlend}
+                />
               </div>
             </div>
             <div class="insp-row" style="margin-top:10px">
@@ -255,54 +411,6 @@
               </div>
             </div>
           </div>
-
-          {#if dev.capabilities.supportsMask}
-            <div class="insp-fold-col" class:insp-readonly={!store.canMask()}>
-              <div class="insp-row">
-                <span class="insp-label">{store.t('scope')}</span>
-                <div class="insp-control"><span class="insp-strong">{scopeText}</span></div>
-              </div>
-              {#if visibleZones.length > 0}
-                <div class="insp-row stack" style="margin-top:8px">
-                  <span class="insp-label">{store.t('zones')}</span>
-                  <div class="segmented" data-cols="3">
-                    {#each visibleZones as z (z.id)}
-                      <button type="button" class="seg-pill" class:is-current={store.zoneOn(z.id)} onclick={() => store.toggleZoneMask(z.id)}>{canonicalZoneLabel(z.name, z.id, store.lang)}</button>
-                    {/each}
-                  </div>
-                </div>
-              {/if}
-              <div class="custom-zones-box">
-                <div class="insp-label" style="margin-bottom:6px">{store.t('customZones')}</div>
-                {#if store.customZones.length}
-                  <div class="cz-list">
-                    {#each store.customZones as cz (cz.id)}
-                      <div class="cz-chip">
-                        <button type="button" class="cz-apply" onclick={() => store.applyCustomZoneMask(cz.id)}>{cz.name} ({cz.keys.length})</button>
-                        <button type="button" class="cz-del" aria-label={store.t('del')} onclick={() => store.deleteCustomZone(cz.id)}>×</button>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-                <div class="cz-add">
-                  <input
-                    type="text"
-                    class="preset-input"
-                    placeholder={store.t('saveMaskAsPlaceholder')}
-                    aria-label={store.t('zoneNameAria')}
-                    bind:value={newZoneName}
-                    onkeydown={(e) => { if (e.key === 'Enter') addZoneFromSelection(); }}
-                  />
-                  <button type="button" class="btn-text" disabled={store.customZones.length >= CUSTOM_ZONE_MAX} title={store.t('zoneLimitReached')} onclick={addZoneFromSelection}>{store.t('importZoneBtn')}</button>
-                </div>
-              </div>
-              <div class="insp-fold-actions">
-                <button type="button" class="btn-text" onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
-                <button type="button" class="btn-text" onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
-                <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.setBoardMode('mask')}>{store.t('editMask')}</button>
-              </div>
-            </div>
-          {/if}
         </div>
       </details>
     {/if}

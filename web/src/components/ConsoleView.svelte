@@ -27,7 +27,7 @@
   const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const solo = $derived(auxActive);
-  // 四区 / 单区与无遮罩能力的键盘不提供触发测试、选区遮罩与蒙版工具条。
+  // 四区 / 单区与无选区能力的键盘不提供触发测试、选区与蒙版工具条。
   const perKey = $derived(
     !solo && hasKeyboard && !!dev && dev.capabilities.formFactor === 'Keyboard' && !simplified && store.runMode === 'ActiveSoftware'
   );
@@ -71,7 +71,7 @@
     const barHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-height')) || 0;
     const gap = 20;
     const sync = () => {
-      sideDocked = window.innerWidth >= 1180 && el.scrollHeight + barHeight + 24 + gap <= window.innerHeight;
+      sideDocked = window.innerWidth >= 1200 && el.scrollHeight + barHeight + 24 + gap <= window.innerHeight;
     };
     const observer = new ResizeObserver(sync);
     observer.observe(el);
@@ -101,7 +101,6 @@
                 aria-expanded={devMenuOpen}
                 onclick={() => devMenuOpen = !devMenuOpen}
               >
-                <span class="dev-switch-bar" aria-hidden="true"></span>
                 <span class="dev-switch-trigger-icon">
                   <DeviceIcon form={triggerForm} size={15} />
                   {#if !solo && dev}<span class="dev-switch-trigger-dot {dotClass(dev)}"></span>{/if}

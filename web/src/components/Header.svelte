@@ -4,7 +4,7 @@
   import { FPS_PRESETS } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store } from '../lib/store.svelte';
-  import type { BatteryMode, QuickMenuItemId, ThemePref, UIRunMode, ViewId } from '../lib/types';
+  import type { BatteryMode, ThemePref, UIRunMode, ViewId } from '../lib/types';
 
   let drawerEl = $state<HTMLDialogElement>();
   let globalEl = $state<HTMLDetailsElement>();
@@ -24,9 +24,16 @@
     label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
   })));
 
-  const quickOutputItems: QuickMenuItemId[] = ['runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'battery'];
-  const isDetailed = $derived(store.quickMenuMode !== 'compact');
-  const showQuickPanel = $derived((store.devices.length > 1 && store.showQuickItem('device')) || quickOutputItems.some((id) => store.showQuickItem(id)));
+  const idleActive = $derived(store.global.idleCustom || store.global.idle > 0);
+  const showDevicePick = $derived(store.devices.length > 1 && store.showQuickItem('device'));
+  const showRunMode = $derived(store.showQuickItem('runMode'));
+  const showOutputRows = $derived(
+    store.showQuickItem('brightness') || store.showQuickItem('speed') || store.showQuickItem('fps') || store.showQuickItem('idle')
+    || (idleActive && (store.showQuickItem('idleFade') || store.showQuickItem('wakeFade') || store.showQuickItem('idleAction')))
+  );
+  const showBatteryMode = $derived(store.detected.hasBattery && store.showQuickItem('battery'));
+  const showBatteryLimits = $derived(store.detected.hasBattery && store.global.batMode === 'powersave' && store.showQuickItem('batteryLimits'));
+  const showQuickPanel = $derived(showDevicePick || showRunMode || showOutputRows || showBatteryMode || showBatteryLimits);
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
       : store.hardwareFaulted ? store.t('connHwFault')
@@ -122,9 +129,9 @@
           </svg>
         </summary>
         <div class="header-menu-panel" role="group" aria-label={store.t('quickControls')}>
-          {#if store.devices.length > 1 && store.showQuickItem('device')}
+          {#if showDevicePick}
             <div class="console-gsec">
-              <h4>{store.t('gDevice')}</h4>
+              <h4>{store.t('qmDevice')}</h4>
               <CustomSelect
                 compact
                 value={store.activeDeviceKey}
@@ -134,7 +141,7 @@
               />
             </div>
           {/if}
-          {#if store.showQuickItem('runMode')}
+          {#if showRunMode}
           <div class="console-gsec">
             <div class="segmented" data-cols="3">
               {#each (['software', 'firmware', 'idle'] as UIRunMode[]) as m}
@@ -147,7 +154,7 @@
 
           {/if}
 
-          {#if store.showQuickItem('brightness') || store.showQuickItem('speed') || store.showQuickItem('fps') || store.showQuickItem('idle') || ((store.global.idleCustom || store.global.idle > 0) && (store.showQuickItem('idleFade') || store.showQuickItem('wakeFade')))}
+          {#if showOutputRows}
           <div class="console-gsec">
             {#if store.showQuickItem('brightness')}
             <div class="g-row">
@@ -160,7 +167,7 @@
             {/if}
             {#if store.showQuickItem('speed')}
             <div class="g-row">
-              <span class="insp-label">{isDetailed ? store.t('gSpeed') : store.t('qmSpeed')}</span>
+              <span class="insp-label">{store.t('qmSpeed')}</span>
               <div class="slider-wrap">
                 <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
                 <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
@@ -189,7 +196,7 @@
             {/if}
             {#if store.showQuickItem('idle')}
             <div class="g-row stack" style="margin-top:8px">
-              <span class="insp-label">{isDetailed ? store.t('gIdle') : store.t('idleShort')}</span>
+              <span class="insp-label">{store.t('qmIdle')}</span>
               <div class="segmented" data-cols="4">
                 <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 0} onclick={() => { store.global.idleCustom = false; store.global.idle = 0; }}>{store.t('idleOff')}</button>
                 <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 10} onclick={() => { store.global.idleCustom = false; store.global.idle = 10; }}>10s</button>
@@ -207,7 +214,7 @@
             </div>
             {/if}
             {/if}
-            {#if (store.global.idleCustom || store.global.idle > 0) && store.showQuickItem('idleFade')}
+            {#if idleActive && store.showQuickItem('idleFade')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gIdleFade')}</span>
               <div class="segmented" data-cols="4">
@@ -227,7 +234,7 @@
             </div>
             {/if}
             {/if}
-            {#if (store.global.idleCustom || store.global.idle > 0) && store.showQuickItem('wakeFade')}
+            {#if idleActive && store.showQuickItem('wakeFade')}
             <div class="g-row stack" style="margin-top:8px">
               <span class="insp-label">{store.t('gWakeFade')}</span>
               <div class="segmented" data-cols="4">
@@ -247,7 +254,7 @@
             </div>
             {/if}
             {/if}
-            {#if isDetailed && (store.global.idleCustom || store.global.idle > 0) && store.showQuickItem('idle')}
+            {#if idleActive && store.showQuickItem('idleAction')}
             <div class="g-row stack">
               <span class="insp-label">{store.t('gIdleAction')}</span>
               <div class="segmented" data-cols="2">
@@ -282,10 +289,11 @@
           </div>
           {/if}
 
-          {#if store.detected.hasBattery && store.showQuickItem('battery')}
+          {#if showBatteryMode || showBatteryLimits}
             <div class="console-gsec">
+              {#if showBatteryMode}
               <div class="g-row stack" style="margin-top:0">
-                <span class="insp-label">{store.t('gBatMode')}</span>
+                <span class="insp-label">{store.t('qmBattery')}</span>
                 <div class="segmented" data-cols="3">
                   {#each (['normal', 'powersave', 'off'] as BatteryMode[]) as bm}
                     <button type="button" class="seg-pill" class:is-current={store.global.batMode === bm} onclick={() => store.global.batMode = bm}>
@@ -294,8 +302,9 @@
                   {/each}
                 </div>
               </div>
-              {#if isDetailed && store.global.batMode === 'powersave'}
-              <div class="dc-policy-detail">
+              {/if}
+              {#if showBatteryLimits}
+              <div class="dc-policy-detail" class:is-flush={!showBatteryMode}>
                 <div class="g-row">
                   <span class="insp-label">{store.t('gBatFps')}</span>
                   <div class="slider-wrap">

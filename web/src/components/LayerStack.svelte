@@ -1,14 +1,13 @@
 <script lang="ts">
   import { BLEND_MAP, EFFECT_NAME_EN, isSimplifiedCaps, layerStyle } from '../lib/meta';
   import { gradCss, layerSwatchPalette } from '../lib/effects';
-  import { BUILTIN_PRESETS, store } from '../lib/store.svelte';
+  import { store } from '../lib/store.svelte';
 
   let collapsed = $state(false);
   let presetOpen = $state(false);
   let presetName = $state('');
   let presetWrapEl = $state<HTMLDivElement>();
 
-  const builtinPresets = $derived(BUILTIN_PRESETS.filter((p) => store.isEffectSupported(store.effectOf(p.effect))));
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const dev = $derived(store.active);
   const isNative = $derived(store.isNativeEffectDevice(dev));
@@ -33,12 +32,6 @@
     }
   }
 
-  function applyBuiltin(p: (typeof BUILTIN_PRESETS)[number]) {
-    store.applyBuiltinPreset(p);
-    presetOpen = false;
-    store.showToast(store.t(p.nameKey));
-  }
-
   function applyCustom(id: string) {
     const p = store.customPresets.find((x) => x.id === id);
     if (!p) return;
@@ -57,7 +50,7 @@
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
 <section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('firmwareMode') : layerTitle}>
-  <div class="console-head">
+  <div class="console-head layer-head">
     <div class="sec-heading-btn">
       <h2 class="sec-heading">{layerTitle}</h2>
       <button type="button" class="sec-collapse-btn" aria-expanded={!collapsed} aria-label={store.t('toggleSection')} onclick={() => collapsed = !collapsed}>
@@ -83,27 +76,19 @@
         {#if presetOpen}
           <div class="preset-popover" role="dialog" aria-label={store.t('presetsBtn')}>
             <div class="pp-group">
-              <div class="pp-title">{store.t('presetHeading')}</div>
-              {#each builtinPresets as p (p.id)}
-                <button type="button" class="pp-item" onclick={() => applyBuiltin(p)}>
-                  <span class="pp-name">{store.t(p.nameKey)}</span>
-                  <span class="pp-meta">{store.t(p.metaKey)}</span>
-                </button>
-              {/each}
-            </div>
-
-            <div class="pp-group">
               <div class="pp-title">{store.t('customPresets')}</div>
               {#if store.customPresets.length}
-                {#each store.customPresets as p (p.id)}
-                  <div class="pp-custom-row">
-                    <button type="button" class="pp-item" onclick={() => applyCustom(p.id)}>
-                      <span class="pp-name">{p.name}</span>
-                      <span class="pp-meta">{p.layers.length} {store.t('layersTitle')}</span>
-                    </button>
-                    <button type="button" class="icon-btn" title={store.t('del')} aria-label={store.t('del')} onclick={() => store.deleteCustomPreset(p.id)}>×</button>
-                  </div>
-                {/each}
+                <div class="pp-list">
+                  {#each store.customPresets as p (p.id)}
+                    <div class="pp-row">
+                      <button type="button" class="pp-item" onclick={() => applyCustom(p.id)}>
+                        <span class="pp-name">{p.name}</span>
+                        <span class="pp-meta">{p.layers.length} {store.t('layersTitle')}</span>
+                      </button>
+                      <button type="button" class="pp-del" title={store.t('del')} aria-label={store.t('del')} onclick={() => store.deleteCustomPreset(p.id)}>×</button>
+                    </div>
+                  {/each}
+                </div>
               {:else}
                 <p class="pp-empty">{store.t('noCustomPresets')}</p>
               {/if}
@@ -117,7 +102,7 @@
                   bind:value={presetName}
                   onkeydown={(e) => { if (e.key === 'Enter') saveCurrentPreset(); }}
                 />
-                <button type="button" class="set-btn primary" onclick={saveCurrentPreset}>{store.t('save')}</button>
+                <button type="button" class="btn-text" onclick={saveCurrentPreset}>{store.t('save')}</button>
               </div>
             </div>
           </div>

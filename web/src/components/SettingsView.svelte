@@ -56,7 +56,9 @@
     { key: 'idle', labelKey: 'qmIdle' },
     { key: 'idleFade', labelKey: 'qmIdleFade' },
     { key: 'wakeFade', labelKey: 'qmWakeFade' },
+    { key: 'idleAction', labelKey: 'gIdleAction' },
     { key: 'battery', labelKey: 'qmBattery' },
+    { key: 'batteryLimits', labelKey: 'qmBatLimits' },
   ];
 
   const deviceOptions = $derived((store.keyboards.length ? store.keyboards : store.devices).map((d) => ({
@@ -393,21 +395,23 @@
                   </div>
                 </div>
               </div>
-              <div class="quick-custom-grid">
-                {#each QUICK_ITEM_DEFS as it (it.key)}
-                  <div class="quick-custom-item">
-                    <span>{store.t(it.labelKey)}</span>
-                    <button
-                      type="button"
-                      class="md-switch"
-                      role="switch"
-                      aria-checked={store.showQuickItem(it.key)}
-                      aria-label={store.t(it.labelKey)}
-                      onclick={() => store.toggleQuickMenuItem(it.key)}
-                    ></button>
-                  </div>
-                {/each}
-              </div>
+              {#if store.quickMenuMode === 'custom'}
+                <div class="quick-custom-grid">
+                  {#each QUICK_ITEM_DEFS as it (it.key)}
+                    <div class="quick-custom-item">
+                      <span>{store.t(it.labelKey)}</span>
+                      <button
+                        type="button"
+                        class="md-switch"
+                        role="switch"
+                        aria-checked={store.showQuickItem(it.key)}
+                        aria-label={store.t(it.labelKey)}
+                        onclick={() => store.toggleQuickMenuItem(it.key)}
+                      ></button>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
             </div>
 
           {:else if store.settingsTab === 'output'}
@@ -1125,11 +1129,11 @@
 
             <div class="card set-card">
               <h2>{store.t('aboutDevSection')}</h2>
-              <a class="about-dev-row" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer">
-                <div class="about-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
-                <div>
-                  <div class="about-dev-name">ZMotu</div>
-                  <div class="set-sub">{store.t('setMaintainerRole')}</div>
+              <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
+                <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
+                <div class="wa-author-meta">
+                  <div class="wa-author-name">ZMotu</div>
+                  <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
                 </div>
               </a>
             </div>

@@ -15,10 +15,10 @@ import type {
   IdleBehavior, SyncMode, ThemePref, UIRunMode, UnadaptedDevice, ViewId, WireLayerState,
   QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
-const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'battery'];
+const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'idleAction', 'battery', 'batteryLimits'];
 const QUICK_MENU_PRESETS: Record<'compact' | 'detailed', Record<QuickMenuItemId, boolean>> = {
-  compact: { device: false, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: false, wakeFade: false, battery: true },
-  detailed: { device: true, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: true, wakeFade: true, battery: true },
+  compact: { device: false, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: false, wakeFade: false, idleAction: false, battery: true, batteryLimits: false },
+  detailed: { device: true, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: true, wakeFade: true, idleAction: true, battery: true, batteryLimits: true },
 };
 
 const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
@@ -104,14 +104,6 @@ export interface PresetSeed {
   keyColors?: Record<string, string>;
 }
 
-export interface BuiltinPreset {
-  id: string;
-  effect: string;
-  nameKey: string;
-  metaKey: string;
-  seeds: PresetSeed[];
-}
-
 export interface CustomPreset {
   id: string;
   name: string;
@@ -155,13 +147,8 @@ export const DEFAULT_GLOBAL_BINDINGS: GlobalHotkeyBinding[] = [
 ];
 
 const CUSTOM_ZONES_KEY = 'tlr.customZones';
+const HIDDEN_BUILTIN_ZONES_KEY = 'tlr.hiddenBuiltinZones';
 const GLOBAL_BINDINGS_KEY = 'tlr.globalBindings';
-
-export const BUILTIN_PRESETS: BuiltinPreset[] = [
-  { id: 'office-static', effect: 'static-solid', nameKey: 'presetOffice', metaKey: 'presetOfficeMeta', seeds: [{ effect: 'static-solid', params: { color: '#ffd7a8' } }] },
-  { id: 'audio-beat', effect: 'audio-viz', nameKey: 'presetAudio', metaKey: 'presetAudioMeta', seeds: [{ effect: 'audio-viz' }] },
-  { id: 'screen-sync', effect: 'screen-ambient', nameKey: 'presetScreen', metaKey: 'presetScreenMeta', seeds: [{ effect: 'screen-ambient' }] },
-];
 
 function parseStoredPresets(raw: string | null): CustomPreset[] | null {
   if (!raw) return null;
@@ -239,6 +226,7 @@ class AppStore {
     return QUICK_MENU_ALL.filter((k) => QUICK_MENU_PRESETS.compact[k]);
   })());
   customZones = $state<CustomZone[]>([]);
+  hiddenBuiltinZones = $state<number[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
   private paintSnapshot: Record<string, string> | null = null;
@@ -1018,6 +1006,7 @@ class AppStore {
     this.customPresets = readStoredPresets();
     this.paintPresets = this.readPaintPresets();
     this.customZones = this.readCustomZones();
+    this.hiddenBuiltinZones = this.readHiddenBuiltinZones();
     this.globalBindings = this.readGlobalBindings();
     const qv = q.get('view');
     if (qv === 'about') {
@@ -1605,13 +1594,17 @@ class AppStore {
   }
 
   toggleZoneMask(zone: number): void {
+    this.toggleZonePresetMask(this.keys.filter((k) => k.zone === zone).map((k) => k.idx));
+  }
+
+  toggleZonePresetMask(keys: number[]): void {
     const l = this.selectedLayer;
     if (!l || !this.canMask()) return;
-    const ids = this.keys.filter((k) => k.zone === zone).map((k) => k.idx);
-    if (!ids.length) return;
+    const valid = keys.filter((i) => this.keys.some((k) => k.idx === i));
+    if (!valid.length) return;
     const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
-    const allOn = ids.every((i) => next.has(i));
-    for (const i of ids) {
+    const allOn = valid.every((i) => next.has(i));
+    for (const i of valid) {
       if (allOn) next.delete(i);
       else next.add(i);
     }
@@ -1819,6 +1812,34 @@ class AppStore {
 
   private persistCustomZones(): void {
     try { localStorage.setItem(CUSTOM_ZONES_KEY, JSON.stringify(this.customZones)); } catch { /* ignore */ }
+  }
+
+  private readHiddenBuiltinZones(): number[] {
+    try {
+      const raw = localStorage.getItem(HIDDEN_BUILTIN_ZONES_KEY);
+      if (!raw) return [];
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return [];
+      return arr.filter((n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0);
+    } catch {
+      return [];
+    }
+  }
+
+  private persistHiddenBuiltinZones(): void {
+    try { localStorage.setItem(HIDDEN_BUILTIN_ZONES_KEY, JSON.stringify(this.hiddenBuiltinZones)); } catch { /* ignore */ }
+  }
+
+  hideBuiltinZonePreset(zone: number): void {
+    if (this.hiddenBuiltinZones.includes(zone)) return;
+    this.hiddenBuiltinZones.push(zone);
+    this.persistHiddenBuiltinZones();
+  }
+
+  restoreBuiltinZonePresets(): void {
+    if (!this.hiddenBuiltinZones.length) return;
+    this.hiddenBuiltinZones = [];
+    this.persistHiddenBuiltinZones();
   }
 
   createCustomZone(name: string, keys: number[] = []): CustomZone | null {
@@ -2119,10 +2140,6 @@ class AppStore {
     this.selectedId = this.layers[this.layers.length - 1].id;
     this.paintVersion++;
     this.normalizeBoardMode();
-  }
-
-  applyBuiltinPreset(p: BuiltinPreset): void {
-    this.applySeeds(p.seeds);
   }
 
   applyCustomPreset(p: CustomPreset): void {

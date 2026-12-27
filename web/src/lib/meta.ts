@@ -93,7 +93,7 @@ export function isNonPerKeyCap(cap: string | null | undefined): boolean {
   return cap === 'OneZone' || cap === 'FourZone';
 }
 
-// 单/四区键盘、Logo、灯带走精简 UI（不混入图层栈、遮罩与逐键涂色）
+// 单/四区键盘、Logo、灯带走精简 UI（不混入图层栈、选区与逐键涂色）
 export function isSimplifiedCaps(caps: { primary?: string | null; formFactor?: string | null } | null | undefined): boolean {
   if (!caps) return false;
   return isNonPerKeyCap(caps.primary) || caps.formFactor === 'Logo' || caps.formFactor === 'LightBar';

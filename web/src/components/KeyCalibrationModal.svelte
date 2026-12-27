@@ -970,7 +970,7 @@
   }
   .cal-head h2 {
     margin: 0 0 4px;
-    font-size: 1.15rem;
+    font-size: var(--text-section);
   }
   .cal-layout-bar {
     flex-shrink: 0;
@@ -980,7 +980,7 @@
     flex-wrap: wrap;
   }
   .cal-layout-label {
-    font-size: 13px;
+    font-size: var(--text-body);
     color: var(--muted);
   }
   .cal-layout-select {
@@ -1005,7 +1005,7 @@
     padding-top: 2px;
   }
   .cal-board-wrap {
-    border-radius: 14px;
+    border-radius: var(--radius-card-sm);
     border: 1px solid var(--line);
     background: var(--surface-subtle);
     padding: 10px;
@@ -1023,7 +1023,7 @@
     transition: fill 140ms var(--ease-out), stroke 140ms var(--ease-out);
   }
   .cal-key text {
-    font-size: 17px;
+    font-size: var(--text-section);
     font-family: inherit;
     fill: var(--muted);
     pointer-events: none;
@@ -1063,7 +1063,7 @@
   }
   .cal-hero {
     padding: 16px;
-    border-radius: 12px;
+    border-radius: var(--radius-control);
     background: var(--surface-2, rgba(255, 255, 255, 0.04));
     display: flex;
     flex-direction: column;
@@ -1073,8 +1073,8 @@
     display: inline-flex;
     align-self: flex-start;
     padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 0.78rem;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-caption);
     font-weight: 600;
     background: var(--surface-3, rgba(255, 255, 255, 0.08));
   }
@@ -1084,7 +1084,7 @@
   }
   .cal-prompt-lg {
     margin: 0;
-    font-size: 1.08rem;
+    font-size: var(--text-section);
     font-weight: 600;
   }
   .cal-progress-row {
@@ -1096,13 +1096,13 @@
   .cal-progress-text,
   .cal-offset {
     font-variant-numeric: tabular-nums;
-    font-size: 0.9rem;
+    font-size: var(--text-body);
     opacity: 0.85;
   }
   .cal-progress-track {
     width: 100%;
     height: 6px;
-    border-radius: 999px;
+    border-radius: var(--radius-pill);
     overflow: hidden;
     background: var(--surface-3, rgba(255, 255, 255, 0.1));
   }
@@ -1113,7 +1113,7 @@
     transition: width 160ms ease;
   }
   .cal-recent-title {
-    font-size: 0.82rem;
+    font-size: var(--text-meta);
     opacity: 0.72;
     margin-bottom: 6px;
   }
@@ -1127,8 +1127,8 @@
     align-items: center;
     gap: 6px;
     padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.84rem;
+    border-radius: var(--radius-pill);
+    font-size: var(--text-meta);
     background: var(--surface-3, rgba(255, 255, 255, 0.08));
   }
   .cal-chip.is-danger {
@@ -1145,7 +1145,7 @@
     flex: 1;
     min-width: 200px;
     padding: 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     border: 1px solid var(--border, rgba(255, 255, 255, 0.16));
     background: var(--surface-1, transparent);
     color: inherit;
@@ -1160,23 +1160,23 @@
   .cal-error {
     flex-shrink: 0;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     background: rgba(220, 68, 55, 0.16);
     color: inherit;
-    font-size: 0.9rem;
+    font-size: var(--text-body);
   }
   .cal-pick-hint {
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     background: var(--surface-2, rgba(255, 255, 255, 0.04));
-    font-size: 0.9rem;
+    font-size: var(--text-body);
   }
   .cal-verify-lit {
     display: flex;
     gap: 12px;
     flex-wrap: wrap;
     padding: 10px 12px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     background: var(--surface-2, rgba(255, 255, 255, 0.04));
     font-variant-numeric: tabular-nums;
   }
@@ -1184,14 +1184,14 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    font-size: 0.84rem;
+    font-size: var(--text-meta);
   }
   .cal-verify-row {
     display: grid;
     grid-template-columns: 1.2fr 0.8fr 1fr 0.8fr 1.2fr;
     gap: 8px;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--radius-chip);
   }
   .cal-verify-row:nth-child(even) {
     background: var(--surface-2, rgba(255, 255, 255, 0.04));
@@ -1210,19 +1210,19 @@
     flex-direction: column;
     gap: 4px;
     padding: 12px;
-    border-radius: 12px;
+    border-radius: var(--radius-control);
     background: var(--surface-2, rgba(255, 255, 255, 0.04));
   }
   .cal-stat-val {
-    font-size: 1.3rem;
+    font-size: var(--text-section);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .cal-stat-label {
-    font-size: 0.78rem;
+    font-size: var(--text-caption);
     color: var(--muted);
   }
-  @media (max-width: 640px) {
+  @media (max-width: 749px) {
     .cal-stats {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
