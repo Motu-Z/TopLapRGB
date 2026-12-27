@@ -24,6 +24,8 @@
 | `StateChanged` | `Action<LightingStateDocument>` | 否 | 状态文档变更回调（克隆快照，锁外触发） |
 | `StatePersistAsync` | `Func<LightingStateDocument, CancellationToken, Task>?` | 否 | 状态持久化回调（经单消费者通道合并落盘） |
 | `Log` | `Action<string>` | 否 | 运行日志回调 |
+| `LogDirectory` | `string?` | 否 | 日志目录；供 `POST /api/logs/open` 打开（为空时该接口返回明确失败） |
+| `OpenDirectory` | `Func<string, bool>?` | 否 | 打开目录的宿主操作注入点；未注入时调用 `explorer.exe` |
 | `Token` | `string` | 否 | 控制台鉴权令牌；为空时自动生成 |
 | `PreferredPort` | `int` | 否 | 首选回环端口（`0` 表示自动，有效范围 `1024–65535`）；未指定时优先复用状态中记录的 `LastUsedPort` |
 | `ServeEmbeddedUi` | `bool` | 否 | 是否提供内嵌控制台静态资源（默认 `true`） |
@@ -53,7 +55,8 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`ec:tongfang:mro57:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘（`driverId = tongfang-hid-keyboard`）并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`driverId = tongfang-ec-logo`，设备键 `ec:tongfang:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+- 旧设备标识迁移：宿主读取状态与配置前调用 `TongfangIdentityAliases.Register()`（幂等）注册旧设备键与旧 `driverId` 别名；`HotkeyConfigJson` 与运行时会自动映射到当前标识，新旧键并存时保留新键。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控
@@ -76,7 +79,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 
 ## 6. 稳定边界
 
-当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 

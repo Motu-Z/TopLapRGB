@@ -1,6 +1,22 @@
 # 更新日志
 
-## [Unreleased]
+## [0.3.3] - 2026-12-27
+
+### 新增
+
+- 同方 EC Logo 增量支持 EC 工程 ID `0x19`（`experimental`，待真机验收），并与 MRT 判定顺序对齐：读取 `0x740` / `0x7AB` / `0x78C` 失败即拒绝；排除 `0x78C` bit0=1 的单色白键盘共用通道与 `0x766` bit2=1 且无逐键 HID 的单区键盘共用通道；工程 ID `0x19` / `0x1A` 优先放行（不再强制要求 `0x7AB` bit0=1），`0x7AB` bit0=1 或逐键 HID 兜底（`experimental`）亦可挂载；写入 `0x7AB` 后回读校验高 3 位亮度，失败按写入失败处理
+- 同方 ITE USB 辅助灯新增 `048D:7000` 铰链灯通道（`IteHingeDevice`，`driverId = tongfang-ite-hinge`，设备键后缀 `:hinge`）：`control=33` / `blank=1`，效果按非字母形映射且 `save=0`；`7000` 上的 Hinge / Logo 下发效果前先发唤醒帧 `[0, 8, 1, 0, 0, 0, 0, 0, 0]`，7000-only 时与 7000 Logo 共享通道串行；`experimental`，待真机验收
+- 无 USB `048D:7001` 时新增同方 EC 直控灯带回退（`EcLightbarDevice`，`driverId = tongfang-ec-lightbar`）：按 EC `1893` bit6 / `1934` bit4 判定（读失败不挂载），AC `0x748` / `0x749–0x74B` 与 DC `0x7E2` / `0x7E3–0x7E5` 寄存器读写，电源与效果位读改写，RGB 缩放写入与状态回读；`experimental`，待真机验收
+- 新增同方 EC 单区 RGB 键盘原厂效果通道（`EcSingleZoneKeyboardDevice`，`driverId = tongfang-ec-keyboard`，设备键 `ec:tongfang:keyboard`）：仅在无逐键 / 四区 HID 候选且 EC `0x766` bit2=1 时挂载（读失败或 bit2=0 拒绝，与 EC Logo 共用寄存器但挂载条件互为排他）；实现 `static` / `breathing` / `color-cycle` 与 4 档亮度，`0x78C` 写亮度只改高 4 位并保留 `0x0D`，`0x767` 仅动 Rainbow / Latch 位，呼吸色码复用 EC Logo 7 色近色映射，支持进入前快照与交还恢复；`experimental（待真机验收，无声明表纠偏）`，不含驱动内软件轮播线程
+- 设置 → 诊断与反馈新增「打开日志目录」按钮：宿主提供本地接口 `POST /api/logs/open`（复用令牌与回环来源校验），必要时创建目录后调用 `explorer.exe` 打开当前日志目录，返回明确成功或失败；前端失败时轻量提示
+
+### 变更
+
+- 规范设备标识：EC Logo 设备键统一为 `ec:tongfang:logo`，同方逐键 HID 键盘 `driverId` 统一为 `tongfang-hid-keyboard`；读取旧状态与配置时自动迁移旧设备键与旧 `driverId`（覆盖设备列表、主设备 / 当前设备键、热键绑定等引用字段，新旧键并存时保留新键），恢复快照存储读取同步迁移并兼容旧键文件路径；EC Logo 租约哈希沿用旧键身份，升级期间新旧版本共享同一租约
+
+### 修复
+
+- 同方 HID 键盘扫描排除 `6005` / `6008` / `6010` 辅助通道 PID，避免误判为逐键键盘并写入
 
 ## [0.3.2] - 2026-12-27
 

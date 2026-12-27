@@ -1,6 +1,6 @@
 # ARCHITECTURE — 调用流、层次与数据所有权
 
-> 只描述当前真实运行链路与稳定边界。版本与具体变更见 [`CHANGELOG.md`](../CHANGELOG.md)，机型与协议细节见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)、[`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md)，宿主接入契约见 [`HOST_INTEGRATION_GUIDE.md`](./HOST_INTEGRATION_GUIDE.md)。
+> 只描述当前真实运行链路与稳定边界（当前版本 `0.3.3`）。版本与具体变更见 [`CHANGELOG.md`](../CHANGELOG.md)，机型与协议细节见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)、[`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md)，宿主接入契约见 [`HOST_INTEGRATION_GUIDE.md`](./HOST_INTEGRATION_GUIDE.md)。
 
 ## 层次与依赖方向
 
@@ -41,8 +41,8 @@ flowchart TB
 
 ## 数据所有权与前端契约
 
-- `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），原子落盘并支持从 v1 迁移；每个设备槽位持有 `LightingState` 作为引擎视图。设备亮度与全局主亮度合成，`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层；`enabled: false` 保持软件接管并提交全黑帧。`/api/state` 下发的设备能力经 `EffectSupport.Resolve` 填充默认画布区域与默认名称并按能力计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps` 与 `nativeEffects` 原样下发；默认名称优先取系统设备名，读不到时回落设备形态泛名。
-- 前端（`web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`）通过 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/version` 与 `/ws`（`0x01` 像素帧头含 `devIdx` + `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）交互；固件自定义槽位以 `FirmwarePreset.IsCustom` 能力标识，不写死协议预设 ID。
+- `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），原子落盘并支持从 v1 迁移；读取与序列化时通过 `DeviceIdentityAliases` 迁移旧设备键与 `driverId`（新标识优先）。每个设备槽位持有 `LightingState` 作为引擎视图。设备亮度与全局主亮度合成，`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层；`enabled: false` 保持软件接管并提交全黑帧。`/api/state` 下发的设备能力经 `EffectSupport.Resolve` 填充默认画布区域与默认名称并按能力计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps` 与 `nativeEffects` 原样下发；默认名称优先取系统设备名，读不到时回落设备形态泛名。
+- 前端（`web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`）通过 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/logs/open`、`/api/version` 与 `/ws`（`0x01` 像素帧头含 `devIdx` + `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）交互；固件自定义槽位以 `FirmwarePreset.IsCustom` 能力标识，不写死协议预设 ID。
 - `tools/TopLapRgb.Diag` 输出厂商无关的设备枚举与候选驱动字段，具体厂商探测以可选挂件形式接入。
 
 ## 测试边界
