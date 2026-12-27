@@ -41,6 +41,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     private long _reconnectAt;
     private long _reconnectDelayMs = ReconnectMinDelayMs;
     private bool _forceFullFrame;
+    private long _lastBeginFailLogMs;
     private bool _idleWasSoftware;
     private int _idleBrightness;
     private FirmwareLightingReadback _idleLighting;
@@ -170,22 +171,45 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
     {
         lock (_gate)
         {
-            if (!EnsureWritableLocked()) return false;
+            if (!EnsureWritableLocked())
+            {
+                LogBeginFail("通道不可写");
+                return false;
+            }
             if (_software) return true;
-            if (!RefreshFirmwareLightingLocked()) return false;
+            if (!RefreshFirmwareLightingLocked())
+            {
+                LogBeginFail("0x88 回读未通过 " + Convert.ToHexString(_readbackResponse));
+                return false;
+            }
             // 进入软件流前先原子写标记；失败则 fail-closed，不进入软件流，异常不进入渲染路径。
-            if (!TongfangModeMarker.MarkEnteringSoftware(_channel, _firmwareVersion, _lighting)) return false;
+            if (!TongfangModeMarker.MarkEnteringSoftware(_channel, _firmwareVersion, _lighting))
+            {
+                LogBeginFail("状态标记写入失败");
+                return false;
+            }
             if (!WriteAll(FirmwareCodec.BuildEnterSoftwareModeWrites(_featureReportLength, _outputReportLength), out int applied))
             {
                 // 未发出任何进入写才确认设备仍在固件模式；半途失败状态不确定，保留标记供自愈幂等交还。
                 if (applied == 0) TongfangModeMarker.Clear();
+                LogBeginFail("进入序列写入失败（已应用 " + applied + " 条）");
                 return false;
             }
+            _lastBeginFailLogMs = 0;
             _software = true;
             _controlState = DeviceControlState.SoftwareActive;
             _forceFullFrame = true;
             return true;
         }
+    }
+
+    private void LogBeginFail(string reason)
+    {
+        if (_log == null) return;
+        long now = Environment.TickCount64;
+        if (_lastBeginFailLogMs != 0 && now - _lastBeginFailLogMs < 10_000) return;
+        _lastBeginFailLogMs = now;
+        _log("进入软件流失败：" + reason);
     }
 
     /// <summary>固件热键接管后重新进入软件流：重写进入序列把设备拉回自定义帧模式。</summary>
@@ -597,6 +621,18 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
         var parsed = FirmwareCodec.ParseLighting(_readbackResponse);
         if (!parsed.Valid)
         {
+            // 0x33 + 0x00/0xF0 为软件自定义帧（含熄灯标记），并非固件原生灯效；
+            // 按回读亮度记入交还基线（HasNativePreset 排除 51），允许继续重建活跃软件帧。
+            if (FirmwareCodec.TryParseEffectReadback(_readbackResponse, out var marker) && marker.IsSoftwareMarker)
+            {
+                _readbackFailureCount = 0;
+                _readbackPausedUntil = 0;
+                _lastReadback = marker;
+                _lighting = new FirmwareLightingReadback(true, 2, FirmwareCodec.CustomFrameCode, 5,
+                    DecodeBrightness(marker.Brightness), 0, 0, marker.Brightness);
+                _state = _state with { CanRead = true };
+                return true;
+            }
             _readbackFailureCount++;
             if (_readbackFailureCount > ReadbackFailureLimitBeforeBackoff)
             {
