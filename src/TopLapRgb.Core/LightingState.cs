@@ -30,6 +30,18 @@ public sealed class GlobalLightingState
     public string ScreenBackendPref { get; set; } = LightingOptions.ScreenBackendAuto;
     public string LogLevel { get; set; } = LightingOptions.LogLevelInfo;
     public ScreenSettings Screen { get; set; } = new();
+    /// <summary>独立控制台窗口位置（物理像素），由 App 维护；null 表示沿用默认。</summary>
+    public WindowPlacementState? Window { get; set; }
+}
+
+/// <summary>控制台窗口位置与尺寸（物理像素）；Maximized 为 true 时 X/Y/Width/Height 为还原后的正常矩形。</summary>
+public sealed class WindowPlacementState
+{
+    public int X { get; set; }
+    public int Y { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Maximized { get; set; }
 }
 
 /// <summary>全局字符串枚举值与归一化（契约大小写与前端一致）。</summary>

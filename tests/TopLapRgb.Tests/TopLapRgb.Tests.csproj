@@ -11,6 +11,9 @@
     <PackageReference Include="Xunit.SkippableFact" Version="1.5.85" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\TopLapRgb.App\WindowPlacementStore.cs" Link="App\WindowPlacementStore.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\TopLapRgb.Core\TopLapRgb.Core.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Langtu\TopLapRgb.Drivers.Langtu.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />

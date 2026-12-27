@@ -16,6 +16,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private const uint WmDestroy = 0x0002;
+    private const uint WmTimer = 0x0113;
     private const uint WmSettingChange = 0x001A;
     private const uint WmDisplayChange = 0x007E;
     private const uint WmLButtonUp = 0x0202;
@@ -35,6 +36,8 @@ internal sealed class TrayApplicationContext : IDisposable
     private const uint NifTip = 0x00000004;
 
     private const int SmCxSmIcon = 49;
+    private const uint ConsolePlacementTimerId = 1;
+    private const uint ConsolePlacementPollMs = 500;
     private static readonly IntPtr IdiApplication = new(32512);
     private static int _classSequence;
 
@@ -58,6 +61,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private bool _darkTaskbar;
     private int _iconSize;
     private bool _disposed;
+    private WindowPlacementState? _lastRecordedPlacement;
 
     public TrayApplicationContext(
         TopLapRgbServer server,
@@ -104,6 +108,8 @@ internal sealed class TrayApplicationContext : IDisposable
         _fallbackIcon = LoadFallbackIcon(_iconSize, out _ownsFallbackIcon);
         _currentIcon = SelectTrayIcon(_darkTaskbar, _iconSize);
         AddTrayIcon();
+        _lastRecordedPlacement = _server.Runtime.GetGlobalStateSnapshot().Window;
+        SetTimer(_hwnd, ConsolePlacementTimerId, ConsolePlacementPollMs, IntPtr.Zero);
         Log("托盘图标：" + (_darkTaskbar ? "深色" : "浅色") + "任务栏 " + _iconSize + "px");
         RefreshStatus();
     }
@@ -189,6 +195,11 @@ internal sealed class TrayApplicationContext : IDisposable
         else if (msg is WmSettingChange or WmDisplayChange or WmThemeChanged or WmDpiChanged)
         {
             OnEnvironmentChanged();
+        }
+        else if (msg == WmTimer && wParam == (IntPtr)ConsolePlacementTimerId)
+        {
+            TrackConsoleWindow();
+            return IntPtr.Zero;
         }
         else if (msg == WmActivate)
         {
@@ -307,6 +318,11 @@ internal sealed class TrayApplicationContext : IDisposable
         _disposed = true;
 
         try { RemoveTrayIcon(); } catch { }
+        if (_hwnd != IntPtr.Zero)
+        {
+            KillTimer(_hwnd, ConsolePlacementTimerId);
+            try { SaveConsolePlacement(); } catch { }
+        }
         if (_currentIcon != IntPtr.Zero && _currentIcon != _fallbackIcon)
         {
             TrayIconSet.DestroyIconSafe(_currentIcon);
@@ -374,9 +390,46 @@ internal sealed class TrayApplicationContext : IDisposable
 
     private void OpenConsole()
     {
-        if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) return;
-        var state = _server.Runtime.GetStateSnapshot();
-        ConsoleBrowserLauncher.Open(_consoleUrl, state.OpenInAppWindow);
+        if (ConsoleBrowserLauncher.TryActivateExisting(ConsoleBrowserLauncher.ConsoleWindowTitle)) return;
+        var global = _server.Runtime.GetGlobalStateSnapshot();
+        ConsoleBrowserLauncher.Open(_consoleUrl, global.OpenInAppWindow, global.Window);
+    }
+
+    // 周期采样浏览器控制台窗口：钳制最小尺寸并记录位置；最小化窗口由 Capture 直接跳过。
+    private void TrackConsoleWindow()
+    {
+        try
+        {
+            if (ConsoleBrowserLauncher.IsRestoringWindow) return;
+            IntPtr hwnd = ConsoleBrowserLauncher.TryFindConsoleWindow(ConsoleBrowserLauncher.ConsoleWindowTitle);
+            if (hwnd == IntPtr.Zero) return;
+            WindowPlacementStore.EnforceMinimum(hwnd);
+            if (WindowPlacementStore.Capture(hwnd) is not { } placement) return;
+            RecordPlacement(placement);
+        }
+        catch (Exception ex)
+        {
+            Log("保存窗口位置失败：" + ex.GetType().Name + " " + ex.Message);
+        }
+    }
+
+    private void SaveConsolePlacement()
+    {
+        if (ConsoleBrowserLauncher.CapturePlacement(ConsoleBrowserLauncher.ConsoleWindowTitle) is { } placement)
+            RecordPlacement(placement);
+    }
+
+    private void RecordPlacement(WindowPlacementState placement)
+    {
+        if (SamePlacement(_lastRecordedPlacement, placement)) return;
+        _lastRecordedPlacement = placement;
+        _server.Runtime.RecordWindowPlacement(placement);
+    }
+
+    private static bool SamePlacement(WindowPlacementState? a, WindowPlacementState? b)
+    {
+        if (a == null || b == null) return a == null && b == null;
+        return a.X == b.X && a.Y == b.Y && a.Width == b.Width && a.Height == b.Height && a.Maximized == b.Maximized;
     }
 
     private void SetBrightness(int percent)
@@ -399,6 +452,7 @@ internal sealed class TrayApplicationContext : IDisposable
     private async Task OnExitClick()
     {
         IntPtr hwnd = _hwnd;
+        try { SaveConsolePlacement(); } catch { }
         try
         {
             await _shutdownAsync().ConfigureAwait(false);
@@ -511,6 +565,13 @@ internal sealed class TrayApplicationContext : IDisposable
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForSystem();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetTimer(IntPtr hWnd, uint idEvent, uint elapse, IntPtr lpTimerFunc);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool KillTimer(IntPtr hWnd, uint idEvent);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandleW(string? moduleName);

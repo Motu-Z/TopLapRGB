@@ -724,6 +724,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.ScreenBackendPref = LightingOptions.NormalizeScreenBackendPref(g.ScreenBackendPref);
         g.LogLevel = LightingOptions.NormalizeLogLevel(g.LogLevel);
         g.Screen ??= new ScreenSettings();
+        if (g.Window is { } w && (w.Width <= 0 || w.Height <= 0 || w.X <= -30000 || w.Y <= -30000))
+            g.Window = null;
         return g;
     }
 
@@ -1057,6 +1059,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             NormalizeGlobal(next);
             var prev = _document.Global;
             next.LastUsedPort = prev.LastUsedPort;
+            next.Window = CloneWindowPlacement(prev.Window);
             logLevelChanged = !string.Equals(prev.LogLevel, next.LogLevel, StringComparison.Ordinal);
             nextLogLevel = next.LogLevel;
             screenBackendChanged = !string.Equals(prev.ScreenBackendPref, next.ScreenBackendPref, StringComparison.Ordinal);
@@ -1122,6 +1125,29 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         EnqueueStatePersist(changed);
         return true;
     }
+
+    /// <summary>记录控制台窗口位置（App 维护，前端状态写回时保留）；不广播状态。</summary>
+    public void RecordWindowPlacement(WindowPlacementState? placement)
+    {
+        LightingStateDocument changed;
+        lock (_gate)
+        {
+            var next = CloneWindowPlacement(placement);
+            if (SameWindowPlacement(_document.Global.Window, next)) return;
+            _document.Global.Window = next;
+            changed = CloneDocumentLocked();
+        }
+        EnqueueStatePersist(changed);
+    }
+
+    private static bool SameWindowPlacement(WindowPlacementState? a, WindowPlacementState? b)
+    {
+        if (a == null || b == null) return a == null && b == null;
+        return a.X == b.X && a.Y == b.Y && a.Width == b.Width && a.Height == b.Height && a.Maximized == b.Maximized;
+    }
+
+    private static WindowPlacementState? CloneWindowPlacement(WindowPlacementState? placement) =>
+        HotkeyConfigJson.CloneWindowPlacement(placement);
 
     /// <summary>记录本次实际绑定的端口，供下次启动优先复用；不广播状态。</summary>
     public void RecordLastUsedPort(int port)

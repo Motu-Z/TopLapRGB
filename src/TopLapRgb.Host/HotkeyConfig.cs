@@ -483,6 +483,16 @@ public static class HotkeyConfigJson
             DisplayId = g.Screen?.DisplayId,
             Roi = g.Screen?.Roi is { } roi ? roi.Clone() : null,
         },
+        Window = CloneWindowPlacement(g.Window),
+    };
+
+    internal static WindowPlacementState? CloneWindowPlacement(WindowPlacementState? p) => p == null ? null : new WindowPlacementState
+    {
+        X = p.X,
+        Y = p.Y,
+        Width = p.Width,
+        Height = p.Height,
+        Maximized = p.Maximized,
     };
 
     internal static void WriteAtomicText(string path, string content)
@@ -528,6 +538,7 @@ public static class HotkeyConfigJson
         public string ScreenBackendPref { get; set; } = LightingOptions.ScreenBackendAuto;
         public string LogLevel { get; set; } = LightingOptions.LogLevelInfo;
         public ScreenStateDocument Screen { get; set; } = new();
+        public WindowPlacementState? Window { get; set; }
         public HotkeyConfig? Hotkeys { get; set; }
 
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
@@ -557,6 +568,7 @@ public static class HotkeyConfigJson
             ScreenBackendPref = g.ScreenBackendPref,
             LogLevel = g.LogLevel,
             Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
+            Window = CloneWindowPlacement(g.Window),
             Hotkeys = hotkeys,
         };
 
@@ -587,6 +599,7 @@ public static class HotkeyConfigJson
             ScreenBackendPref = ScreenBackendPref,
             LogLevel = LogLevel,
             Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
+            Window = CloneWindowPlacement(Window),
         };
     }
 

@@ -457,6 +457,7 @@ internal static class Program
         async Task CleanupAsync()
         {
             try { powerNotification?.Dispose(); } catch { }
+            try { SaveConsoleWindowPlacement(server.Runtime); } catch { }
             // 先停运行时（停帧循环并由 StopHardware 交还固件），再兜底交还未纳入运行时的设备；退出前交还可能被帧循环重新夺回。
             try
             {
@@ -515,7 +516,7 @@ internal static class Program
             if (!args.Contains("--no-browser"))
             {
                 var openState = server.Runtime.GetGlobalStateSnapshot();
-                OpenBrowser(server.Url, openState.OpenInAppWindow);
+                OpenBrowser(server.Url, openState.OpenInAppWindow, openState.Window);
             }
             TrayApplicationContext? trayContext = null;
             var activateThread = new Thread(() =>
@@ -532,7 +533,7 @@ internal static class Program
                         }
                         if (ConsoleBrowserLauncher.TryActivateExisting("TopLapRGB")) continue;
                         var openState = server.Runtime.GetGlobalStateSnapshot();
-                        OpenBrowser(server.Url, openState.OpenInAppWindow);
+                        OpenBrowser(server.Url, openState.OpenInAppWindow, openState.Window);
                     }
                 }
                 catch (ObjectDisposedException)
@@ -568,8 +569,14 @@ internal static class Program
 
     private static void FirmwareLog(string message) => AppLog.Info("[固件] " + message);
 
-    private static void OpenBrowser(string url, bool openInAppWindow) =>
-        ConsoleBrowserLauncher.Open(url, openInAppWindow, msg => AppLog.Warn(msg));
+    private static void OpenBrowser(string url, bool openInAppWindow, WindowPlacementState? placement) =>
+        ConsoleBrowserLauncher.Open(url, openInAppWindow, placement, msg => AppLog.Warn(msg));
+
+    private static void SaveConsoleWindowPlacement(TopLapRgbRuntime runtime)
+    {
+        if (ConsoleBrowserLauncher.CapturePlacement(ConsoleTitle) is { } placement)
+            runtime.RecordWindowPlacement(placement);
+    }
 
     private static KeyboardLayout? _langtuLayout;
 
