@@ -247,6 +247,28 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void RestoreStore_MigratesLegacyIdentityAndPath()
+    {
+        TongfangIdentityAliases.Register();
+        using var scope = new TempMarkerScope();
+        Directory.CreateDirectory(scope.StoreDirectory);
+        const string legacyKey = "ec:tongfang:mro57:logo";
+        const string currentKey = "ec:tongfang:logo";
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(legacyKey)))[..16];
+        string legacyPath = Path.Combine(scope.StoreDirectory, "restore-" + hash + ".json");
+        File.WriteAllText(legacyPath, $$"""
+            { "deviceKey": "{{legacyKey}}", "driverId": "tongfang", "payloadJson": "{}", "version": 2 }
+            """);
+        var store = new TongfangRestoreMarkerStore();
+
+        Assert.True(store.TryRead(currentKey, out var read));
+        Assert.Equal(currentKey, read!.DeviceKey);
+        Assert.Equal("tongfang-hid-keyboard", read.DriverId);
+        Assert.True(store.Clear(currentKey));
+        Assert.False(File.Exists(legacyPath));
+    }
+
+    [Fact]
     public void RestoreStore_NewFormatRoundTripAndClear()
     {
         using var scope = new TempMarkerScope();

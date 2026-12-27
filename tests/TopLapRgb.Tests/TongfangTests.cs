@@ -135,6 +135,24 @@ public class TongfangProtocolTests
         Assert.Empty(channels.PerKeyCandidates);
     }
 
+    [Theory]
+    [InlineData((ushort)0x6005)]
+    [InlineData((ushort)0x6008)]
+    [InlineData((ushort)0x6010)]
+    public void HidScoring_ExcludesAuxiliaryPidsFromPerKeyCandidates(ushort pid)
+    {
+        var descriptor = TongfangTestData.Descriptor(pid: pid, usagePage: 0xFF03, usage: 1, iface: 1, outLen: 65, featureLen: 9);
+
+        Assert.False(HidKeyboardScoring.IsPerKeyKeyboard(pid));
+        Assert.Equal(0, HidKeyboardScoring.Score(descriptor));
+        Assert.False(HidKeyboardScoring.IsPerKeyCandidate(descriptor));
+        Assert.NotNull(HidKeyboardScoring.ExclusionReason(descriptor.VendorId, pid, 0xFF03, 1, 9));
+
+        var channels = TongfangChannelInspector.Inspect([descriptor]);
+        Assert.False(channels.FourZone);
+        Assert.Empty(channels.PerKeyCandidates);
+    }
+
     [Fact]
     public void HidScoring_PrioritizesPerKeyOverAuxiliaryAndNonKeyboardInterfaces()
     {

@@ -6,6 +6,7 @@ internal enum IteAuxKind
 {
     Lightbar,
     Logo,
+    Hinge,
 }
 
 internal readonly record struct IteAuxEffect(byte Code, bool WriteColor, bool Circular, bool SevenColor = false);
@@ -39,24 +40,55 @@ internal static class IteAuxProtocol
     public static readonly string[] LightbarEffects = ["static", "breathing", "wave", "rain", "color-cycle"];
     public static readonly string[] LetteringLogoEffects = ["static", "breathing", "wave", "rain", "color-cycle"];
     public static readonly string[] IconLogoEffects = ["static", "breathing"];
+    public static readonly string[] HingeEffects = ["static", "breathing", "wave", "rain", "color-cycle"];
 
     public static readonly Dictionary<string, string> LightbarNativeEffectNames = new()
     {
         ["static"] = "单色", ["breathing"] = "呼吸", ["wave"] = "波浪", ["rain"] = "涟漪", ["color-cycle"] = "七彩跑马",
     };
     public static readonly Dictionary<string, string> LetteringNativeEffectNames = new(LightbarNativeEffectNames);
+    public static readonly Dictionary<string, string> HingeNativeEffectNames = new(LightbarNativeEffectNames);
 
     private static readonly byte[] CapabilityProbe = [0, 0xA2, 0, 0, 0, 0, 0, 0, 0];
+    private static readonly byte[] HingeWake = [0, 8, 1, 0, 0, 0, 0, 0, 0];
 
-    public static byte Control(IteAuxKind kind) => kind == IteAuxKind.Lightbar ? ControlLightbar : ControlLogo;
-    public static byte Blank(IteAuxKind kind) => kind == IteAuxKind.Lightbar ? BlankLightbar : BlankLogo;
+    public static byte Control(IteAuxKind kind) => kind switch
+    {
+        IteAuxKind.Lightbar => ControlLightbar,
+        IteAuxKind.Hinge => ControlHinge,
+        _ => ControlLogo,
+    };
+
+    public static byte Blank(IteAuxKind kind) => kind switch
+    {
+        IteAuxKind.Lightbar => BlankLightbar,
+        IteAuxKind.Hinge => BlankHinge,
+        _ => BlankLogo,
+    };
+
+    public static byte[] WakeReport() => (byte[])HingeWake.Clone();
+
+    public static Dictionary<string, EffectParamSupport> FullEffectParams() => new()
+    {
+        ["static"] = new("rgb", Speed: false, Brightness: true),
+        ["breathing"] = new("rgb", Speed: true, Brightness: true),
+        ["wave"] = new("none", Speed: true, Brightness: true),
+        ["rain"] = new("rgb", Speed: true, Brightness: true),
+        ["color-cycle"] = new("none", Speed: true, Brightness: true),
+    };
+
+    public static Dictionary<string, EffectParamSupport> IconEffectParams() => new()
+    {
+        ["static"] = new("rgb", Speed: false, Brightness: true),
+        ["breathing"] = new("rgb", Speed: false, Brightness: true),
+    };
 
     /// <summary>解析白名单内效果；白名单外返回 false 并回落 code=1 单色，由调用方告警一次。</summary>
     public static bool TryResolve(IteAuxKind kind, bool lettering, string effect, out IteAuxEffect resolved)
     {
         resolved = default;
         string id = Normalize(effect);
-        if (kind == IteAuxKind.Lightbar)
+        if (kind is IteAuxKind.Lightbar or IteAuxKind.Hinge)
         {
             switch (id)
             {

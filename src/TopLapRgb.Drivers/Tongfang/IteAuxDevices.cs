@@ -109,17 +109,19 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
     private readonly object _gate = new();
     private readonly IteAuxChannel _channel;
     private readonly bool _lettering;
+    private readonly bool _wakeBeforeApply;
     private readonly Action<string>? _log;
     private readonly HashSet<string> _warnedEffects = new(StringComparer.Ordinal);
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
 
-    protected IteAuxDevice(IteAuxChannel channel, DeviceKey key, string driverId, bool lettering, DeviceCapabilities capabilities, Action<string>? log = null)
+    protected IteAuxDevice(IteAuxChannel channel, DeviceKey key, string driverId, bool lettering, DeviceCapabilities capabilities, Action<string>? log = null, bool wakeBeforeApply = false)
     {
         _channel = channel;
         channel.AddRef();
         _lettering = lettering;
+        _wakeBeforeApply = wakeBeforeApply;
         Key = key;
         DriverId = driverId;
         Capabilities = capabilities;
@@ -193,6 +195,7 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
             bool sevenColor = reports.Count > 1 && reports[0][1] == 20;
             bool ok = _channel.RunExclusive(() =>
             {
+                if (_wakeBeforeApply && !WriteLocked(IteAuxProtocol.WakeReport())) return false;
                 for (int i = 0; i < reports.Count; i++)
                 {
                     if (!WriteLocked(reports[i])) return false;
@@ -266,16 +269,35 @@ internal sealed class IteLightbarDevice : IteAuxDevice
         SupportsMask: false,
         DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Lightbar" : deviceName.Trim(),
         SupportedEffects: IteAuxProtocol.LightbarEffects,
-        EffectParams: new Dictionary<string, EffectParamSupport>
-        {
-            ["static"] = new("rgb", Speed: false, Brightness: true),
-            ["breathing"] = new("rgb", Speed: true, Brightness: true),
-            ["wave"] = new("none", Speed: true, Brightness: true),
-            ["rain"] = new("rgb", Speed: true, Brightness: true),
-            ["color-cycle"] = new("none", Speed: true, Brightness: true),
-        },
+        EffectParams: IteAuxProtocol.FullEffectParams(),
         BrightnessSteps: 4,
         NativeEffects: IteAuxProtocol.LightbarNativeEffectNames);
+}
+
+internal sealed class IteHingeDevice : IteAuxDevice
+{
+    public const string Id = "tongfang-ite-hinge";
+    public const string KeySuffix = "hinge";
+
+    public IteHingeDevice(IteAuxChannel channel, DeviceKey key, string? deviceName = null, Action<string>? log = null)
+        : base(channel, key, Id, lettering: false, HingeCapabilities(deviceName), log, wakeBeforeApply: true)
+    {
+    }
+
+    internal override IteAuxKind Kind => IteAuxKind.Hinge;
+
+    private static DeviceCapabilities HingeCapabilities(string? deviceName) => new(
+        HwCapability.None,
+        1,
+        DeviceFormFactor.LightBar,
+        IsBuiltIn: true,
+        SupportsLayers: true,
+        SupportsMask: false,
+        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Hinge Light" : deviceName.Trim(),
+        SupportedEffects: IteAuxProtocol.HingeEffects,
+        EffectParams: IteAuxProtocol.FullEffectParams(),
+        BrightnessSteps: 4,
+        NativeEffects: IteAuxProtocol.HingeNativeEffectNames);
 }
 
 internal sealed class IteUsbLogoDevice : IteAuxDevice
@@ -283,8 +305,8 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
     public const string Id = "tongfang-ite-logo";
     public const string KeySuffix = "logo";
 
-    public IteUsbLogoDevice(IteAuxChannel channel, DeviceKey key, bool lettering, string? deviceName = null, Action<string>? log = null)
-        : base(channel, key, Id, lettering, LogoCapabilities(lettering, deviceName), log)
+    public IteUsbLogoDevice(IteAuxChannel channel, DeviceKey key, bool lettering, string? deviceName = null, Action<string>? log = null, bool wakeBeforeApply = false)
+        : base(channel, key, Id, lettering, LogoCapabilities(lettering, deviceName), log, wakeBeforeApply)
     {
     }
 
@@ -304,14 +326,7 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
                 SupportsMask: false,
                 DefaultName: defaultName,
                 SupportedEffects: IteAuxProtocol.LetteringLogoEffects,
-                EffectParams: new Dictionary<string, EffectParamSupport>
-                {
-                    ["static"] = new("rgb", Speed: false, Brightness: true),
-                    ["breathing"] = new("rgb", Speed: true, Brightness: true),
-                    ["wave"] = new("none", Speed: true, Brightness: true),
-                    ["rain"] = new("rgb", Speed: true, Brightness: true),
-                    ["color-cycle"] = new("none", Speed: true, Brightness: true),
-                },
+                EffectParams: IteAuxProtocol.FullEffectParams(),
                 BrightnessSteps: 4,
                 NativeEffects: IteAuxProtocol.LetteringNativeEffectNames);
         }
@@ -324,11 +339,7 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
             SupportsMask: false,
             DefaultName: defaultName,
             SupportedEffects: IteAuxProtocol.IconLogoEffects,
-            EffectParams: new Dictionary<string, EffectParamSupport>
-            {
-                ["static"] = new("rgb", Speed: false, Brightness: true),
-                ["breathing"] = new("rgb", Speed: false, Brightness: true),
-            },
+            EffectParams: IteAuxProtocol.IconEffectParams(),
             BrightnessSteps: 4,
             NativeEffects: new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸" });
     }

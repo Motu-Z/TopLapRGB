@@ -22,13 +22,19 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         if (string.IsNullOrWhiteSpace(deviceKey)) return false;
         try
         {
-            string path = FilePath(deviceKey);
-            if (!File.Exists(path)) return false;
-            StoredSnapshot? stored = JsonSerializer.Deserialize(File.ReadAllText(path), TongfangJsonContext.Default.StoredSnapshot);
-            if (stored == null || string.IsNullOrWhiteSpace(stored.DeviceKey)) return false;
-            if (!string.Equals(stored.DeviceKey, deviceKey, StringComparison.Ordinal)) return false;
-            snapshot = new DeviceRestoreSnapshot(stored.DeviceKey, stored.DriverId ?? "", stored.PayloadJson ?? "", stored.Version);
-            return true;
+            string normalizedKey = DeviceIdentityAliases.NormalizeDeviceKey(deviceKey) ?? deviceKey;
+            foreach (string path in PathsFor(normalizedKey))
+            {
+                if (!File.Exists(path)) continue;
+                StoredSnapshot? stored = JsonSerializer.Deserialize(File.ReadAllText(path), TongfangJsonContext.Default.StoredSnapshot);
+                if (stored == null || string.IsNullOrWhiteSpace(stored.DeviceKey)) return false;
+                string storedKey = DeviceIdentityAliases.NormalizeDeviceKey(stored.DeviceKey) ?? stored.DeviceKey;
+                if (!string.Equals(storedKey, normalizedKey, StringComparison.Ordinal)) return false;
+                string driverId = DeviceIdentityAliases.NormalizeDriverId(stored.DriverId ?? "") ?? "";
+                snapshot = new DeviceRestoreSnapshot(storedKey, driverId, stored.PayloadJson ?? "", stored.Version);
+                return true;
+            }
+            return false;
         }
         catch
         {
@@ -43,14 +49,16 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         try
         {
             if (!TongfangSharedDirectory.TryEnsureExists(StoreDirectory, out _)) return false;
-            string path = FilePath(snapshot.DeviceKey);
+            string deviceKey = DeviceIdentityAliases.NormalizeDeviceKey(snapshot.DeviceKey) ?? snapshot.DeviceKey;
+            string driverId = DeviceIdentityAliases.NormalizeDriverId(snapshot.DriverId ?? "") ?? "";
+            string path = FilePath(deviceKey);
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try
             {
                 var stored = new StoredSnapshot
                 {
-                    DeviceKey = snapshot.DeviceKey,
-                    DriverId = snapshot.DriverId ?? "",
+                    DeviceKey = deviceKey,
+                    DriverId = driverId,
                     PayloadJson = snapshot.PayloadJson ?? "",
                     Version = snapshot.Version,
                 };
@@ -74,14 +82,22 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         if (string.IsNullOrWhiteSpace(deviceKey)) return false;
         try
         {
-            string path = FilePath(deviceKey);
-            if (File.Exists(path)) File.Delete(path);
+            string normalizedKey = DeviceIdentityAliases.NormalizeDeviceKey(deviceKey) ?? deviceKey;
+            foreach (string path in PathsFor(normalizedKey))
+                if (File.Exists(path)) File.Delete(path);
             return true;
         }
         catch
         {
             return false;
         }
+    }
+
+    private static IEnumerable<string> PathsFor(string deviceKey)
+    {
+        yield return FilePath(deviceKey);
+        if (string.Equals(deviceKey, EcLogoDevice.KeyValue, StringComparison.Ordinal))
+            yield return FilePath(TongfangIdentityAliases.LegacyEcLogoKey);
     }
 
     private static string FilePath(string deviceKey)

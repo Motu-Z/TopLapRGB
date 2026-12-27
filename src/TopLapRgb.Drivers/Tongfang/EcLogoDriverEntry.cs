@@ -1,12 +1,14 @@
 using TopLapRgb.Core;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
-/// <summary>机械革命苍龙/耀世（X6 主板）EC Logo 驱动入口：工程 ID 0x1A 且 Logo 支持位为 1 时挂载，独立持有设备租约。</summary>
+/// <summary>同方 EC Logo 驱动入口：按项目码、0x7AB 能力位与逐键 HID 兜底判定并排除键盘共用通道机型，独立持有设备租约。</summary>
 public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
 {
     private readonly IEcByteAccess _ec;
     private readonly IDeviceLeaseProvider _leaseProvider;
+    private readonly Func<IReadOnlyList<HidDeviceDescriptor>> _enumerateHid;
     private IDeviceLease? _lease;
 
     public EcLogoDriverEntry() : this(new AcpiDriverEcReader())
@@ -18,10 +20,12 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
     {
     }
 
-    internal EcLogoDriverEntry(IEcByteAccess ec, IDeviceLeaseProvider leaseProvider)
+    internal EcLogoDriverEntry(IEcByteAccess ec, IDeviceLeaseProvider leaseProvider,
+        Func<IReadOnlyList<HidDeviceDescriptor>>? enumerateHid = null)
     {
         _ec = ec;
         _leaseProvider = leaseProvider;
+        _enumerateHid = enumerateHid ?? (() => HidEnumerator.Enumerate(TongfangIds.VendorId));
     }
 
     public string DriverId => EcLogoDevice.Id;
@@ -32,10 +36,53 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
     public bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail)
     {
         detail = "";
-        if (!_ec.TryReadByte(EcLogoProtocol.ProjectIdAddress, out byte project) || project != EcLogoProtocol.ExpectedProjectId)
+        if (!_ec.TryReadByte(EcLogoProtocol.ProjectIdAddress, out byte project)
+            || !_ec.TryReadByte(EcLogoProtocol.RegControl, out byte control)
+            || !_ec.TryReadByte(EcLogoProtocol.RegApply, out byte apply))
             return false;
-        if (!_ec.TryReadByte(EcLogoProtocol.RegControl, out byte control) || (control & EcLogoProtocol.ControlSupportBit) == 0)
+        if ((apply & EcLogoProtocol.ApplicationWhiteKeyboardBit) != 0)
             return false;
+
+        bool? perKeyPresent = null;
+        bool HasPerKeyHid()
+        {
+            perKeyPresent ??= _enumerateHid().Any(HidKeyboardScoring.IsPerKeyCandidate);
+            return perKeyPresent.Value;
+        }
+
+        if (_ec.TryReadByte(EcLogoProtocol.RegKeyboardSupport, out byte keyboardSupport)
+            && (keyboardSupport & EcLogoProtocol.SingleZoneKeyboardBit) != 0
+            && !HasPerKeyHid())
+            return false;
+
+        bool experimental = false;
+        string source;
+        if (project is EcLogoProtocol.ProjectId19 or EcLogoProtocol.ExpectedProjectId)
+        {
+            if (project == EcLogoProtocol.ProjectId19)
+            {
+                experimental = true;
+                source = "项目码 0x19";
+            }
+            else
+            {
+                source = "X6 主板";
+            }
+        }
+        else if ((control & EcLogoProtocol.ControlSupportBit) != 0)
+        {
+            source = "0x7AB 能力位";
+        }
+        else if (HasPerKeyHid())
+        {
+            experimental = true;
+            source = "逐键 HID 兜底";
+        }
+        else
+        {
+            return false;
+        }
+
         if (_lease == null)
         {
             var acquired = _leaseProvider.TryAcquire(new DeviceKey(EcLogoDevice.KeyValue), TimeSpan.FromMilliseconds(200));
@@ -49,7 +96,10 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
         }
         LeaseWarning = null;
         devices.Add(new EcLogoDevice(_ec, new DeviceKey(EcLogoDevice.KeyValue)));
-        detail = $"EC Logo（X6 主板 · 亮度档 {(control & EcLogoProtocol.BrightnessMask) >> 5}）";
+        int brightness = (control & EcLogoProtocol.BrightnessMask) >> 5;
+        detail = experimental
+            ? $"EC Logo（{source} · experimental，待真机验收 · 亮度档 {brightness}）"
+            : $"EC Logo（{source} · 亮度档 {brightness}）";
         return true;
     }
 

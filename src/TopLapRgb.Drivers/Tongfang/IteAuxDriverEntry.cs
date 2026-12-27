@@ -82,20 +82,21 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
         if (lightbar == null && hinge == null) return false;
 
         string? biosProject = IteBiosProject.Read(_ec);
-        IteAuxChannel? channel = null;
+        IteAuxChannel? primaryChannel = null;
+        IteAuxChannel? hingeChannel = null;
         IteLightingCapability? capability = null;
         byte? rawCapability = null;
         HidDeviceDescriptor primary = lightbar ?? hinge!;
         try
         {
-            channel = _channelFactory(primary);
-            if (!channel.EnsureOpen())
+            primaryChannel = _channelFactory(primary);
+            if (!primaryChannel.EnsureOpen())
             {
                 detail = $"ITE {primary.ProductId:X4} 打开失败";
-                channel.Dispose();
+                primaryChannel.Dispose();
                 return false;
             }
-            if (lightbar != null && channel.TryReadCapability(out byte raw))
+            if (lightbar != null && primaryChannel.TryReadCapability(out byte raw))
             {
                 rawCapability = raw;
                 if (IteLightingCapability.TryDecode(raw, biosProject, out var decoded)) capability = decoded;
@@ -103,45 +104,76 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
 
             bool mountLightbar = lightbar != null && (capability == null || capability.Value.Lightbar);
             bool hasLogo = capability?.AnyLogo == true || hinge != null;
-            if (!mountLightbar && !hasLogo)
+            bool mountHinge = hinge != null && (capability == null || capability.Value.Hinge);
+            if (!mountLightbar && !hasLogo && !mountHinge)
             {
                 detail = capability is { } c
                     ? $"ITE 0xA2=0x{c.Raw:X2}，未检测到灯带/Logo"
                     : $"ITE 0xA2={(rawCapability is { } r ? $"0x{r:X2}" : "读取失败")}，项目码 {biosProject ?? "未知"}，未检测到灯带/Logo";
-                channel.Dispose();
+                primaryChannel.Dispose();
                 return false;
+            }
+
+            string? hingeWarning = null;
+            if (mountHinge && lightbar != null)
+            {
+                hingeChannel = _channelFactory(hinge!);
+                if (!hingeChannel.EnsureOpen())
+                {
+                    hingeChannel.Dispose();
+                    hingeChannel = null;
+                    mountHinge = false;
+                    hingeWarning = "ITE 7000 打开失败，未挂载铰链灯";
+                }
+            }
+            else if (mountHinge)
+            {
+                hingeChannel = primaryChannel;
             }
 
             if (!EnsureLease(primary, out string? leaseDetail))
             {
                 LeaseWarning = leaseDetail;
                 detail = leaseDetail ?? "";
-                channel.Dispose();
                 return false;
+            }
+            if (mountHinge && hinge != null && (lightbar != null) && !EnsureLease(hinge, out string? hingeLeaseDetail))
+            {
+                mountHinge = false;
+                hingeWarning = hingeLeaseDetail ?? "ITE 7000 租约获取失败，未挂载铰链灯";
             }
             LeaseWarning = null;
 
             var parts = new List<string>();
             if (mountLightbar)
             {
-                devices.Add(new IteLightbarDevice(channel, new DeviceKey(AuxKey(lightbar!, IteLightbarDevice.KeySuffix)), lightbar!.DeviceName, _log));
+                devices.Add(new IteLightbarDevice(primaryChannel, new DeviceKey(AuxKey(lightbar!, IteLightbarDevice.KeySuffix)), lightbar!.DeviceName, _log));
                 parts.Add("同方 USB 灯带（ITE 7001）");
             }
             if (hasLogo)
             {
                 bool lettering = capability?.LetteringLogo == true;
                 HidDeviceDescriptor target = lightbar ?? hinge!;
-                devices.Add(new IteUsbLogoDevice(channel, new DeviceKey(AuxKey(target, IteUsbLogoDevice.KeySuffix)), lettering, target.DeviceName, _log));
+                devices.Add(new IteUsbLogoDevice(primaryChannel, new DeviceKey(AuxKey(target, IteUsbLogoDevice.KeySuffix)), lettering, target.DeviceName, _log,
+                    wakeBeforeApply: target.ProductId == TongfangIds.HingeProductId));
                 parts.Add(lettering ? "同方 USB Logo（ITE 字母形）" : "同方 USB Logo（ITE 图标形）");
+            }
+            if (mountHinge && hinge != null)
+            {
+                IteAuxChannel targetChannel = hingeChannel ?? primaryChannel;
+                devices.Add(new IteHingeDevice(targetChannel, new DeviceKey(AuxKey(hinge, IteHingeDevice.KeySuffix)), hinge.DeviceName, _log));
+                parts.Add("同方 USB 铰链灯（ITE 7000 · experimental，待真机验收）");
             }
             detail = string.Join("；", parts);
             if (capability is { } cap) detail += $"，ITE 0xA2=0x{cap.Raw:X2}";
+            if (hingeWarning != null) detail += "；" + hingeWarning;
             return true;
         }
         finally
         {
             // 设备各自持有通道引用；这里释放入口自身的一份。
-            channel?.Dispose();
+            if (hingeChannel != null && !ReferenceEquals(hingeChannel, primaryChannel)) hingeChannel.Dispose();
+            primaryChannel?.Dispose();
         }
     }
 

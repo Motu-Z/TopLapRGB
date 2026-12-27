@@ -135,12 +135,13 @@ internal static class Program
         return new StreamWriter(stream, Console.OutputEncoding) { AutoFlush = true };
     }
 
+    private static string LogDirectoryPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TopLapRgb");
+
     private static void RedirectLogToFile()
     {
-        string logPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TopLapRgb",
-            LogFileName);
+        string logPath = Path.Combine(LogDirectoryPath, LogFileName);
         var writer = new LogFileWriter(logPath, LogMaxBytes);
         Console.SetOut(writer);
         Console.SetError(writer);
@@ -172,8 +173,9 @@ internal static class Program
     private static int Run(string[] args, EventWaitHandle activateEvent)
     {
         bool consoleMode = args.Contains("--console");
+        TongfangIdentityAliases.Register();
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new LampArrayDriverEntry(), new LangtuDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new EcSingleZoneKeyboardDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new EcLightbarDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
@@ -266,8 +268,8 @@ internal static class Program
             var found = new List<RuntimeDeviceOptions>();
             foreach (var entry in drivers)
             {
-                // EC Logo 不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
-                if (entry is EcLogoDriverEntry) continue;
+                // EC Logo / EC 直控灯带不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
+                if (entry is EcLogoDriverEntry or EcSingleZoneKeyboardDriverEntry or EcLightbarDriverEntry) continue;
                 if (entry is TongfangDriverEntry tongfang && !string.IsNullOrEmpty(path) && !tongfang.InterfacePathFilter(path)) continue;
                 if (entry is IteAuxDriverEntry aux && !string.IsNullOrEmpty(path) && !aux.InterfacePathFilter(path)) continue;
                 if (entry is LangtuDriverEntry && !string.IsNullOrEmpty(path) && !entry.InterfacePathFilter(path)) continue;
@@ -367,6 +369,7 @@ internal static class Program
             PreferredPort = document.Global.PreferredPort,
             Log = msg => AppLog.Info(msg),
             LogLevelChanged = level => AppLog.SetLevel(level),
+            LogDirectory = LogDirectoryPath,
             StatePersistAsync = PersistStateAsync,
             HardwareRecoverer = failed =>
             {

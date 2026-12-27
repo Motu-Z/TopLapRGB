@@ -9,18 +9,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
 {
     public const string Id = "tongfang-ec-logo";
-    public const string KeyValue = "ec:tongfang:mro57:logo";
-
-    private static readonly (byte Code, int R, int G, int B)[] Palette =
-    [
-        (1, 255, 255, 255),
-        (2, 255, 0, 0),
-        (3, 0, 255, 0),
-        (4, 0, 0, 255),
-        (5, 255, 255, 0),
-        (6, 136, 0, 255),
-        (7, 0, 255, 255),
-    ];
+    public const string KeyValue = "ec:tongfang:logo";
 
     private readonly IEcByteAccess _ec;
     private readonly object _gate = new();
@@ -132,7 +121,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             if (_disposed || _faulted || !_streaming || _baseline == null) return false;
             if (!request.Enabled || request.Brightness <= 0f)
             {
-                if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, 0) || !ApplyCommit())
+                if (!WriteControlBrightnessLocked(0) || !ApplyCommit())
                 {
                     _faulted = true;
                     return false;
@@ -163,18 +152,18 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             && _ec.TryWriteByte(EcLogoProtocol.RegGreen, (byte)EcLogoProtocol.ToRaw(color.G))
             && _ec.TryWriteByte(EcLogoProtocol.RegBlue, (byte)EcLogoProtocol.ToRaw(color.B))
             && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
-            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
     }
 
     private bool ApplyBreathingLocked(string hex, int step)
     {
-        byte code = NearestPalette(hex);
+        byte code = EcLogoProtocol.NearestPalette(hex);
         return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, code)
             && _ec.TryWriteByte(EcLogoProtocol.RegRed, 0)
             && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
             && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
             && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
-            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
     }
 
     private bool ApplyRainbowLocked(int step)
@@ -184,27 +173,15 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
             && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
             && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit)
-            && WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, EcLogoProtocol.BrightnessBits(step));
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
     }
 
-    private static byte NearestPalette(string hex)
+    private bool WriteControlBrightnessLocked(byte bits)
     {
-        RgbColor color = RgbColor.FromHex(hex);
-        byte best = 1;
-        int bestDistance = int.MaxValue;
-        foreach ((byte code, int r, int g, int b) in Palette)
-        {
-            int dr = color.R - r;
-            int dg = color.G - g;
-            int db = color.B - b;
-            int distance = dr * dr + dg * dg + db * db;
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                best = code;
-            }
-        }
-        return best;
+        byte target = (byte)(bits & EcLogoProtocol.BrightnessMask);
+        if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, target)) return false;
+        return _ec.TryReadByte(EcLogoProtocol.RegControl, out byte applied)
+            && (applied & EcLogoProtocol.BrightnessMask) == target;
     }
 
     private bool ApplyCommit()
@@ -265,8 +242,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
         if (!_ec.TryWriteByte(EcLogoProtocol.RegRed, baseline.Red)) return false;
         if (!_ec.TryWriteByte(EcLogoProtocol.RegGreen, baseline.Green)) return false;
         if (!_ec.TryWriteByte(EcLogoProtocol.RegBlue, baseline.Blue)) return false;
-        if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask,
-            (byte)(baseline.Control & EcLogoProtocol.BrightnessMask))) return false;
+        if (!WriteControlBrightnessLocked((byte)(baseline.Control & EcLogoProtocol.BrightnessMask))) return false;
         return _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(baseline.Apply | EcLogoProtocol.ApplyBit));
     }
 

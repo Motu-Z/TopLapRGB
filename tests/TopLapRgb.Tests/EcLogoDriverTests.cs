@@ -1,5 +1,6 @@
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Tongfang;
+using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
 
 namespace TopLapRgb.Tests;
@@ -14,6 +15,7 @@ public sealed class EcLogoDriverTests
     private const int Apply = EcLogoProtocol.RegApply;
     private const int Breathing = EcLogoProtocol.RegBreathing;
     private const int Control = EcLogoProtocol.RegControl;
+    private const int KeyboardSupport = EcLogoProtocol.RegKeyboardSupport;
 
     private static FakeEc SupportedEc()
     {
@@ -34,6 +36,9 @@ public sealed class EcLogoDriverTests
 
     private static TongfangDeviceLeaseProvider TestLeaseProvider() =>
         new("TopLapRgb.Test." + Guid.NewGuid().ToString("N"));
+
+    private static EcLogoDriverEntry Entry(FakeEc ec, IReadOnlyList<HidDeviceDescriptor>? hid = null, IDeviceLeaseProvider? lease = null) =>
+        new(ec, lease ?? TestLeaseProvider(), () => hid ?? []);
 
     private static NativeEffectRequest Effect(string effect, string color = "#FFFFFF", float brightness = 1f, float speed = 0.5f) =>
         new(effect, color, speed, brightness, true);
@@ -56,7 +61,7 @@ public sealed class EcLogoDriverTests
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
 
-        Assert.Equal("ec:tongfang:mro57:logo", device.Key.Value);
+        Assert.Equal("ec:tongfang:logo", device.Key.Value);
         Assert.Equal(EcLogoDevice.Id, device.DriverId);
         var caps = device.Capabilities;
         Assert.Equal(HwCapability.None, caps.Primary);
@@ -203,6 +208,18 @@ public sealed class EcLogoDriverTests
     }
 
     [Fact]
+    public void Device_BrightnessReadbackMismatchFailsAndFaults()
+    {
+        var ec = SupportedEc();
+        using var device = CreateDevice(ec);
+        Assert.True(device.BeginSoftwareStreaming());
+
+        ec.ControlReadbackOverride = 0x01; // 写 0x7AB 后高 3 位亮度未生效
+        Assert.False(device.ApplyNativeEffect(Effect("static", "#FF0000", 1f)));
+        Assert.True(device.Faulted);
+    }
+
+    [Fact]
     public void Device_HandBackRestoresBaselineSnapshot()
     {
         var ec = SupportedEc();
@@ -328,28 +345,132 @@ public sealed class EcLogoDriverTests
     }
 
     [Fact]
-    public void DriverEntry_RequiresProjectIdAndSupportBit()
+    public void DriverEntry_AcceptsProject0x19AndMarksExperimental()
     {
         var ec = SupportedEc();
-        using var entry = new EcLogoDriverEntry(ec, TestLeaseProvider());
+        ec.Registers[ProjectId] = EcLogoProtocol.ProjectId19;
+        using var entry = Entry(ec);
         var devices = new List<ILightingDevice>();
 
-        ec.Registers[Control] = 0x80; // 无支持位
-        Assert.False(entry.TryOpen(Layout(), devices, out string noSupport));
-        Assert.Empty(devices);
-        Assert.Equal("", noSupport);
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        var device = Assert.Single(devices);
+        Assert.Equal(EcLogoDevice.KeyValue, device.Key.Value);
+        Assert.Contains("0x19", detail);
+        Assert.Contains("experimental", detail);
+    }
 
-        ec.Registers[Control] = 0x81;
-        ec.Registers[ProjectId] = 0x19; // 非 X6 主板工程 ID
-        Assert.False(entry.TryOpen(Layout(), devices, out string wrongProject));
-        Assert.Empty(devices);
-        Assert.Equal("", wrongProject);
+    [Fact]
+    public void DriverEntry_Project0x1AAllowsWithoutSupportBit()
+    {
+        var ec = SupportedEc();
+        ec.Registers[Control] = 0x80; // 0x7AB bit0=0
+        using var entry = Entry(ec);
+        var devices = new List<ILightingDevice>();
 
-        ec.Registers[ProjectId] = EcLogoProtocol.ExpectedProjectId;
         Assert.True(entry.TryOpen(Layout(), devices, out string detail));
         Assert.Single(devices);
-        Assert.Equal(EcLogoDevice.KeyValue, devices[0].Key.Value);
         Assert.Contains("X6", detail);
+        Assert.DoesNotContain("experimental", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_ReadFailureFailsClosed()
+    {
+        var ec = SupportedEc();
+        ec.FailReads = true;
+        using var entry = Entry(ec);
+        var devices = new List<ILightingDevice>();
+
+        Assert.False(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Empty(devices);
+        Assert.Equal("", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_WhiteKeyboardSharedChannelIsRejected()
+    {
+        var ec = SupportedEc();
+        ec.Registers[Apply] = 0x41; // 0x78C bit0=1
+        using var entry = Entry(ec);
+        var devices = new List<ILightingDevice>();
+
+        Assert.False(entry.TryOpen(Layout(), devices, out _));
+        Assert.Empty(devices);
+    }
+
+    [Fact]
+    public void DriverEntry_SingleZoneWithoutPerKeyHidIsRejected()
+    {
+        var ec = SupportedEc();
+        ec.Registers[KeyboardSupport] = EcLogoProtocol.SingleZoneKeyboardBit;
+        using (var entry = Entry(ec))
+        {
+            var devices = new List<ILightingDevice>();
+            Assert.False(entry.TryOpen(Layout(), devices, out _));
+            Assert.Empty(devices);
+        }
+
+        // 排除的辅助通道 PID 不计入逐键 HID。
+        using (var entry = Entry(ec, hid: [TongfangTestData.Descriptor(pid: 0x6008)]))
+        {
+            var devices = new List<ILightingDevice>();
+            Assert.False(entry.TryOpen(Layout(), devices, out _));
+            Assert.Empty(devices);
+        }
+    }
+
+    [Fact]
+    public void DriverEntry_SingleZoneWithPerKeyHidIsAllowed()
+    {
+        var ec = SupportedEc();
+        ec.Registers[KeyboardSupport] = EcLogoProtocol.SingleZoneKeyboardBit;
+        using var entry = Entry(ec, hid: [TongfangTestData.Descriptor()]);
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.Single(devices);
+    }
+
+    [Fact]
+    public void DriverEntry_UnknownProjectWithoutSupportOrPerKeyHidIsRejected()
+    {
+        var ec = SupportedEc();
+        ec.Registers[ProjectId] = 0x55;
+        ec.Registers[Control] = 0x80; // 0x7AB bit0=0
+        using var entry = Entry(ec);
+        var devices = new List<ILightingDevice>();
+
+        Assert.False(entry.TryOpen(Layout(), devices, out _));
+        Assert.Empty(devices);
+    }
+
+    [Fact]
+    public void DriverEntry_SupportBitAllowsUnknownProject()
+    {
+        var ec = SupportedEc();
+        ec.Registers[ProjectId] = 0x55;
+        ec.Registers[Control] = 0x81; // 0x7AB bit0=1
+        using var entry = Entry(ec);
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Single(devices);
+        Assert.DoesNotContain("experimental", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_PerKeyHidFallbackAllowsUnknownProject()
+    {
+        var ec = SupportedEc();
+        ec.Registers[ProjectId] = 0x55;
+        ec.Registers[Control] = 0x80; // 0x7AB bit0=0
+        using var entry = Entry(ec, hid: [TongfangTestData.Descriptor()]);
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Single(devices);
+        Assert.Contains("逐键", detail);
+        Assert.Contains("experimental", detail);
     }
 
     [Fact]
@@ -357,8 +478,8 @@ public sealed class EcLogoDriverTests
     {
         var ec = SupportedEc();
         var provider = TestLeaseProvider();
-        using var first = new EcLogoDriverEntry(ec, provider);
-        using var second = new EcLogoDriverEntry(ec, provider);
+        using var first = new EcLogoDriverEntry(ec, provider, () => []);
+        using var second = new EcLogoDriverEntry(ec, provider, () => []);
         var firstDevices = new List<ILightingDevice>();
         var secondDevices = new List<ILightingDevice>();
 
@@ -372,7 +493,7 @@ public sealed class EcLogoDriverTests
         Assert.Equal(2, firstDevices.Count);
 
         first.Dispose();
-        using var third = new EcLogoDriverEntry(ec, provider);
+        using var third = new EcLogoDriverEntry(ec, provider, () => []);
         Assert.True(third.TryOpen(Layout(), secondDevices, out _));
         Assert.Single(secondDevices);
     }
@@ -390,6 +511,40 @@ public sealed class EcLogoDriverTests
         result.Lease.Dispose();
     }
 
+    [Fact]
+    public void DeviceIdentityAliases_MapLegacyIdentifiers()
+    {
+        TongfangIdentityAliases.Register();
+
+        Assert.Equal("ec:tongfang:logo", EcLogoDevice.KeyValue);
+        Assert.Equal("tongfang-hid-keyboard", TongfangLightingDevice.Id);
+        Assert.Equal(EcLogoDevice.KeyValue, DeviceIdentityAliases.NormalizeDeviceKey(TongfangIdentityAliases.LegacyEcLogoKey));
+        Assert.Equal(TongfangLightingDevice.Id, DeviceIdentityAliases.NormalizeDriverId(TongfangIdentityAliases.LegacyKeyboardDriverId));
+    }
+
+    [Fact]
+    public void LeaseProvider_LegacyEcLogoKey_SharesLeaseWithCurrentKey()
+    {
+        TongfangIdentityAliases.Register();
+        var provider = TestLeaseProvider();
+        var current = new DeviceKey(EcLogoDevice.KeyValue);
+        var legacy = new DeviceKey(TongfangIdentityAliases.LegacyEcLogoKey);
+        var first = provider.TryAcquire(current, TimeSpan.FromMilliseconds(300));
+        Assert.True(first.Succeeded);
+        Assert.NotNull(first.Lease);
+
+        var blocked = provider.TryAcquire(legacy, TimeSpan.FromMilliseconds(30));
+        Assert.False(blocked.Succeeded);
+        Assert.Null(blocked.Lease);
+
+        first.Lease!.Dispose();
+        var second = provider.TryAcquire(legacy, TimeSpan.FromMilliseconds(300));
+        Assert.True(second.Succeeded);
+        Assert.NotNull(second.Lease);
+        Assert.Equal(legacy, second.Lease!.Key);
+        second.Lease.Dispose();
+    }
+
     private static KeyboardLayout Layout() =>
         KeyboardLayout.CreateLinearZones("ec-logo-1", "Logo", 1);
 
@@ -399,6 +554,7 @@ public sealed class EcLogoDriverTests
         public List<(bool Write, int Address, byte Value)> Ops { get; } = [];
         public bool FailReads { get; set; }
         public bool FailWrites { get; set; }
+        public byte? ControlReadbackOverride { get; set; }
 
         public bool TryReadByte(int address, out byte value)
         {
@@ -407,7 +563,9 @@ public sealed class EcLogoDriverTests
                 value = 0;
                 return false;
             }
-            value = Registers.TryGetValue(address, out byte current) ? current : (byte)0;
+            value = address == Control && ControlReadbackOverride is byte forced
+                ? forced
+                : Registers.TryGetValue(address, out byte current) ? current : (byte)0;
             Ops.Add((false, address, value));
             return true;
         }

@@ -4,7 +4,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 
 public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, IDeviceIdleControl, IDeviceMaintenance
 {
-    public const string Id = "tongfang";
+    public const string Id = "tongfang-hid-keyboard";
 
     private readonly KeyboardLayout _layout;
     private readonly TongfangKeyboard _keyboard;
