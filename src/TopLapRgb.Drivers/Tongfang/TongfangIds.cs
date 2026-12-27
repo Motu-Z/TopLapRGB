@@ -183,8 +183,16 @@ public readonly record struct IteLightingCapability(byte Raw, bool IsIdxFamily)
     {
         capability = default;
         string? family = NormalizeFamily(biosProject);
-        if (family == null) return false;
-        capability = new IteLightingCapability(raw, family is "IDX" or "IDZ");
-        return true;
+        if (family != null)
+        {
+            capability = new IteLightingCapability(raw, family is "IDX" or "IDZ");
+            return true;
+        }
+        if (raw is 2 or 3 or 7 or 8 or 9 or 10 or 11)
+        {
+            capability = new IteLightingCapability(raw, false);
+            return true;
+        }
+        return false;
     }
 }

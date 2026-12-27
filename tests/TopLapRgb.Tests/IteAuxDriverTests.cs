@@ -490,11 +490,11 @@ public sealed class IteAuxDriverTests
     }
 
     [Fact]
-    public void DriverEntry_7001WithoutBiosProjectDoesNotDecodeCapability()
+    public void DriverEntry_7001WithoutBiosProjectOverlappingCapabilityDoesNotGuessLogo()
     {
         var ec = new FakeEc { FailReads = true };
         var descriptor = Descriptor(0x7001);
-        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 8 };
+        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 4 }; // 两表重叠值：无项目码不乱猜
         using var entry = new IteAuxDriverEntry(() => [descriptor], d => new IteAuxChannel(() => fake), ec, TestLeaseProvider());
         var devices = new List<ILightingDevice>();
 
@@ -502,7 +502,30 @@ public sealed class IteAuxDriverTests
         var device = Assert.Single(devices);
         Assert.Equal(IteLightbarDevice.Id, device.DriverId);
         Assert.DoesNotContain("0xA2=", detail);
+        Assert.DoesNotContain("推断", detail);
         device.Dispose();
+    }
+
+    [Fact]
+    public void DriverEntry_7001WithoutBiosProjectUniqueCapabilityInfersLetteringLogo()
+    {
+        var ec = new FakeEc { FailReads = true };
+        var descriptor = Descriptor(0x7001);
+        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 0x09 }; // 仅 IDA/IDB 表：灯带 + 字母形 Logo
+        using var entry = new IteAuxDriverEntry(() => [descriptor], d => new IteAuxChannel(() => fake), ec, TestLeaseProvider());
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(IteLightbarDevice.Id, devices[0].DriverId);
+        Assert.Equal(IteUsbLogoDevice.Id, devices[1].DriverId);
+        Assert.Equal(
+            ["static", "breathing", "wave", "rain", "color-cycle"],
+            devices[1].Capabilities.SupportedEffects!);
+        Assert.Contains("无项目码按唯一能力位推断", detail);
+        Assert.Contains("0xA2=0x09", detail);
+        Assert.Contains("字母形", detail);
+        foreach (var device in devices) device.Dispose();
     }
 
     [Fact]

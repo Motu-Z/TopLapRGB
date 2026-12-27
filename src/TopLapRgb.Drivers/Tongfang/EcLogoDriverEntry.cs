@@ -9,6 +9,7 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
     private readonly IEcByteAccess _ec;
     private readonly IDeviceLeaseProvider _leaseProvider;
     private readonly Func<IReadOnlyList<HidDeviceDescriptor>> _enumerateHid;
+    private readonly Func<HidDeviceDescriptor, IteAuxChannel> _auxChannelFactory;
     private IDeviceLease? _lease;
 
     public EcLogoDriverEntry() : this(new AcpiDriverEcReader())
@@ -21,11 +22,13 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
     }
 
     internal EcLogoDriverEntry(IEcByteAccess ec, IDeviceLeaseProvider leaseProvider,
-        Func<IReadOnlyList<HidDeviceDescriptor>>? enumerateHid = null)
+        Func<IReadOnlyList<HidDeviceDescriptor>>? enumerateHid = null,
+        Func<HidDeviceDescriptor, IteAuxChannel>? auxChannelFactory = null)
     {
         _ec = ec;
         _leaseProvider = leaseProvider;
         _enumerateHid = enumerateHid ?? (() => HidEnumerator.Enumerate(TongfangIds.VendorId));
+        _auxChannelFactory = auxChannelFactory ?? (descriptor => new IteAuxChannel(() => new HidChannel(descriptor)));
     }
 
     public string DriverId => EcLogoDevice.Id;
@@ -43,16 +46,22 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
         if ((apply & EcLogoProtocol.ApplicationWhiteKeyboardBit) != 0)
             return false;
 
+        IReadOnlyList<HidDeviceDescriptor>? hidDescriptors = null;
+        IReadOnlyList<HidDeviceDescriptor> HidDescriptors() => hidDescriptors ??= _enumerateHid();
         bool? perKeyPresent = null;
         bool HasPerKeyHid()
         {
-            perKeyPresent ??= _enumerateHid().Any(HidKeyboardScoring.IsPerKeyCandidate);
+            perKeyPresent ??= HidDescriptors().Any(HidKeyboardScoring.IsPerKeyCandidate);
             return perKeyPresent.Value;
         }
 
         if (_ec.TryReadByte(EcLogoProtocol.RegKeyboardSupport, out byte keyboardSupport)
             && (keyboardSupport & EcLogoProtocol.SingleZoneKeyboardBit) != 0
             && !HasPerKeyHid())
+            return false;
+
+        if ((control & EcLogoProtocol.ControlSupportBit) == 0
+            && IteAuxDriverEntry.HasUsbLogoEvidence(_ec, HidDescriptors(), _auxChannelFactory))
             return false;
 
         bool experimental = false;

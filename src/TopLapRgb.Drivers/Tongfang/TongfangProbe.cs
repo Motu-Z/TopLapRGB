@@ -108,10 +108,18 @@ public static class TongfangProbe
                 string detail = $"逐键 HID {descriptor} · 固件版本 0x{keyboard.FirmwareVersion:X2}";
                 if (iteByte is byte raw)
                 {
-                    detail += IteLightingCapability.TryDecode(raw, biosProject, out var cap)
-                        ? $" · ITE 0xA2=0x{raw:X2} 灯带={cap.Lightbar} 铰链={cap.Hinge} Logo={cap.AnyLogo}"
-                        : $" · ITE 0xA2=0x{raw:X2}";
-                    if (IteLightingCapability.NormalizeFamily(biosProject) == null && raw > 0) detail += "（项目码未知，仅原始能力字节）";
+                    if (IteLightingCapability.TryDecode(raw, biosProject, out var cap))
+                    {
+                        detail += $" · ITE 0xA2=0x{raw:X2} 灯带={cap.Lightbar} 铰链={cap.Hinge} Logo={cap.AnyLogo}";
+                        if (IteLightingCapability.NormalizeFamily(biosProject) == null)
+                            detail += "（无项目码按唯一能力位推断）";
+                    }
+                    else
+                    {
+                        detail += $" · ITE 0xA2=0x{raw:X2}";
+                        if (IteLightingCapability.NormalizeFamily(biosProject) == null && raw > 0)
+                            detail += "（项目码未知，仅原始能力字节）";
+                    }
                 }
                 return new TongfangProbeResult
                 {

@@ -7,14 +7,27 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
 {
     private readonly Action<string>? _log;
     private readonly IEcByteReader _ec;
-    private readonly IDeviceLeaseProvider _leaseProvider = new TongfangDeviceLeaseProvider();
+    private readonly Func<IReadOnlyList<HidDeviceDescriptor>> _enumerateHid;
+    private readonly Func<HidDeviceDescriptor, IHidChannel>? _openChannel;
+    private readonly IDeviceLeaseProvider _leaseProvider;
     private IDeviceLease? _lease;
     private bool _openedOnce;
 
     public TongfangDriverEntry(Action<string>? log = null, IEcByteReader? ec = null)
+        : this(log, ec, null, null, new TongfangDeviceLeaseProvider())
+    {
+    }
+
+    internal TongfangDriverEntry(Action<string>? log, IEcByteReader? ec,
+        Func<IReadOnlyList<HidDeviceDescriptor>>? enumerateHid,
+        Func<HidDeviceDescriptor, IHidChannel>? openChannel,
+        IDeviceLeaseProvider leaseProvider)
     {
         _log = log;
         _ec = ec ?? new AcpiDriverEcReader();
+        _enumerateHid = enumerateHid ?? (() => HidEnumerator.Enumerate(TongfangIds.VendorId));
+        _openChannel = openChannel;
+        _leaseProvider = leaseProvider;
     }
 
     public const string DefaultLayout = "tongfang-ansi-101";
@@ -32,7 +45,7 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
         TongfangChannels? channels = null;
         if (_lease == null)
         {
-            channels = TongfangChannelInspector.Inspect(HidEnumerator.Enumerate(TongfangIds.VendorId));
+            channels = TongfangChannelInspector.Inspect(_enumerateHid());
             if (channels.PerKeyCandidates.FirstOrDefault() is { } candidate)
             {
                 var candidateKey = new DeviceKey(TongfangDeviceKeyFormat.Format(
@@ -46,10 +59,10 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
                 }
                 _lease = acquired.Lease;
                 // 持租约后先按标记做一次强杀自愈，再探测。
-                TongfangModeMarker.TrySelfHeal(_log);
+                TongfangModeMarker.TrySelfHeal(_log, _openChannel, _enumerateHid);
             }
         }
-        var probe = TongfangProbe.Probe(channels: channels, ec: _ec, log: _log);
+        var probe = TongfangProbe.Probe(channels: channels, ec: _ec, openChannel: _openChannel, log: _log);
         if (probe.Keyboard is { } keyboard && probe.Channels.PerKeyCandidates.Count > 0)
         {
             _openedOnce = true;

@@ -102,6 +102,7 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
                 if (IteLightingCapability.TryDecode(raw, biosProject, out var decoded)) capability = decoded;
             }
 
+            bool inferredWithoutProject = capability != null && IteLightingCapability.NormalizeFamily(biosProject) == null;
             bool mountLightbar = lightbar != null && (capability == null || capability.Value.Lightbar);
             bool hasLogo = capability?.AnyLogo == true || hinge != null;
             bool mountHinge = hinge != null && (capability == null || capability.Value.Hinge);
@@ -110,6 +111,7 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
                 detail = capability is { } c
                     ? $"ITE 0xA2=0x{c.Raw:X2}，未检测到灯带/Logo"
                     : $"ITE 0xA2={(rawCapability is { } r ? $"0x{r:X2}" : "读取失败")}，项目码 {biosProject ?? "未知"}，未检测到灯带/Logo";
+                if (inferredWithoutProject) detail += "（无项目码按唯一能力位推断）";
                 primaryChannel.Dispose();
                 return false;
             }
@@ -166,6 +168,7 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
             }
             detail = string.Join("；", parts);
             if (capability is { } cap) detail += $"，ITE 0xA2=0x{cap.Raw:X2}";
+            if (inferredWithoutProject) detail += "（无项目码按唯一能力位推断）";
             if (hingeWarning != null) detail += "；" + hingeWarning;
             return true;
         }
@@ -175,6 +178,33 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
             if (hingeChannel != null && !ReferenceEquals(hingeChannel, primaryChannel)) hingeChannel.Dispose();
             primaryChannel?.Dispose();
         }
+    }
+
+    internal static bool HasUsbLogoEvidence(
+        IEcByteReader ec,
+        IReadOnlyList<HidDeviceDescriptor> descriptors,
+        Func<HidDeviceDescriptor, IteAuxChannel> channelFactory)
+    {
+        foreach (var descriptor in descriptors)
+        {
+            if (descriptor.VendorId != TongfangIds.VendorId
+                || descriptor.ProductId != TongfangIds.LightbarProductId
+                || descriptor.Usage != TongfangIds.LightbarUsage) continue;
+            IteAuxChannel? channel = null;
+            try
+            {
+                channel = channelFactory(descriptor);
+                if (!channel.EnsureOpen() || !channel.TryReadCapability(out byte raw)) continue;
+                string? biosProject = IteBiosProject.Read(ec);
+                if (IteLightingCapability.TryDecode(raw, biosProject, out var capability) && capability.AnyLogo)
+                    return true;
+            }
+            finally
+            {
+                channel?.Dispose();
+            }
+        }
+        return false;
     }
 
     private bool EnsureLease(HidDeviceDescriptor descriptor, out string? detail)

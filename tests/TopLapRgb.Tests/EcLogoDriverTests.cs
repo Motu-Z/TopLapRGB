@@ -37,8 +37,21 @@ public sealed class EcLogoDriverTests
     private static TongfangDeviceLeaseProvider TestLeaseProvider() =>
         new("TopLapRgb.Test." + Guid.NewGuid().ToString("N"));
 
-    private static EcLogoDriverEntry Entry(FakeEc ec, IReadOnlyList<HidDeviceDescriptor>? hid = null, IDeviceLeaseProvider? lease = null) =>
-        new(ec, lease ?? TestLeaseProvider(), () => hid ?? []);
+    private static EcLogoDriverEntry Entry(FakeEc ec, IReadOnlyList<HidDeviceDescriptor>? hid = null, IDeviceLeaseProvider? lease = null,
+        Func<HidDeviceDescriptor, IteAuxChannel>? auxChannelFactory = null) =>
+        new(ec, lease ?? TestLeaseProvider(), () => hid ?? [], auxChannelFactory);
+
+    private static HidDeviceDescriptor UsbLightbarDescriptor() =>
+        new(TongfangIds.VendorId, TongfangIds.LightbarProductId, 0xFF02, TongfangIds.LightbarUsage, 0, 65, 9,
+            "\\\\?\\hid#vid_048d&pid_7001&mi_00#test");
+
+    private static IteAuxChannel AuxChannel(byte capability) =>
+        new(() =>
+        {
+            var channel = new FakeHidChannel();
+            channel.FeatureResponses.Enqueue([0, 0, capability, 0, 0, 0, 0, 0, 0]);
+            return channel;
+        });
 
     private static NativeEffectRequest Effect(string effect, string color = "#FFFFFF", float brightness = 1f, float speed = 0.5f) =>
         new(effect, color, speed, brightness, true);
@@ -471,6 +484,56 @@ public sealed class EcLogoDriverTests
         Assert.Single(devices);
         Assert.Contains("逐键", detail);
         Assert.Contains("experimental", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_UsbLogoEvidenceWinsOverProjectCodeWhenSupportBitClear()
+    {
+        var ec = SupportedEc();
+        ec.Registers[ProjectId] = EcLogoProtocol.ProjectId19;
+        ec.Registers[Control] = 0x80; // 0x7AB bit0=0
+        using var entry = Entry(ec, hid: [UsbLightbarDescriptor()], auxChannelFactory: _ => AuxChannel(0x09));
+        var devices = new List<ILightingDevice>();
+
+        Assert.False(entry.TryOpen(Layout(), devices, out _));
+        Assert.Empty(devices);
+    }
+
+    [Fact]
+    public void DriverSet_UsbLogoEvidenceMountsSingleKeyboardLightbarAndLogo()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = TongfangTestData.Descriptor(pid: 0x600B);
+        var lightbar = UsbLightbarDescriptor();
+        IReadOnlyList<HidDeviceDescriptor> descriptors = [keyboard, lightbar];
+        var ec = SupportedEc();
+        ec.Registers[ProjectId] = EcLogoProtocol.ProjectId19;
+        ec.Registers[Control] = 0x80;
+        var lease = TestLeaseProvider();
+        var keyboardChannel = new FakeHidChannel(keyboard);
+        keyboardChannel.FeatureResponses.Enqueue([0, 0x80, 0x14, 0, 0, 0, 0, 0, 0]);
+        keyboardChannel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        using var keyboardEntry = new TongfangDriverEntry(null, ec, () => descriptors, _ => keyboardChannel, lease);
+        using var logoEntry = new EcLogoDriverEntry(ec, lease, () => descriptors, _ => AuxChannel(0x09));
+        using var singleZoneEntry = new EcSingleZoneKeyboardDriverEntry(ec, lease, () => descriptors);
+        using var iteEntry = new IteAuxDriverEntry(() => descriptors, _ => AuxChannel(0x09), ec, lease);
+        using var ecLightbarEntry = new EcLightbarDriverEntry(ec, lease, () => descriptors);
+        var devices = new List<ILightingDevice>();
+        var layout = TestLayouts.Generic();
+
+        Assert.True(keyboardEntry.TryOpen(layout, devices, out _));
+        Assert.False(logoEntry.TryOpen(layout, devices, out _));
+        Assert.False(singleZoneEntry.TryOpen(layout, devices, out _));
+        Assert.True(iteEntry.TryOpen(layout, devices, out _));
+        Assert.False(ecLightbarEntry.TryOpen(layout, devices, out _));
+
+        Assert.Equal(3, devices.Count);
+        Assert.Single(devices.OfType<TongfangLightingDevice>());
+        Assert.Single(devices.OfType<IteLightbarDevice>());
+        var logo = Assert.Single(devices.OfType<IteUsbLogoDevice>());
+        Assert.Empty(devices.OfType<EcLogoDevice>());
+        Assert.Equal(["static", "breathing", "wave", "rain", "color-cycle"], logo.Capabilities.SupportedEffects!);
+        foreach (var device in devices) device.Dispose();
     }
 
     [Fact]
