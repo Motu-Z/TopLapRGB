@@ -200,6 +200,9 @@ public sealed partial class TopLapRgbServer
             case "/api/calibration/stop":
                 await HandlePostCalibrationStopAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
+            case "/api/logs/open":
+                await HandlePostOpenLogsAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
             default:
                 await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
                 return;

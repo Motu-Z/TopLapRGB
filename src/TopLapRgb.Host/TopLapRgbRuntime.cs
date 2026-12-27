@@ -695,6 +695,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 result.Devices[key] = NormalizeDevice(state);
             }
         }
+        LegacyDeviceIdentityJson.MigrateDocument(result);
         return result;
     }
 
@@ -719,7 +720,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         g.PreferredPort = IsValidPort(g.PreferredPort) ? g.PreferredPort : 0;
         g.LastUsedPort = IsValidPort(g.LastUsedPort) ? g.LastUsedPort : 0;
         g.MasterBrightness = Math.Clamp(g.MasterBrightness, 0, 100);
-        g.PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : g.PrimaryDeviceKey.Trim();
+        g.PrimaryDeviceKey = string.IsNullOrWhiteSpace(g.PrimaryDeviceKey) ? null : DeviceIdentityAliases.NormalizeDeviceKey(g.PrimaryDeviceKey.Trim());
         if (!double.IsFinite(g.SyncCanvasAspect) || g.SyncCanvasAspect <= 0) g.SyncCanvasAspect = 16.0 / 9.0;
         g.ScreenBackendPref = LightingOptions.NormalizeScreenBackendPref(g.ScreenBackendPref);
         g.LogLevel = LightingOptions.NormalizeLogLevel(g.LogLevel);

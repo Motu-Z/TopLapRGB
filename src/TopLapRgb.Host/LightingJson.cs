@@ -8,6 +8,7 @@ internal sealed class CamelCaseParamKindConverter() : JsonStringEnumConverter<Pa
 internal sealed class CamelCaseHotkeyActionConverter() : JsonStringEnumConverter<HotkeyAction>(JsonNamingPolicy.CamelCase);
 
 internal sealed record VersionPayload(string Version);
+internal sealed record LogDirectoryPayload(bool Ok, string Directory);
 internal sealed record ZonePayload(int Id, string Name);
 internal sealed record LedPayload(int Index, string Id, string Label, float X, float Y, float Width, float Height, int Zone);
 internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
@@ -129,6 +130,7 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(IReadOnlyList<ParamDef>))]
 [JsonSerializable(typeof(ParamVisibleWhen))]
 [JsonSerializable(typeof(VersionPayload))]
+[JsonSerializable(typeof(LogDirectoryPayload))]
 [JsonSerializable(typeof(DeviceStateResponsePayload))]
 [JsonSerializable(typeof(DeviceStateResponsePayload[]))]
 [JsonSerializable(typeof(StateResponsePayload))]

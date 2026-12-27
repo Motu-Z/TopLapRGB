@@ -2,8 +2,10 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using TopLapRgb.Core;
 using TopLapRgb.Core.Effects;
+using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
 using Xunit;
@@ -1956,6 +1958,152 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public void StateDocumentV2_MigratesLegacyDeviceIdentifiers()
+    {
+        TongfangIdentityAliases.Register();
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-legacy-state-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string legacyKey = "ec:tongfang:mro57:logo";
+            const string currentKey = "ec:tongfang:logo";
+            string path = Path.Combine(dir, "toplaprgb-state.json");
+            File.WriteAllText(path, $$"""
+                {
+                  "version": 2,
+                  "global": {
+                    "runMode": "Idle",
+                    "primaryDeviceKey": "{{legacyKey}}",
+                    "hotkeys": {
+                      "enabled": false,
+                      "brightnessStepPercent": 40,
+                      "bindings": [ { "code": 200, "action": "brightnessUp", "deviceKey": "{{legacyKey}}" } ]
+                    }
+                  },
+                  "devices": {
+                    "{{legacyKey}}": {
+                      "alias": "旧 Logo",
+                      "enabled": true,
+                      "layoutId": "legacy-logo-layout",
+                      "syncMode": "independent",
+                      "brightness": 0.4,
+                      "layers": [ { "id": "l1", "effect": "static-solid", "visible": true, "blend": "Normal", "opacity": 1, "params": { "color": "#FF0000" } } ]
+                    },
+                    "hid:048D:600B:FF03:1": {
+                      "layoutId": "tongfang-ansi-101",
+                      "brightness": 0.8,
+                      "layers": []
+                    }
+                  }
+                }
+                """);
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path);
+            Assert.False(loaded.Devices.ContainsKey(legacyKey));
+            Assert.True(loaded.Devices.ContainsKey(currentKey));
+            Assert.Equal("legacy-logo-layout", loaded.Devices[currentKey].LayoutId);
+            Assert.Equal("旧 Logo", loaded.Devices[currentKey].Alias);
+            Assert.Equal(0.4, loaded.Devices[currentKey].Brightness, 6);
+            Assert.Equal(currentKey, loaded.Global.PrimaryDeviceKey);
+            var hotkeys = HotkeyConfigJson.ReadFromStateFile(path);
+            Assert.False(hotkeys.Enabled);
+            Assert.Equal(40, hotkeys.BrightnessStepPercent);
+
+            string serialized = HotkeyConfigJson.SerializeStateDocument(loaded, hotkeys);
+            using var doc = JsonDocument.Parse(serialized);
+            var devices = doc.RootElement.GetProperty("devices");
+            Assert.True(devices.TryGetProperty(currentKey, out _));
+            Assert.False(devices.TryGetProperty(legacyKey, out _));
+            Assert.Equal(currentKey, doc.RootElement.GetProperty("global").GetProperty("primaryDeviceKey").GetString());
+            Assert.DoesNotContain(legacyKey, serialized);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocumentV2_MigratesLegacyDeviceKey_DoesNotOverwriteCurrentKey()
+    {
+        TongfangIdentityAliases.Register();
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-legacy-collision-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string legacyKey = "ec:tongfang:mro57:logo";
+            const string currentKey = "ec:tongfang:logo";
+            string path = Path.Combine(dir, "toplaprgb-state.json");
+            File.WriteAllText(path, $$"""
+                {
+                  "version": 2,
+                  "global": { "primaryDeviceKey": "{{legacyKey}}" },
+                  "devices": {
+                    "{{legacyKey}}": { "alias": "旧", "layoutId": "legacy-layout", "brightness": 0.2, "layers": [] },
+                    "{{currentKey}}": { "alias": "新", "layoutId": "current-layout", "brightness": 0.9, "layers": [] }
+                  }
+                }
+                """);
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path);
+            Assert.Single(loaded.Devices);
+            Assert.False(loaded.Devices.ContainsKey(legacyKey));
+            Assert.Equal("新", loaded.Devices[currentKey].Alias);
+            Assert.Equal("current-layout", loaded.Devices[currentKey].LayoutId);
+            Assert.Equal(0.9, loaded.Devices[currentKey].Brightness, 6);
+            Assert.Equal(currentKey, loaded.Global.PrimaryDeviceKey);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void LegacyDeviceIdentityJson_MigratesReferencedFieldsAndDriverId()
+    {
+        TongfangIdentityAliases.Register();
+        const string legacyKey = "ec:tongfang:mro57:logo";
+        const string currentKey = "ec:tongfang:logo";
+        const string legacyDriver = "tongfang";
+        const string currentDriver = "tongfang-hid-keyboard";
+        string json = $$"""
+            {
+              "activeDeviceKey": "{{legacyKey}}",
+              "driverId": "{{legacyDriver}}",
+              "devices": {
+                "{{legacyKey}}": { "alias": "old", "layoutId": "legacy-layout" },
+                "{{currentKey}}": { "alias": "new", "layoutId": "current-layout" }
+              },
+              "hotkeys": {
+                "bindings": [ { "code": 200, "action": "brightnessUp", "deviceKey": "{{legacyKey}}" } ],
+                "globalBindings": [ { "modifiers": 3, "virtualKey": 120, "action": "toggleLighting", "target": "{{legacyKey}}" } ],
+                "perDevice": { "{{legacyKey}}": { "code": 201, "action": "brightnessDown" } }
+              },
+              "list": [ "{{legacyKey}}", { "deviceKey": "{{legacyKey}}" } ],
+              "restore": { "deviceKey": "{{legacyKey}}", "driverId": "{{legacyDriver}}" }
+            }
+            """;
+        var root = JsonNode.Parse(json)!.AsObject();
+
+        Assert.True(LegacyDeviceIdentityJson.MigrateNode(root));
+        string migrated = root.ToJsonString();
+        Assert.DoesNotContain(legacyKey, migrated);
+        Assert.Equal(currentKey, root["activeDeviceKey"]!.GetValue<string>());
+        Assert.Equal(currentDriver, root["driverId"]!.GetValue<string>());
+        var devices = root["devices"]!.AsObject();
+        Assert.Single(devices);
+        Assert.Equal("new", devices[currentKey]!["alias"]!.GetValue<string>());
+        Assert.Equal(currentKey, root["hotkeys"]!["bindings"]![0]!["deviceKey"]!.GetValue<string>());
+        Assert.Equal(currentKey, root["hotkeys"]!["globalBindings"]![0]!["target"]!.GetValue<string>());
+        Assert.True(root["hotkeys"]!["perDevice"]!.AsObject().ContainsKey(currentKey));
+        Assert.Equal(currentKey, root["list"]![0]!.GetValue<string>());
+        Assert.Equal(currentKey, root["list"]![1]!["deviceKey"]!.GetValue<string>());
+        Assert.Equal(currentKey, root["restore"]!["deviceKey"]!.GetValue<string>());
+        Assert.Equal(currentDriver, root["restore"]!["driverId"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void StateDocumentV2_BadNodesFallBackAndHotkeyUpdatePreservesDevices()
     {
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v2-bad-" + Guid.NewGuid().ToString("N"));
@@ -2236,6 +2384,100 @@ public class HostRuntimeTests
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync("wrong-token", null));
         Assert.Equal(HttpStatusCode.Forbidden, await PostAsync(null, null));
         await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_OpenLogDirectory_CreatesDirectoryAndEnforcesAuth()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "toplaprgb-log-open-" + Guid.NewGuid().ToString("N"));
+        string dir = Path.Combine(root, "logs");
+        string? opened = null;
+        try
+        {
+            await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+            {
+                State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
+                Token = "test-token",
+                ServeEmbeddedUi = false,
+                LogDirectory = dir,
+                OpenDirectory = path => { opened = path; return true; },
+            });
+            await server.StartAsync();
+            string url = server.Url + "/api/logs/open";
+            using var http = new HttpClient();
+
+            using (var unauthorized = new HttpRequestMessage(HttpMethod.Post, url))
+            using (var resp = await http.SendAsync(unauthorized))
+                Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+
+            using (var req = new HttpRequestMessage(HttpMethod.Post, url))
+            {
+                req.Headers.Add("X-Token", "test-token");
+                using var resp = await http.SendAsync(req);
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+                Assert.Equal(Path.GetFullPath(dir), doc.RootElement.GetProperty("directory").GetString());
+            }
+            Assert.True(Directory.Exists(dir));
+            Assert.Equal(Path.GetFullPath(dir), opened);
+            await server.StopAsync();
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Server_OpenLogDirectory_ReportsFailure()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-log-fail-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using (var server = new TopLapRgbServer(new TopLapRgbServerOptions
+            {
+                State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
+                Token = "test-token",
+                ServeEmbeddedUi = false,
+                LogDirectory = dir,
+                OpenDirectory = _ => false,
+            }))
+            {
+                await server.StartAsync();
+                using var http = new HttpClient();
+                using var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/logs/open");
+                req.Headers.Add("X-Token", "test-token");
+                using var resp = await http.SendAsync(req);
+                Assert.Equal(HttpStatusCode.InternalServerError, resp.StatusCode);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal("open_log_dir_failed", doc.RootElement.GetProperty("error").GetString());
+                Assert.NotEmpty(doc.RootElement.GetProperty("message").GetString() ?? "");
+                await server.StopAsync();
+            }
+
+            await using (var server = new TopLapRgbServer(new TopLapRgbServerOptions
+            {
+                State = DeviceDocument(DefaultState.Create(), TestLayouts.Generic()),
+                Token = "test-token",
+                ServeEmbeddedUi = false,
+            }))
+            {
+                await server.StartAsync();
+                using var http = new HttpClient();
+                using var req = new HttpRequestMessage(HttpMethod.Post, server.Url + "/api/logs/open");
+                req.Headers.Add("X-Token", "test-token");
+                using var resp = await http.SendAsync(req);
+                Assert.Equal(HttpStatusCode.InternalServerError, resp.StatusCode);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal("log_dir_unavailable", doc.RootElement.GetProperty("error").GetString());
+                await server.StopAsync();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

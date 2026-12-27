@@ -36,6 +36,10 @@ public sealed class TopLapRgbServerOptions
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public Action<string>? Log { get; init; }
     public Action<string>? LogLevelChanged { get; init; }
+    /// <summary>日志目录（“打开日志目录”宿主操作使用）；为空时接口返回明确失败。</summary>
+    public string? LogDirectory { get; init; }
+    /// <summary>打开目录的宿主操作注入点；未注入时调用 explorer.exe。</summary>
+    public Func<string, bool>? OpenDirectory { get; init; }
     public string? Token { get; init; }
     public int PreferredPort { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
