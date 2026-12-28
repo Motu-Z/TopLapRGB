@@ -2,13 +2,18 @@
 
 本文面向在外部进程中嵌入 TopLapRGB 的宿主，说明 `TopLapRgb.Host` 的输入、生命周期、设备互斥与稳定接口。
 
-## 1. 宿主输入（`TopLapRgbServerOptions`）
+## 1. 宿主输入（`TopLapRgbServerOptions` / `TopLapRgbConsoleOptions`）
+
+`TopLapRgbServer` 有两种用法：
+
+- **自有运行时（独立版）**：`new TopLapRgbServer(TopLapRgbServerOptions)`。Server 创建并持有 `TopLapRgbRuntime`，`StopAsync()` / `DisposeAsync()` 同时停止监听与运行时。下表为 `TopLapRgbServerOptions` 的属性。
+- **挂载外部运行时**：`new TopLapRgbServer(runtime, TopLapRgbConsoleOptions)`。Runtime 由宿主创建、启动与停止，Server 只管理 HTTP/WS 监听、事件订阅与帧渲染需求，`StopAsync()` / `DisposeAsync()` 不会停止 Runtime，可反复启停监听。`TopLapRgbConsoleOptions` 包含监听层选项：`Token`、`PreferredPort`、`ServeEmbeddedUi`、`UnadaptedDevices`、`StateChanged`、`HotkeysChanged`、`Log`、`LogDirectory`、`OpenDirectory`、`StartupEnabled`、`SetStartup`。
 
 | 属性 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `State` | `LightingStateDocument` | 是 | 初始状态文档 v2（`global` 与按设备 `devices` 配置；支持从 v1 迁移） |
 | `Devices` | `IReadOnlyList<RuntimeDeviceOptions>` | 否 | 设备槽位列表；每项包含 `Device`（`ILightingDevice?`，`null` 为虚拟预览）、`Layout`（`KeyboardLayout`）、`Firmware`（`IFirmwareController?`）与 `LeaseWarning`；空列表时以单个虚拟画布运行 |
-| `ScreenBackend` | `string?` | 否 | 当前屏幕采样后端（`DXGI` / `GDI` / `None`），供前端展示 |
+| `ScreenBackend` | `string?` | 否 | 当前屏幕采样后端（`DXGI` / `GDI` / `None`），供前端展示；传入 `TopLapRgbRuntimeOptions.ScreenBackend` 也可由宿主设置 |
 | `Audio` | `IAudioSpectrumSource` | 否 | 音频频谱源；仅在有可见音频图层时按需采集 |
 | `Screen` | `IScreenSampleSource` | 否 | 屏幕取色源 |
 | `Telemetry` | `ITelemetryProvider` | 否 | 遥测（温度 / 电量 / 电源模式等） |
@@ -32,12 +37,23 @@
 
 信号源类输入均可空；不可用时对应灯效静默退化，不影响运行时启动与控制台访问。宿主负责创建、启动与释放这些平台对象。
 
+挂载外部运行时使用 `TopLapRgbRuntimeOptions` 创建 Runtime，`HardwareRecoverer`、`DeviceDiscoverer`、`InterfacePathFilter`、`ScreenBackend`、`StatePersistAsync`、`Log`、`LogLevelChanged` 等均在该处提供；`/api/state` 的能力与屏幕后端直接读取 Runtime 当前状态。
+
 ## 2. 生命周期
 
+**自有运行时**
+
 1. `var server = new TopLapRgbServer(options);`
-2. `await server.StartAsync(cancellationToken);`
+2. `await server.StartAsync(cancellationToken);`（重复调用安全；启动阶段只回读硬件，不写固件）
 3. 返回后立即读取 `server.Url`（仅监听 `127.0.0.1` 回环端口；未指定 `PreferredPort` 时自动选用并记住上次端口）。
-4. 退出时调用 `await server.StopAsync();`（或 `DisposeAsync()`，两者等价，重复调用安全）。
+4. 退出时调用 `await server.StopAsync();`（或 `DisposeAsync()`，两者等价，重复调用安全）；`StopAsync` 会停止监听并停止自有 Runtime，之后不可再次 `StartAsync`。
+
+**挂载外部运行时（按需启停网页控制台）**
+
+1. 宿主创建 `var runtime = new TopLapRgbRuntime(runtimeOptions);` 并调用 `runtime.Start();`；Runtime 与热插拔监听常驻运行。
+2. 需要网页控制台时创建 `var server = new TopLapRgbServer(runtime, consoleOptions);` 并 `await server.StartAsync();`；此时订阅 Runtime 事件、注册「有 WebSocket 客户端才渲染」的帧需求并开始监听。
+3. 关闭网页控制台时 `await server.StopAsync();` 或 `await server.DisposeAsync();`：取消事件订阅、撤销帧需求、关闭连接与端口，Runtime 继续运行；之后可再次用同一实例 `StartAsync()`（事件订阅与取消成对，拓扑与帧缓存每次启动时按 Runtime 当前状态刷新）。
+4. 宿主退出时再调用 `await runtime.StopAsync();` 完成固件交还。
 
 `StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 设置超时，再补做固件交还。
 
@@ -55,7 +71,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘（`driverId = tongfang-hid-keyboard`）并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`driverId = tongfang-ec-logo`，设备键 `ec:tongfang:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbServerOptions` 过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘（`driverId = tongfang-hid-keyboard`）并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`driverId = tongfang-ec-logo`，设备键 `ec:tongfang:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbRuntimeOptions.InterfacePathFilter`（自有运行时经 `TopLapRgbServerOptions` 透传）过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
 - 旧设备标识迁移：宿主读取状态与配置前调用 `TongfangIdentityAliases.Register()`（幂等）注册旧设备键与旧 `driverId` 别名；`HotkeyConfigJson` 与运行时会自动映射到当前标识，新旧键并存时保留新键。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 

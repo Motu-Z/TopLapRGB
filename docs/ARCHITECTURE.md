@@ -29,7 +29,7 @@ flowchart TB
 - `TopLapRgb.Core`：灯效渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`）。不依赖硬件、平台或 HTTP。
 - `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知、ACPI 热键监听；还有厂商无关的 Win32 HID 共享层与标准 HID LampArray 接入。屏幕采样先探测 DXGI，失败回退 GDI。
 - `TopLapRgb.Drivers.*`：各厂商驱动，实现 `IDeviceDriverEntry` 与 `ILightingDevice`（逐帧渲染）或 `INativeEffectDevice`（原厂效果直控）。VID/PID、帧长、接口过滤、固件编解码和单写者租约留在各自驱动内，不进入 `Core` 与 `Host`。
-- `TopLapRgb.Host`：只编排 `ILightingDevice` 与平台信号源，不引用 `Drivers.*`。HTTP/1.1 与 WebSocket 基于 `TcpListener` 和 `WebSocket.CreateFromStream`，不依赖 ASP.NET Core；前端资源从 `wwwroot/` 嵌入。
+- `TopLapRgb.Host`：只编排 `ILightingDevice` 与平台信号源，不引用 `Drivers.*`。`TopLapRgbRuntime` 持有帧循环、设备槽位与热插拔监听；`TopLapRgbServer` 是 HTTP/1.1 与 WebSocket 监听壳，可自建运行时（独立版）或挂载外部运行时按需启停，监听基于 `TcpListener` 和 `WebSocket.CreateFromStream`，不依赖 ASP.NET Core；前端资源从 `wwwroot/` 嵌入。
 - `TopLapRgb.App`：独立托盘启动器，装配驱动条目和 `TopLapRgbServerOptions`。外部宿主使用同一套契约。产物为 NativeAOT 单文件。
 
 ## 2. 启动与退出
@@ -55,7 +55,7 @@ flowchart TB
 - 帧内容没变就跳过写入。状态落盘走单消费者通道异步合并，帧循环不碰磁盘。
 - 空闲超时后渐暗至全黑，再进入空闲行为：`Blackout` 保持软件接管写黑帧，`HandBack` 交还固件；唤醒渐亮。
 - `INativeEffectDevice` 设备不逐帧渲染。状态应用、模式切换、接管、空闲和恢复时组合一次 `NativeEffectRequest`，经硬件门去重下发；写入失败进入既有恢复链。
-- HID 到达由监听线程置标志，按需启动恢复或发现任务。发现与恢复回调经同一设备访问门串行；新设备自动挂载并递增 `topologyEpoch`，广播 `devices-changed`。
+- HID 到达由运行时持有的监听线程置标志，不依赖 HTTP 服务，按需启动恢复或发现任务。发现与恢复回调经同一设备访问门串行；新设备自动挂载并递增 `topologyEpoch`，广播 `devices-changed`。
 
 ## 4. 硬件安全
 

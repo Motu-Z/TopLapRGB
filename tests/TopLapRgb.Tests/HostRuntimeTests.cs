@@ -3707,6 +3707,178 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Server_AttachedRuntime_StopAsync_KeepsRuntimeRunning()
+    {
+        var layout = TestLayouts.Generic();
+        int frames = 0;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            FrameDemand = () => true,
+            Log = _ => { },
+        });
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+
+        var server = new TopLapRgbServer(runtime, new TopLapRgbConsoleOptions
+        {
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        using (var ws = await ConnectWsAsync(server))
+        {
+            Assert.Equal(WebSocketState.Open, ws.State);
+            ws.Abort();
+        }
+        await server.StopAsync();
+        int afterStop = Volatile.Read(ref frames);
+        await Task.Delay(300);
+        Assert.True(Volatile.Read(ref frames) > afterStop, "停止监听后外部 Runtime 应继续渲染");
+
+        await server.DisposeAsync();
+        int afterDispose = Volatile.Read(ref frames);
+        await Task.Delay(300);
+        Assert.True(Volatile.Read(ref frames) > afterDispose, "释放监听壳后外部 Runtime 应继续运行");
+    }
+
+    [Fact]
+    public async Task Server_AttachedRuntime_RestartRefreshesTopologyAndDoesNotDoubleSubscribe()
+    {
+        var layout = TestLayouts.Generic();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            FrameDemand = () => true,
+            Log = _ => { },
+        });
+        runtime.Start();
+        await using var server = new TopLapRgbServer(runtime, new TopLapRgbConsoleOptions
+        {
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        using (var ws = await ConnectWsAsync(server))
+        {
+            await ReceiveUntilAsync(ws, m => m.Length > 0 && m[0] == 0x01, 3000);
+            var second = new FakeLightingDevice(key: "hid:FAKE:0002:0:0");
+            Assert.True(runtime.AttachDevice(second, layout));
+            byte[] changed = await ReceiveUntilAsync(ws, m => IsWsEvent(m, "devices-changed"), 3000);
+            using (var doc = ParseWsEvent(changed))
+                Assert.Equal(runtime.TopologyEpoch, doc.RootElement.GetProperty("topologyEpoch").GetInt32());
+            ws.Abort();
+        }
+        await server.StopAsync();
+
+        var third = new FakeLightingDevice(key: "hid:FAKE:0003:0:0");
+        Assert.True(runtime.AttachDevice(third, layout));
+        int epoch = runtime.TopologyEpoch;
+        await server.StartAsync();
+        using (var ws = await ConnectWsAsync(server))
+        {
+            byte[] frame = await ReceiveUntilAsync(ws, m => m.Length >= 3 && m[0] == 0x01 && m[1] == 1, 3000);
+            Assert.Equal(3 + layout.Leds.Length * 3, frame.Length);
+            Assert.Equal(epoch & 0xFF, frame[2]);
+
+            var fourth = new FakeLightingDevice(key: "hid:FAKE:0004:0:0");
+            Assert.True(runtime.AttachDevice(fourth, layout));
+            int changedCount = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 400)
+            {
+                byte[] msg;
+                try { msg = await ReceiveBinaryAsync(ws, Math.Max(1, 400 - (int)sw.ElapsedMilliseconds)); }
+                catch (OperationCanceledException) { break; }
+                if (IsWsEvent(msg, "devices-changed")) changedCount++;
+            }
+            Assert.Equal(1, changedCount);
+            ws.Abort();
+        }
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_AttachedRuntime_FrameDemandTracksWebSocketClients()
+    {
+        var layout = TestLayouts.Generic();
+        int frames = 0;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            FrameDemand = () => false,
+            Log = _ => { },
+        });
+        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
+        runtime.Start();
+        await Task.Delay(200);
+        Assert.Equal(0, Volatile.Read(ref frames));
+
+        await using var server = new TopLapRgbServer(runtime, new TopLapRgbConsoleOptions
+        {
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        });
+        await server.StartAsync();
+        await Task.Delay(200);
+        Assert.Equal(0, Volatile.Read(ref frames));
+
+        using (var ws = await ConnectWsAsync(server))
+        {
+            Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+            ws.Abort();
+        }
+        Assert.True(await WaitUntil(() =>
+        {
+            int before = Volatile.Read(ref frames);
+            Thread.Sleep(150);
+            return Volatile.Read(ref frames) == before;
+        }, 3000));
+        int stopped = Volatile.Read(ref frames);
+
+        using (var ws = await ConnectWsAsync(server))
+        {
+            Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > stopped, 2000));
+            ws.Abort();
+        }
+        await server.StopAsync();
+        int afterStop = Volatile.Read(ref frames);
+        await Task.Delay(200);
+        Assert.Equal(afterStop, Volatile.Read(ref frames));
+    }
+
+    [Fact]
+    public async Task Server_OwnedRuntime_StopIsIdempotentAndStopsRuntime()
+    {
+        var layout = TestLayouts.Generic();
+        int frames = 0;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = null, Layout = layout }],
+            Log = _ => { },
+        });
+        server.Runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
+        await server.StartAsync();
+        using (var ws = await ConnectWsAsync(server))
+        {
+            Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+            ws.Abort();
+        }
+        await server.StopAsync();
+        await server.StopAsync();
+        int stopped = Volatile.Read(ref frames);
+        await Task.Delay(200);
+        Assert.Equal(stopped, Volatile.Read(ref frames));
+    }
+
+    [Fact]
     public async Task Runtime_ApplyHotkeysAsync_ReconfiguresSubscriptionsAndRaisesStateDirty()
     {
         using var marker = new TempMarkerScope();
@@ -4673,6 +4845,10 @@ public class HostRuntimeTests
         Assert.Equal(0x02, message[0]);
         return JsonDocument.Parse(Encoding.UTF8.GetString(message, 1, message.Length - 1));
     }
+
+    private static bool IsWsEvent(byte[] message, string type) =>
+        message.Length >= 2 && message[0] == 0x02
+        && Encoding.UTF8.GetString(message, 1, message.Length - 1).Contains($"\"{type}\"", StringComparison.Ordinal);
 
     [Fact]
     public async Task Server_StartupEndpoint_ReportsAndTogglesInjectedRegistration()

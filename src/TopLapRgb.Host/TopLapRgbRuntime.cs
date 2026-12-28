@@ -31,6 +31,7 @@ public sealed class TopLapRgbRuntimeOptions
     public IReadOnlyList<RuntimeDeviceOptions> Devices { get; init; } = [];
     public IAudioSpectrumSource? Audio { get; init; }
     public IScreenSampleSource? Screen { get; init; }
+    public string? ScreenBackend { get; init; }
     public ITelemetryProvider? Telemetry { get; init; }
     public SystemPowerStatusMonitor? Power { get; init; }
     public GlobalIdleMonitor? Idle { get; init; }
@@ -47,6 +48,8 @@ public sealed class TopLapRgbRuntimeOptions
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     /// <summary>运行期新到达设备发现回调：返回当前可挂载的设备列表（已存在/已连接的由运行时过滤）。</summary>
     public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
+    /// <summary>热插拔到达过滤谓词（入参为 HID 接口路径）；null 时接受全部。</summary>
+    public Func<string, bool>? InterfacePathFilter { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
     public KeyOverrideStore? KeyOverrideStore { get; init; }
 }
@@ -144,12 +147,17 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly SemaphoreSlim _hotkeyGate = new(1, 1);
     private WmiAcpiKeyEventSource? _ownedKeySource;
     private Win32GlobalHotkeySource? _ownedGlobalHotkeySource;
-    private readonly Func<bool>? _frameDemand;
+    private readonly object _frameDemandGate = new();
+    private Func<bool>[] _frameDemands = [];
     private readonly Func<ILightingDevice, HardwareRecoveryResult?>? _hardwareRecoverer;
     private readonly Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? _deviceDiscoverer;
+    private readonly Func<string, bool>? _interfacePathFilter;
+    private HidDeviceChangeMonitor? _deviceChanges; // _gate
     private readonly SemaphoreSlim _deviceAccessGate = new(1, 1);
     private readonly FrameCachedAudioSource? _audioCache;
     private readonly FrameCachedScreenSource? _screenCache;
+    private readonly IScreenBackendInfo? _screenBackendInfo;
+    private readonly string? _screenBackendOption;
     private readonly IAudioCaptureControl? _audioControl;
     private readonly IScreenCaptureControl? _screenControl;
     private readonly IScreenBackendPreference? _screenBackendPref;
@@ -231,9 +239,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             if (weakSelf.TryGetTarget(out var runtime)) runtime.Report(LogSeverity.Warn, msg);
         };
-        _frameDemand = options.FrameDemand;
+        _frameDemands = options.FrameDemand != null ? [options.FrameDemand] : [];
         _hardwareRecoverer = options.HardwareRecoverer;
         _deviceDiscoverer = options.DeviceDiscoverer;
+        _interfacePathFilter = options.InterfacePathFilter;
+        _screenBackendInfo = options.Screen as IScreenBackendInfo;
+        _screenBackendOption = options.ScreenBackend;
         _telemetry = options.Telemetry;
         _audioCache = options.Audio != null ? new FrameCachedAudioSource(options.Audio) : null;
         _screenCache = options.Screen != null ? new FrameCachedScreenSource(options.Screen) : null;
@@ -272,6 +283,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     }
 
     public IReadOnlyList<int> KnownAcpiKeys { get; }
+    public string ScreenBackend =>
+        _screenBackendInfo != null ? _screenBackendInfo.Backend
+        : _screenBackendOption ?? (_screenCache != null ? "DXGI" : "None");
+    public bool AudioAvailable => _audioCache != null;
+    public bool ScreenAvailable => _screenCache != null;
+    public bool TelemetryAvailable => _telemetry != null;
 
     private static int[] NormalizeAcpiKeys(IReadOnlyList<int>? keys) =>
         keys is null or { Count: 0 }
@@ -314,6 +331,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     public event Action<RuntimeDeviceStateChange>? DeviceStateChanged;
     /// <summary>原厂直控设备实际下发请求变化（deviceKey, #rrggbb, 效果 id）。</summary>
     public event Action<string, string, string?>? NativeRequestChanged;
+    /// <summary>任意 HID 接口到达（不受 InterfacePathFilter 限制），入参为接口路径（可能为空串）。</summary>
+    public event Action<string>? HardwareInterfaceArrived;
     public event Action<string>? Log;
 
     public bool HardwareAttached
@@ -925,6 +944,47 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         RequestWake();
     }
 
+    /// <summary>动态注册帧渲染需求：任一已注册需求返回 true 时渲染；未注册任何需求时视为有需求。</summary>
+    public IDisposable RegisterFrameDemand(Func<bool> demand)
+    {
+        ArgumentNullException.ThrowIfNull(demand);
+        lock (_frameDemandGate)
+        {
+            var next = new Func<bool>[_frameDemands.Length + 1];
+            Array.Copy(_frameDemands, next, _frameDemands.Length);
+            next[^1] = demand;
+            Volatile.Write(ref _frameDemands, next);
+        }
+        return new FrameDemandRegistration(this, demand);
+    }
+
+    private void UnregisterFrameDemand(Func<bool> demand)
+    {
+        lock (_frameDemandGate)
+        {
+            int index = Array.IndexOf(_frameDemands, demand);
+            if (index < 0) return;
+            if (_frameDemands.Length == 1)
+            {
+                Volatile.Write(ref _frameDemands, Array.Empty<Func<bool>>());
+                return;
+            }
+            var next = new Func<bool>[_frameDemands.Length - 1];
+            Array.Copy(_frameDemands, 0, next, 0, index);
+            Array.Copy(_frameDemands, index + 1, next, index, _frameDemands.Length - index - 1);
+            Volatile.Write(ref _frameDemands, next);
+        }
+    }
+
+    private bool IsFrameDemanded()
+    {
+        var demands = Volatile.Read(ref _frameDemands);
+        if (demands.Length == 0) return true;
+        foreach (var demand in demands)
+            if (demand()) return true;
+        return false;
+    }
+
     public void Start()
     {
         ProcessScheduling.DisablePowerThrottling();
@@ -961,6 +1021,31 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         Report($"runtime layout={layoutId} hardware={(hasHardware ? "user" : "none")}");
         SyncNativeDevices();
         RequestWake();
+        StartDeviceChangeMonitor();
+    }
+
+    private void StartDeviceChangeMonitor()
+    {
+        if (_hardwareRecoverer == null && _deviceDiscoverer == null) return;
+        var monitor = new HidDeviceChangeMonitor
+        {
+            InterfacePathFilter = _interfacePathFilter,
+            Log = message => Report(message),
+        };
+        monitor.DeviceArrived += NotifyHardwareChanged;
+        monitor.InterfaceArrived += path =>
+        {
+            try { HardwareInterfaceArrived?.Invoke(path); }
+            catch (Exception ex) { Report("设备到达处理异常：" + ex.GetType().Name + " " + ex.Message); }
+            NotifyDeviceDiscovery(path);
+        };
+        if (monitor.Start())
+        {
+            lock (_gate) _deviceChanges = monitor;
+            return;
+        }
+        Report("设备热插拔监听不可用：" + monitor.LastError);
+        monitor.Dispose();
     }
 
     internal WmiAcpiKeyEventSource? OwnedKeySource => _ownedKeySource;
@@ -1608,11 +1693,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     public async Task StopAsync()
     {
+        HidDeviceChangeMonitor? deviceChanges;
         lock (_gate)
         {
             if (_stopping) return;
             _stopping = true;
+            deviceChanges = _deviceChanges;
+            _deviceChanges = null;
         }
+        deviceChanges?.Dispose();
         _loopCts.Cancel();
         _wake.Wake();
         if (_loopThread != null)
@@ -1741,7 +1830,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             if (powerEdge) NotifyDevicePowerSourceChanged();
         }
 
-        bool demand = _frameDemand == null || _frameDemand();
+        bool demand = IsFrameDemanded();
         bool hasSink = demand && FrameRendered != null;
         DeviceSlot[] slots;
         bool[] hardwareReady;
@@ -2015,5 +2104,16 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         double delay = wakeAt - now;
         if (delay < 0.001) return 0.001;
         return delay > PollIntervalSeconds ? PollIntervalSeconds : delay;
+    }
+
+    private sealed class FrameDemandRegistration(TopLapRgbRuntime runtime, Func<bool> demand) : IDisposable
+    {
+        private TopLapRgbRuntime? _runtime = runtime;
+
+        public void Dispose()
+        {
+            var owner = Interlocked.Exchange(ref _runtime, null);
+            owner?.UnregisterFrameDemand(demand);
+        }
     }
 }

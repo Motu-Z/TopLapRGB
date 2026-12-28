@@ -72,14 +72,14 @@ public sealed partial class TopLapRgbServer
             {
                 var views = _runtime.GetDeviceViews();
                 var global = _runtime.GetGlobalStateSnapshot();
-                bool audioAvailable = _options.Audio != null;
-                bool screenAvailable = _options.Screen != null;
-                bool telemetryAvailable = _options.Telemetry != null;
+                bool audioAvailable = _runtime.AudioAvailable;
+                bool screenAvailable = _runtime.ScreenAvailable;
+                bool telemetryAvailable = _runtime.TelemetryAvailable;
                 var capabilities = new CapabilitiesPayload(
                     audioAvailable,
                     screenAvailable,
                     telemetryAvailable,
-                    _options.Screen is IScreenBackendInfo info ? info.Backend : _options.ScreenBackend ?? (_options.Screen != null ? "DXGI" : "None"),
+                    _runtime.ScreenBackend,
                     _runtime.KnownAcpiKeys.ToArray());
                 var effects = _runtime.Effects;
                 var devices = views.Select(v => new DeviceStateResponsePayload(
@@ -615,16 +615,18 @@ public sealed partial class TopLapRgbServer
         WsClient[] targets;
         lock (_gate)
         {
-            _topologyEpoch = epoch;
-            _deviceLedCounts = counts;
-            _latestFrames = new RgbColor[counts.Length][];
-            _hasLatestFrames = new bool[counts.Length];
-            for (int i = 0; i < counts.Length; i++) _latestFrames[i] = new RgbColor[counts[i]];
+            ApplyTopologyLocked(epoch, counts);
             foreach (var client in _clients) client.UpdateTopology(counts, epoch);
             targets = _clients.ToArray();
         }
         foreach (var client in targets) client.Kick();
         BroadcastEvent(JsonSerializer.Serialize(new DevicesChangedEventPayload("devices-changed", epoch), HostJsonContext.Default.DevicesChangedEventPayload));
+    }
+
+    private void OnHardwareInterfaceArrived(string _)
+    {
+        InvalidateUnadaptedDevices();
+        OnStateDirty("devices");
     }
 
     private void OnDeviceStateChanged(RuntimeDeviceStateChange change) =>

@@ -1,5 +1,11 @@
 # 更新日志
 
+## [Unreleased]
+
+### 新增
+
+- 宿主可将网页控制台挂载到外部运行时并按需启停监听（`TopLapRgbServer(runtime, TopLapRgbConsoleOptions)`、`TopLapRgbRuntime.RegisterFrameDemand`）；热插拔监听归运行时持有，不启动控制台也能恢复设备
+
 ## [0.3.4] - 2026-12-29
 
 ### 新增
