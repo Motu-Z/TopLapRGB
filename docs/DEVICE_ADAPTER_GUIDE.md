@@ -1,6 +1,6 @@
 # 新机型适配指南
 
-运行时与服务端通过 `TopLapRgb.Core` 的 `ILightingDevice` / `IDeviceDriverEntry` 与驱动解耦；分区写入接口暂未实现。下面先说明接口与数据文件，再给出当前代码的适配步骤。
+运行时与服务端通过 `TopLapRgb.Core` 的 `ILightingDevice` / `IDeviceDriverEntry` 与驱动解耦；分区写入接口暂未实现。
 
 ## 1. 接口与数据声明
 
@@ -50,6 +50,6 @@ Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过；真机回传�
 
 - 品牌常量放在各自驱动项目内，不扩散到 `TopLapRgb.Core`。
 - 处理存在固件挂死风险的设备时，保留 `HidChannel` 的有界超时与未回收资源保护机制，不要直接替换为 `HidSharp`。
-- **辅助设备（Logo / 灯带等原厂效果直控）**：不逐帧渲染的设备实现 `INativeEffectDevice`，由运行时按首个可见层调用 `ApplyNativeEffect(NativeEffectRequest)`；`enabled: false` 或亮度为 0 即关闭，固件/交还模式下不下发。驱动只做 `SupportedEffects` 内的效果映射与参数降级，通过 `EffectParams` / `BrightnessSteps` 描述能力。可回读的设备进入软件流时快照并在交还/退出恢复；不可回读的 USB 设备写入 `save=0`，交还/退出不写默认值。同一物理接口承载多个逻辑设备时，设备键在规范 `DeviceKey` 后追加 `:<function>`（如 `:lightbar` / `:logo`），入口按功能分别返回设备并共享通道。
+- **辅助设备（Logo / 灯带等原厂效果直控）**：不逐帧渲染的设备实现 `INativeEffectDevice`，由运行时按首个可见层调用 `ApplyNativeEffect(NativeEffectRequest)`；`enabled: false` 或亮度为 0 即关闭，固件/交还模式下不下发。驱动只做 `SupportedEffects` 内的效果映射与参数降级，通过 `EffectParams` / `BrightnessSteps` 描述能力。交还 / 退出只停止软件流，设备保持最后下发的原厂效果，不写默认值、不恢复进入前的旧状态；不可回读的 USB 设备写入 `save=0`。同一物理接口承载多个逻辑设备时，设备键在规范 `DeviceKey` 后追加 `:<function>`（如 `:lightbar` / `:logo`），入口按功能分别返回设备并共享通道。
 - 布局与驱动接口变更需同步更新 `CHANGELOG.md`。
 - 若仅提交设备信息，请在「新设备适配」Issue 中附上机型名称、`TopLapRgb.Diag --json` 输出、区域数与布局草稿。
