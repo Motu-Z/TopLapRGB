@@ -4,7 +4,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 
 /// <summary>
 /// 机械革命苍龙/耀世（X6 主板）EC Logo：原厂效果直控（固定色 / 7 色呼吸 / 硬件彩虹，4 档亮度）。
-/// 进入接管前捕获原厂寄存器快照，交还/释放时恢复快照；0x767 只动 Logo/Rainbow 位，不碰键盘提交位。
+/// 交还 / 释放只停止软件流，设备保持最后下发的原厂效果；0x767 只动 Logo/Rainbow 位，不碰键盘提交位。
 /// </summary>
 public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
 {
@@ -13,7 +13,6 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
 
     private readonly IEcByteAccess _ec;
     private readonly object _gate = new();
-    private Snapshot? _baseline;
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
@@ -90,14 +89,10 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
         lock (_gate)
         {
             if (_disposed || _faulted) return false;
-            if (_baseline == null)
+            if (!_ec.TryReadByte(EcLogoProtocol.RegControl, out byte control) || (control & EcLogoProtocol.ControlSupportBit) == 0)
             {
-                if (!TryCapture(out Snapshot snapshot) || (snapshot.Control & EcLogoProtocol.ControlSupportBit) == 0)
-                {
-                    _faulted = true;
-                    return false;
-                }
-                _baseline = snapshot;
+                _faulted = true;
+                return false;
             }
             _streaming = true;
             return true;
@@ -118,7 +113,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
     {
         lock (_gate)
         {
-            if (_disposed || _faulted || !_streaming || _baseline == null) return false;
+            if (_disposed || _faulted || !_streaming) return false;
             if (!request.Enabled || request.Brightness <= 0f)
             {
                 if (!WriteControlBrightnessLocked(0) || !ApplyCommit())
@@ -190,35 +185,18 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
         return _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(apply | EcLogoProtocol.ApplyBit));
     }
 
+    /// <summary>交还 / 退出不写默认值，设备保持最后下发的原厂效果。</summary>
     public bool HandBackToFirmware()
     {
         lock (_gate)
         {
             if (_disposed) return false;
             _streaming = false;
-            if (_baseline is not { } baseline) return true;
-            if (RestoreLocked(baseline))
-            {
-                _baseline = null;
-                return true;
-            }
-            _faulted = true;
-            return false;
+            return true;
         }
     }
 
-    public bool HandBackBestEffort()
-    {
-        lock (_gate)
-        {
-            if (_disposed) return false;
-            _streaming = false;
-            if (_baseline is not { } baseline) return true;
-            bool ok = RestoreLocked(baseline);
-            _baseline = null;
-            return ok;
-        }
-    }
+    public bool HandBackBestEffort() => HandBackToFirmware();
 
     public void Dispose()
     {
@@ -227,23 +205,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             if (_disposed) return;
             _disposed = true;
             _streaming = false;
-            if (_baseline is { } baseline)
-            {
-                try { RestoreLocked(baseline); } catch { }
-                _baseline = null;
-            }
         }
-    }
-
-    private bool RestoreLocked(Snapshot baseline)
-    {
-        if (!WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit, (byte)(baseline.Mode & EcLogoProtocol.ModeMixBit))) return false;
-        if (!WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, (byte)(baseline.Breathing & EcLogoProtocol.BreathingMask))) return false;
-        if (!_ec.TryWriteByte(EcLogoProtocol.RegRed, baseline.Red)) return false;
-        if (!_ec.TryWriteByte(EcLogoProtocol.RegGreen, baseline.Green)) return false;
-        if (!_ec.TryWriteByte(EcLogoProtocol.RegBlue, baseline.Blue)) return false;
-        if (!WriteControlBrightnessLocked((byte)(baseline.Control & EcLogoProtocol.BrightnessMask))) return false;
-        return _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(baseline.Apply | EcLogoProtocol.ApplyBit));
     }
 
     private bool WriteMasked(int address, byte mask, byte value)
@@ -251,23 +213,6 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
         if (!_ec.TryReadByte(address, out byte current)) return false;
         return _ec.TryWriteByte(address, (byte)((current & ~mask) | (value & mask)));
     }
-
-    private bool TryCapture(out Snapshot snapshot)
-    {
-        snapshot = default;
-        if (!_ec.TryReadByte(EcLogoProtocol.RegMode, out byte mode)
-            || !_ec.TryReadByte(EcLogoProtocol.RegBreathing, out byte breathing)
-            || !_ec.TryReadByte(EcLogoProtocol.RegRed, out byte red)
-            || !_ec.TryReadByte(EcLogoProtocol.RegGreen, out byte green)
-            || !_ec.TryReadByte(EcLogoProtocol.RegBlue, out byte blue)
-            || !_ec.TryReadByte(EcLogoProtocol.RegControl, out byte control)
-            || !_ec.TryReadByte(EcLogoProtocol.RegApply, out byte apply))
-            return false;
-        snapshot = new Snapshot(mode, breathing, red, green, blue, control, apply);
-        return true;
-    }
-
-    private readonly record struct Snapshot(byte Mode, byte Breathing, byte Red, byte Green, byte Blue, byte Control, byte Apply);
 }
 
 public sealed record EcLogoStatus(byte ProjectId, bool Supported, int Brightness, string Effect, int BreathingColor, byte Red, byte Green, byte Blue);

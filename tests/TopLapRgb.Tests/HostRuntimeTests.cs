@@ -757,6 +757,122 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_DeviceStateEditWhileIdle_IsKeptAfterWake()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var keyboard = CreateDevice();
+        var state = StaticLayerState(30, 1);
+        state.WakeFadeSeconds = 0;
+        var frames = new List<RgbColor[]>();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, keyboard),
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.FrameRendered += (_, _, frame) =>
+        {
+            lock (frames) frames.Add(frame.ToArray());
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > 0 && frames[^1].All(c => c.R == 0 && c.G == 0 && c.B == 0);
+        }, 3000));
+        int idleFrames;
+        lock (frames) idleFrames = frames.Count;
+
+        var edited = runtime.GetDeviceState(keyboard.Key.Value)!;
+        edited.Brightness = 0.5;
+        edited.Layers[0].Params!["color"] = "#00ff00";
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, edited));
+
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > idleFrames && frames[^1].Any(c => c.G > 0 && c.R == 0);
+        }, 2000));
+        var preserved = runtime.GetDeviceState(keyboard.Key.Value)!;
+        Assert.Equal(0.5, preserved.Brightness);
+        Assert.Equal("#00ff00", preserved.Layers[0].Params!["color"]);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_AttachDevice_DoesNotInheritIdleBlackout()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var first = CreateDevice();
+        var state = StaticLayerState(30, 1);
+        state.WakeFadeSeconds = 0;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, first),
+            Devices = [new RuntimeDeviceOptions { Device = first, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => first.SoftwareStreaming, 2000));
+        for (int i = 0; i < 12; i++)
+        {
+            runtime.NotifyUserActivity();
+            await Task.Delay(100);
+        }
+
+        var second = new FakeLightingDevice(key: "hid:FAKE:0003:0:0");
+        Assert.True(runtime.AttachDevice(second, layout));
+        Assert.True(await WaitUntil(() => second.SubmitCalls > 0, 2000));
+        await Task.Delay(300);
+        var frame = second.LastSubmittedFrame;
+        Assert.NotNull(frame);
+        Assert.Contains(frame!, p => p.R > 0f);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_ResumeOutput_WakesIdleDeviceAndRestoresFrames()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var device = new FakeRecoveryLightingDevice();
+        var state = StaticLayerState(30, 1);
+        state.WakeFadeSeconds = 0;
+        var frames = new List<RgbColor[]>();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.FrameRendered += (_, _, frame) =>
+        {
+            lock (frames) frames.Add(frame.ToArray());
+        };
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.IsIdleSleeping, 4000));
+        runtime.SuspendOutput();
+        Assert.False(device.IsIdleSleeping);
+        Assert.True(runtime.ResumeOutput());
+        Assert.True(await WaitUntil(() => !device.IsIdleSleeping && device.SoftwareStreaming, 2000));
+        Assert.True(await WaitUntil(() =>
+        {
+            lock (frames) return frames.Count > 0 && frames[^1].Any(c => c.R > 0);
+        }, 2000));
+        await runtime.StopAsync();
+    }
+
+    [Fact]
     public async Task Runtime_Calibration_ApplyOverridesPersistsAndRestoreClears()
     {
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-runtime-overrides-" + Guid.NewGuid().ToString("N"));
@@ -4556,6 +4672,71 @@ public class HostRuntimeTests
     {
         Assert.Equal(0x02, message[0]);
         return JsonDocument.Parse(Encoding.UTF8.GetString(message, 1, message.Length - 1));
+    }
+
+    [Fact]
+    public async Task Server_StartupEndpoint_ReportsAndTogglesInjectedRegistration()
+    {
+        var layout = TestLayouts.Generic();
+        bool enabled = false;
+        int writes = 0;
+        await using (var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            StartupEnabled = () => enabled,
+            SetStartup = value =>
+            {
+                writes++;
+                enabled = value;
+                return true;
+            },
+        }))
+        {
+            await server.StartAsync();
+            using var http = new HttpClient();
+            using (var get = await http.GetAsync(server.Url + "/api/startup"))
+            {
+                Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+                using var doc = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
+                Assert.True(doc.RootElement.GetProperty("supported").GetBoolean());
+                Assert.False(doc.RootElement.GetProperty("enabled").GetBoolean());
+            }
+            using (var post = await PostJsonAsync(http, server.Url + "/api/startup", "test-token", "{\"enabled\":true}"))
+            {
+                Assert.Equal(HttpStatusCode.OK, post.StatusCode);
+                using var doc = JsonDocument.Parse(await post.Content.ReadAsStringAsync());
+                Assert.True(doc.RootElement.GetProperty("enabled").GetBoolean());
+            }
+            Assert.Equal(1, writes);
+            Assert.True(enabled);
+            using (var forbidden = await PostJsonAsync(http, server.Url + "/api/startup", "wrong", "{\"enabled\":false}"))
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            Assert.True(enabled);
+            await server.StopAsync();
+        }
+
+        await using (var unsupported = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+        }))
+        {
+            await unsupported.StartAsync();
+            using var http = new HttpClient();
+            using (var get = await http.GetAsync(unsupported.Url + "/api/startup"))
+            {
+                Assert.Equal(HttpStatusCode.OK, get.StatusCode);
+                using var doc = JsonDocument.Parse(await get.Content.ReadAsStringAsync());
+                Assert.False(doc.RootElement.GetProperty("supported").GetBoolean());
+                Assert.False(doc.RootElement.GetProperty("enabled").GetBoolean());
+            }
+            using (var post = await PostJsonAsync(http, unsupported.Url + "/api/startup", "test-token", "{\"enabled\":true}"))
+                Assert.Equal(HttpStatusCode.BadRequest, post.StatusCode);
+            await unsupported.StopAsync();
+        }
     }
 
     [Fact]

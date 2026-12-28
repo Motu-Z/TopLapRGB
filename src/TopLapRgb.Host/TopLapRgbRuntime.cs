@@ -202,7 +202,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private volatile bool _stopping;
     private bool _idleActive; // _gate
     private bool _idleSettled; // _gate，空闲渐暗完成帧已渲染
-    private LightingStateDocument? _idleSnapshot; // _gate
 
     public TopLapRgbRuntime(TopLapRgbRuntimeOptions options)
     {
@@ -874,7 +873,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 _hardwareOutputEnabled = false;
                 _idleActive = false;
                 _idleSettled = false;
-                _idleSnapshot = null;
                 foreach (var s in _slots) ApplyEngineToSlotLocked(s);
             }
             changed = CloneDocumentLocked();
@@ -1015,7 +1013,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _useGlobalInputSnapshot = g.UseGlobalInput;
             _idleActive = false;
             _idleSettled = false;
-            _idleSnapshot = null;
             var slot = _slots.Count > 0 ? _slots[0] : null;
             if (slot != null)
             {
@@ -1078,7 +1075,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _useGlobalInputSnapshot = next.UseGlobalInput;
             _idleActive = false;
             _idleSettled = false;
-            _idleSnapshot = null;
             foreach (var s in _slots)
             {
                 ApplyEngineToSlotLocked(s);
@@ -1110,12 +1106,17 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             NormalizeDevice(next);
             next.LayoutId = slot.Layout.Id;
             bool enabling = !slot.State.Enabled && next.Enabled;
+            bool wasIdle = _idleActive;
             slot.State = next;
             _document.Devices[slot.Key] = next;
+            _idleActive = false;
+            _idleSettled = false;
             ApplyEngineToSlotLocked(slot);
             if (string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal))
                 ReapplyLinkedLocked();
-            slot.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
+            double now = _clock.Elapsed.TotalSeconds;
+            foreach (var s in _slots) s.Engine.NotifyUserActivity(now);
+            BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware: false);
             if (enabling) BeginWakeFadeLocked(slot);
             changed = CloneDocumentLocked();
         }
@@ -1369,6 +1370,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             if (_stopping || !_hardwareSuspended) return false;
             _hardwareSuspended = false;
+            _idleActive = false;
+            _idleSettled = false;
+            double now = _clock.Elapsed.TotalSeconds;
+            foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
             BeginWakeFadeAllLocked();
             resumed = true;
         }
@@ -1501,6 +1506,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 ApplyEngineToSlotLocked(existing);
                 ReapplyLinkedLocked();
                 BeginWakeFadeLocked(existing);
+                double now = _clock.Elapsed.TotalSeconds;
+                foreach (var s in _slots) s.Engine.NotifyUserActivity(now);
                 topologyChanged = true;
             }
         }
@@ -1536,6 +1543,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 ApplyEngineToSlotLocked(old);
                 ReapplyLinkedLocked();
                 BeginWakeFadeLocked(old);
+                double now = _clock.Elapsed.TotalSeconds;
+                foreach (var s in _slots) s.Engine.NotifyUserActivity(now);
             }
         }
         if (attached != null && _started) attached.Pump?.Start();
@@ -1796,7 +1805,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     _idleActive = true;
                     _idleSettled = false;
                     idleToggled = true;
-                    _idleSnapshot = CloneDocumentLocked();
                     _nextFrame = 0;
                     _lastRenderStartMs = 0;
                 }
@@ -1819,14 +1827,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 idleToggled = true;
                 for (int i = 0; i < slots.Length; i++)
                     wakeIdleLevels[i] = slots[i].Engine.LastIdleLevel;
-                var snapshot = _idleSnapshot;
-                _idleSnapshot = null;
-                if (snapshot != null)
-                {
-                    _document = snapshot;
-                    RebindAndApplyEnginesLocked();
-                    foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
-                }
+                foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
                 for (int i = 0; i < slots.Length; i++) slots[i].Engine.BeginWakeFade(now, wakeIdleLevels[i]);
                 _nextFrame = 0;
                 _lastRenderStartMs = 0;

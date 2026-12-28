@@ -26,7 +26,7 @@ public sealed record NativeEffectRequest(string Effect, string Color, float Spee
     public static NativeEffectRequest Off { get; } = new("static", "#000000", 0f, 0f, false);
 }
 
-/// <summary>可选：辅助设备原厂效果直控。实现后 Host 不走逐帧 SubmitFrame，只在状态变化时下发参数。</summary>
+/// <summary>可选：辅助设备原厂效果直控。实现后 Host 不走逐帧 SubmitFrame，只在状态变化时下发参数；交还 / 退出保持最后下发的效果，不写默认值。</summary>
 public interface INativeEffectDevice
 {
     bool ApplyNativeEffect(NativeEffectRequest request);

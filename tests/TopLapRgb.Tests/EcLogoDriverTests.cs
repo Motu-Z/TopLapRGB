@@ -104,7 +104,7 @@ public sealed class EcLogoDriverTests
     }
 
     [Fact]
-    public void Device_BeginCapturesBaselineWithoutWriting()
+    public void Device_BeginChecksSupportWithoutWriting()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
@@ -233,27 +233,25 @@ public sealed class EcLogoDriverTests
     }
 
     [Fact]
-    public void Device_HandBackRestoresBaselineSnapshot()
+    public void Device_HandBackKeepsLastEffectWithoutWrites()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
 
         Assert.True(device.BeginSoftwareStreaming());
-        Assert.True(device.ApplyNativeEffect(Effect("breathing", "#00FF00", 1f)));
+        Assert.True(device.ApplyNativeEffect(Effect("static", "#0000FF", 1f)));
+        int opsBefore = ec.Ops.Count;
         Assert.True(device.HandBackToFirmware());
 
         Assert.False(device.SoftwareStreaming);
-        Assert.Equal(0xE0, ec.Registers[Mode]);
-        Assert.Equal(0xA3, ec.Registers[Breathing]);
-        Assert.Equal(0x20, ec.Registers[Red]);
-        Assert.Equal(0x10, ec.Registers[Green]);
-        Assert.Equal(0x05, ec.Registers[Blue]);
-        Assert.Equal(0x81, ec.Registers[Control]);
-        Assert.Equal(0x50, ec.Registers[Apply]);
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal(0, ec.Registers[Red]);
+        Assert.Equal(0, ec.Registers[Green]);
+        Assert.Equal(50, ec.Registers[Blue]);
     }
 
     [Fact]
-    public void Device_ReenterReusesOriginalBaseline()
+    public void Device_ReenterKeepsLastEffect()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
@@ -263,14 +261,13 @@ public sealed class EcLogoDriverTests
         device.StopSoftwareStreaming();
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.ApplyNativeEffect(Effect("static", "#00FF00", 1f)));
+        int opsBefore = ec.Ops.Count;
         Assert.True(device.HandBackToFirmware());
 
-        Assert.Equal(0xE0, ec.Registers[Mode]);
-        Assert.Equal(0xA3, ec.Registers[Breathing]);
-        Assert.Equal(0x20, ec.Registers[Red]);
-        Assert.Equal(0x10, ec.Registers[Green]);
-        Assert.Equal(0x05, ec.Registers[Blue]);
-        Assert.Equal(0x81, ec.Registers[Control]);
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal(0, ec.Registers[Red]);
+        Assert.Equal(50, ec.Registers[Green]);
+        Assert.Equal(0, ec.Registers[Blue]);
     }
 
     [Fact]
@@ -303,29 +300,26 @@ public sealed class EcLogoDriverTests
         Assert.Equal(opsAfterFail, ec.Ops.Count);
 
         Assert.True(device.HandBackToFirmware());
+        Assert.Equal(opsAfterFail, ec.Ops.Count);
         Assert.Equal(0xE0, ec.Registers[Mode]);
         Assert.Equal(0x20, ec.Registers[Red]);
-        Assert.Equal(0x10, ec.Registers[Green]);
-        Assert.Equal(0x05, ec.Registers[Blue]);
     }
 
     [Fact]
-    public void Device_HandBackFailureKeepsBaselineForBestEffortRetry()
+    public void Device_DisposeKeepsLastEffectWithoutWrites()
     {
         var ec = SupportedEc();
-        using var device = CreateDevice(ec);
+        var device = CreateDevice(ec);
 
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.ApplyNativeEffect(Effect("static", "#0000FF", 1f)));
-        ec.FailWrites = true;
-        Assert.False(device.HandBackToFirmware());
-        Assert.True(device.Faulted);
-        ec.FailWrites = false;
-        Assert.True(device.HandBackBestEffort());
-        Assert.Equal(0xE0, ec.Registers[Mode]);
-        Assert.Equal(0x20, ec.Registers[Red]);
-        Assert.Equal(0x10, ec.Registers[Green]);
-        Assert.Equal(0x05, ec.Registers[Blue]);
+        int opsBefore = ec.Ops.Count;
+        device.Dispose();
+
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal(0, ec.Registers[Red]);
+        Assert.Equal(0, ec.Registers[Green]);
+        Assert.Equal(50, ec.Registers[Blue]);
     }
 
     [Fact]

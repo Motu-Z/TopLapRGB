@@ -4,7 +4,7 @@ namespace TopLapRgb.Drivers.Tongfang;
 
 /// <summary>
 /// 同方 EC 单区 RGB 键盘：原厂效果直控（固定色 / 7 色呼吸 / 硬件彩虹，4 档亮度）。
-/// 进入接管前捕获原厂寄存器快照，交还/释放时恢复；0x78C 只改高 4 位并保留 0x0D，0x767 只动 Rainbow/Latch 位。
+/// 交还 / 释放只停止软件流，设备保持最后下发的原厂效果；0x78C 只改高 4 位并保留 0x0D，0x767 只动 Rainbow/Latch 位。
 /// </summary>
 public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectDevice
 {
@@ -13,7 +13,6 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
 
     private readonly IEcByteAccess _ec;
     private readonly object _gate = new();
-    private Snapshot? _baseline;
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
@@ -75,14 +74,10 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
         lock (_gate)
         {
             if (_disposed || _faulted) return false;
-            if (_baseline == null)
+            if (!_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegBacklight, out _))
             {
-                if (!TryCapture(out Snapshot snapshot))
-                {
-                    _faulted = true;
-                    return false;
-                }
-                _baseline = snapshot;
+                _faulted = true;
+                return false;
             }
             _streaming = true;
             return true;
@@ -103,7 +98,7 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
     {
         lock (_gate)
         {
-            if (_disposed || _faulted || !_streaming || _baseline == null) return false;
+            if (_disposed || _faulted || !_streaming) return false;
             bool ok = !request.Enabled || request.Brightness <= 0f
                 ? ApplyOffLocked()
                 : ApplyEffectLocked(request);
@@ -173,35 +168,18 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
         && _ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegGreen, green)
         && _ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegBlue, blue);
 
+    /// <summary>交还 / 退出不写默认值，设备保持最后下发的原厂效果。</summary>
     public bool HandBackToFirmware()
     {
         lock (_gate)
         {
             if (_disposed) return false;
             _streaming = false;
-            if (_baseline is not { } baseline) return true;
-            if (RestoreLocked(baseline))
-            {
-                _baseline = null;
-                return true;
-            }
-            _faulted = true;
-            return false;
+            return true;
         }
     }
 
-    public bool HandBackBestEffort()
-    {
-        lock (_gate)
-        {
-            if (_disposed) return false;
-            _streaming = false;
-            if (_baseline is not { } baseline) return true;
-            bool ok = RestoreLocked(baseline);
-            _baseline = null;
-            return ok;
-        }
-    }
+    public bool HandBackBestEffort() => HandBackToFirmware();
 
     public void Dispose()
     {
@@ -210,22 +188,7 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
             if (_disposed) return;
             _disposed = true;
             _streaming = false;
-            if (_baseline is { } baseline)
-            {
-                try { RestoreLocked(baseline); } catch { }
-                _baseline = null;
-            }
         }
-    }
-
-    private bool RestoreLocked(Snapshot baseline)
-    {
-        if (!_ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegTrigger, baseline.Trigger)) return false;
-        if (!_ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegBreathing, baseline.Breathing)) return false;
-        if (!_ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegRed, baseline.Red)) return false;
-        if (!_ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegGreen, baseline.Green)) return false;
-        if (!_ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegBlue, baseline.Blue)) return false;
-        return _ec.TryWriteByte(EcSingleZoneKeyboardProtocol.RegBacklight, baseline.Backlight);
     }
 
     private bool WriteMasked(int address, byte mask, byte value)
@@ -233,20 +196,4 @@ public sealed class EcSingleZoneKeyboardDevice : ILightingDevice, INativeEffectD
         if (!_ec.TryReadByte(address, out byte current)) return false;
         return _ec.TryWriteByte(address, (byte)((current & ~mask) | (value & mask)));
     }
-
-    private bool TryCapture(out Snapshot snapshot)
-    {
-        snapshot = default;
-        if (!_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegBacklight, out byte backlight)
-            || !_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegTrigger, out byte trigger)
-            || !_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegBreathing, out byte breathing)
-            || !_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegRed, out byte red)
-            || !_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegGreen, out byte green)
-            || !_ec.TryReadByte(EcSingleZoneKeyboardProtocol.RegBlue, out byte blue))
-            return false;
-        snapshot = new Snapshot(backlight, trigger, breathing, red, green, blue);
-        return true;
-    }
-
-    private readonly record struct Snapshot(byte Backlight, byte Trigger, byte Breathing, byte Red, byte Green, byte Blue);
 }

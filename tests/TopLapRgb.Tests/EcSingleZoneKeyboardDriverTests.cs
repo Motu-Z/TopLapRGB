@@ -97,7 +97,7 @@ public sealed class EcSingleZoneKeyboardDriverTests
     }
 
     [Fact]
-    public void Device_BeginCapturesSnapshotWithoutWriting()
+    public void Device_BeginReadsWithoutWriting()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
@@ -237,25 +237,26 @@ public sealed class EcSingleZoneKeyboardDriverTests
     }
 
     [Fact]
-    public void Device_HandBackRestoresBaselineSnapshot()
+    public void Device_HandBackKeepsLastEffectWithoutWrites()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.ApplyNativeEffect(Effect("color-cycle", "#00FF00", 1f)));
+        int opsBefore = ec.Ops.Count;
         Assert.True(device.HandBackToFirmware());
 
         Assert.False(device.SoftwareStreaming);
-        Assert.Equal((byte)0x85, ec.Registers[Trigger]);
-        Assert.Equal((byte)0xA5, ec.Registers[Breathing]);
-        Assert.Equal((byte)0x20, ec.Registers[Red]);
-        Assert.Equal((byte)0x10, ec.Registers[Green]);
-        Assert.Equal((byte)0x05, ec.Registers[Blue]);
-        Assert.Equal((byte)0x4D, ec.Registers[Backlight]);
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal((byte)0xA0, ec.Registers[Breathing]);
+        Assert.Equal((byte)0, ec.Registers[Red]);
+        Assert.Equal((byte)0, ec.Registers[Green]);
+        Assert.Equal((byte)0, ec.Registers[Blue]);
+        Assert.Equal((byte)0x9D, ec.Registers[Backlight]);
     }
 
     [Fact]
-    public void Device_ReenterReusesOriginalBaseline()
+    public void Device_ReenterKeepsLastEffect()
     {
         var ec = SupportedEc();
         using var device = CreateDevice(ec);
@@ -264,14 +265,14 @@ public sealed class EcSingleZoneKeyboardDriverTests
         device.StopSoftwareStreaming();
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.ApplyNativeEffect(Effect("static", "#00FF00", 1f)));
+        int opsBefore = ec.Ops.Count;
         Assert.True(device.HandBackToFirmware());
 
-        Assert.Equal((byte)0x85, ec.Registers[Trigger]);
-        Assert.Equal((byte)0xA5, ec.Registers[Breathing]);
-        Assert.Equal((byte)0x20, ec.Registers[Red]);
-        Assert.Equal((byte)0x10, ec.Registers[Green]);
-        Assert.Equal((byte)0x05, ec.Registers[Blue]);
-        Assert.Equal((byte)0x4D, ec.Registers[Backlight]);
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal((byte)0, ec.Registers[Red]);
+        Assert.Equal((byte)50, ec.Registers[Green]);
+        Assert.Equal((byte)0, ec.Registers[Blue]);
+        Assert.Equal((byte)0x9D, ec.Registers[Backlight]);
     }
 
     [Fact]
@@ -304,33 +305,24 @@ public sealed class EcSingleZoneKeyboardDriverTests
         Assert.Equal(opsAfterFail, ec.Ops.Count);
 
         Assert.True(device.HandBackToFirmware());
-        Assert.Equal((byte)0x85, ec.Registers[Trigger]);
-        Assert.Equal((byte)0xA5, ec.Registers[Breathing]);
-        Assert.Equal((byte)0x20, ec.Registers[Red]);
-        Assert.Equal((byte)0x10, ec.Registers[Green]);
-        Assert.Equal((byte)0x05, ec.Registers[Blue]);
+        Assert.Equal(opsAfterFail, ec.Ops.Count);
         Assert.Equal((byte)0x4D, ec.Registers[Backlight]);
     }
 
     [Fact]
-    public void Device_HandBackFailureKeepsBaselineForBestEffortRetry()
+    public void Device_DisposeKeepsLastEffectWithoutWrites()
     {
         var ec = SupportedEc();
-        using var device = CreateDevice(ec);
+        var device = CreateDevice(ec);
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.ApplyNativeEffect(Effect("static", "#0000FF", 1f)));
-        ec.FailWrites = true;
-        Assert.False(device.HandBackToFirmware());
-        Assert.True(device.Faulted);
-        ec.FailWrites = false;
-        Assert.True(device.HandBackBestEffort());
+        int opsBefore = ec.Ops.Count;
+        device.Dispose();
 
-        Assert.Equal((byte)0x85, ec.Registers[Trigger]);
-        Assert.Equal((byte)0xA5, ec.Registers[Breathing]);
-        Assert.Equal((byte)0x20, ec.Registers[Red]);
-        Assert.Equal((byte)0x10, ec.Registers[Green]);
-        Assert.Equal((byte)0x05, ec.Registers[Blue]);
-        Assert.Equal((byte)0x4D, ec.Registers[Backlight]);
+        Assert.Equal(opsBefore, ec.Ops.Count);
+        Assert.Equal((byte)0, ec.Registers[Red]);
+        Assert.Equal((byte)0, ec.Registers[Green]);
+        Assert.Equal((byte)50, ec.Registers[Blue]);
     }
 
     [Fact]

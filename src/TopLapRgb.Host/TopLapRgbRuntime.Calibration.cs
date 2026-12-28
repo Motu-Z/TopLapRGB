@@ -704,17 +704,8 @@ public sealed partial class TopLapRgbRuntime
         RunMode mode;
         lock (_gate)
         {
-            if (_idleActive)
-            {
-                _idleActive = false;
-                var snapshot = _idleSnapshot;
-                _idleSnapshot = null;
-                if (snapshot != null)
-                {
-                    _document = snapshot;
-                    RebindAndApplyEnginesLocked();
-                }
-            }
+            _idleActive = false;
+            _idleSettled = false;
             foreach (var s in _slots) s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             _nextFrame = 0;
             _forceFrameAll = true;

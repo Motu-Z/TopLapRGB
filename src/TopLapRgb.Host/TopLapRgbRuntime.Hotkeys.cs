@@ -478,7 +478,7 @@ public sealed partial class TopLapRgbRuntime
         _hardwareOutputEnabled = HardwareOutputEnabled(next.Global.RunMode, next.Global.IdleBehavior);
         _useGlobalInputSnapshot = next.Global.UseGlobalInput;
         _idleActive = false;
-        _idleSnapshot = null;
+        _idleSettled = false;
         RebindAndApplyEnginesLocked();
         if (inputDisabled)
             foreach (var s in _slots) s.Engine.ReleaseAll();
