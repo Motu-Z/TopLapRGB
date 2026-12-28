@@ -9,8 +9,11 @@ public sealed class LangtuDriverTests
 {
     private static KeyboardLayout Layout() => KeyboardLayout.LoadFile(TestLayouts.FindLayoutFile("langtu-t98.json"));
 
+    private static KeyOverrideStore NewOverrideStore() =>
+        new(Path.Combine(Path.GetTempPath(), "toplaprgb-langtu-tests", Guid.NewGuid().ToString("N")));
+
     private static LangtuLightingDevice CreateDevice(FakeLangtuChannel channel, KeyboardLayout layout) =>
-        new(new DeviceKey("hid:1A2C:8FFF:FF02:0"), channel, layout, 65);
+        new(new DeviceKey("hid:1A2C:8FFF:FF02:0"), channel, layout, 65, null, NewOverrideStore());
 
     private static int LedPosition(KeyboardLayout layout, string id) =>
         Array.FindIndex(layout.Leds, l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -42,16 +45,116 @@ public sealed class LangtuDriverTests
         Assert.Equal(LangtuLightingDevice.Id, device.DriverId);
         Assert.Equal(HwCapability.PerKey, device.Capabilities.Primary);
         Assert.Equal(DeviceFormFactor.Keyboard, device.Capabilities.FormFactor);
-        Assert.True(device.Capabilities.IsBuiltIn);
+        Assert.False(device.Capabilities.IsBuiltIn);
         Assert.False(device.Capabilities.SupportsFirmwareRead);
         Assert.False(device.Capabilities.SupportsFirmwarePersist);
-        Assert.False(device.Capabilities.SupportsCalibration);
+        Assert.True(device.Capabilities.SupportsCalibration);
         Assert.True(device.Capabilities.SupportsMask);
         Assert.Equal("LANGTU Keyboard", device.Capabilities.DefaultName);
-        using var named = new LangtuLightingDevice(new DeviceKey("hid:1A2C:8FFF:FF02:0"), new FakeLangtuChannel(), Layout(), 64, "T98 Keyboard");
+        var raw = Assert.IsAssignableFrom<IRawSlotTestable>(device);
+        Assert.Equal(312, raw.RawFrameSize);
+        Assert.Equal(3, raw.RawSlotStride);
+        Assert.Equal(0, raw.RawFirstSlotOffset);
+        var refMap = raw.GetReferenceKeyMap();
+        Assert.Equal(102, refMap.Count);
+        Assert.Equal(45, refMap["Esc"]);
+        Assert.Equal(282, refMap["Space"]);
+        Assert.Empty(raw.GetReferenceMirrorOffsets());
+        using var named = new LangtuLightingDevice(new DeviceKey("hid:1A2C:8FFF:FF02:0"), new FakeLangtuChannel(), Layout(), 64, "T98 Keyboard", NewOverrideStore());
         Assert.Equal("T98 Keyboard", named.Capabilities.DefaultName);
         Assert.Null(device.Firmware);
         Assert.False(device.SaveStaticFrame(ReadOnlySpan<LinearRgba>.Empty, true));
+    }
+
+    [Fact]
+    public void Device_TryWriteRawSlotFrame_WritesRawBlocksAndPadsTail()
+    {
+        var layout = Layout();
+        var channel = new FakeLangtuChannel();
+        using var device = CreateDevice(channel, layout);
+        var raw = (IRawSlotTestable)device;
+        var frame = new byte[raw.RawFrameSize];
+        frame[0] = 10;
+        frame[1] = 20;
+        frame[2] = 30;
+        frame[282] = 200;
+        frame[283] = 100;
+        frame[284] = 50;
+        frame[309] = 1;
+        frame[310] = 2;
+        frame[311] = 3;
+
+        Assert.True(device.TryWriteRawSlotFrame(frame));
+
+        Assert.Equal(9, channel.Writes.Count);
+        Assert.Equal(new byte[] { 0x00, 0xAA, 0x55, 0xCC, 0x33, 0x07, 23, 0, 0, 0, 0 }, channel.Writes[0].Take(11).ToArray());
+        Assert.Equal(0x0B, channel.Writes[1][5]);
+        Assert.Equal(0x09, channel.Writes[2][5]);
+        for (int block = 0; block < 6; block++)
+        {
+            byte[] report = channel.Writes[3 + block];
+            Assert.Equal(65, report.Length);
+            Assert.Equal((byte)(0xF0 + block), report[5]);
+        }
+        byte[] block0 = channel.Writes[3];
+        Assert.Equal(10, block0[6]);
+        Assert.Equal(20, block0[7]);
+        Assert.Equal(30, block0[8]);
+        Assert.All(block0.Skip(9).Take(54 - 3), b => Assert.Equal((byte)0, b));
+        byte[] block5 = channel.Writes[8];
+        Assert.Equal(200, block5[6 + 12]);
+        Assert.Equal(100, block5[6 + 13]);
+        Assert.Equal(50, block5[6 + 14]);
+        Assert.Equal(1, block5[6 + 39]);
+        Assert.Equal(2, block5[6 + 40]);
+        Assert.Equal(3, block5[6 + 41]);
+        Assert.All(block5.Skip(6 + 42), b => Assert.Equal((byte)0, b));
+
+        Assert.False(device.SoftwareStreaming);
+        Assert.True(device.BeginSoftwareStreaming());
+        Assert.True(device.SoftwareStreaming);
+        Assert.Equal(9, channel.Writes.Count);
+
+        Assert.False(device.TryWriteRawSlotFrame(new byte[raw.RawFrameSize - 1]));
+        Assert.False(device.TryWriteRawSlotFrame(new byte[324]));
+        Assert.Equal(9, channel.Writes.Count);
+    }
+
+    [Fact]
+    public void Device_CalibrationSession_SweepsStrideThreeSlotsAndExports()
+    {
+        var layout = Layout();
+        var channel = new FakeLangtuChannel();
+        using var device = CreateDevice(channel, layout);
+        var raw = (IRawSlotTestable)device;
+        var session = new KeyCalibrationSession();
+
+        var started = session.Start(KeyCalibrationMode.Check, raw, layout);
+        Assert.Equal(KeyCalibrationPhase.ColorCheck, started.Phase);
+        var sweep = session.TransitionToSweep(KeyCalibrationMode.Layout);
+        Assert.Equal(KeyCalibrationPhase.Sweep, sweep.Phase);
+        Assert.Equal(layout.Leds.Length, sweep.Total);
+        Assert.Equal(45, sweep.CurrentOffset);
+        Assert.Equal("Esc", sweep.CurrentKeyId);
+
+        byte[] frame = session.BuildCurrentRawSweepFrame();
+        Assert.Equal(312, frame.Length);
+        Assert.Equal(255, frame[45]);
+        Assert.Equal(0, frame[46]);
+        Assert.Equal(0, frame[47]);
+        Assert.Equal(255, frame.Sum(b => (int)b));
+        Assert.True(device.TryWriteRawSlotFrame(frame));
+        Assert.Equal(9, channel.Writes.Count);
+        byte[] block0 = channel.Writes[3];
+        Assert.Equal((byte)0xF0, block0[5]);
+        Assert.Equal((byte)255, block0[6 + 45]);
+        Assert.Equal((byte)0, block0[6 + 46]);
+
+        var confirmed = session.ConfirmLayoutKey();
+        Assert.Equal(45, confirmed.KeyOverrides!["Esc"]);
+        var exported = session.ExportReportDetailed(new CalibrationDeviceContext("TestBoard", null, null, "1A2C:8FFF", "FF02", null), null);
+        Assert.Contains("Esc = 45", exported.Markdown);
+        Assert.Contains("\"layout_id\": \"langtu-t98\"", exported.LayoutPatchJson);
     }
 
     [Fact]

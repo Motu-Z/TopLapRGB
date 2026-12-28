@@ -113,6 +113,11 @@ public sealed partial class TopLapRgbServer
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
+            case "/api/startup":
+            {
+                await HandleGetStartupAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             case "/api/calibration/layouts":
             {
                 var list = new List<CalibrationLayoutSummaryPayload>();
@@ -202,6 +207,9 @@ public sealed partial class TopLapRgbServer
                 return;
             case "/api/logs/open":
                 await HandlePostOpenLogsAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/startup":
+                await HandlePostStartupAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             default:
                 await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);

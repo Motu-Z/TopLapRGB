@@ -40,6 +40,10 @@ public sealed class TopLapRgbServerOptions
     public string? LogDirectory { get; init; }
     /// <summary>打开目录的宿主操作注入点；未注入时调用 explorer.exe。</summary>
     public Func<string, bool>? OpenDirectory { get; init; }
+    /// <summary>登录自启动状态查询（独立版注入）；与 SetStartup 任一为空时接口返回未支持。</summary>
+    public Func<bool>? StartupEnabled { get; init; }
+    /// <summary>登录自启动开关（独立版注入，返回是否设置成功）。</summary>
+    public Func<bool, bool>? SetStartup { get; init; }
     public string? Token { get; init; }
     public int PreferredPort { get; init; }
     public bool ServeEmbeddedUi { get; init; } = true;
