@@ -1,6 +1,6 @@
-# TopLapRGB
-
 <div align="center">
+
+# TopLapRGB
 
 <a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB"></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
