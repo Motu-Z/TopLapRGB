@@ -27,7 +27,7 @@
   const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const solo = $derived(auxActive);
-  // 四区 / 单区与无选区能力的键盘不提供触发测试、选区与蒙版工具条。
+  // 四区 / 单区与无选区能力的键盘不提供触发、选区与蒙版工具条。
   const perKey = $derived(
     !solo && hasKeyboard && !!dev && dev.capabilities.formFactor === 'Keyboard' && !simplified && store.runMode === 'ActiveSoftware'
   );

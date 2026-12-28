@@ -3,7 +3,7 @@
   import DeviceIcon from './DeviceIcon.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
-  import { fetchCalibrationLayouts, openLogDirectory } from '../lib/api';
+  import { fetchCalibrationLayouts, fetchStartupState, openLogDirectory, setStartupEnabled } from '../lib/api';
   import { FPS_PRESETS, fwPresetName } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
@@ -29,6 +29,9 @@
   let calOpen = $state(false);
   let layoutList = $state<CalibrationLayoutSummary[]>([]);
   let layoutBusy = $state(false);
+  let autoStartSupported = $state(false);
+  let autoStartEnabled = $state(false);
+  let autoStartBusy = $state(false);
 
   const ACTION_META: Record<GlobalHotkeyAction, string> = {
     toggleLighting: 'setActToggleLighting',
@@ -84,6 +87,9 @@
 
   $effect(() => {
     if (store.settingsTab === 'devices') void store.refreshState();
+  });
+  $effect(() => {
+    if (store.settingsTab === 'general') void loadAutoStart();
   });
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
@@ -285,6 +291,30 @@
     }
   }
 
+  async function loadAutoStart() {
+    try {
+      const state = await fetchStartupState();
+      autoStartSupported = state.supported;
+      autoStartEnabled = state.enabled;
+    } catch {
+      autoStartSupported = false;
+    }
+  }
+
+  async function toggleAutoStart() {
+    if (autoStartBusy) return;
+    autoStartBusy = true;
+    try {
+      const state = await setStartupEnabled(!autoStartEnabled);
+      autoStartEnabled = state.enabled;
+    } catch (e) {
+      const detail = e instanceof Error ? e.message.trim() : '';
+      store.showToast(detail || store.t('setAutoStartFailed'));
+    } finally {
+      autoStartBusy = false;
+    }
+  }
+
   function askReset() {
     resetConfirm = true;
   }
@@ -363,6 +393,14 @@
                   <button type="button" class="md-switch" role="switch" aria-checked={store.openInAppWindow} aria-label={store.t('setOpenInAppWindow')} onclick={() => (store.openInAppWindow = !store.openInAppWindow)}></button>
                 </div>
               </div>
+              {#if autoStartSupported}
+                <div class="set-row">
+                  <span class="set-label" title={store.t('setAutoStartHint')}>{store.t('setAutoStart')}</span>
+                  <div class="set-control">
+                    <button type="button" class="md-switch" role="switch" aria-checked={autoStartEnabled} aria-label={store.t('setAutoStart')} title={store.t('setAutoStartHint')} onclick={toggleAutoStart}></button>
+                  </div>
+                </div>
+              {/if}
               <div class="set-row">
                 <span class="set-label" title={store.t('setLocalPortHint')}>{store.t('setLocalPort')}</span>
                 <div class="set-control">
@@ -784,7 +822,7 @@
                 {#if hotkeyBindings.length > 0}
                   {#each hotkeyBindings as b, i (b.code)}
                     <div class="set-row">
-                      <span class="set-label">{store.t('gAcpiHotkeyPrefix')}{i + 1}（<span class="kbd-pill">{b.code}</span>）</span>
+                      <span class="set-label">{store.t('gAcpiHotkeyPrefix')}{i + 1}（{b.code}）</span>
                       <div class="set-control" style="width:170px">
                         <CustomSelect
                           compact
@@ -803,7 +841,7 @@
                 {:else if caps.acpiKeys.length > 0}
                   {#each caps.acpiKeys as code, i (code)}
                     <div class="set-row">
-                      <span class="set-label">{store.t('gAcpiHotkeyPrefix')}{i + 1}（<span class="kbd-pill">{code}</span>）</span>
+                      <span class="set-label">{store.t('gAcpiHotkeyPrefix')}{i + 1}（{code}）</span>
                       <div class="set-control"><span class="set-sub">{i === 0 ? store.t('hotkeyActionDown') : store.t('hotkeyActionUp')}</span></div>
                     </div>
                   {/each}

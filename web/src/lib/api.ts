@@ -126,6 +126,27 @@ export async function openLogDirectory(): Promise<void> {
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
+export interface StartupState {
+  supported: boolean;
+  enabled: boolean;
+}
+
+export async function fetchStartupState(): Promise<StartupState> {
+  const res = await fetch('/api/startup', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<StartupState>;
+}
+
+export async function setStartupEnabled(enabled: boolean): Promise<StartupState> {
+  const res = await fetch('/api/startup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<StartupState>;
+}
+
 export async function startCalibration(mode: CalibrationMode, deviceKey?: string): Promise<CalibrationEvent> {
   const res = await fetch('/api/calibration/start', {
     method: 'POST',
