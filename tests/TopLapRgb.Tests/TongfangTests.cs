@@ -1100,7 +1100,7 @@ public class TongfangDeviceTests
     }
 
     [Fact]
-    public void BeginSoftwareStreaming_WhenRefreshInvalid_FailsClosed()
+    public void BeginSoftwareStreaming_WhenRefreshInvalid_StillEntersSoftwareStream()
     {
         using var marker = new TempMarkerScope();
         var descriptor = UniqueDescriptor();
@@ -1112,10 +1112,34 @@ public class TongfangDeviceTests
         var keyboard = probe.Keyboard!;
         channel.FeatureWrites.Clear();
 
-        Assert.False(keyboard.BeginSoftwareStreaming());
-        Assert.False(keyboard.SoftwareStreaming);
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.True(keyboard.SoftwareStreaming);
+        Assert.True(TongfangModeMarker.Exists);
+        Assert.Contains(channel.FeatureWrites, w => IsEffectFrame(w, 51));
+        Assert.DoesNotContain(channel.FeatureWrites, w => IsEffectFrame(w, 3));
+
+        var recovered = new FakeHidChannel(descriptor);
+        TongfangModeMarker.TrySelfHeal(null, _ => recovered, () => [descriptor]);
+        Assert.Contains(recovered.FeatureWrites, w => IsEffectFrame(w, 3));
+        Assert.DoesNotContain(recovered.FeatureWrites, w => IsEffectFrame(w, 51));
         Assert.False(TongfangModeMarker.Exists);
-        Assert.DoesNotContain(channel.FeatureWrites, w => w.Length >= 4 && w[1] == 0x12 && w[3] == 3);
+    }
+
+    [Fact]
+    public void BeginSoftwareStreaming_WhenSoftwareOffMarkerCarriesNativeEffect_StillEnters()
+    {
+        using var marker = new TempMarkerScope();
+        var descriptor = UniqueDescriptor();
+        var channel = new FakeHidChannel(descriptor);
+        channel.FeatureResponses.Enqueue([0, 0x80, 0x22, 0, 0, 0, 0, 0, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 2, 3, 5, 25, 8, 2, 0]);
+        channel.FeatureResponses.Enqueue([0, 0x88, 0, 0x0E, 0xF0, 0x28, 0x08, 0, 0]);
+        using var probe = TongfangProbe.Probe(TongfangTestData.Channels(descriptor), null, null, _ => channel);
+        var keyboard = probe.Keyboard!;
+        channel.FeatureWrites.Clear();
+
+        Assert.True(keyboard.BeginSoftwareStreaming());
+        Assert.Contains(channel.FeatureWrites, w => IsEffectFrame(w, 51));
     }
 
     [Fact]

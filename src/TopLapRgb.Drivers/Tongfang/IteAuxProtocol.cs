@@ -19,6 +19,8 @@ internal static class IteAuxProtocol
     public const ushort HingePid = 0x7000;
     public const ushort LightbarUsage = 2;
     public const int ReportSize = 9;
+    /// <summary>与参考实现一致的写后节流，避免 7001 固件 FIFO 溢出丢包。</summary>
+    public const int ReportPacingMs = 20;
 
     public const byte ControlLightbar = 34;
     public const byte ControlHinge = 33;

@@ -1,6 +1,6 @@
 # 宿主接入约定
 
-本文面向在外部进程中嵌入 TopLapRGB 的宿主，约定当前 `TopLapRgb.Host` 的输入、生命周期、设备互斥与稳定边界。
+本文面向在外部进程中嵌入 TopLapRGB 的宿主，说明 `TopLapRgb.Host` 的输入、生命周期、设备互斥与稳定接口。
 
 ## 1. 宿主输入（`TopLapRgbServerOptions`）
 
@@ -39,7 +39,7 @@
 3. 返回后立即读取 `server.Url`（仅监听 `127.0.0.1` 回环端口；未指定 `PreferredPort` 时自动选用并记住上次端口）。
 4. 退出时调用 `await server.StopAsync();`（或 `DisposeAsync()`，两者等价，重复调用安全）。
 
-`StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 加超时边界，再执行交还兜底。
+`StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 设置超时，再补做固件交还。
 
 运行期控制：`server.SuspendOutput()` / `server.ResumeOutput()`（休眠交还与唤醒恢复）、`server.DetachHardware()` / `server.AttachHardware(device)`（单设备重连；多设备或指定布局请用 `server.Runtime.AttachDevice(device, layout)` / `RemoveDevice(deviceKey)`，设备增删会递增 `topologyEpoch` 并广播 `devices-changed`）。
 
@@ -77,12 +77,12 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 - 注入 `HardwareRecoverer` 或 `DeviceDiscoverer` 后运行时才启动 HID 热插拔监听：通过 `InterfacePathFilter` 的到达通知触发对应设备恢复；任意 HID 到达通知触发 `DeviceDiscoverer` 发现（两者串行访问驱动，不并发 `TryOpen`）。发现任务在运行期帧循环中按需启动，不轮询。
 - `DetachHardware` / `AttachHardware` 及设备增删会使进行中的恢复尝试失效。
 
-## 6. 稳定边界
+## 6. 稳定接口
 
-当前 `0.x` 阶段的稳定契约包括：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；契约变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段保持稳定的是：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；接口变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 
 ## 7. 扩展其他品牌
 
-其他品牌或宿主沿用同一套接入契约，品牌差异收敛在 `TopLapRgb.Drivers.<厂商>`（实现 `ILightingDevice` 与 `IDeviceDriverEntry`）与布局 / profile JSON 中，步骤见 [`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md)。
+其他品牌或宿主沿用同一套接入接口，品牌差异放在 `TopLapRgb.Drivers.<厂商>`（实现 `ILightingDevice` 与 `IDeviceDriverEntry`）与布局 / profile JSON 中，步骤见 [`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md)。

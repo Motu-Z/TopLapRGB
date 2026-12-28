@@ -70,6 +70,31 @@ public sealed class IteAuxDriverTests
     }
 
     [Fact]
+    public void Device_LetteringLogo_SwitchesNativeEffectCodes()
+    {
+        var hid = new FakeHidChannel(Descriptor(0x7001));
+        var channel = new IteAuxChannel(() => hid);
+        using var device = new IteUsbLogoDevice(channel, new DeviceKey("hid:048D:7001:FF02:0:logo"), lettering: true);
+        channel.Dispose();
+        Assert.True(device.BeginSoftwareStreaming());
+
+        foreach ((string effect, byte code) in new[] { ("static", (byte)1), ("breathing", (byte)2), ("wave", (byte)3), ("rain", (byte)6), ("color-cycle", (byte)9) })
+        {
+            hid.SetReports.Clear();
+            Assert.True(device.ApplyNativeEffect(new NativeEffectRequest(effect, "#FF8000", 0.5f, 1f, true)));
+            byte[][] effectReports = hid.SetReports.Where(r => r.Length == 9 && r[1] == 8).ToArray();
+            Assert.NotEmpty(effectReports);
+            Assert.All(effectReports, r =>
+            {
+                Assert.Equal((byte)35, r[2]);
+                Assert.Equal(code, r[3]);
+                Assert.Equal((byte)1, r[7]);
+            });
+            Assert.Equal(effect == "static" ? 2 : 1, effectReports.Length);
+        }
+    }
+
+    [Fact]
     public void Protocol_HingeUsesControl33Blank1AndNonLetterMapping()
     {
         Assert.Equal((byte)33, IteAuxProtocol.Control(IteAuxKind.Hinge));

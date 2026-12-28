@@ -14,7 +14,7 @@
 
 - 维护者日常改动直接提交到 `main`；外部贡献请从 `main` 新建分支（建议 `<类型>/<简述>`），通过 PR 合入。
 - PR 正文使用 `Refs #n` 关联对应 Issue。
-- 涉及第三方代码或参考实现时，请遵守 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) 中的许可证边界。
+- 涉及第三方代码或参考实现时，请遵守 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) 中的许可要求。
 
 ## 本地构建与前端联调
 

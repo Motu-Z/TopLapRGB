@@ -46,9 +46,9 @@ internal sealed class IteAuxChannel : IDisposable
         lock (_io)
         {
             if (_disposed || _hid == null || !_hid.IsOpen) return false;
-            if (_hid.SetFeature(report)) return true;
-            InvalidateLocked();
-            return false;
+            if (!_hid.SetFeature(report)) { InvalidateLocked(); return false; }
+            Thread.Sleep(IteAuxProtocol.ReportPacingMs);
+            return true;
         }
     }
 
@@ -63,7 +63,7 @@ internal sealed class IteAuxChannel : IDisposable
                 InvalidateLocked();
                 return false;
             }
-            Thread.Sleep(1);
+            Thread.Sleep(IteAuxProtocol.ReportPacingMs);
             var buffer = new byte[IteAuxProtocol.ReportSize];
             if (!_hid.GetFeature(buffer))
             {
@@ -112,6 +112,7 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
     private readonly bool _wakeBeforeApply;
     private readonly Action<string>? _log;
     private readonly HashSet<string> _warnedEffects = new(StringComparer.Ordinal);
+    private string? _lastLoggedEffect;
     private bool _streaming;
     private bool _faulted;
     private bool _disposed;
@@ -187,20 +188,23 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
                 return true;
             }
             string effectId = string.IsNullOrWhiteSpace(request.Effect) ? "static" : request.Effect;
-            if (!IteAuxProtocol.TryResolve(Kind, _lettering, effectId, out _) && _warnedEffects.Add(effectId))
+            bool resolvedOk = IteAuxProtocol.TryResolve(Kind, _lettering, effectId, out IteAuxEffect resolved);
+            if (!resolvedOk && _warnedEffects.Add(effectId))
                 _log?.Invoke($"ITE {Kind} 不支持原厂效果 \"{effectId}\"，回落为单色");
+            if (resolvedOk && !string.Equals(_lastLoggedEffect, effectId, StringComparison.Ordinal))
+            {
+                _lastLoggedEffect = effectId;
+                _log?.Invoke($"ITE {Kind} 原厂效果 {effectId} → code {resolved.Code}（lettering={_lettering}）");
+            }
             List<byte[]> reports = IteAuxProtocol.BuildApply(Kind, _lettering, effectId, request.Color, request.Brightness, request.Speed);
             if (reports.Count == 0) return true;
             byte[] effectReport = reports[^1];
-            bool sevenColor = reports.Count > 1 && reports[0][1] == 20;
             bool ok = _channel.RunExclusive(() =>
             {
                 if (_wakeBeforeApply && !WriteLocked(IteAuxProtocol.WakeReport())) return false;
                 for (int i = 0; i < reports.Count; i++)
                 {
                     if (!WriteLocked(reports[i])) return false;
-                    if (reports[i][1] != 20) continue;
-                    Thread.Sleep(sevenColor ? 1 : 15);
                 }
                 if (effectReport[3] == 1)
                 {
@@ -212,6 +216,7 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
             if (!ok)
             {
                 _faulted = true;
+                _log?.Invoke($"ITE {Kind} 原厂效果 {effectId} 写入失败");
                 return false;
             }
             return true;

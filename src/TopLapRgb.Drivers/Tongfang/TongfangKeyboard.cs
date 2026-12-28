@@ -177,9 +177,12 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
                 return false;
             }
             if (_software) return true;
-            if (!RefreshFirmwareLightingLocked())
+            // 0x88 回读仅用于取交还基线；格式不符时保留既有基线继续进入软件流。
+            // 回读通信失败会置位 _faulted，由下方写入门禁继续 fail-closed。
+            _ = RefreshFirmwareLightingLocked();
+            if (!EnsureWritableLocked())
             {
-                LogBeginFail("0x88 回读未通过 " + Convert.ToHexString(_readbackResponse));
+                LogBeginFail("0x88 回读通信失败");
                 return false;
             }
             // 进入软件流前先原子写标记；失败则 fail-closed，不进入软件流，异常不进入渲染路径。
