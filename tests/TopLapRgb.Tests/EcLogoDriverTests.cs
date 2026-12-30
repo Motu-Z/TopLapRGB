@@ -568,40 +568,6 @@ public sealed class EcLogoDriverTests
         result.Lease.Dispose();
     }
 
-    [Fact]
-    public void DeviceIdentityAliases_MapLegacyIdentifiers()
-    {
-        TongfangIdentityAliases.Register();
-
-        Assert.Equal("ec:tongfang:logo", EcLogoDevice.KeyValue);
-        Assert.Equal("tongfang-hid-keyboard", TongfangLightingDevice.Id);
-        Assert.Equal(EcLogoDevice.KeyValue, DeviceIdentityAliases.NormalizeDeviceKey(TongfangIdentityAliases.LegacyEcLogoKey));
-        Assert.Equal(TongfangLightingDevice.Id, DeviceIdentityAliases.NormalizeDriverId(TongfangIdentityAliases.LegacyKeyboardDriverId));
-    }
-
-    [Fact]
-    public void LeaseProvider_LegacyEcLogoKey_SharesLeaseWithCurrentKey()
-    {
-        TongfangIdentityAliases.Register();
-        var provider = TestLeaseProvider();
-        var current = new DeviceKey(EcLogoDevice.KeyValue);
-        var legacy = new DeviceKey(TongfangIdentityAliases.LegacyEcLogoKey);
-        var first = provider.TryAcquire(current, TimeSpan.FromMilliseconds(300));
-        Assert.True(first.Succeeded);
-        Assert.NotNull(first.Lease);
-
-        var blocked = provider.TryAcquire(legacy, TimeSpan.FromMilliseconds(30));
-        Assert.False(blocked.Succeeded);
-        Assert.Null(blocked.Lease);
-
-        first.Lease!.Dispose();
-        var second = provider.TryAcquire(legacy, TimeSpan.FromMilliseconds(300));
-        Assert.True(second.Succeeded);
-        Assert.NotNull(second.Lease);
-        Assert.Equal(legacy, second.Lease!.Key);
-        second.Lease.Dispose();
-    }
-
     private static KeyboardLayout Layout() =>
         KeyboardLayout.CreateLinearZones("ec-logo-1", "Logo", 1);
 

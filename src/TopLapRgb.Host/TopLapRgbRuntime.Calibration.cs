@@ -590,7 +590,7 @@ public sealed partial class TopLapRgbRuntime
         lock (_calibrationFlashGate) task = _calibrationFlashTask;
         if (task == null || task.IsCompleted) return;
         try { task.Wait(500); }
-        catch { }
+        catch (AggregateException) { }
     }
 
     private bool IsCalibrationWriteValid(int generation) =>

@@ -67,7 +67,7 @@ flowchart TB
 
 ## 5. 数据归属
 
-- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘并支持从 v1 迁移。读取和序列化时通过 `DeviceIdentityAliases` 迁移旧设备键与 `driverId`，新旧并存时保留新标识。
+- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘；旧版本状态文件回退默认。
 - 每个设备槽位另存一份 `LightingState` 供引擎使用。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
 - `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps` 与 `nativeEffects` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
 

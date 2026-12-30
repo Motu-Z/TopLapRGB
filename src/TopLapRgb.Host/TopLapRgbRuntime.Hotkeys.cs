@@ -199,27 +199,27 @@ public sealed partial class TopLapRgbRuntime
         foreach (var subscription in _hotkeySubscriptions)
         {
             try { subscription.Dispose(); }
-            catch { }
+            catch (Exception ex) { Report(LogSeverity.Debug, "释放热键订阅异常：" + ex.GetType().Name + " " + ex.Message); }
         }
         _hotkeySubscriptions.Clear();
         var owned = _ownedKeySource;
         if (owned != null)
         {
             try { await owned.DisposeAsync().ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { Report(LogSeverity.Debug, "释放热键源异常：" + ex.GetType().Name + " " + ex.Message); }
             _ownedKeySource = null;
         }
         foreach (var subscription in _globalHotkeySubscriptions)
         {
             try { subscription.Dispose(); }
-            catch { }
+            catch (Exception ex) { Report(LogSeverity.Debug, "释放全局热键订阅异常：" + ex.GetType().Name + " " + ex.Message); }
         }
         _globalHotkeySubscriptions.Clear();
         var ownedGlobal = _ownedGlobalHotkeySource;
         if (ownedGlobal != null)
         {
             try { await ownedGlobal.DisposeAsync().ConfigureAwait(false); }
-            catch { }
+            catch (Exception ex) { Report(LogSeverity.Debug, "释放全局热键源异常：" + ex.GetType().Name + " " + ex.Message); }
             _ownedGlobalHotkeySource = null;
         }
     }

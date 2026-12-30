@@ -39,7 +39,7 @@ Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/relea
 - Host integration guide: [`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
 - Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Third-party notices: [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Contributing: [`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Feedback
@@ -58,4 +58,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 This project is released under the [`Apache-2.0`](LICENSE) license. Attribution for adapted third-party code is listed in [`NOTICE`](NOTICE).
 
-Our voluntary stance is documented separately in the non-binding [Community Commitment](COMMITMENT.md), which does not modify or restrict the Apache License 2.0.
+Our voluntary stance is documented separately in the non-binding [Community Commitment](docs/COMMITMENT.md), which does not modify or restrict the Apache License 2.0.

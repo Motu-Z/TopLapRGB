@@ -33,11 +33,10 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
     private bool TryMapToLeaseName(DeviceKey key, out string? leaseName)
     {
         leaseName = null;
-        string rawValue = DeviceIdentityAliases.NormalizeDeviceKey(key.Value) ?? key.Value;
+        string rawValue = key.Value;
         if (string.Equals(rawValue, EcLogoDevice.KeyValue, StringComparison.Ordinal))
         {
-            // 沿用旧键哈希，升级期间新旧版本共享同一租约名。
-            leaseName = _leasePrefix + "." + LeaseHash(TongfangIdentityAliases.LegacyEcLogoKey);
+            leaseName = _leasePrefix + "." + LeaseHash(rawValue);
             return true;
         }
         if (string.Equals(rawValue, EcLightbarDevice.KeyValue, StringComparison.Ordinal)

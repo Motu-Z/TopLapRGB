@@ -105,7 +105,7 @@ public static class HotkeyConfigJson
                 log?.Invoke("未找到热键配置，使用默认值");
                 return HotkeyConfig.CreateDefault();
             }
-            string json = LegacyDeviceIdentityJson.MigrateText(File.ReadAllText(path), log);
+            string json = File.ReadAllText(path);
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Object
@@ -122,7 +122,7 @@ public static class HotkeyConfigJson
         }
     }
 
-    /// <summary>读取整份状态文档（v2 global + 全部 devices，或 v1 迁移）；单项损坏回退默认，不抛异常。</summary>
+    /// <summary>读取整份状态文档（v2 global + 全部 devices）；旧版本状态回退默认，单项损坏回退默认，不抛异常。</summary>
     public static LightingStateDocument ReadStateDocument(string path, Action<string>? log = null, IReadOnlyList<string>? attachedDeviceKeys = null)
     {
         var fallback = CreateDefaultDocument(attachedDeviceKeys);
@@ -133,7 +133,7 @@ public static class HotkeyConfigJson
                 log?.Invoke("未找到状态配置，使用默认值");
                 return fallback;
             }
-            string json = LegacyDeviceIdentityJson.MigrateText(File.ReadAllText(path), log);
+            string json = File.ReadAllText(path);
             using var document = JsonDocument.Parse(json);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
@@ -146,9 +146,12 @@ public static class HotkeyConfigJson
                 && versionEl.TryGetInt32(out int parsedVersion)
                     ? parsedVersion
                     : 1;
-            return version >= CurrentVersion
-                ? ReadV2Document(root, log, attachedDeviceKeys)
-                : ReadV1Document(root, log, attachedDeviceKeys);
+            if (version < CurrentVersion)
+            {
+                log?.Invoke($"状态配置版本 {version} 过旧，使用默认值");
+                return fallback;
+            }
+            return ReadV2Document(root, log, attachedDeviceKeys);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
@@ -231,50 +234,6 @@ public static class HotkeyConfigJson
         return doc;
     }
 
-    private static LightingStateDocument ReadV1Document(JsonElement root, Action<string>? log, IReadOnlyList<string>? attachedDeviceKeys)
-    {
-        var doc = new LightingStateDocument();
-        LightingState? legacy = null;
-        if (root.TryGetProperty("state", out var stateNode) && stateNode.ValueKind == JsonValueKind.Object)
-        {
-            try
-            {
-                legacy = stateNode.Deserialize(HostJsonContext.Default.LightingState);
-                if (legacy == null) log?.Invoke("灯效状态无效，使用默认值");
-            }
-            catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
-            {
-                log?.Invoke("灯效状态无效，使用默认值：" + ex.Message);
-            }
-        }
-        else
-        {
-            log?.Invoke("灯效状态缺失，使用默认值");
-        }
-        legacy ??= DefaultState.Create();
-        doc.Global = FromLegacy(legacy);
-
-        string? layoutId = null;
-        if (root.TryGetProperty("layoutId", out var layoutEl) && layoutEl.ValueKind == JsonValueKind.String)
-            layoutId = layoutEl.GetString();
-
-        string key = attachedDeviceKeys is { Count: > 0 } ? attachedDeviceKeys[0] : DefaultDeviceKey;
-        doc.Devices[key] = new DeviceLightingState
-        {
-            LayoutId = layoutId ?? "",
-            SyncMode = "independent",
-            CoordRect = new CoordRect(),
-            Brightness = Math.Clamp(legacy.Brightness, 0, 1),
-            Layers = CloneLayers(legacy.Layers),
-        };
-        if (attachedDeviceKeys is { Count: > 1 })
-        {
-            for (int i = 1; i < attachedDeviceKeys.Count; i++)
-                doc.Devices.TryAdd(attachedDeviceKeys[i], CreateDefaultDevice());
-        }
-        return doc;
-    }
-
     /// <summary>未挂载硬件时暂存的 devices["default"] 由首个接入设备认领并移除；缺失的接入设备补默认条目。</summary>
     private static void ClaimDefaultDevice(LightingStateDocument doc, IReadOnlyList<string>? attachedDeviceKeys, Action<string>? log)
     {
@@ -299,25 +258,6 @@ public static class HotkeyConfigJson
             if (string.IsNullOrWhiteSpace(key)) doc.Devices.TryAdd(key, CreateDefaultDevice());
         }
     }
-
-    private static GlobalLightingState FromLegacy(LightingState s) => new()
-    {
-        RunMode = s.RunMode,
-        IdleBehavior = s.IdleBehavior,
-        TargetFps = s.TargetFps,
-        GlobalSpeedScale = s.GlobalSpeedScale,
-        UseGlobalInput = s.UseGlobalInput,
-        IdleTimeoutSeconds = s.IdleTimeoutSeconds,
-        IdleFadeSeconds = s.IdleFadeSeconds,
-        WakeFadeSeconds = s.WakeFadeSeconds,
-        DcPolicy = s.DcPolicy,
-        DcMaxFps = s.DcMaxFps,
-        DcBrightnessCap = s.DcBrightnessCap,
-        DcSpeedScale = s.DcSpeedScale,
-        OpenInAppWindow = s.OpenInAppWindow,
-        PreferredPort = s.PreferredPort,
-        LastUsedPort = s.LastUsedPort,
-    };
 
     public static HotkeyConfig ReadHotkeysFromElement(JsonElement root, Action<string>? log = null)
     {
@@ -356,23 +296,12 @@ public static class HotkeyConfigJson
     public static string SerializeStateDocument(LightingStateDocument document, HotkeyConfig? hotkeys)
     {
         var devices = new Dictionary<string, DeviceLightingState>(StringComparer.Ordinal);
-        // 先写当前键，再补旧键别名；新键已存在时保留新键条目。
-        foreach (var (rawKey, state) in document.Devices)
+        foreach (var (key, state) in document.Devices)
         {
-            if (string.IsNullOrWhiteSpace(rawKey) || state == null) continue;
-            string key = DeviceIdentityAliases.NormalizeDeviceKey(rawKey) ?? rawKey;
-            if (string.Equals(key, rawKey, StringComparison.Ordinal)) devices[key] = CloneDevice(state);
-        }
-        foreach (var (rawKey, state) in document.Devices)
-        {
-            if (string.IsNullOrWhiteSpace(rawKey) || state == null) continue;
-            string key = DeviceIdentityAliases.NormalizeDeviceKey(rawKey) ?? rawKey;
-            if (string.Equals(key, rawKey, StringComparison.Ordinal)) continue;
-            if (!devices.ContainsKey(key)) devices[key] = CloneDevice(state);
+            if (string.IsNullOrWhiteSpace(key) || state == null) continue;
+            devices[key] = CloneDevice(state);
         }
         var global = GlobalStateDocument.From(document.Global, hotkeys ?? HotkeyConfig.CreateDefault());
-        if (global.PrimaryDeviceKey is { } primaryKey)
-            global.PrimaryDeviceKey = DeviceIdentityAliases.NormalizeDeviceKey(primaryKey);
         var v2 = new StateDocumentV2
         {
             Version = CurrentVersion,
@@ -403,7 +332,6 @@ public static class HotkeyConfigJson
                 catch (JsonException) { root = null; }
                 if (root != null && IsVersion2(root))
                 {
-                    LegacyDeviceIdentityJson.MigrateNode(root);
                     if (root["global"] is not JsonObject global)
                     {
                         global = new JsonObject();

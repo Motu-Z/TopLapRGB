@@ -25,7 +25,6 @@ public static class TongfangKeyMap
         ("Copilot", 289), ("Up", 337), ("Num0", 385), ("NumDot", 409),
         ("Left", 313), ("Down", 433), ("Right", 361),
         ("Menu", 265),
-        // TODO(GM5): tongfang-gm5-ansi-85 其余 3 键（Insert、ScrLk、CtrlR）待真机逐槽确认 hid_offset 后补齐。
     ];
 
     private static readonly string[] BaselineIds = BuildIds();

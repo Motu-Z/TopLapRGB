@@ -39,7 +39,7 @@
 - 集成到其他宿主：[`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
 - 架构说明：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - 第三方声明：[`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- 参与贡献：[`CONTRIBUTING.md`](CONTRIBUTING.md)
+- 参与贡献：[`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
 - 更新日志：[`CHANGELOG.md`](CHANGELOG.md)
 
 ## 反馈
@@ -58,4 +58,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 本项目以 [`Apache-2.0`](LICENSE) 许可证发布，对其他项目的引用详见 [`NOTICE`](NOTICE)。
 
-另附独立的[社区承诺](COMMITMENT.md)，仅表达社区立场，不修改、不限制上述授权条款。
+另附独立的[社区承诺](docs/COMMITMENT.md)，仅表达社区立场，不修改、不限制上述授权条款。

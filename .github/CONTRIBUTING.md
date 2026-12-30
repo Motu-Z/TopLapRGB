@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 TopLapRGB。开始前可以先看一眼 [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md) 和 [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)。
+感谢你参与 TopLapRGB。开始前可以先看一眼 [`docs/COMPATIBILITY_MATRIX.md`](../docs/COMPATIBILITY_MATRIX.md) 和 [`docs/KNOWN_LIMITATIONS.md`](../docs/KNOWN_LIMITATIONS.md)。
 
 ## 提交与 PR 规范
 
@@ -14,7 +14,7 @@
 
 - 维护者日常改动直接提交到 `main`；外部贡献请从 `main` 新建分支（建议 `<类型>/<简述>`），通过 PR 合入。
 - PR 正文使用 `Refs #n` 关联对应 Issue。
-- 涉及第三方代码或参考实现时，请遵守 [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md) 中的许可要求。
+- 涉及第三方代码或参考实现时，请遵守 [`docs/THIRD_PARTY_NOTICES.md`](../docs/THIRD_PARTY_NOTICES.md) 中的许可要求。
 
 ## 本地构建与前端联调
 
@@ -39,7 +39,7 @@ cd .. && dotnet build TopLapRGB.sln -c Debug
 
 ## 适配新设备
 
-想为未支持的笔记本或外接键盘补充适配，请先查阅 [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)。如果只是提供设备信息，请使用独立工具 `TopLapRgb.Diag --json` 采集后提交「新设备适配」Issue。
+想为未支持的笔记本或外接键盘补充适配，请先查阅 [`docs/DEVICE_ADAPTER_GUIDE.md`](../docs/DEVICE_ADAPTER_GUIDE.md)。如果只是提供设备信息，请使用独立工具 `TopLapRgb.Diag --json` 采集后提交「新设备适配」Issue。
 
 ## 版本与发版
 

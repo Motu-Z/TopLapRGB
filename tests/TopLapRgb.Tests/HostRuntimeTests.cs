@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using TopLapRgb.Core;
 using TopLapRgb.Core.Effects;
 using TopLapRgb.Drivers.Tongfang;
@@ -1976,7 +1975,8 @@ public class HostRuntimeTests
             File.WriteAllText(noState, "{\"layoutId\":\"generic\",\"hotkeys\":{\"enabled\":false,\"brightnessStepPercent\":50,\"bindings\":[{\"code\":300,\"action\":\"brightnessDown\"}]}}");
             logs.Clear();
             var fromNoState = HotkeyConfigJson.ReadStateDocument(noState, logs.Add);
-            Assert.Equal("wave", fromNoState.Devices["default"].Layers[0].Effect);
+            Assert.Empty(fromNoState.Devices);
+            Assert.Equal(RunMode.ActiveSoftware, fromNoState.Global.RunMode);
             var fromNoStateHotkeys = HotkeyConfigJson.ReadFromStateFile(noState, logs.Add);
             Assert.False(fromNoStateHotkeys.Enabled);
             Assert.Equal(50, fromNoStateHotkeys.BrightnessStepPercent);
@@ -1987,8 +1987,8 @@ public class HostRuntimeTests
             File.WriteAllText(badState, "{\"state\":{\"brightness\":\"oops\"}}");
             logs.Clear();
             var fromBadState = HotkeyConfigJson.ReadStateDocument(badState, logs.Add);
-            Assert.Equal(1, fromBadState.Devices["default"].Brightness);
-            Assert.Single(fromBadState.Devices["default"].Layers);
+            Assert.Empty(fromBadState.Devices);
+            Assert.Equal(100, fromBadState.Global.MasterBrightness);
             var fromBadStateHotkeys = HotkeyConfigJson.ReadFromStateFile(badState, logs.Add);
             Assert.Empty(fromBadStateHotkeys.Bindings!);
             Assert.NotEmpty(logs);
@@ -1997,8 +1997,8 @@ public class HostRuntimeTests
             File.WriteAllText(stateOnly, "{\"state\":{\"brightness\":0.75,\"runMode\":\"Idle\"}}");
             logs.Clear();
             var fromStateOnly = HotkeyConfigJson.ReadStateDocument(stateOnly, logs.Add);
-            Assert.Equal(0.75, fromStateOnly.Devices["default"].Brightness, 6);
-            Assert.Equal(RunMode.Idle, fromStateOnly.Global.RunMode);
+            Assert.Empty(fromStateOnly.Devices);
+            Assert.Equal(RunMode.ActiveSoftware, fromStateOnly.Global.RunMode);
             Assert.Equal(25, HotkeyConfigJson.ReadFromStateFile(stateOnly, logs.Add).BrightnessStepPercent);
             Assert.NotEmpty(logs);
         }
@@ -2009,7 +2009,7 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public void StateDocumentV2_MigratesV1LayoutAndClaimsPreferredDeviceKey()
+    public void StateDocument_LegacyV1FileFallsBackToDefault()
     {
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v2-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -2033,190 +2033,25 @@ public class HostRuntimeTests
                 }
                 """);
             string[] keys = ["hid:048D:6006:FF03:1"];
-            var loaded = HotkeyConfigJson.ReadStateDocument(path, null, keys);
-            Assert.Equal(RunMode.Idle, loaded.Global.RunMode);
-            Assert.Equal(30, loaded.Global.TargetFps);
-            Assert.Equal(1.2, loaded.Global.GlobalSpeedScale, 6);
-            Assert.False(loaded.Devices.ContainsKey("default"));
+            var logs = new List<string>();
+            var loaded = HotkeyConfigJson.ReadStateDocument(path, logs.Add, keys);
+            Assert.Contains(logs, line => line.Contains("过旧"));
+            Assert.Equal(RunMode.ActiveSoftware, loaded.Global.RunMode);
+            Assert.Equal(15, loaded.Global.TargetFps);
+            Assert.Equal(1, loaded.Global.GlobalSpeedScale);
+            Assert.Single(loaded.Devices);
             var device = loaded.Devices["hid:048D:6006:FF03:1"];
-            Assert.Equal(0.65, device.Brightness, 6);
-            Assert.Single(device.Layers);
-            Assert.Equal("static", device.Layers[0].Effect);
+            Assert.Equal("", device.LayoutId);
+            Assert.Equal(1, device.Brightness);
             var hotkeys = HotkeyConfigJson.ReadFromStateFile(path);
             Assert.False(hotkeys.Enabled);
             Assert.Equal(50, hotkeys.BrightnessStepPercent);
             Assert.Equal(HotkeyAction.BrightnessUp, hotkeys.Bindings![0].Action);
-
-            string migrated = HotkeyConfigJson.SerializeStateDocument(loaded, hotkeys);
-            using var doc = JsonDocument.Parse(migrated);
-            var root = doc.RootElement;
-            Assert.Equal(2, root.GetProperty("version").GetInt32());
-            var global = root.GetProperty("global");
-            Assert.Equal("Idle", global.GetProperty("runMode").GetString());
-            Assert.False(global.TryGetProperty("brightness", out _));
-            Assert.Equal(JsonValueKind.Null, global.GetProperty("screen").GetProperty("displayId").ValueKind);
-            var migratedDevice = root.GetProperty("devices").GetProperty("hid:048D:6006:FF03:1");
-            Assert.Equal("tongfang-gm5-ansi-85", migratedDevice.GetProperty("layoutId").GetString());
-            Assert.Equal("static", migratedDevice.GetProperty("layers")[0].GetProperty("effect").GetString());
-            Assert.Equal("independent", migratedDevice.GetProperty("syncMode").GetString());
-            Assert.Equal(1, migratedDevice.GetProperty("coordRect").GetProperty("w").GetDouble());
-            Assert.Equal(50, global.GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
-
-            string keyed = Path.Combine(dir, "keyed.json");
-            File.WriteAllText(keyed, migrated);
-            var byKey = HotkeyConfigJson.ReadStateDocument(keyed, null, keys);
-            Assert.Equal(RunMode.Idle, byKey.Global.RunMode);
         }
         finally
         {
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
-    }
-
-    [Fact]
-    public void StateDocumentV2_MigratesLegacyDeviceIdentifiers()
-    {
-        TongfangIdentityAliases.Register();
-        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-legacy-state-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            const string legacyKey = "ec:tongfang:mro57:logo";
-            const string currentKey = "ec:tongfang:logo";
-            string path = Path.Combine(dir, "toplaprgb-state.json");
-            File.WriteAllText(path, $$"""
-                {
-                  "version": 2,
-                  "global": {
-                    "runMode": "Idle",
-                    "primaryDeviceKey": "{{legacyKey}}",
-                    "hotkeys": {
-                      "enabled": false,
-                      "brightnessStepPercent": 40,
-                      "bindings": [ { "code": 200, "action": "brightnessUp", "deviceKey": "{{legacyKey}}" } ]
-                    }
-                  },
-                  "devices": {
-                    "{{legacyKey}}": {
-                      "alias": "旧 Logo",
-                      "enabled": true,
-                      "layoutId": "legacy-logo-layout",
-                      "syncMode": "independent",
-                      "brightness": 0.4,
-                      "layers": [ { "id": "l1", "effect": "static-solid", "visible": true, "blend": "Normal", "opacity": 1, "params": { "color": "#FF0000" } } ]
-                    },
-                    "hid:048D:600B:FF03:1": {
-                      "layoutId": "tongfang-ansi-101",
-                      "brightness": 0.8,
-                      "layers": []
-                    }
-                  }
-                }
-                """);
-
-            var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.False(loaded.Devices.ContainsKey(legacyKey));
-            Assert.True(loaded.Devices.ContainsKey(currentKey));
-            Assert.Equal("legacy-logo-layout", loaded.Devices[currentKey].LayoutId);
-            Assert.Equal("旧 Logo", loaded.Devices[currentKey].Alias);
-            Assert.Equal(0.4, loaded.Devices[currentKey].Brightness, 6);
-            Assert.Equal(currentKey, loaded.Global.PrimaryDeviceKey);
-            var hotkeys = HotkeyConfigJson.ReadFromStateFile(path);
-            Assert.False(hotkeys.Enabled);
-            Assert.Equal(40, hotkeys.BrightnessStepPercent);
-
-            string serialized = HotkeyConfigJson.SerializeStateDocument(loaded, hotkeys);
-            using var doc = JsonDocument.Parse(serialized);
-            var devices = doc.RootElement.GetProperty("devices");
-            Assert.True(devices.TryGetProperty(currentKey, out _));
-            Assert.False(devices.TryGetProperty(legacyKey, out _));
-            Assert.Equal(currentKey, doc.RootElement.GetProperty("global").GetProperty("primaryDeviceKey").GetString());
-            Assert.DoesNotContain(legacyKey, serialized);
-        }
-        finally
-        {
-            try { Directory.Delete(dir, recursive: true); } catch { }
-        }
-    }
-
-    [Fact]
-    public void StateDocumentV2_MigratesLegacyDeviceKey_DoesNotOverwriteCurrentKey()
-    {
-        TongfangIdentityAliases.Register();
-        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-legacy-collision-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            const string legacyKey = "ec:tongfang:mro57:logo";
-            const string currentKey = "ec:tongfang:logo";
-            string path = Path.Combine(dir, "toplaprgb-state.json");
-            File.WriteAllText(path, $$"""
-                {
-                  "version": 2,
-                  "global": { "primaryDeviceKey": "{{legacyKey}}" },
-                  "devices": {
-                    "{{legacyKey}}": { "alias": "旧", "layoutId": "legacy-layout", "brightness": 0.2, "layers": [] },
-                    "{{currentKey}}": { "alias": "新", "layoutId": "current-layout", "brightness": 0.9, "layers": [] }
-                  }
-                }
-                """);
-
-            var loaded = HotkeyConfigJson.ReadStateDocument(path);
-            Assert.Single(loaded.Devices);
-            Assert.False(loaded.Devices.ContainsKey(legacyKey));
-            Assert.Equal("新", loaded.Devices[currentKey].Alias);
-            Assert.Equal("current-layout", loaded.Devices[currentKey].LayoutId);
-            Assert.Equal(0.9, loaded.Devices[currentKey].Brightness, 6);
-            Assert.Equal(currentKey, loaded.Global.PrimaryDeviceKey);
-        }
-        finally
-        {
-            try { Directory.Delete(dir, recursive: true); } catch { }
-        }
-    }
-
-    [Fact]
-    public void LegacyDeviceIdentityJson_MigratesReferencedFieldsAndDriverId()
-    {
-        TongfangIdentityAliases.Register();
-        const string legacyKey = "ec:tongfang:mro57:logo";
-        const string currentKey = "ec:tongfang:logo";
-        const string legacyDriver = "tongfang";
-        const string currentDriver = "tongfang-hid-keyboard";
-        string json = $$"""
-            {
-              "activeDeviceKey": "{{legacyKey}}",
-              "driverId": "{{legacyDriver}}",
-              "devices": {
-                "{{legacyKey}}": { "alias": "old", "layoutId": "legacy-layout" },
-                "{{currentKey}}": { "alias": "new", "layoutId": "current-layout" }
-              },
-              "hotkeys": {
-                "bindings": [ { "code": 200, "action": "brightnessUp", "deviceKey": "{{legacyKey}}" } ],
-                "globalBindings": [ { "modifiers": 3, "virtualKey": 120, "action": "toggleLighting", "target": "{{legacyKey}}" } ],
-                "perDevice": { "{{legacyKey}}": { "code": 201, "action": "brightnessDown" } }
-              },
-              "list": [ "{{legacyKey}}", { "deviceKey": "{{legacyKey}}" } ],
-              "restore": { "deviceKey": "{{legacyKey}}", "driverId": "{{legacyDriver}}" }
-            }
-            """;
-        var root = JsonNode.Parse(json)!.AsObject();
-
-        Assert.True(LegacyDeviceIdentityJson.MigrateNode(root));
-        string migrated = root.ToJsonString();
-        Assert.DoesNotContain(legacyKey, migrated);
-        Assert.Equal(currentKey, root["activeDeviceKey"]!.GetValue<string>());
-        Assert.Equal(currentDriver, root["driverId"]!.GetValue<string>());
-        var devices = root["devices"]!.AsObject();
-        Assert.Single(devices);
-        Assert.Equal("new", devices[currentKey]!["alias"]!.GetValue<string>());
-        Assert.Equal(currentKey, root["hotkeys"]!["bindings"]![0]!["deviceKey"]!.GetValue<string>());
-        Assert.Equal(currentKey, root["hotkeys"]!["globalBindings"]![0]!["target"]!.GetValue<string>());
-        Assert.True(root["hotkeys"]!["perDevice"]!.AsObject().ContainsKey(currentKey));
-        Assert.Equal(currentKey, root["list"]![0]!.GetValue<string>());
-        Assert.Equal(currentKey, root["list"]![1]!["deviceKey"]!.GetValue<string>());
-        Assert.Equal(currentKey, root["restore"]!["deviceKey"]!.GetValue<string>());
-        Assert.Equal(currentDriver, root["restore"]!["driverId"]!.GetValue<string>());
     }
 
     [Fact]
@@ -4683,7 +4518,7 @@ public class HostRuntimeTests
     }
 
     [Fact]
-    public void HotkeyConfigJson_WriteToStateFile_PreservesExistingFieldsAndRoundTrips()
+    public void HotkeyConfigJson_WriteToStateFile_WritesV2AndRoundTrips()
     {
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-hotkey-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -4723,9 +4558,8 @@ public class HostRuntimeTests
             {
                 var root = doc.RootElement;
                 Assert.Equal(2, root.GetProperty("version").GetInt32());
-                Assert.Equal(0.4, root.GetProperty("devices").GetProperty("default").GetProperty("brightness").GetDouble());
+                Assert.Empty(root.GetProperty("devices").EnumerateObject());
                 Assert.Equal(10, root.GetProperty("global").GetProperty("hotkeys").GetProperty("brightnessStepPercent").GetInt32());
-                Assert.Equal("generic", root.GetProperty("devices").GetProperty("default").GetProperty("layoutId").GetString());
             }
             var reread = HotkeyConfigJson.ReadFromStateFile(existing);
             Assert.Equal(200, reread.Bindings![0].Code);

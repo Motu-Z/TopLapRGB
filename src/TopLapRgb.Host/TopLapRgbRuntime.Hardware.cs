@@ -366,7 +366,7 @@ public sealed partial class TopLapRgbRuntime
                         {
                             bool bestEffort = false;
                             try { bestEffort = device.HandBackBestEffort(); }
-                            catch { }
+                            catch (Exception ex) { AddReport(ref reports, "兜底交还异常：" + ex.GetType().Name + " " + ex.Message); }
                             if (bestEffort) AddReport(ref reports, "常规交还未通过，已用兜底写入恢复固件灯效");
                             else
                             {

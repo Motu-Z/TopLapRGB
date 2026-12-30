@@ -177,7 +177,6 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
         bool autostart = args.Contains(StartupArgument);
-        TongfangIdentityAliases.Register();
 
         IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new EcSingleZoneKeyboardDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new EcLightbarDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));

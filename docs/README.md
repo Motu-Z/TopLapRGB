@@ -18,7 +18,7 @@
 ## 项目根目录与模板
 
 - [../README.md](../README.md)：项目介绍与下载入口
-- [../CONTRIBUTING.md](../CONTRIBUTING.md)：构建、测试、提交与适配规范
+- [../.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)：构建、测试、提交与适配规范
 - [../CHANGELOG.md](../CHANGELOG.md)：版本更新日志
 - [../NOTICE](../NOTICE)：Apache-2.0 版权与参考声明
 - [../.github/workflows/ci.yml](../.github/workflows/ci.yml)：CI 构建与测试工作流
