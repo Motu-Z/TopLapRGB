@@ -210,7 +210,7 @@ internal static class Program
         Console.WriteLine($"[环境] DMI 主板：{context.DmiBoard ?? "unknown"}");
         Console.WriteLine($"[环境] 系统型号：{context.SystemModel ?? "unknown"}");
         Console.WriteLine($"[环境] BIOS 版本：{context.BiosVersion ?? "unknown"}");
-        Console.WriteLine($"[环境] 工具版本：{env.ToolVersion} | devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount} 条）" : "未找到")}");
+        Console.WriteLine($"[环境] 工具版本：{env.ToolVersion} | devices/：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount} 条）" : "未找到")}");
         if (layoutSummary is not null) Console.WriteLine($"[布局] {layoutSummary}");
         Console.WriteLine();
 
@@ -686,15 +686,20 @@ internal static class Program
 
         bool devicesExists = false;
         int? devicesCount = null;
-        string devicesPath = Path.Combine(root, "devices.json");
-        if (File.Exists(devicesPath))
+        string devicesPath = Path.Combine(root, "devices");
+        if (Directory.Exists(devicesPath))
         {
             devicesExists = true;
+            int total = 0;
             try
             {
-                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(devicesPath, Encoding.UTF8));
-                if (doc.RootElement.TryGetProperty("devices", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
-                    devicesCount = arr.GetArrayLength();
+                foreach (string file in Directory.GetFiles(devicesPath, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                {
+                    using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(file, Encoding.UTF8));
+                    if (doc.RootElement.TryGetProperty("devices", out JsonElement arr) && arr.ValueKind == JsonValueKind.Array)
+                        total += arr.GetArrayLength();
+                }
+                devicesCount = total;
             }
             catch
             {
@@ -732,7 +737,7 @@ internal static class Program
             while (dir is not null)
             {
                 if (File.Exists(Path.Combine(dir.FullName, "TopLapRGB.sln"))
-                    || File.Exists(Path.Combine(dir.FullName, "devices.json")))
+                    || Directory.Exists(Path.Combine(dir.FullName, "devices")))
                     return dir.FullName;
                 dir = dir.Parent;
             }
@@ -950,7 +955,7 @@ internal static class Program
         sb.AppendLine($"- BIOS 版本：`{context.BiosVersion ?? "unknown"}`");
         sb.AppendLine($"- HID 参数：`VID:PID={device.VendorId:X4}:{device.ProductId:X4}`, `usage_page=0x{device.UsagePage:X4}`, `interface_number={device.InterfaceNumber}`");
         sb.AppendLine($"- FW 版本：`0x{firmwareVersion:X2}`");
-        sb.AppendLine($"- devices.json：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount?.ToString() ?? "?"} 条）" : "未找到")}");
+        sb.AppendLine($"- devices/：{(env.DevicesJsonExists ? $"存在（{env.DevicesJsonCount?.ToString() ?? "?"} 条）" : "未找到")}");
         sb.AppendLine($"- 布局文件：{(env.LayoutSummaries.Count == 0 ? "（未检测到）" : string.Join("、", env.LayoutSummaries))}");
         if (!string.IsNullOrWhiteSpace(layoutSummary))
             sb.AppendLine($"- 探测布局：`{layoutSummary}`");

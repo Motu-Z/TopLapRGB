@@ -24,10 +24,29 @@ internal sealed class DeviceRegistry
     public string? Error { get; }
     public IReadOnlyList<DeviceRegistration> Devices { get; }
 
+    /// <summary>读取 devices/ 目录下全部厂商 JSON；传入单文件时兼容旧格式。</summary>
     public static DeviceRegistry Load(string path)
     {
-        if (!File.Exists(path))
-            return new DeviceRegistry(false, null, Array.Empty<DeviceRegistration>());
+        if (Directory.Exists(path))
+        {
+            string[] files = Directory.GetFiles(path, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (files.Length == 0) return new DeviceRegistry(false, null, Array.Empty<DeviceRegistration>());
+            var merged = new List<DeviceRegistration>();
+            foreach (string file in files)
+            {
+                DeviceRegistry part = LoadFile(file, "devices/" + Path.GetFileName(file));
+                if (!part.Configured) return new DeviceRegistry(false, part.Error, Array.Empty<DeviceRegistration>());
+                merged.AddRange(part.Devices);
+            }
+            return new DeviceRegistry(true, null, merged);
+        }
+        return File.Exists(path)
+            ? LoadFile(path, "devices/" + Path.GetFileName(path))
+            : new DeviceRegistry(false, null, Array.Empty<DeviceRegistration>());
+    }
+
+    private static DeviceRegistry LoadFile(string path, string label)
+    {
         RegistryDocument? document;
         try
         {
@@ -35,17 +54,17 @@ internal sealed class DeviceRegistry
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            return new DeviceRegistry(false, "devices.json 解析失败：" + ex.Message, Array.Empty<DeviceRegistration>());
+            return new DeviceRegistry(false, $"{label} 解析失败：" + ex.Message, Array.Empty<DeviceRegistration>());
         }
 
         var entries = document?.Devices;
-        if (entries == null) return new DeviceRegistry(false, "devices.json 缺少 devices 数组", Array.Empty<DeviceRegistration>());
+        if (entries == null) return new DeviceRegistry(false, $"{label} 缺少 devices 数组", Array.Empty<DeviceRegistration>());
         for (int i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
             string? invalid = Validate(entry);
             if (invalid != null)
-                return new DeviceRegistry(false, $"devices.json 第 {i + 1} 条无效：{invalid}", Array.Empty<DeviceRegistration>());
+                return new DeviceRegistry(false, $"{label} 第 {i + 1} 条无效：{invalid}", Array.Empty<DeviceRegistration>());
         }
         return new DeviceRegistry(true, null, entries);
     }

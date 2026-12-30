@@ -82,7 +82,7 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $zip = "TopLapRGB-$tag-win-x64.zip"
           Copy-Item -Path layouts -Destination dist/aot/TopLapRGB/layouts -Recurse -Force
-          Copy-Item -Path devices.json -Destination dist/aot/TopLapRGB/devices.json -Force
+          Copy-Item -Path devices -Destination dist/aot/TopLapRGB/devices -Recurse -Force
           Compress-Archive -Path dist/aot/TopLapRGB/* -DestinationPath $zip -Force
           $hashes = @(
             "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $zip"
@@ -93,7 +93,7 @@ jobs:
             if (-not $diagVer) { throw "Missing <Version> in tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj" }
             $diagZip = "TopLapRgb.Diag-$diagVer-win-x64.zip"
             Copy-Item -Path layouts -Destination dist/diag/TopLapRgb.Diag/layouts -Recurse -Force
-            Copy-Item -Path devices.json -Destination dist/diag/TopLapRgb.Diag/devices.json -Force
+            Copy-Item -Path devices -Destination dist/diag/TopLapRgb.Diag/devices -Recurse -Force
             Compress-Archive -Path dist/diag/TopLapRgb.Diag/* -DestinationPath $diagZip -Force
             $hashes += "$((Get-FileHash $diagZip -Algorithm SHA256).Hash.ToLower())  $diagZip"
           }

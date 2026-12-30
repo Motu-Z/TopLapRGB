@@ -32,6 +32,9 @@ public sealed class KeyboardLayout
         if (string.IsNullOrWhiteSpace(json)) throw new InvalidDataException("布局 JSON 为空。");
         using (JsonDocument probe = ParseDocument(json))
         {
+            string? templateRef = LayoutDefinition.ReadString(probe.RootElement, "template");
+            if (templateRef != null)
+                throw new InvalidDataException($"布局定义引用了模板 {templateRef}，请通过 LoadFile 或 FromDefinitionJson 解析。");
             ValidateShape(probe.RootElement);
         }
         LayoutDto? dto = JsonSerializer.Deserialize(json, KeyboardLayoutJsonContext.Default.LayoutDto);
@@ -54,7 +57,268 @@ public sealed class KeyboardLayout
         return layout;
     }
 
-    public static KeyboardLayout LoadFile(string path) => FromJson(File.ReadAllText(path));
+    public static KeyboardLayout LoadFile(string path)
+    {
+        string json = File.ReadAllText(path);
+        string? templateRef;
+        using (JsonDocument probe = ParseDocument(json))
+        {
+            templateRef = LayoutDefinition.ReadString(probe.RootElement, "template");
+        }
+        if (templateRef == null) return FromJson(json);
+        string directory = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+        string templatesDirectory = Path.Combine(directory, "templates");
+        return FromDefinitionJson(json, templateId =>
+        {
+            string templatePath = Path.Combine(templatesDirectory, templateId + ".json");
+            return File.Exists(templatePath) ? File.ReadAllText(templatePath) : null;
+        });
+    }
+
+    /// <summary>解析引用 u 模板的布局定义（template + overrides + 驱动扩展字段）。</summary>
+    public static KeyboardLayout FromDefinitionJson(string json, Func<string, string?> templateProvider)
+    {
+        if (string.IsNullOrWhiteSpace(json)) throw new InvalidDataException("布局定义 JSON 为空。");
+        using JsonDocument document = ParseDocument(json);
+        JsonElement root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("布局定义 JSON 顶层必须是对象。");
+        string? templateName = LayoutDefinition.ReadString(root, "template");
+        if (templateName == null) throw new InvalidDataException("布局定义缺少 template 字段。");
+        ValidateTemplateId(templateName);
+        if (HasNonEmptyArray(root, "leds"))
+            throw new InvalidDataException("布局定义不能同时声明 template 与 leds，请二选一。");
+        LayoutDefinition.ValidateFormatVersion(root, "布局定义");
+        string layoutId = LayoutDefinition.RequireString(root, "id", "布局定义");
+        string name = LayoutDefinition.RequireString(root, "name", "布局定义");
+        string? templateJson = templateProvider(templateName);
+        if (templateJson == null) throw new InvalidDataException($"布局 {layoutId} 引用的模板不存在：{templateName}");
+        LayoutTemplate template = LayoutTemplate.FromJson(templateJson);
+        if (!string.Equals(template.Id, templateName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"布局 {layoutId} 引用的模板 id 不一致：引用 {templateName}，模板文件声明 {template.Id}");
+
+        var keys = new List<MutableKey>(template.Keys.Length);
+        foreach (LayoutTemplateKey key in template.Keys) keys.Add(new MutableKey(key));
+        ApplyOverrides(root, layoutId, keys, template.Zones.Length);
+
+        float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+        foreach (MutableKey key in keys)
+        {
+            if (key.X < minX) minX = key.X;
+            if (key.Y < minY) minY = key.Y;
+            if (key.X + key.W > maxX) maxX = key.X + key.W;
+            if (key.Y + key.H > maxY) maxY = key.Y + key.H;
+        }
+        float widthU = maxX - minX, heightU = maxY - minY;
+        if (!(widthU > 0) || !(heightU > 0)) throw new InvalidDataException($"布局 {layoutId} 合并后缺少有效按键范围。");
+        float unit = 1f / widthU;
+        float gap = template.Gap;
+        var leds = new LedDto[keys.Count];
+        for (int i = 0; i < keys.Count; i++)
+        {
+            MutableKey key = keys[i];
+            float x = key.X - minX;
+            float y = key.Y - minY;
+            bool atLeft = x <= 1e-4f;
+            bool atRight = x + key.W >= widthU - 1e-4f;
+            bool atTop = y <= 1e-4f;
+            bool atBottom = y + key.H >= heightU - 1e-4f;
+            float left = x * unit + (atLeft ? 0 : gap * 0.5f);
+            float right = (x + key.W) * unit - (atRight ? 0 : gap * 0.5f);
+            float top = y * unit + (atTop ? 0 : gap * 0.5f);
+            float bottom = (y + key.H) * unit - (atBottom ? 0 : gap * 0.5f);
+            if (right <= left || bottom <= top)
+                throw new InvalidDataException($"模板 {template.Id} 的 gap 过大，按键 {key.Id} 无有效宽高。");
+            leds[i] = new LedDto
+            {
+                Index = i,
+                Id = key.Id,
+                Label = key.Label,
+                X = left,
+                Y = top,
+                Width = right - left,
+                Height = bottom - top,
+                Zone = key.Zone,
+                Row = -1,
+            };
+        }
+        LayoutDto? dto = JsonSerializer.Deserialize(json, KeyboardLayoutJsonContext.Default.LayoutDto)
+            ?? throw new InvalidDataException($"布局 {layoutId} 解析失败。");
+        dto.Id = layoutId;
+        dto.Name = name;
+        dto.CoordOrigin = "topLeft";
+        dto.Width = 1f;
+        dto.Height = heightU * unit;
+        dto.Leds = leds;
+        KeyboardLayout layout = FromNormalized(dto, template.Zones);
+        ValidateLeds(layout.Leds);
+        return layout;
+    }
+
+    private static void ValidateTemplateId(string templateId)
+    {
+        foreach (char ch in templateId)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+                throw new InvalidDataException($"模板名称非法：{templateId}（仅允许字母、数字、- 与 _）");
+        }
+    }
+
+    private static void ApplyOverrides(JsonElement root, string layoutId, List<MutableKey> keys, int zoneCount)
+    {
+        if (!LayoutDefinition.TryGet(root, "overrides", out JsonElement overrides) || overrides.ValueKind == JsonValueKind.Null) return;
+        if (overrides.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"布局 {layoutId} 的 overrides 必须是对象。");
+        foreach (JsonProperty property in overrides.EnumerateObject())
+        {
+            if (property.Name.ToLowerInvariant() is not ("remove" or "add" or "move" or "resize" or "rename"))
+                throw new InvalidDataException($"布局 {layoutId} 的 overrides 包含未知字段：{property.Name}");
+        }
+        int Find(string id, string context)
+        {
+            int index = keys.FindIndex(k => string.Equals(k.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) throw new InvalidDataException($"布局 {layoutId} 的 overrides.{context} 引用了不存在的按键：{id}");
+            return index;
+        }
+        void CheckZone(int zone, string keyId, string context)
+        {
+            if (zone < -1 || zone >= zoneCount)
+                throw new InvalidDataException($"布局 {layoutId} 的 overrides.{context} 按键 {keyId} 的 zone 无效：{zone}");
+        }
+        JsonElement Section(string name, out bool present)
+        {
+            present = overrides.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null;
+            if (present && value.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException($"布局 {layoutId} 的 overrides.{name} 必须是数组。");
+            return present ? value : default;
+        }
+
+        // remove
+        JsonElement remove = Section("remove", out bool hasRemove);
+        if (hasRemove)
+        {
+            foreach (JsonElement item in remove.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+                    throw new InvalidDataException($"布局 {layoutId} 的 overrides.remove 项必须是非空按键 id。");
+                string id = item.GetString()!.Trim();
+                keys.RemoveAt(Find(id, "remove"));
+            }
+        }
+        // rename
+        JsonElement rename = Section("rename", out bool hasRename);
+        if (hasRename)
+        {
+            foreach (JsonElement item in rename.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"布局 {layoutId} 的 overrides.rename 项必须是对象。");
+                string from = LayoutDefinition.RequireString(item, "from", $"布局 {layoutId} 的 overrides.rename");
+                string? to = LayoutDefinition.ReadString(item, "to");
+                string? label = LayoutDefinition.ReadString(item, "label");
+                int? zone = LayoutDefinition.ReadInt(item, "zone");
+                if (to == null && label == null && zone == null)
+                    throw new InvalidDataException($"布局 {layoutId} 的 overrides.rename {from} 未指定 to / label / zone。");
+                int index = Find(from, "rename");
+                if (to != null && !string.Equals(to, from, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool duplicate = false;
+                    for (int i = 0; i < keys.Count; i++)
+                    {
+                        if (i != index && string.Equals(keys[i].Id, to, StringComparison.OrdinalIgnoreCase))
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (duplicate)
+                        throw new InvalidDataException($"布局 {layoutId} 的 overrides.rename 目标 id 已存在：{to}");
+                    keys[index].Id = to;
+                }
+                if (label != null) keys[index].Label = label;
+                if (zone != null)
+                {
+                    CheckZone(zone.Value, keys[index].Id, "rename");
+                    keys[index].Zone = zone.Value;
+                }
+            }
+        }
+        // move
+        JsonElement move = Section("move", out bool hasMove);
+        if (hasMove)
+        {
+            foreach (JsonElement item in move.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"布局 {layoutId} 的 overrides.move 项必须是对象。");
+                string id = LayoutDefinition.RequireString(item, "id", $"布局 {layoutId} 的 overrides.move");
+                float? x = LayoutDefinition.ReadFloat(item, "x");
+                float? y = LayoutDefinition.ReadFloat(item, "y");
+                if (x == null && y == null) throw new InvalidDataException($"布局 {layoutId} 的 overrides.move {id} 未指定 x 或 y。");
+                MutableKey key = keys[Find(id, "move")];
+                if (x != null) key.X = x.Value;
+                if (y != null) key.Y = y.Value;
+            }
+        }
+        // resize
+        JsonElement resize = Section("resize", out bool hasResize);
+        if (hasResize)
+        {
+            foreach (JsonElement item in resize.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"布局 {layoutId} 的 overrides.resize 项必须是对象。");
+                string id = LayoutDefinition.RequireString(item, "id", $"布局 {layoutId} 的 overrides.resize");
+                float? w = LayoutDefinition.ReadFloat(item, "w");
+                float? h = LayoutDefinition.ReadFloat(item, "h");
+                if (w == null && h == null) throw new InvalidDataException($"布局 {layoutId} 的 overrides.resize {id} 未指定 w 或 h。");
+                MutableKey key = keys[Find(id, "resize")];
+                if (w != null) key.W = w.Value;
+                if (h != null) key.H = h.Value;
+                if (key.W <= 0 || key.H <= 0)
+                    throw new InvalidDataException($"布局 {layoutId} 的 overrides.resize {id} 宽高必须为正数。");
+            }
+        }
+        // add
+        JsonElement add = Section("add", out bool hasAdd);
+        if (hasAdd)
+        {
+            foreach (JsonElement item in add.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException($"布局 {layoutId} 的 overrides.add 项必须是对象。");
+                string id = LayoutDefinition.RequireString(item, "id", $"布局 {layoutId} 的 overrides.add");
+                if (keys.Any(k => string.Equals(k.Id, id, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException($"布局 {layoutId} 的 overrides.add 按键 id 已存在：{id}");
+                float x = LayoutDefinition.RequireFloat(item, "x", $"布局 {layoutId} 的 overrides.add 按键 {id}");
+                float y = LayoutDefinition.RequireFloat(item, "y", $"布局 {layoutId} 的 overrides.add 按键 {id}");
+                float w = LayoutDefinition.RequireFloat(item, "w", $"布局 {layoutId} 的 overrides.add 按键 {id}");
+                float h = LayoutDefinition.RequireFloat(item, "h", $"布局 {layoutId} 的 overrides.add 按键 {id}");
+                if (w <= 0 || h <= 0)
+                    throw new InvalidDataException($"布局 {layoutId} 的 overrides.add 按键 {id} 宽高必须为正数。");
+                string label = LayoutDefinition.ReadString(item, "label") ?? id;
+                int zone = LayoutDefinition.ReadInt(item, "zone") ?? -1;
+                CheckZone(zone, id, "add");
+                keys.Add(new MutableKey(new LayoutTemplateKey(id, label, x, y, w, h, zone)));
+            }
+        }
+    }
+
+    private sealed class MutableKey
+    {
+        public MutableKey(LayoutTemplateKey key)
+        {
+            Id = key.Id;
+            Label = key.Label;
+            X = key.X;
+            Y = key.Y;
+            W = key.W;
+            H = key.H;
+            Zone = key.Zone;
+        }
+
+        public string Id { get; set; }
+        public string Label { get; set; }
+        public float X { get; set; }
+        public float Y { get; set; }
+        public float W { get; set; }
+        public float H { get; set; }
+        public int Zone { get; set; }
+    }
 
     /// <summary>为按灯寻址的辅灯设备生成单行线性布局，每灯一个 Zone。</summary>
     public static KeyboardLayout CreateLinearZones(string id, string name, int count)

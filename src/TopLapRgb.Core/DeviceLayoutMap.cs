@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace TopLapRgb.Core;
 
-/// <summary>按 (vid, pid, usage_page) 与 DMI/BIOS 条件从 devices.json 选布局 profile。</summary>
+/// <summary>按 (vid, pid, usage_page) 与 DMI/BIOS 条件从 devices/*.json 选布局 profile。</summary>
 public static class DeviceLayoutMap
 {
     private const int ExactBoardBase = 1_000_000;
@@ -13,6 +13,9 @@ public static class DeviceLayoutMap
     public static string? ResolveProfile(string? devicesJson, string? dmiBoard, Func<string, bool>? layoutExists = null) =>
         ResolveProfile(devicesJson, null, null, null, dmiBoard, null, layoutExists);
 
+    public static string? ResolveProfile(IReadOnlyList<string> devicesJsons, string? dmiBoard, Func<string, bool>? layoutExists = null) =>
+        ResolveProfile(devicesJsons, null, null, null, dmiBoard, null, layoutExists);
+
     public static string? ResolveProfile(
         string? devicesJson,
         ushort? vid,
@@ -21,46 +24,63 @@ public static class DeviceLayoutMap
         string? dmiBoard,
         string? biosVersion = null,
         Func<string, bool>? layoutExists = null,
+        int? interfaceNumber = null) =>
+        ResolveProfile(string.IsNullOrWhiteSpace(devicesJson) ? Array.Empty<string>() : [devicesJson],
+            vid, pid, usagePage, dmiBoard, biosVersion, layoutExists, interfaceNumber);
+
+    /// <summary>合并 devices/*.json 多个文件解析，取优先级最高的 profile。</summary>
+    public static string? ResolveProfile(
+        IReadOnlyList<string> devicesJsons,
+        ushort? vid,
+        ushort? pid,
+        ushort? usagePage,
+        string? dmiBoard,
+        string? biosVersion = null,
+        Func<string, bool>? layoutExists = null,
         int? interfaceNumber = null)
     {
-        if (string.IsNullOrWhiteSpace(devicesJson)) return null;
-        try
+        if (devicesJsons == null || devicesJsons.Count == 0) return null;
+        string? bestProfile = null;
+        int bestScore = -1;
+        foreach (string? devicesJson in devicesJsons)
         {
-            using var document = JsonDocument.Parse(devicesJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("devices", out var devices)
-                || devices.ValueKind != JsonValueKind.Array)
-                return null;
-            string? bestProfile = null;
-            int bestScore = -1;
-            foreach (var entry in devices.EnumerateArray())
+            if (string.IsNullOrWhiteSpace(devicesJson)) continue;
+            try
             {
-                if (entry.ValueKind != JsonValueKind.Object) continue;
-                if (vid is ushort v && !HexEquals(ReadString(entry, "vid"), v)) continue;
-                if (pid is ushort p && !HexEquals(ReadString(entry, "pid"), p)) continue;
-                if (usagePage is ushort page && !HexEquals(ReadString(entry, "usage_page"), page)) continue;
-                if (interfaceNumber is int iface
-                    && entry.TryGetProperty("interface_number", out var ifaceProp))
+                using var document = JsonDocument.Parse(devicesJson);
+                if (document.RootElement.ValueKind != JsonValueKind.Object
+                    || !document.RootElement.TryGetProperty("devices", out var devices)
+                    || devices.ValueKind != JsonValueKind.Array)
+                    continue;
+                foreach (var entry in devices.EnumerateArray())
                 {
-                    if (ifaceProp.ValueKind != JsonValueKind.Number || !ifaceProp.TryGetInt32(out int entryInterface))
-                        continue;
-                    if (entryInterface != iface) continue;
+                    if (entry.ValueKind != JsonValueKind.Object) continue;
+                    if (vid is ushort v && !HexEquals(ReadString(entry, "vid"), v)) continue;
+                    if (pid is ushort p && !HexEquals(ReadString(entry, "pid"), p)) continue;
+                    if (usagePage is ushort page && !HexEquals(ReadString(entry, "usage_page"), page)) continue;
+                    if (interfaceNumber is int iface
+                        && entry.TryGetProperty("interface_number", out var ifaceProp))
+                    {
+                        if (ifaceProp.ValueKind != JsonValueKind.Number || !ifaceProp.TryGetInt32(out int entryInterface))
+                            continue;
+                        if (entryInterface != iface) continue;
+                    }
+                    int score = MatchPriority(entry, dmiBoard, biosVersion);
+                    if (score < 0 || score <= bestScore) continue;
+                    string? profile = ReadString(entry, "profile");
+                    if (string.IsNullOrEmpty(profile)) continue;
+                    profile = Path.GetFileName(profile);
+                    if (layoutExists != null && !layoutExists(profile)) continue;
+                    bestScore = score;
+                    bestProfile = profile;
                 }
-                int score = MatchPriority(entry, dmiBoard, biosVersion);
-                if (score < 0 || score <= bestScore) continue;
-                string? profile = ReadString(entry, "profile");
-                if (string.IsNullOrEmpty(profile)) continue;
-                profile = Path.GetFileName(profile);
-                if (layoutExists != null && !layoutExists(profile)) continue;
-                bestScore = score;
-                bestProfile = profile;
             }
-            return bestProfile;
+            catch (JsonException)
+            {
+                continue;
+            }
         }
-        catch (JsonException)
-        {
-            return null;
-        }
+        return bestProfile;
     }
 
     public static int MatchPriority(JsonElement entry, string? probeBoard, string? probeBios)

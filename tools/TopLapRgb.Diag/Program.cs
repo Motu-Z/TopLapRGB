@@ -17,9 +17,9 @@ internal static class Program
 
     private const string Usage = """
         用法: TopLapRgb.Diag [--json] [--save] [--layout <名称>]
-          --json           输出结构化 JSON（字段与 devices.json 对齐）
+          --json           输出结构化 JSON（字段与 devices/*.json 对齐）
           --save           将 JSON 报告保存至桌面（TopLapRgb-Diag-<Board>[-<VID>_<PID>].json，同机覆盖）
-          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认优先命中 devices.json 的 profile）
+          --layout <名称>  指定布局名称，加载 layouts/<名称>.json（默认优先命中 devices/*.json 的 profile）
         """;
 
     private static int Main(string[] args)
@@ -125,7 +125,7 @@ internal static class Program
         bool layoutSpecified = false, Func<HidDeviceDescriptor, LampArrayReport?>? lampArrayInspector = null)
     {
         IDiagDriverHook hook = DiagDriverHooks.Resolve(descriptors);
-        var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices.json"));
+        var registry = DeviceRegistry.Load(Path.Combine(repositoryRoot, "devices"));
         var ec = hook.ReadEc(ecReader, ecCapabilityAddress);
         var ecLogo = hook.ReadEcLogo(ecReader);
         var dmi = new DmiReport(dmiInfo.BoardManufacturer, dmiInfo.BoardProduct, dmiInfo.SystemManufacturer, dmiInfo.SystemModel, dmiInfo.Board, dmiInfo.Error, dmiInfo.BiosVersion);
@@ -171,24 +171,24 @@ internal static class Program
         var layout = layoutInspection.Report;
 
         string whitelistMessage = !registry.Configured && registry.Error == null
-            ? "未配置 devices.json（仓库根目录不存在该文件）"
+            ? "未配置 devices（仓库根目录不存在 devices/ 目录）"
             : !registry.Configured
                 ? registry.Error!
-                : $"已加载 devices.json（{registry.Devices.Count} 条）";
-        var whitelist = new WhitelistReport(registry.Configured, whitelistMessage, registry.Error, "devices.json", registry.Devices.Count, matches);
+                : $"已加载 devices/*.json（{registry.Devices.Count} 条）";
+        var whitelist = new WhitelistReport(registry.Configured, whitelistMessage, registry.Error, "devices/*.json", registry.Devices.Count, matches);
 
         var notes = new List<string>();
         if (registry.Configured)
         {
             var missingProfiles = registry.PathsOfProfilesNotFound(repositoryRoot);
             if (missingProfiles.Count > 0)
-                notes.Add("devices.json 引用的布局文件不存在：" + string.Join("、", missingProfiles));
+                notes.Add("devices 引用的布局文件不存在：" + string.Join("、", missingProfiles));
             bool hasNullDmi = registry.Devices.Any(entry =>
                 string.IsNullOrWhiteSpace(entry.DmiBoard)
                 && (entry.DmiBoards == null || !entry.DmiBoards.Any(b => !string.IsNullOrWhiteSpace(b)))
                 && (entry.BiosPrefixes == null || !entry.BiosPrefixes.Any(b => !string.IsNullOrWhiteSpace(b))));
             if (hasNullDmi && !string.IsNullOrWhiteSpace(dmiInfo.Board))
-                notes.Add("devices.json 中 dmi_board 为空，可补填本机 DMI 主板：" + dmiInfo.Board);
+                notes.Add("devices 中 dmi_board 为空，可补填本机 DMI 主板：" + dmiInfo.Board);
         }
         if (!string.IsNullOrEmpty(layout.RawError)) notes.Add("布局原始字段校验异常：" + layout.RawError);
         if (layout.Ok && layout.UnmappedKeys.Count > 0)
@@ -496,11 +496,11 @@ internal static class Program
         if (!whitelist.Configured)
         {
             if (report.Devices.Count == 0) Console.WriteLine("  未发现设备");
-            else Console.WriteLine("  未配置 devices.json，枚举设备的 status 记为 unconfigured");
+            else Console.WriteLine("  未配置 devices，枚举设备的 status 记为 unconfigured");
         }
         else if (whitelist.Matches.Count == 0)
         {
-            Console.WriteLine(report.Devices.Count == 0 ? "  未发现设备，无法匹配" : "  无设备命中 devices.json（枚举设备均未声明）");
+            Console.WriteLine(report.Devices.Count == 0 ? "  未发现设备，无法匹配" : "  无设备命中 devices（枚举设备均未声明）");
         }
         else
         {

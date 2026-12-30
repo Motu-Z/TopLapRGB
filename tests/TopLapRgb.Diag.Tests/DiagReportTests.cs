@@ -50,7 +50,7 @@ public class DiagReportTests
     public void DeviceRegistry_MatchesCanglongByDmiBoardsAndRejectsMissingDmi()
     {
         string root = FindRoot();
-        var registry = DeviceRegistry.Load(Path.Combine(root, "devices.json"));
+        var registry = DeviceRegistry.Load(Path.Combine(root, "devices"));
         Assert.True(registry.Configured, registry.Error);
         Assert.Equal(2, registry.Devices.Count);
 

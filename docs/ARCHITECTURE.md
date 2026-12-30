@@ -36,7 +36,7 @@ flowchart TB
 
 **启动顺序**
 
-1. 解析参数和布局：`--layout` 优先，其次按本机 DMI 匹配 `devices.json`，再回退驱动默认布局和通用布局。
+1. 解析参数和布局：`--layout` 优先，其次按本机 DMI 匹配 `devices/*.json`，再回退驱动默认布局和通用布局。
 2. 创建电源、空闲、RawInput 监视器；音频与屏幕信号源按需启停。
 3. 逐个调用 `IDeviceDriverEntry.TryOpen()` 探测并追加设备。按灯寻址的附属设备由 `KeyboardLayout.CreateLinearZones` 合成线性区域。
 4. 读取 v2 状态文档，组装 `TopLapRgbServerOptions`。
@@ -71,6 +71,7 @@ flowchart TB
 ## 5. 数据归属
 
 - `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘。`global` 持久化 `lifecycle`（`Active` / `Idle`）与策略开关，包括自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`，不再保存 `runMode` 与 `targetFps`；保留 `globalSpeedScale`、`syncCanvasAspect` 与电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`；`targetFps` 与 `controlSource` 下放各设备条目。读取旧版 v2 文件时，若 `global` 缺少 `lifecycle` 视为旧格式：`runMode: "Idle"` 迁移为 `Idle`，`runMode: "FirmwareNative"` 按设备实际能力迁移为 `controlSource`（固件键盘 `Firmware` / 原生其他灯光 `Native` / 其余 `Software`），`global.targetFps` 迁移为各设备 `targetFps`，回写统一新格式；设备条目可选 `idleOverride` 覆写全局自动空闲策略（`{ timeoutSeconds, behavior: Blackout | Eco, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，缺省或 `null` 跟随全局，`timeoutSeconds: 0` 表示从不，渐暗 / 渐亮与省电上限缺省继承全局）；旧状态里 `behavior: "None"` 迁移为超时 0，`HandBack` 迁移为 `Blackout`，全局 `idleBehavior` 字段忽略；全局手动 `Idle` 仍忽略覆写统一熄灯。完全无法解析的旧文件或坏节点仍回退默认 / 跳过该节点。
+- 布局数据分三层随包分发：`layouts/templates/*.json` 为 `u` 单位基础模板，`layouts/*.json` 为引用模板的布局定义（可叠加 `overrides` 与驱动扩展字段），`devices/*.json` 为设备与 `profile` 映射。加载时按模板键位包围盒归一化为 `0..1` 坐标，规范见 [`LAYOUT_GUIDE.md`](./LAYOUT_GUIDE.md)。
 - 每个设备槽位另存一份 `LightingState` 供引擎使用，并维护独立的 `SoftwareOutputDesired`（是否由软件逐帧输出）。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
 - `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps`、`nativeEffects` 与可选 `maxFps` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
 

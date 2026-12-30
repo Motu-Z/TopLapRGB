@@ -6,15 +6,15 @@
 
 1. `TopLapRgb.Core` 已提供统一设备抽象 `ILightingDevice`、`IDeviceDriverEntry`、`HardwareRecoveryResult`。
 2. 数据驱动声明：
-   - **`devices.json`**：声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选，精确匹配）、`dmi_boards`（可选，支持 `*` 通配符）、`profile` 与 `status`。运行时启动按本机 DMI 主板标识匹配条目并自动选用 `profile` 指向的布局（`--layout` 参数优先），仍不参与写入判定，写入由探测与握手校验把关；现行匹配规则见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
-   - **`layouts/<id>.json`**：定义键帽显示布局、物理矩形与可选驱动扩展字段（`slot_overrides` / `mirrors` / `unlit`），详见 [`LAYOUT_GUIDE.md`](./LAYOUT_GUIDE.md)。
+   - **`devices/<vendor>.json`**：按厂商拆分，每个文件声明 `format: "toplaprgb.devices"`、`version: 1`、`vendor` 与 `devices[]`。条目声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选，精确匹配）、`dmi_boards`（可选，支持 `*` 通配符）、`profile` 与 `status`。运行时启动读取 `devices/` 下全部 JSON 并按本机 DMI 主板标识匹配条目，自动选用 `profile` 指向的布局（`--layout` 参数优先），仍不参与写入判定，写入由探测与握手校验把关；现行匹配规则见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+   - **`layouts/<id>.json`**：布局定义，通过 `template` 引用 `layouts/templates/<template>.json` 的 `u` 单位模板，可叠加 `overrides` 与可选驱动扩展字段（`slot_overrides` / `mirrors` / `unlit`），详见 [`LAYOUT_GUIDE.md`](./LAYOUT_GUIDE.md)。
 3. 只读采集工具：`TopLapRgb.Diag` 可从 Releases 单独下载（`TopLapRgb.Diag-vX.Y.Z-win-x64.zip`），`--json` 输出结构化枚举报告。
 
 ## 2. 当前代码新增机型的步骤
 
 ### 1. 准备布局
 
-在 `layouts/<型号>.json` 复制最接近的布局文件，调整按键坐标与 `Zone`，核对键帽标签。
+在 `layouts/<型号>.json` 复制最接近的布局定义，按需用 `overrides` 调整按键，或在 `layouts/templates/` 新建模板，核对键帽标签。
 
 ### 2. 创建驱动项目
 

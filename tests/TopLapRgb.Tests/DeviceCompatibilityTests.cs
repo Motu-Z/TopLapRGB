@@ -13,19 +13,20 @@ public sealed class DeviceCompatibilityTests
     public void DeviceLayoutMap_ResolvesProfileByDmiBoardAndSkipsMissingLayout()
     {
         string root = Path.GetDirectoryName(Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!)!;
-        string json = File.ReadAllText(Path.Combine(root, "devices.json"));
+        string[] jsons = Directory.GetFiles(Path.Combine(root, "devices"), "*.json")
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Select(File.ReadAllText).ToArray();
         bool HasLayout(string name) => File.Exists(TestLayouts.FindLayoutFile(name + ".json"));
 
-        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6xR55xY", HasLayout));
-        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO YAOSHI Series-X6AR55xY", HasLayout));
-        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO CANGLONG Series-X6FR55xx", HasLayout));
-        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(json, "MECHREVO ANYTHING Series-X6TEST", HasLayout));
-        Assert.Equal("tongfang-gm5-ansi-85", DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", HasLayout));
-        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "MECHREVO UMI PRO3", HasLayout));
-        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation UMI PRO3", HasLayout));
-        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "OTHER BOARD", HasLayout));
-        Assert.Null(DeviceLayoutMap.ResolveProfile(json, null, HasLayout));
-        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "Intel Corporation LAPKC71F", _ => false));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(jsons, "MECHREVO CANGLONG Series-X6xR55xY", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(jsons, "MECHREVO YAOSHI Series-X6AR55xY", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(jsons, "MECHREVO CANGLONG Series-X6FR55xx", HasLayout));
+        Assert.Equal("tongfang-ansi-101", DeviceLayoutMap.ResolveProfile(jsons, "MECHREVO ANYTHING Series-X6TEST", HasLayout));
+        Assert.Equal("tongfang-gm5-ansi-85", DeviceLayoutMap.ResolveProfile(jsons, "Intel Corporation LAPKC71F", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(jsons, "MECHREVO UMI PRO3", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(jsons, "Intel Corporation UMI PRO3", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(jsons, "OTHER BOARD", HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(jsons, null, HasLayout));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(jsons, "Intel Corporation LAPKC71F", _ => false));
         Assert.Null(DeviceLayoutMap.ResolveProfile("not json", "Intel Corporation LAPKC71F", HasLayout));
     }
 
@@ -210,12 +211,17 @@ public sealed class DeviceCompatibilityTests
     public void DevicesJson_ReferencedProfilesExist()
     {
         string root = Path.GetDirectoryName(Path.GetDirectoryName(TestLayouts.FindLayoutFile("generic-ansi-104.json"))!)!;
-        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "devices.json")));
-        foreach (var entry in document.RootElement.GetProperty("devices").EnumerateArray())
+        string[] files = Directory.GetFiles(Path.Combine(root, "devices"), "*.json");
+        Assert.NotEmpty(files);
+        foreach (string file in files)
         {
-            string profile = entry.GetProperty("profile").GetString()!;
-            string fileName = Path.GetFileName(profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json");
-            Assert.True(File.Exists(TestLayouts.FindLayoutFile(fileName)), $"devices.json 引用的 profile 不存在：{profile}");
+            using var document = JsonDocument.Parse(File.ReadAllText(file));
+            foreach (var entry in document.RootElement.GetProperty("devices").EnumerateArray())
+            {
+                string profile = entry.GetProperty("profile").GetString()!;
+                string fileName = Path.GetFileName(profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json");
+                Assert.True(File.Exists(TestLayouts.FindLayoutFile(fileName)), $"devices 引用的 profile 不存在：{profile}");
+            }
         }
     }
 

@@ -673,11 +673,14 @@ internal static class Program
     {
         try
         {
-            string? devicesPath = FindFileUp("devices.json");
-            if (devicesPath == null) return null;
+            string? devicesDirectory = FindDirectoryUp("devices");
+            if (devicesDirectory == null) return null;
+            string[] files = Directory.GetFiles(devicesDirectory, "*.json").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
+            if (files.Length == 0) return null;
             string? board = SystemBoardInfo.ReadBoard();
             if (string.IsNullOrWhiteSpace(board)) return null;
-            string? profile = DeviceLayoutMap.ResolveProfile(File.ReadAllText(devicesPath), board,
+            string[] jsons = files.Select(File.ReadAllText).ToArray();
+            string? profile = DeviceLayoutMap.ResolveProfile(jsons, board,
                 name => FindLayoutByName(name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name : name + ".json") != null);
             if (profile == null) return null;
             string fileName = profile.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? profile : profile + ".json";
@@ -700,6 +703,18 @@ internal static class Program
         {
             string candidate = Path.Combine(dir.FullName, relativePath);
             if (File.Exists(candidate)) return candidate;
+            dir = dir.Parent;
+        }
+        return null;
+    }
+
+    private static string? FindDirectoryUp(string relativePath)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            string candidate = Path.Combine(dir.FullName, relativePath);
+            if (Directory.Exists(candidate)) return candidate;
             dir = dir.Parent;
         }
         return null;

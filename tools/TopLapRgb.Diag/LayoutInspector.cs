@@ -44,7 +44,10 @@ internal static class LayoutInspector
             {
                 if (TryGetPropertyIgnoreCase(root, parameter, out _)) present.Add(parameter);
             }
-            ValidateRaw(root, duplicateIndices, outOfRange);
+            if (TryGetPropertyIgnoreCase(root, "template", out _))
+                ValidateResolved(layout, duplicateIndices, outOfRange);
+            else
+                ValidateRaw(root, duplicateIndices, outOfRange);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
         {
@@ -110,6 +113,21 @@ internal static class LayoutInspector
         string name = string.IsNullOrWhiteSpace(requestedName) ? DefaultLayoutName : requestedName.Trim();
         if (name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) name = name[..^5];
         return Path.GetFileName(name) + ".json";
+    }
+
+    private static void ValidateResolved(KeyboardLayout layout, List<int> duplicateIndices, List<string> outOfRange)
+    {
+        var counts = new Dictionary<int, int>();
+        foreach (var led in layout.Leds)
+        {
+            counts.TryGetValue(led.Index, out int count);
+            counts[led.Index] = count + 1;
+            if (count == 1) duplicateIndices.Add(led.Index);
+            double left = led.X - led.Width * 0.5;
+            double top = led.Y - led.Height * 0.5;
+            if (left < -Epsilon || top < -Epsilon || left + led.Width > layout.Width + Epsilon || top + led.Height > layout.Height + Epsilon)
+                outOfRange.Add($"index={led.Index} id={led.Id} x={left:0.####} y={top:0.####} w={led.Width:0.####} h={led.Height:0.####}");
+        }
     }
 
     private static void ValidateRaw(JsonElement root, List<int> duplicateIndices, List<string> outOfRange)

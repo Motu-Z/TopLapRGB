@@ -1,5 +1,7 @@
 {
+  "format": "toplaprgb.devices",
   "version": 1,
+  "vendor": "tongfang",
   "devices": [
     {
       "vid": "048D",
