@@ -251,7 +251,7 @@ public sealed class KeyCalibrationSession
     private IReadOnlyDictionary<string, int> _refKeyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     private Dictionary<int, string> _refOffsetToKey = new();
     private HashSet<int> _refMirrorOffsets = new();
-    private int _rawFrameSize = 512;
+    private int _rawFrameSize;
     private int _rawSlotStride = 4;
     private int _rawFirstSlotOffset = 1;
 
@@ -366,7 +366,7 @@ public sealed class KeyCalibrationSession
         KeyCalibrationMode mode,
         IReadOnlyDictionary<string, int> refKeyMap,
         IReadOnlySet<int> refMirrorOffsets,
-        int rawFrameSize = 512,
+        int rawFrameSize,
         int rawSlotStride = 4,
         int rawFirstSlotOffset = 1,
         KeyboardLayout? layout = null)

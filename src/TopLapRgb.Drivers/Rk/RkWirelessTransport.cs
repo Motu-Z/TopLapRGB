@@ -81,7 +81,7 @@ internal sealed class RkWirelessTransport : IRkTransport
             int offset = index * RkWirelessProtocol.PayloadPerPacket;
             int length = Math.Min(RkWirelessProtocol.PayloadPerPacket, Math.Max(0, payload.Length - offset));
             ReadOnlySpan<byte> chunk = length > 0 ? payload.Slice(offset, length) : ReadOnlySpan<byte>.Empty;
-            if ((command & 0x80) != 0 || command == 6)
+            if ((command & 0x80) != 0)
             {
                 RkWirelessProtocol.FillDataPacket(_frame, command, block, totalPackets, index, chunk);
                 if (!_channel.Write(_frame)) return false;

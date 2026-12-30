@@ -15,6 +15,7 @@ public sealed record SystemRuleTarget(string RuleId, string EffectId, IReadOnlyD
 /// 优先级：手动快捷键速览/切换 > 自动阈值/持续规则 > 当前常规灯效。
 /// 严禁在此处或调用层硬编码 Caps/CapsLock/Esc 作为状态指示键位。
 /// </summary>
+// 预留未接入：当前运行时尚无调用方。
 public sealed class SystemRuleArbiter
 {
     private readonly object _gate = new();

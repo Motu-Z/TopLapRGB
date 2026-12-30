@@ -244,7 +244,7 @@ internal static class Program
             string code = ClassifyFailureCode("enumerate", "未找到 usage_page=FF03");
             Console.WriteLine();
             Console.WriteLine($"[错误][{code}] 未找到 usage_page=FF03 的同方逐键键盘 HID 接口。");
-            Console.WriteLine("（已按要求跳过 PID=CE00 / usage_page=FF12 等辅助灯带或四分区设备）");
+            Console.WriteLine("（已按要求跳过 PID=CE00 / usage_page=FF12 等其他灯光或四分区设备）");
             WaitForExit();
             return 1;
         }

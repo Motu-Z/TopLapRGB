@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | [Vortice.Direct3D11 / Vortice.DXGI](https://github.com/amerkoleci/Vortice.Windows) | 3.6.2 | MIT | 底层图形接口依赖 |
 | [Svelte](https://github.com/sveltejs/svelte) | 5.61.1 | MIT | 前端控制台框架 |
+| [svelte-awesome-color-picker](https://github.com/Ennoriel/svelte-awesome-color-picker) | 4.1.3 | MIT | 取色器组件 |
 
 许可证原文随 NuGet / npm 包内 `LICENSE` 文件分发，亦可在上述上游仓库查阅。
 
@@ -17,7 +18,7 @@ NativeAOT 发布时 `SharpGen.Runtime` 会产生 1 条 `IL2104` 裁剪告警，�
 
 | 来源项目 | 许可证 | 说明 |
 | --- | --- | --- |
-| [BetterRGB](https://github.com/EpicYamo/BetterRGB) | MIT | 颜色数学（sRGB 与线性光转换、白平衡）、96×54 GDI 缩略抓屏与自适应帧率实现的参考 |
+| [BetterRGB](https://github.com/EpicYamo/BetterRGB) / [ITE8291 Adaptive](https://github.com/ZavierChen/BetterRGB-ITE8291-Adaptive) | MIT | 颜色数学（sRGB 与线性光转换、白平衡）、96×54 GDI 缩略抓屏与自适应帧率实现的参考 |
 | [FastLED](https://github.com/FastLED/FastLED) | MIT | `Fire2012` 火焰扩散的经典算法 |
 
 ## MIT License

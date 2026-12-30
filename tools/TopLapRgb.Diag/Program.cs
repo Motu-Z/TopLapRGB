@@ -359,7 +359,7 @@ internal static class Program
             (string Key, string Label)[] groups =
             [
                 (DeviceGroups.Candidate, "候选设备"),
-                (DeviceGroups.Auxiliary, "辅助设备"),
+                (DeviceGroups.Auxiliary, "其他灯光设备"),
                 (DeviceGroups.Other, "其他设备"),
             ];
             foreach (var (key, label) in groups)

@@ -76,7 +76,7 @@ public static class LightingOptions
     }
 }
 
-/// <summary>屏幕采样占位设置；0.3.0 仅持久化与透传，不参与校验。</summary>
+/// <summary>屏幕采样占位设置；当前仅持久化与透传，不参与校验。</summary>
 public sealed class ScreenSettings
 {
     public string? DisplayId { get; set; }

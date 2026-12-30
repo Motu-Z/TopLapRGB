@@ -56,7 +56,7 @@ public sealed class RkDriverEntry : IDeviceDriverEntry
 
     private static (ILightingDevice? Device, string Detail) OpenDescriptor(HidDeviceDescriptor descriptor, KeyboardLayout layout)
     {
-        if (RkIds.MatchesWireless(descriptor)) return OpenWireless(descriptor, layout);
+        if (RkIds.MatchesWireless(descriptor)) return OpenWireless(descriptor, layout, static d => new HidChannel(d));
         var channel = new HidChannel(descriptor);
         if (!channel.Open())
         {
@@ -69,9 +69,9 @@ public sealed class RkDriverEntry : IDeviceDriverEntry
         return (device, $"RK R98 ({descriptor.VendorId:X4}:{descriptor.ProductId:X4})");
     }
 
-    private static (ILightingDevice? Device, string Detail) OpenWireless(HidDeviceDescriptor descriptor, KeyboardLayout layout)
+    internal static (ILightingDevice? Device, string Detail) OpenWireless(HidDeviceDescriptor descriptor, KeyboardLayout layout, Func<HidDeviceDescriptor, IHidChannel>? openChannel = null)
     {
-        var channel = new HidChannel(descriptor);
+        var channel = (openChannel ?? (static d => new HidChannel(d)))(descriptor);
         if (!channel.Open())
         {
             string error = $"R98 无线接收器打开失败 Win32={channel.LastError}";
@@ -85,7 +85,7 @@ public sealed class RkDriverEntry : IDeviceDriverEntry
             return (null, $"RK 无线接收器 ({descriptor.VendorId:X4}:{descriptor.ProductId:X4}) 未识别为 R98");
         }
         var key = new DeviceKey($"hid:{descriptor.VendorId:X4}:{descriptor.ProductId:X4}:{descriptor.UsagePage:X4}:{descriptor.InterfaceNumber}");
-        var device = new RkLightingDevice(key, channel, layout, transport, "RK R98 RGB（2.4G）");
+        var device = RkLightingDevice.CreateWireless(key, channel, layout, "RK R98 RGB（2.4G）");
         return (device, $"RK R98 无线 ({descriptor.VendorId:X4}:{descriptor.ProductId:X4})");
     }
 

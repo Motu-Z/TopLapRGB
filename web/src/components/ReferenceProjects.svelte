@@ -18,6 +18,7 @@
       en: 'References',
       items: [
         { name: 'MROToolkit', url: 'https://github.com/xmsjx/MROToolkit/' },
+        { name: 'BetterRGB', url: 'https://github.com/EpicYamo/BetterRGB' },
         { name: 'BetterRGB (ITE8291 Adaptive)', url: 'https://github.com/ZavierChen/BetterRGB-ITE8291-Adaptive' },
         { name: 'FastLED (Fire2012)', url: 'https://github.com/FastLED/FastLED' },
       ],

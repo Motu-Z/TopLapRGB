@@ -462,7 +462,7 @@ public sealed partial class TopLapRgbRuntime
         foreach (var slot in SnapshotSlots())
         {
             try { slot.Pump?.Stop(); }
-            catch { }
+            catch (Exception ex) { Report("停止帧泵异常：" + ex.GetType().Name + " " + ex.Message); }
         }
     }
 }

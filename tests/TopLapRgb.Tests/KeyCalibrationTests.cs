@@ -311,7 +311,7 @@ public class KeyCalibrationTests
             ["Space"] = 169,
         };
         var session = new KeyCalibrationSession();
-        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, layout: layout);
         var snap = session.TransitionToSweep(KeyCalibrationMode.Layout);
         Assert.Equal(KeyCalibrationPhase.Sweep, snap.Phase);
         Assert.Equal(4, snap.Total);
@@ -353,7 +353,7 @@ public class KeyCalibrationTests
             ["Space"] = 169,
         };
         var session = new KeyCalibrationSession();
-        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, layout: layout);
         session.TransitionToVerify();
         var snap = session.ResolveVerifyTarget("Q");
         Assert.Equal(61, snap.VerifyOffset);
@@ -381,7 +381,7 @@ public class KeyCalibrationTests
         var layout = MiniLayout();
         var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Q"] = 61, ["W"] = 65 };
         var session = new KeyCalibrationSession();
-        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, layout: layout);
         session.TransitionToSweep(KeyCalibrationMode.Layout);
         session.ConfirmLayoutKey();
         session.RecordLayoutWrong("E");
@@ -414,7 +414,7 @@ public class KeyCalibrationTests
             ["Copilot"] = 169,
         };
         var session = new KeyCalibrationSession();
-        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), layout: layout);
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, layout: layout);
         session.TransitionToSweep(KeyCalibrationMode.Layout);
         session.ConfirmLayoutKey();
         session.ConfirmLayoutKey();

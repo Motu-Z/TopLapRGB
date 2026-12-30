@@ -441,7 +441,10 @@ internal static class Program
                     {
                         AppLog.Error("[退出交还] 异常：" + ex.GetType().Name + " " + ex.Message);
                         try { current.HandBackBestEffort(); }
-                        catch { }
+                        catch (Exception fallbackEx)
+                        {
+                            AppLog.Error("[退出交还] 兜底异常：" + fallbackEx.GetType().Name + " " + fallbackEx.Message);
+                        }
                     }
                 }
             }
@@ -506,7 +509,7 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                AppLog.Error($"休眠交还异常：{ex.Message}");
+                AppLog.Error($"休眠熄灯异常：{ex.Message}");
             }
         }
         void OnResume()

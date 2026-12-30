@@ -91,11 +91,11 @@ public static class HidKeyboardScoring
     public static string? ExclusionReason(ushort vendorId, ushort productId, ushort usagePage, ushort usage, ushort featureReportLength)
     {
         if (vendorId != TongfangIds.VendorId) return "厂商不匹配";
-        if (IsLightingAuxiliary(productId)) return "灯带或辅助灯接口";
-        if (productId == TongfangIds.LampArrayProductId) return "HID LampArray 辅助设备";
-        if (productId == TongfangIds.SpectrumProductId) return "Spectrum 辅助灯效设备";
+        if (IsLightingAuxiliary(productId)) return "灯带或其他灯光接口";
+        if (productId == TongfangIds.LampArrayProductId) return "HID LampArray 其他灯光设备";
+        if (productId == TongfangIds.SpectrumProductId) return "Spectrum 其他灯光设备";
         if (productId == TongfangIds.FourZoneProductId) return "四分区或灯带通道";
-        if (IsExcludedPerKeyProductId(productId)) return "辅助通道 PID";
+        if (IsExcludedPerKeyProductId(productId)) return "其他灯光通道 PID";
         if (!IsPerKeyKeyboard(productId)) return "非逐键键盘 PID";
         if (usagePage != TongfangIds.PerKeyUsagePage) return "需要单键 RGB 用途页 FF03";
         if (usage != 1) return "需要用途 0001";

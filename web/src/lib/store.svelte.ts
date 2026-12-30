@@ -253,7 +253,7 @@ class AppStore {
   get auxDevices(): DeviceUi[] {
     return this.devices.filter((d) => d.capabilities.formFactor !== 'Keyboard');
   }
-  /** 当前选中项：普通设备取自身；「辅助灯光」合并视图为哨兵键时回退到主键盘供外围读取。 */
+  /** 当前选中项：普通设备取自身；「其他灯光」合并视图为哨兵键时回退到主键盘供外围读取。 */
   get active(): DeviceUi | undefined {
     const sel = this.devices.find((d) => d.deviceKey === this.activeKey);
     return sel ?? this.keyboards[0] ?? this.devices[0];
@@ -269,7 +269,7 @@ class AppStore {
     const a = this.active;
     return !!a && this.isLinked(a);
   }
-  /** 跟随主控的辅助设备展示主控的图层栈，其余情况用自身。 */
+  /** 跟随主控的其他灯光设备展示主控的图层栈，其余情况用自身。 */
   get layerSource(): DeviceUi | undefined {
     const a = this.active;
     if (!a) return undefined;
@@ -283,7 +283,7 @@ class AppStore {
     const a = this.active;
     return !!a && !this.isLinked(a) && a.enabled && this.lifecycle === 'Active' && a.controlSource === 'Software';
   }
-  /** 主控只取键盘，排除 EC Logo 等纯辅助原厂直控设备。 */
+  /** 主控只取键盘，排除 EC Logo 等纯其他灯光原厂直控设备。 */
   get primaryCandidates(): DeviceUi[] { return this.keyboards.filter((d) => !this.isNativeEffectDevice(d)); }
   isFirmwareCapable(d: DeviceUi | null | undefined): boolean {
     return !!d && d.capabilities.formFactor === 'Keyboard' && !this.isNativeEffectDevice(d)
@@ -1583,7 +1583,7 @@ class AppStore {
     this.normalizeBoardMode();
   }
 
-  /** 辅助灯光行内直接改自己的图层，不切换 active。 */
+  /** 其他灯光行内直接改自己的图层，不切换 active。 */
   setDeviceEffect(key: string, fxId: string): void {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d || !d.enabled || this.isLinked(d)) return;

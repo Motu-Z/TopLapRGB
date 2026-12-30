@@ -24,7 +24,7 @@ internal static class IteBiosProject
     }
 }
 
-/// <summary>同方 ITE 7001/7000 USB 辅助灯（灯带 / Logo）原厂效果直控入口：按能力字节与设备证据挂载。</summary>
+/// <summary>同方 ITE 7001/7000 USB 其他灯光（灯带 / Logo）原厂效果直控入口：按能力字节与设备证据挂载。</summary>
 public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
 {
     public const string Id = "tongfang-ite-aux";

@@ -1962,6 +1962,30 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public void HotkeyConfigJson_ReadStateDocument_AddsDefaultForAttachedNonBlankKeys()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-claim-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "state.json");
+            var state = DefaultState.Create();
+            File.WriteAllText(path, HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), HotkeyConfig.CreateDefault()));
+
+            var loaded = HotkeyConfigJson.ReadStateDocument(path, attachedDeviceKeys: ["hid:AAAA:BBBB:FF00:0", "hid:CCCC:DDDD:FF00:0", " "]);
+
+            Assert.True(loaded.Devices.ContainsKey("hid:AAAA:BBBB:FF00:0"));
+            Assert.True(loaded.Devices.ContainsKey("hid:CCCC:DDDD:FF00:0"));
+            Assert.False(loaded.Devices.ContainsKey(" "));
+            Assert.False(loaded.Devices.ContainsKey("default"));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void HotkeyConfigJson_ReadStateDocument_RoundTripsAndFallsBack()
     {
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-state-test-" + Guid.NewGuid().ToString("N"));

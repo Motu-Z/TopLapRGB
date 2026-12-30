@@ -57,7 +57,7 @@ public interface IFirmwareController
 
 public interface IFirmwareFrameWriter
 {
-    bool SaveStaticFrame(ReadOnlySpan<byte> frame512, bool persist);
+    bool SaveStaticFrame(ReadOnlySpan<byte> frame, bool persist);
 }
 
 public sealed class NullFirmwareController : IFirmwareController

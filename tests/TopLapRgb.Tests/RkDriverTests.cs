@@ -508,7 +508,6 @@ public sealed class RkDriverTests
 
     [Fact]
     public void WirelessDevice_RejectsNonR98Psd()
-
     {
         var channel = new FakeRkWirelessChannel { Psd = [0x03, 0x00, 0x00, 0x00, 0x00, 0x54] };
         using var device = RkLightingDevice.CreateWireless(new DeviceKey("hid:3554:FA09:FF02:1"), channel, Layout());
@@ -528,6 +527,18 @@ public sealed class RkDriverTests
         Assert.False(device.BeginSoftwareStreaming());
         Assert.True(device.Faulted);
         Assert.False(device.SoftwareStreaming);
+    }
+
+    [Fact]
+    public void DriverEntry_OpenWirelessUsesProductionLimits()
+    {
+        var channel = new FakeRkWirelessChannel();
+        var (device, detail) = RkDriverEntry.OpenWireless(channel.Descriptor, Layout(), _ => channel);
+
+        Assert.NotNull(device);
+        using var owned = device!;
+        Assert.Equal(4, owned.Capabilities.MaxFps);
+        Assert.Contains("RK R98 无线", detail);
     }
 
     [Fact]

@@ -594,7 +594,7 @@ public sealed class TongfangKeyboard : IFirmwareController, IFirmwareFrameWriter
 
     public void StopSoftwareStreaming()
     {
-        HandBackToFirmware();
+        lock (_gate) _software = false;
     }
 
     public bool RefreshFirmwareLighting()

@@ -417,7 +417,7 @@ public sealed class EcLogoDriverTests
             Assert.Empty(devices);
         }
 
-        // 排除的辅助通道 PID 不计入逐键 HID。
+        // 排除的其他灯光通道 PID 不计入逐键 HID。
         using (var entry = Entry(ec, hid: [TongfangTestData.Descriptor(pid: 0x6008)]))
         {
             var devices = new List<ILightingDevice>();

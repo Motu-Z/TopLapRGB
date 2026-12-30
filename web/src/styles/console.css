@@ -304,7 +304,7 @@
 .swatch-chip:hover .swatch-remove,
 .swatch-chip:focus-within .swatch-remove { opacity: 1; cursor: pointer; }
 
-/* Collapsible Blend & Mask section */
+/* Collapsible Blend & Selection section */
 .insp-fold {
   border-top: 1px solid var(--line);
   padding-top: 4px;

@@ -458,7 +458,7 @@ export function nativeDirectEffect(fxId: string): string | null {
   return NATIVE_DIRECT_MAP[fxId] ?? null;
 }
 
-/** 按 RGB 粗略命名颜色，用于辅助灯光状态文案（如「呼吸 · 冰蓝」）。 */
+/** 按 RGB 粗略命名颜色，用于其他灯光状态文案（如「呼吸 · 冰蓝」）。 */
 export function colorName(hex: string | null | undefined, lang: 'zh' | 'en'): string {
   const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
   if (!m) return lang === 'en' ? 'White' : '白色';

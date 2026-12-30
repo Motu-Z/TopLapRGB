@@ -210,7 +210,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private long _lastSlowFrameReportMs;
     private int _slowFrameSuppressed;
     private double _nextFrame; // _gate
-    private volatile bool _hardwareSuspended; // 由全局生命周��方法在 _gate 内设置；硬件路径只读
+    private volatile bool _hardwareSuspended; // 由全局生命周期方法在 _gate 内设置；硬件路径只读
     private int _frameNowRequested;
     private bool _forceFrameAll; // _gate
     private bool _demandActive; // _gate

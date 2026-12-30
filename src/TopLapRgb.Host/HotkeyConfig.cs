@@ -299,7 +299,7 @@ public static class HotkeyConfigJson
         for (int i = 1; i < attachedDeviceKeys.Count; i++)
         {
             string key = attachedDeviceKeys[i];
-            if (string.IsNullOrWhiteSpace(key)) doc.Devices.TryAdd(key, CreateDefaultDevice());
+            if (!string.IsNullOrWhiteSpace(key)) doc.Devices.TryAdd(key, CreateDefaultDevice());
         }
     }
 

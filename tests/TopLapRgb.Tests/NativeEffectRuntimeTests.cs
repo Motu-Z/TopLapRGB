@@ -25,7 +25,7 @@ public sealed class NativeEffectRuntimeTests
         Assert.Equal(new NativeEffectRequest("breathing", "#FF0000", 0.75f, 0.4f, true), first);
         Assert.Equal(1, device.BeginCalls);
         Assert.True(device.SoftwareStreaming);
-        Assert.Equal(0, device.SubmitCalls); // 原厂辅助设备不参与逐帧提交
+        Assert.Equal(0, device.SubmitCalls); // 原厂其他灯光设备不参与逐帧提交
 
         Assert.True(runtime.ApplyDeviceState(device.Key.Value, State(0.8, [Layer("breathing", "#FF0000", 0.75)])));
         Assert.Single(device.Applied); // 参数相同不重复下发
@@ -182,7 +182,7 @@ public sealed class NativeEffectRuntimeTests
 
         runtime.Start();
         Assert.True(device.Faulted);
-        Assert.Contains(logs, line => line.Contains("辅助设备灯效写入失败"));
+        Assert.Contains(logs, line => line.Contains("其他灯光设备灯效写入失败"));
         var view = Assert.Single(runtime.GetDeviceViews());
         Assert.True(view.Faulted);
 

@@ -10,7 +10,9 @@ public sealed class RkLightingDevice : ILightingDevice
     // 配置块连续写入需 ≥60 ms，25 ms 时第二次写入会被固件丢弃。
     private const int ProfileIoDelayMs = 80;
     private const int FrameDelayMs = 25;
-    private const int WirelessMaxFps = 4;
+    internal const int WirelessMaxFps = 4;
+    private const int BrightnessMax = RkProtocol.ModeParamBrightnessMax;
+    private const int SpeedMax = RkProtocol.ModeParamSpeedMax;
 
     private readonly IHidChannel _channel;
     private readonly IRkTransport _transport;
@@ -204,9 +206,6 @@ public sealed class RkLightingDevice : ILightingDevice
 
     private void SyncFirmwareParamsLocked() => _firmware.SetCurrentParams(BuildCurrentParamsLocked());
 
-    private const int BrightnessMax = RkProtocol.ModeParamBrightnessMax;
-    private const int SpeedMax = RkProtocol.ModeParamSpeedMax;
-
     internal bool SetBrightnessLevel(int level)
     {
         lock (_gate)
@@ -255,9 +254,8 @@ public sealed class RkLightingDevice : ILightingDevice
         }
     }
 
-    internal bool SetColor(string hexColor)
+    internal bool SetColor(RgbColor color)
     {
-        if (!TryParseColor(hexColor, out byte r, out byte g, out byte b)) return false;
         lock (_gate)
         {
             if (_disposed || _faulted || _customMode) return false;
@@ -275,10 +273,16 @@ public sealed class RkLightingDevice : ILightingDevice
                 return false;
             }
             Array.Copy(target, _baseProfile, target.Length);
-            _modeColors[mode - 1, 0] = (uint)(r | (g << 8) | (b << 16));
+            uint old = _modeColors[mode - 1, 0];
+            _modeColors[mode - 1, 0] = PackColor(color);
+            if (!_transport.SendColorTable(BuildColorTable(), ProfileIoDelayMs))
+            {
+                _modeColors[mode - 1, 0] = old;
+                FaultLocked();
+                return false;
+            }
             SyncFirmwareParamsLocked();
-            byte[] table = BuildColorTable();
-            return _transport.SendColorTable(table, ProfileIoDelayMs);
+            return true;
         }
     }
 
@@ -318,15 +322,24 @@ public sealed class RkLightingDevice : ILightingDevice
             if (!RkBuiltInEffects.SupportsColor(mode)) return false;
             if (mode < 1 || mode > RkProtocol.ColorTableModeCount) return false;
             int count = Math.Min(colors.Count, RkProtocol.ColorTableColorSlots);
+            var backup = new uint[count];
             for (int i = 0; i < count; i++)
             {
-                RgbColor c = colors[i];
-                _modeColors[mode - 1, i] = (uint)(c.R | (c.G << 8) | (c.B << 16));
+                backup[i] = _modeColors[mode - 1, i];
+                _modeColors[mode - 1, i] = PackColor(colors[i]);
+            }
+            if (!_transport.SendColorTable(BuildColorTable(), ProfileIoDelayMs))
+            {
+                for (int i = 0; i < count; i++) _modeColors[mode - 1, i] = backup[i];
+                FaultLocked();
+                return false;
             }
             SyncFirmwareParamsLocked();
-            return _transport.SendColorTable(BuildColorTable(), ProfileIoDelayMs);
+            return true;
         }
     }
+
+    private static uint PackColor(RgbColor c) => (uint)(c.R | (c.G << 8) | (c.B << 16));
 
     private byte[] BuildColorTable()
     {
@@ -357,19 +370,6 @@ public sealed class RkLightingDevice : ILightingDevice
         return colors;
     }
 
-    private static bool TryParseColor(string? hex, out byte r, out byte g, out byte b)
-    {
-        r = g = b = 0;
-        if (string.IsNullOrWhiteSpace(hex)) return false;
-        string s = hex.Trim();
-        if (s.StartsWith('#')) s = s[1..];
-        if (s.Length != 6) return false;
-        if (!byte.TryParse(s.AsSpan(0, 2), System.Globalization.NumberStyles.HexNumber, null, out r)) return false;
-        if (!byte.TryParse(s.AsSpan(2, 2), System.Globalization.NumberStyles.HexNumber, null, out g)) return false;
-        if (!byte.TryParse(s.AsSpan(4, 2), System.Globalization.NumberStyles.HexNumber, null, out b)) return false;
-        return true;
-    }
-
     public bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist) => false;
 
     public void Dispose()
@@ -389,16 +389,17 @@ public sealed class RkLightingDevice : ILightingDevice
         if (_disposed) return false;
         _streaming = false;
         if (!_customMode) return true;
-        _customMode = false;
         bool ok = true;
         if (_profileModified && _hasProfileSnapshot)
         {
             ok = _transport.WriteProfile(_baseProfile, delayMs);
             if (ok) _firmware.SetActivePreset(ActivePresetFromProfile(_baseProfile));
         }
+        if (!ok) return false;
+        _customMode = false;
         _profileModified = false;
         SyncFirmwareParamsLocked();
-        return ok;
+        return true;
     }
 
     private static string? ActivePresetFromProfile(ReadOnlySpan<byte> profile) =>

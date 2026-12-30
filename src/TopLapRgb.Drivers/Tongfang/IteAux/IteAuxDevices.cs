@@ -103,7 +103,7 @@ internal sealed class IteAuxChannel : IDisposable
     }
 }
 
-/// <summary>同方 ITE USB 辅助灯（灯带 / Logo）原厂效果直控：不逐帧渲染，只在参数变化时写 Feature 报告（save=0）。</summary>
+/// <summary>同方 ITE USB 其他灯光（灯带 / Logo）原厂效果直控：不逐帧渲染，只在参数变化时写 Feature 报告（save=0）。</summary>
 internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
 {
     private readonly object _gate = new();
@@ -170,7 +170,7 @@ internal abstract class IteAuxDevice : ILightingDevice, INativeEffectDevice
         lock (_gate) _streaming = false;
     }
 
-    /// <summary>辅助设备走原厂效果，不参与逐帧提交。</summary>
+    /// <summary>其他灯光设备走原厂效果，不参与逐帧提交。</summary>
     public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => true;
 
     public bool ApplyNativeEffect(NativeEffectRequest request)

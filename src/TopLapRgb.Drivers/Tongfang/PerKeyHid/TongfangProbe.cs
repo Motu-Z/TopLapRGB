@@ -179,7 +179,7 @@ public static class TongfangProbe
             LedCapability = HwCapability.PerKey,
             Channels = channels,
             IteCapabilityByte = iteByte,
-            Detail = channels.HasAuxiliary ? "仅检测到 ITE 灯带/辅助通道，无键盘灯控通道" : "未检测到同方 ITE 键盘灯控通道",
+            Detail = channels.HasAuxiliary ? "仅检测到 ITE 灯带/其他灯光通道，无键盘灯控通道" : "未检测到同方 ITE 键盘灯控通道",
         };
     }
 

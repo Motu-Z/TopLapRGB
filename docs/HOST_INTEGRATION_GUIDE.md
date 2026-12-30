@@ -57,7 +57,7 @@
 
 `StartAsync` 返回即完成端口绑定，**`Url` 在其后立即可用**。启动阶段只回读硬件，不写固件。退出路径若只能同步等待，请自行给 `StopAsync()` 设置超时，再补做固件交还。
 
-运行期控制：`server.SuspendOutput()` / `server.ResumeOutput()`（休眠交还与唤醒恢复）、`server.DetachHardware()` / `server.AttachHardware(device)`（单设备重连；多设备或指定布局请用 `server.Runtime.AttachDevice(device, layout)` / `RemoveDevice(deviceKey)`，设备增删会递增 `topologyEpoch` 并广播 `devices-changed`）。
+运行期控制：`server.SuspendOutput()` / `server.ResumeOutput()`（休眠熄灯与唤醒恢复；退出软件时交还键盘固件）、`server.DetachHardware()` / `server.AttachHardware(device)`（单设备重连；多设备或指定布局请用 `server.Runtime.AttachDevice(device, layout)` / `RemoveDevice(deviceKey)`，设备增删会递增 `topologyEpoch` 并广播 `devices-changed`）。
 
 ## 3. 单写者租约
 
@@ -71,15 +71,15 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 - 租约名基于规范 `DeviceKey` 哈希派生（`DeviceKey` 格式见 [`ARCHITECTURE.md`](./ARCHITECTURE.md) 与 `TopLapRgb.Core/DeviceLease.cs`），不同设备互不阻塞。
 - 未取到租约时不得探测接管或发起任何 HID 写入，仅可空硬件运行虚拟预览。
 - 需要强杀自愈时，`TongfangModeMarker.TrySelfHeal` 仅在持租约期间调用。
-- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘（`driverId = tongfang-hid-keyboard`）并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`driverId = tongfang-ec-logo`，设备键 `ec:tongfang:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 辅助通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbRuntimeOptions.InterfacePathFilter`（自有运行时经 `TopLapRgbServerOptions` 透传）过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+- 驱动条目通过 `IDeviceDriverEntry` 装配设备并获取租约：`TongfangDriverEntry` 装配同方键盘（`driverId = tongfang-hid-keyboard`）并加载默认布局；`EcLogoDriverEntry` 经 EC 通道装配同方 EC Logo（`driverId = tongfang-ec-logo`，设备键 `ec:tongfang:logo`），不参与 HID 路径过滤；`IteAuxDriverEntry` 经同方 ITE USB 其他灯光通道装配灯带与 Logo（设备键在规范 `DeviceKey` 后追加 `:lightbar` / `:logo`），同一接口的灯带与 Logo 共享通道串行写入并各自持有规范键派生租约。各驱动的 `InterfacePathFilter` 供 `TopLapRgbRuntimeOptions.InterfacePathFilter`（自有运行时经 `TopLapRgbServerOptions` 透传）过滤热插拔通知（EC Logo 恒返回 `false`）。具体硬件标识与 DMI 匹配见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
 - 退出顺序：先停止服务器并完成固件交还，再释放设备（`ILightingDevice.Dispose()`）、租约与平台对象。
 
 ## 4. 旧灯效门控
 
 宿主需自行持有旧灯效门控，并通过 `server.Runtime.SoftwareOutputChanged`（`Action<bool>`）联动：
 
-- `true`：软件接管生效，停止旧灯效渲染（键盘与附属灯）；
-- `false`：软件交还固件，恢复旧灯效渲染（键盘与辅助灯光）。
+- `true`：软件接管生效，停止旧灯效渲染（键盘与其他灯光）；
+- `false`：软件交还固件，恢复旧灯效渲染（键盘与其他灯光）。
 
 该回调在硬件锁内、当前帧提交前同步触发，订阅者只做轻量赋值，不要阻塞或回调服务器。探测握手前应先停掉旧帧流并等待在途写入结束（建议约 150ms）。
 
@@ -96,7 +96,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 
 当前 `0.x` 阶段保持稳定的是：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。
 
-状态契约：`GlobalLightingState` 使用 `lifecycle`（`Active` / `Idle`）表达全局生命周期，保留自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 / 0.30 / 0.8）与 `globalSpeedScale`、`syncCanvasAspect`、电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`（默认 8 / 0.30 / 0.8），移除 `runMode` 与 `targetFps`；`DeviceLightingState` 使用 `controlSource`（`Software` / `Firmware` / `Native`，`Native` 由 `INativeEffectDevice` 决定）与 `targetFps`（1–60，受设备能力 `maxFps` 可选上限钳制）。`DeviceLightingState` 另可带可选 `idleOverride`（`{ timeoutSeconds, behavior, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，`behavior` 为 `Blackout` / `Eco`，`timeoutSeconds: 0` 表示从不，缺省或 `null` 表示跟随全局自动空闲策略，上限 86400；其余字段缺省继承全局）：渐暗 / 唤醒渐亮对省电与熄灯通用；自动空闲按各设备有效策略（覆写优先，否则继承全局）分别判定；全局手动切到 `Idle` 忽略单设备覆写统一熄灯。系统挂起 / 休眠直接熄灯、不交还固件；退出软件时交还键盘固件。旧状态里的 `idleOverride.behavior` 为 `None` 时迁移为超时 0，为 `HandBack` 时迁移为 `Blackout`，全局 `idleBehavior` 字段忽略。旧 v2 文档若 `global` 不含 `lifecycle` 即按旧格式迁移并回写新格式：`runMode == "Idle"` → `lifecycle: "Idle"`，`runMode == "FirmwareNative"` → 按设备实际能力迁移（支持固件的键盘 `Firmware`、原生辅助灯 `Native`、其余 `Software`），`global.targetFps` → 各设备 `targetFps`。`DeviceCapabilities` 末尾追加可选 `maxFps`（默认 `null`，表示上限 60）。
+状态契约：`GlobalLightingState` 使用 `lifecycle`（`Active` / `Idle`）表达全局生命周期，保留自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 / 0.30 / 0.8）与 `globalSpeedScale`、`syncCanvasAspect`、电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`（默认 8 / 0.30 / 0.8），移除 `runMode` 与 `targetFps`；`DeviceLightingState` 使用 `controlSource`（`Software` / `Firmware` / `Native`，`Native` 由 `INativeEffectDevice` 决定）与 `targetFps`（1–60，受设备能力 `maxFps` 可选上限钳制）。`DeviceLightingState` 另可带可选 `idleOverride`（`{ timeoutSeconds, behavior, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，`behavior` 为 `Blackout` / `Eco`，`timeoutSeconds: 0` 表示从不，缺省或 `null` 表示跟随全局自动空闲策略，上限 86400；其余字段缺省继承全局）：渐暗 / 唤醒渐亮对省电与熄灯通用；自动空闲按各设备有效策略（覆写优先，否则继承全局）分别判定；全局手动切到 `Idle` 忽略单设备覆写统一熄灯。系统挂起 / 休眠直接熄灯、不交还固件；退出软件时交还键盘固件。旧状态里的 `idleOverride.behavior` 为 `None` 时迁移为超时 0，为 `HandBack` 时迁移为 `Blackout`，全局 `idleBehavior` 字段忽略。旧 v2 文档若 `global` 不含 `lifecycle` 即按旧格式迁移并回写新格式：`runMode == "Idle"` → `lifecycle: "Idle"`，`runMode == "FirmwareNative"` → 按设备实际能力迁移（支持固件的键盘 `Firmware`、原生其他灯光 `Native`、其余 `Software`），`global.targetFps` → 各设备 `targetFps`。`DeviceCapabilities` 末尾追加可选 `maxFps`（默认 `null`，表示上限 60）。
 
 设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；`POST /api/firmware/preset` 在既有 `presetId` / `persist` 之外可选追加 `brightness`（0–100）、`speed`（1–10）、`direction`（0–4）、`colors`（RGB 对象或十六进制字符串，最多 7 项），`FirmwarePreset` 追加的能力字段带默认值、`FirmwareState` 追加 `currentParams`，均向后兼容。`POST /api/firmware/save` 在既有 `persist` / `deviceKey` 之外可选追加 `keyColors`（按布局 LED 顺序逐键颜色数组，元素为十六进制字符串或 `{r,g,b}` 对象，数量须与设备 LED 数一致），用于把控制台自定义涂色直接写入固件静态帧；省略时沿用当前软件帧快照。接口变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 

@@ -20,13 +20,13 @@ public sealed record EffectParamSupport(
     bool Brightness = true,
     bool Direction = false);
 
-/// <summary>原厂辅助效果请求：Effect 为稳定英文效果 id，Color 为 #rrggbb（Color=none 时忽略），Speed/Brightness 为 0..1。</summary>
+/// <summary>其他灯光原厂效果请求：Effect 为稳定英文效果 id，Color 为 #rrggbb（Color=none 时忽略），Speed/Brightness 为 0..1。</summary>
 public sealed record NativeEffectRequest(string Effect, string Color, float Speed, float Brightness, bool Enabled)
 {
     public static NativeEffectRequest Off { get; } = new("static", "#000000", 0f, 0f, false);
 }
 
-/// <summary>可选：辅助设备原厂效果直控。实现后 Host 不走逐帧 SubmitFrame，只在状态变化时下发参数；交还 / 退出保持最后下发的效果，不写默认值。</summary>
+/// <summary>可选：其他灯光设备原厂效果直控。实现后 Host 不走逐帧 SubmitFrame，只在状态变化时下发参数；交还 / 退出保持最后下发的效果，不写默认值。</summary>
 public interface INativeEffectDevice
 {
     bool ApplyNativeEffect(NativeEffectRequest request);

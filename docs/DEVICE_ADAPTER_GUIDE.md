@@ -7,7 +7,7 @@
 1. `TopLapRgb.Core` 已提供统一设备抽象 `ILightingDevice`、`IDeviceDriverEntry`、`HardwareRecoveryResult`。
 2. 数据驱动声明：
    - **`devices.json`**：声明 `vid`、`pid`、`usage_page`、`interface_number`、`protocol`、`dmi_board`（可选，精确匹配）、`dmi_boards`（可选，支持 `*` 通配符）、`profile` 与 `status`。运行时启动按本机 DMI 主板标识匹配条目并自动选用 `profile` 指向的布局（`--layout` 参数优先），仍不参与写入判定，写入由探测与握手校验把关；现行匹配规则见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
-   - **`profiles/<model>.json`**：合并键帽显示布局、物理矩形 `phys: [x,y,w,h]` 与驱动偏移。
+   - **`layouts/<id>.json`**：定义键帽显示布局、物理矩形与可选驱动扩展字段（`slot_overrides` / `mirrors` / `unlit`），详见 [`LAYOUT_GUIDE.md`](./LAYOUT_GUIDE.md)。
 3. 只读采集工具：`TopLapRgb.Diag` 可从 Releases 单独下载（`TopLapRgb.Diag-vX.Y.Z-win-x64.zip`），`--json` 输出结构化枚举报告。
 
 ## 2. 当前代码新增机型的步骤
@@ -50,6 +50,6 @@ Debug / Release 构建 0 警告 0 错误，`dotnet test` 通过；真机回传�
 
 - 品牌常量放在各自驱动项目内，不扩散到 `TopLapRgb.Core`。
 - 处理存在固件挂死风险的设备时，保留 `HidChannel` 的有界超时与未回收资源保护机制，不要直接替换为 `HidSharp`。
-- **辅助设备（Logo / 灯带等原厂效果直控）**：不逐帧渲染的设备实现 `INativeEffectDevice`，由运行时按首个可见层调用 `ApplyNativeEffect(NativeEffectRequest)`；`enabled: false` 或亮度为 0 即关闭，固件/交还模式下不下发。驱动只做 `SupportedEffects` 内的效果映射与参数降级，通过 `EffectParams` / `BrightnessSteps` 描述能力。交还 / 退出只停止软件流，设备保持最后下发的原厂效果，不写默认值、不恢复进入前的旧状态；不可回读的 USB 设备写入 `save=0`。同一物理接口承载多个逻辑设备时，设备键在规范 `DeviceKey` 后追加 `:<function>`（如 `:lightbar` / `:logo`），入口按功能分别返回设备并共享通道。
+- **其他灯光设备（Logo / 灯带等原厂效果直控）**：不逐帧渲染的设备实现 `INativeEffectDevice`，由运行时按首个可见层调用 `ApplyNativeEffect(NativeEffectRequest)`；`enabled: false` 或亮度为 0 即关闭，固件/交还模式下不下发。驱动只做 `SupportedEffects` 内的效果映射与参数降级，通过 `EffectParams` / `BrightnessSteps` 描述能力。交还 / 退出只停止软件流，设备保持最后下发的原厂效果，不写默认值、不恢复进入前的旧状态；不可回读的 USB 设备写入 `save=0`。同一物理接口承载多个逻辑设备时，设备键在规范 `DeviceKey` 后追加 `:<function>`（如 `:lightbar` / `:logo`），入口按功能分别返回设备并共享通道。
 - 布局与驱动接口变更需同步更新 `CHANGELOG.md`。
 - 若仅提交设备信息，请在「新设备适配」Issue 中附上机型名称、`TopLapRgb.Diag --json` 输出、区域数与布局草稿。

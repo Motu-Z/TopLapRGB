@@ -29,13 +29,11 @@ internal sealed class RkFirmwareController : IFirmwareController
         if (options.Speed is int speed && RkBuiltInEffects.SupportsSpeed(mode))
             ok &= _device.SetSpeedLevel(SpeedToLevel(speed) - 1);
         if (options.Colors is { Count: > 0 } colors && RkBuiltInEffects.SupportsColor(mode))
-            ok &= colors.Count == 1 ? _device.SetColor(FormatHex(colors[0])) : _device.SetPalette(colors);
+            ok &= colors.Count == 1 ? _device.SetColor(colors[0]) : _device.SetPalette(colors);
         if (options.Mix is bool mix && RkBuiltInEffects.SupportsMix(mode))
             ok &= _device.SetMix(mix);
         return ok;
     }
-
-    private static string FormatHex(RgbColor color) => $"#{color.R:x2}{color.G:x2}{color.B:x2}";
 
     private static int BrightnessToLevel(int brightness) =>
         Math.Clamp((int)Math.Round(Math.Clamp(brightness, 0, 100) / 25.0), 0, 4);

@@ -10,7 +10,7 @@ public sealed partial class TopLapRgbRuntime
         "static", "static-solid", "static-gradient", "static-zone", "custom-paint",
     };
 
-    /// <summary>辅助设备原厂效果直控：按当前状态计算参数并下发，仅在状态/模式/接入变化时调用；平滑动画交给硬件自己渲染，不按帧周期写入。</summary>
+    /// <summary>其他灯光设备原厂效果直控：按当前状态计算参数并下发，仅在状态/模式/接入变化时调用；平滑动画交给硬件自己渲染，不按帧周期写入。</summary>
     private void SyncNativeDevices()
     {
         if (_slots.Count == 0) return;
@@ -221,7 +221,7 @@ public sealed partial class TopLapRgbRuntime
             }
             else if (!native.ApplyNativeEffect(request))
             {
-                AddReport(ref reports, "辅助设备灯效写入失败，已停止硬件输出");
+                AddReport(ref reports, "其他灯光设备灯效写入失败，已停止硬件输出");
                 StopHardwareWithoutHandBackLocked(slot, ref reports);
                 failed = true;
             }

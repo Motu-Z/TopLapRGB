@@ -92,7 +92,7 @@ public sealed class EcLightbarDevice : ILightingDevice, INativeEffectDevice
         lock (_gate) _streaming = false;
     }
 
-    /// <summary>辅助设备走原厂效果，不参与逐帧提交。</summary>
+    /// <summary>其他灯光设备走原厂效果，不参与逐帧提交。</summary>
     public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => true;
 
     public bool ApplyNativeEffect(NativeEffectRequest request)

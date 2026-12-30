@@ -10,16 +10,11 @@ internal static class RkProtocol
 {
     public const int ReportSize = 0x208;
     public const int HeaderSize = 8;
-    public const int MaxPayloadPerPacket = 0x200;
 
     public const byte CmdSetLedProfile = 0x04;
     public const byte CmdSetGameColors = 0x06;
-    public const byte CmdSetRealData = 0x08;
     public const byte CmdSetLedRgbTab = 0x0A;
-    public const byte CmdResetDevice = 0x11;
     public const byte CmdGetLedProfile = 0x84;
-    public const byte CmdGetPower = 0x87;
-    public const byte CmdGetRealData = 0x88;
 
     public const int LedProfileSize = 0x80;
     public const int MaxLedSlots = 0x7E;
@@ -37,7 +32,6 @@ internal static class RkProtocol
     public const int ModeParamBrightnessMax = 4;
     public const int ModeParamSpeedMax = 3;
     public const int ColorTableModeCount = 24;
-    public const int ColorTableHeaderBytes = 0x15;
     public const int ColorTableEntryBytes = 0x15;
     public const int ColorTableColorSlots = 7;
     public const int ColorTableSize = (ColorTableModeCount + 1) * ColorTableEntryBytes;

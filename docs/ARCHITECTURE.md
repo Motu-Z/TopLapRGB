@@ -52,7 +52,7 @@ flowchart TB
 ## 3. 帧循环
 
 - 单循环每帧取一次音频与屏幕采样，再按设备槽位分发。每设备有独立硬件门和故障退避，按各自目标帧率调度（默认 15 FPS，受 `DeviceCapabilities.MaxFps` 可选上限约束）。
-- 状态模型分两层：全局 `AppLifecycle` 只有 `Active` / `Idle`；单设备 `ControlSource` 为 `Software`（逐帧渲染）、`Firmware`（固件原生预设，仅固件能力设备可设）或 `Native`（`INativeEffectDevice` 原生直控）。引擎运行门控由槽位 `ControlSource` 与全局 `Lifecycle` 组合得出：全局手动 `Idle` 时所有可控设备直接熄灯（软件槽位写黑帧、原生直控槽位下发 `Off`），忽略单设备超时覆写；固件槽位与其他设备互不影响；辅助灯即使主键盘切到 `Firmware` 仍按自身状态与原生效果工作（`linked` 时沿用主设备最近一次软件图层配色）。
+- 状态模型分两层：全局 `AppLifecycle` 只有 `Active` / `Idle`；单设备 `ControlSource` 为 `Software`（逐帧渲染）、`Firmware`（固件原生预设，仅固件能力设备可设）或 `Native`（`INativeEffectDevice` 原生直控）。引擎运行门控由槽位 `ControlSource` 与全局 `Lifecycle` 组合得出：全局手动 `Idle` 时所有可控设备直接熄灯（软件槽位写黑帧、原厂效果直控槽位下发 `Off`），忽略单设备超时覆写；固件槽位与其他设备互不影响；其他灯光即使主键盘切到 `Firmware` 仍按自身状态与原生效果工作（`linked` 时沿用主设备最近一次软件图层配色）。
 - 帧内容没变就跳过写入。状态落盘走单消费者通道异步合并，帧循环不碰磁盘。
 - 自动超时按各设备有效策略（单设备覆写优先，否则继承全局）分别判定：`timeoutSeconds <= 0` 为从不；熄灯与省电共用 `idleFadeSeconds` 熄灯渐暗与 `wakeFadeSeconds` 唤醒渐亮。熄灯渐暗至全黑后进入 `Blackout`（软件槽位保持软件接管写黑帧，原生直控槽位下发 `Off`）；省电（`eco`）不熄灯，按 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 FPS / 0.30 / 0.8）压低帧率、亮度与速度，唤醒后渐亮恢复。单设备覆写可单独指定超时、行为、熄灯渐暗 / 唤醒渐亮与省电三项上限（仅逐帧软件设备生效）。电池省电（`dcPolicy`）默认上限 8 FPS / 亮度 0.30 / 速度 0.8，可按 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale` 细调；`globalSpeedScale`（默认 1，0.1–2.0）与电池省电速度上限取较小值。
 - `INativeEffectDevice` 设备不逐帧渲染。状态应用、模式切换、接管、空闲和恢复时组合一次 `NativeEffectRequest`，经硬件门去重下发；写入失败进入既有恢复链。
@@ -60,15 +60,15 @@ flowchart TB
 
 ## 4. 硬件安全
 
-- 驱动侧保留有界 HID 超时、未回收资源保护与永久放弃墓碑。
+- 驱动侧保留有界 HID 超时、未回收资源保护与永久放弃墓碑；`HidChannel.Open()` 不得重置墓碑。
 - 逐键 HID 进入软件流前记录模式快照；跨进程单写者租约按 `DeviceKey` 哈希派生。
-- 启动只回读，不写硬件。交还后须校验已离开软件帧码。
+- 启动只回读固件状态与交还基线，不写主键盘逐键通道；原厂效果直控的其他灯光按当前状态下发。交还后须以 `0x88` 回读校验已离开自定义帧码 `0x33`，失败重试一次；自定义帧码 `51` 不视为固件原生预设。
 - 退出顺序见上一节，不可颠倒。
-- 原厂效果直控的辅助设备（EC Logo、EC 灯带、EC 单区键盘、ITE 辅助灯）交还或退出时只停止软件流，不恢复进入前的寄存器快照，保持最后下发的效果。
+- 原厂效果直控的其他灯光设备（EC Logo、EC 灯带、EC 单区键盘、ITE 其他灯光）交还或退出时只停止软件流，不恢复进入前的寄存器快照，保持最后下发的效果。
 
 ## 5. 数据归属
 
-- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘。`global` 持久化 `lifecycle`（`Active` / `Idle`）与策略开关，包括自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`，不再保存 `runMode` 与 `targetFps`；保留 `globalSpeedScale`、`syncCanvasAspect` 与电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`；`targetFps` 与 `controlSource` 下放各设备条目。读取旧版 v2 文件时，若 `global` 缺少 `lifecycle` 视为旧格式：`runMode: "Idle"` 迁移为 `Idle`，`runMode: "FirmwareNative"` 按设备实际能力迁移为 `controlSource`（固件键盘 `Firmware` / 原生辅助灯 `Native` / 其余 `Software`），`global.targetFps` 迁移为各设备 `targetFps`，回写统一新格式；设备条目可选 `idleOverride` 覆写全局自动空闲策略（`{ timeoutSeconds, behavior: Blackout | Eco, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，缺省或 `null` 跟随全局，`timeoutSeconds: 0` 表示从不，渐暗 / 渐亮与省电上限缺省继承全局）；旧状态里 `behavior: "None"` 迁移为超时 0，`HandBack` 迁移为 `Blackout`，全局 `idleBehavior` 字段忽略；全局手动 `Idle` 仍忽略覆写统一熄灯。完全无法解析的旧文件或坏节点仍回退默认 / 跳过该节点。
+- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘。`global` 持久化 `lifecycle`（`Active` / `Idle`）与策略开关，包括自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`，不再保存 `runMode` 与 `targetFps`；保留 `globalSpeedScale`、`syncCanvasAspect` 与电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`；`targetFps` 与 `controlSource` 下放各设备条目。读取旧版 v2 文件时，若 `global` 缺少 `lifecycle` 视为旧格式：`runMode: "Idle"` 迁移为 `Idle`，`runMode: "FirmwareNative"` 按设备实际能力迁移为 `controlSource`（固件键盘 `Firmware` / 原生其他灯光 `Native` / 其余 `Software`），`global.targetFps` 迁移为各设备 `targetFps`，回写统一新格式；设备条目可选 `idleOverride` 覆写全局自动空闲策略（`{ timeoutSeconds, behavior: Blackout | Eco, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，缺省或 `null` 跟随全局，`timeoutSeconds: 0` 表示从不，渐暗 / 渐亮与省电上限缺省继承全局）；旧状态里 `behavior: "None"` 迁移为超时 0，`HandBack` 迁移为 `Blackout`，全局 `idleBehavior` 字段忽略；全局手动 `Idle` 仍忽略覆写统一熄灯。完全无法解析的旧文件或坏节点仍回退默认 / 跳过该节点。
 - 每个设备槽位另存一份 `LightingState` 供引擎使用，并维护独立的 `SoftwareOutputDesired`（是否由软件逐帧输出）。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
 - `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps`、`nativeEffects` 与可选 `maxFps` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
 
