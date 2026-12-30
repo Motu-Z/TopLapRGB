@@ -81,6 +81,7 @@ public class WakeFadeTests
                 IdleTimeoutSeconds = 1,
                 IdleFadeSeconds = 0,
                 WakeFadeSeconds = 1,
+                IdleAction = LightingOptions.IdleActionOff,
             },
         };
         doc.Devices[dev.Key.Value] = DeviceState(layout, StaticLayer("#ff0000"));

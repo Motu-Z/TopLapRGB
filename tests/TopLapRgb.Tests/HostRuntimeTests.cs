@@ -27,6 +27,10 @@ public class HostRuntimeTests
                 IdleTimeoutSeconds = state.IdleTimeoutSeconds,
                 IdleFadeSeconds = state.IdleFadeSeconds,
                 WakeFadeSeconds = 0,
+                IdleAction = state.IdleAction,
+                IdleEcoMaxFps = state.IdleEcoMaxFps,
+                IdleEcoBrightnessCap = state.IdleEcoBrightnessCap,
+                IdleEcoSpeedScale = state.IdleEcoSpeedScale,
                 DcPolicy = state.DcPolicy,
                 DcMaxFps = state.DcMaxFps,
                 DcBrightnessCap = state.DcBrightnessCap,
@@ -606,6 +610,7 @@ public class HostRuntimeTests
         {
             IdleTimeoutSeconds = 1,
             IdleFadeSeconds = 0,
+            IdleAction = LightingOptions.IdleActionOff,
             TargetFps = 30,
             Layers =
             [
@@ -675,6 +680,7 @@ public class HostRuntimeTests
         {
             IdleTimeoutSeconds = 1,
             IdleFadeSeconds = 1,
+            IdleAction = LightingOptions.IdleActionOff,
             TargetFps = 30,
             Layers =
             [
@@ -735,6 +741,7 @@ public class HostRuntimeTests
     {
         var layout = TestLayouts.Generic();
         var state = StaticLayerState(30, 1);
+        state.IdleAction = LightingOptions.IdleActionOff;
         var device = new FakeRecoveryLightingDevice();
         var input = new FakeInputDeviceStatus();
         var logs = new List<string>();
@@ -782,6 +789,7 @@ public class HostRuntimeTests
         var layout = TestLayouts.Generic();
         var keyboard = CreateDevice();
         var state = StaticLayerState(30, 1);
+        state.IdleAction = LightingOptions.IdleActionOff;
         state.WakeFadeSeconds = 0;
         var frames = new List<RgbColor[]>();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
@@ -863,6 +871,7 @@ public class HostRuntimeTests
         var layout = TestLayouts.Generic();
         var device = new FakeRecoveryLightingDevice();
         var state = StaticLayerState(30, 1);
+        state.IdleAction = LightingOptions.IdleActionOff;
         state.WakeFadeSeconds = 0;
         var frames = new List<RgbColor[]>();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
@@ -981,6 +990,7 @@ public class HostRuntimeTests
     {
         var layout = TestLayouts.Generic();
         var state = StaticLayerState(30, 1);
+        state.IdleAction = LightingOptions.IdleActionOff;
         var device = new FakeRecoveryLightingDevice();
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
@@ -2260,7 +2270,7 @@ public class HostRuntimeTests
             Assert.Equal(initialPower, snapshot.PowerEnv);
             Assert.Equal(HwCapability.FourZone, snapshot.HwCap);
             Assert.Equal(15, snapshot.TargetFps);
-            Assert.Equal(12, snapshot.DcMaxFps);
+            Assert.Equal(8, snapshot.DcMaxFps);
             Assert.Equal(0, snapshot.DcBrightnessCap);
             Assert.Equal(0.1, snapshot.DcSpeedScale);
             Assert.Equal(0, snapshot.PreferredPort);
@@ -2696,23 +2706,21 @@ public class HostRuntimeTests
         var layout = TestLayouts.Generic();
         var logs = new List<string>();
         await using var runtime = CreateRuntime(layout, WaveLayerState(15, 1), keyboard, () => true, logs);
-        int frames = 0;
-        runtime.FrameRendered += (_, _, _) => Interlocked.Increment(ref frames);
         runtime.Start();
         Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming, 2000));
-        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > 0, 2000));
+        Assert.True(await WaitUntil(() => keyboard.SubmitCalls > 0, 2000));
         await Task.Delay(1300);
 
-        int idleBaseline = Volatile.Read(ref frames);
+        int idleBaseline = keyboard.SubmitCalls;
         await Task.Delay(1000);
-        int idleDelta = Volatile.Read(ref frames) - idleBaseline;
+        int idleDelta = keyboard.SubmitCalls - idleBaseline;
         Assert.InRange(idleDelta, 0, 8);
 
         runtime.NotifyUserActivity();
-        Assert.True(await WaitUntil(() => Volatile.Read(ref frames) > idleBaseline, 1000));
-        int resumeBaseline = Volatile.Read(ref frames);
+        Assert.True(await WaitUntil(() => keyboard.SubmitCalls > idleBaseline, 1000));
+        int resumeBaseline = keyboard.SubmitCalls;
         await Task.Delay(1000);
-        int resumed = Volatile.Read(ref frames) - resumeBaseline;
+        int resumed = keyboard.SubmitCalls - resumeBaseline;
         Assert.InRange(resumed, 10, 20);
         await runtime.StopAsync();
     }
@@ -5686,9 +5694,11 @@ public class HostRuntimeTests
         using var marker = new TempMarkerScope();
         var layout = TestLayouts.Generic();
         var device = new FakeRecoveryLightingDevice();
+        var state = StaticLayerState(30, 1);
+        state.IdleAction = LightingOptions.IdleActionOff;
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
-            State = DeviceDocument(StaticLayerState(30, 1), layout, device),
+            State = DeviceDocument(state, layout, device),
             Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
             Audio = new StubAudio(),
             Screen = new StubScreen(),

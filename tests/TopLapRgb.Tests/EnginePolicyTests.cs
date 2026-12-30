@@ -151,12 +151,12 @@ public class EnginePolicyTests
         state.DcPolicy = DcPolicy.PowerSave;
         harness.Engine.ApplyState(state);
         harness.FrameAt(1.1);
-        Assert.Equal(1.07, harness.Engine.WorldTime, 6);
+        Assert.Equal(1.08, harness.Engine.WorldTime, 6);
 
         state.PowerEnv = PowerEnv.AC;
         harness.Engine.ApplyState(state);
         harness.FrameAt(1.2);
-        Assert.Equal(1.17, harness.Engine.WorldTime, 6);
+        Assert.Equal(1.18, harness.Engine.WorldTime, 6);
     }
 
     [Fact]
@@ -165,6 +165,7 @@ public class EnginePolicyTests
         var state = State(StaticSolidEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
         state.IdleFadeSeconds = 0;
+        state.IdleAction = LightingOptions.IdleActionOff;
         var harness = RenderHarness.Create(state);
 
         Assert.Equal(new RgbColor(255, 0, 0, 255), harness.FrameAt(0)[0]);
@@ -184,6 +185,7 @@ public class EnginePolicyTests
         var state = State(StaticSolidEffect.EffectId, ("color", "#ff0000"));
         state.IdleTimeoutSeconds = 2;
         state.IdleFadeSeconds = 1;
+        state.IdleAction = LightingOptions.IdleActionOff;
         var harness = RenderHarness.Create(state);
 
         Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2.0), 6);
