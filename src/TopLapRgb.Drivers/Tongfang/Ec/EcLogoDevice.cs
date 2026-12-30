@@ -1,0 +1,218 @@
+using TopLapRgb.Core;
+
+namespace TopLapRgb.Drivers.Tongfang;
+
+/// <summary>
+/// 机械革命苍龙/耀世（X6 主板）EC Logo：原厂效果直控（固定色 / 7 色呼吸 / 硬件彩虹，4 档亮度）。
+/// 交还 / 释放只停止软件流，设备保持最后下发的原厂效果；0x767 只动 Logo/Rainbow 位，不碰键盘提交位。
+/// </summary>
+public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
+{
+    public const string Id = "tongfang-ec-logo";
+    public const string KeyValue = "ec:tongfang:logo";
+
+    private readonly IEcByteAccess _ec;
+    private readonly object _gate = new();
+    private bool _streaming;
+    private bool _faulted;
+    private bool _disposed;
+
+    public EcLogoDevice(IEcByteAccess ec, DeviceKey key)
+    {
+        _ec = ec;
+        Key = key;
+        Capabilities = new DeviceCapabilities(
+            HwCapability.None,
+            1,
+            DeviceFormFactor.Logo,
+            IsBuiltIn: true,
+            SupportsLayers: true,
+            SupportsMask: false,
+            DefaultName: "EC Logo",
+            SupportedEffects: ["static", "breathing", "color-cycle"],
+            EffectParams: new Dictionary<string, EffectParamSupport>
+            {
+                ["static"] = new("rgb", Speed: false, Brightness: true),
+                ["breathing"] = new("preset", Speed: false, Brightness: true),
+                ["color-cycle"] = new("none", Speed: false, Brightness: true),
+            },
+            BrightnessSteps: EcLogoProtocol.BrightnessFull,
+            NativeEffects: new Dictionary<string, string>
+            {
+                ["static"] = "单色",
+                ["breathing"] = "呼吸",
+                ["color-cycle"] = "混色",
+            });
+    }
+
+    public DeviceKey Key { get; }
+    public string DriverId => Id;
+    public DeviceCapabilities Capabilities { get; }
+    public IFirmwareController? Firmware => null;
+
+    public static bool TryReadStatus(IEcByteReader ec, out EcLogoStatus status)
+    {
+        status = default!;
+        if (!ec.TryReadByte(EcLogoProtocol.ProjectIdAddress, out byte project)
+            || !ec.TryReadByte(EcLogoProtocol.RegControl, out byte control)
+            || !ec.TryReadByte(EcLogoProtocol.RegMode, out byte mode)
+            || !ec.TryReadByte(EcLogoProtocol.RegBreathing, out byte breathing)
+            || !ec.TryReadByte(EcLogoProtocol.RegRed, out byte red)
+            || !ec.TryReadByte(EcLogoProtocol.RegGreen, out byte green)
+            || !ec.TryReadByte(EcLogoProtocol.RegBlue, out byte blue))
+            return false;
+        int color = breathing & EcLogoProtocol.BreathingMask;
+        string effect = (mode & EcLogoProtocol.ModeMixBit) != 0 ? "mix" : color != 0 ? "breathing" : "single";
+        status = new EcLogoStatus(project, (control & EcLogoProtocol.ControlSupportBit) != 0,
+            (control & EcLogoProtocol.BrightnessMask) >> 5, effect, color, red, green, blue);
+        return true;
+    }
+
+    public bool SoftwareStreaming
+    {
+        get
+        {
+            lock (_gate) return _streaming;
+        }
+    }
+
+    public bool Faulted
+    {
+        get
+        {
+            lock (_gate) return _faulted;
+        }
+    }
+
+    public bool BeginSoftwareStreaming()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _faulted) return false;
+            if (!_ec.TryReadByte(EcLogoProtocol.RegControl, out byte control) || (control & EcLogoProtocol.ControlSupportBit) == 0)
+            {
+                _faulted = true;
+                return false;
+            }
+            _streaming = true;
+            return true;
+        }
+    }
+
+    public bool ReenterSoftwareStreaming() => BeginSoftwareStreaming();
+
+    public void StopSoftwareStreaming()
+    {
+        lock (_gate) _streaming = false;
+    }
+
+    /// <summary>辅助设备走原厂效果，不参与逐帧提交。</summary>
+    public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame) => true;
+
+    public bool ApplyNativeEffect(NativeEffectRequest request)
+    {
+        lock (_gate)
+        {
+            if (_disposed || _faulted || !_streaming) return false;
+            if (!request.Enabled || request.Brightness <= 0f)
+            {
+                if (!WriteControlBrightnessLocked(0) || !ApplyCommit())
+                {
+                    _faulted = true;
+                    return false;
+                }
+                return true;
+            }
+            int step = Math.Clamp((int)MathF.Round(request.Brightness * EcLogoProtocol.BrightnessFull), 1, EcLogoProtocol.BrightnessFull);
+            bool ok = request.Effect switch
+            {
+                "breathing" => ApplyBreathingLocked(request.Color, step),
+                "color-cycle" => ApplyRainbowLocked(step),
+                _ => ApplySingleLocked(request.Color, step),
+            };
+            if (!ok || !ApplyCommit())
+            {
+                _faulted = true;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private bool ApplySingleLocked(string hex, int step)
+    {
+        RgbColor color = RgbColor.FromHex(hex);
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, (byte)EcLogoProtocol.ToRaw(color.R))
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, (byte)EcLogoProtocol.ToRaw(color.G))
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, (byte)EcLogoProtocol.ToRaw(color.B))
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private bool ApplyBreathingLocked(string hex, int step)
+    {
+        byte code = EcLogoProtocol.NearestPalette(hex);
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, code)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.LogoBit)
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private bool ApplyRainbowLocked(int step)
+    {
+        return WriteMasked(EcLogoProtocol.RegBreathing, EcLogoProtocol.BreathingMask, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegRed, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegGreen, 0)
+            && _ec.TryWriteByte(EcLogoProtocol.RegBlue, 0)
+            && WriteMasked(EcLogoProtocol.RegMode, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit, EcLogoProtocol.ModeMixBit | EcLogoProtocol.LogoBit)
+            && WriteControlBrightnessLocked(EcLogoProtocol.BrightnessBits(step));
+    }
+
+    private bool WriteControlBrightnessLocked(byte bits)
+    {
+        byte target = (byte)(bits & EcLogoProtocol.BrightnessMask);
+        if (!WriteMasked(EcLogoProtocol.RegControl, EcLogoProtocol.BrightnessMask, target)) return false;
+        return _ec.TryReadByte(EcLogoProtocol.RegControl, out byte applied)
+            && (applied & EcLogoProtocol.BrightnessMask) == target;
+    }
+
+    private bool ApplyCommit()
+    {
+        if (!_ec.TryReadByte(EcLogoProtocol.RegApply, out byte apply)) return false;
+        return _ec.TryWriteByte(EcLogoProtocol.RegApply, (byte)(apply | EcLogoProtocol.ApplyBit));
+    }
+
+    /// <summary>交还 / 退出不写默认值，设备保持最后下发的原厂效果。</summary>
+    public bool HandBackToFirmware()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return false;
+            _streaming = false;
+            return true;
+        }
+    }
+
+    public bool HandBackBestEffort() => HandBackToFirmware();
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _streaming = false;
+        }
+    }
+
+    private bool WriteMasked(int address, byte mask, byte value)
+    {
+        if (!_ec.TryReadByte(address, out byte current)) return false;
+        return _ec.TryWriteByte(address, (byte)((current & ~mask) | (value & mask)));
+    }
+}
+
+public sealed record EcLogoStatus(byte ProjectId, bool Supported, int Brightness, string Effect, int BreathingColor, byte Red, byte Green, byte Blue);

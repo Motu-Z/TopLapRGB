@@ -4,7 +4,7 @@ using TopLapRgb.Platform.Windows.Hid;
 namespace TopLapRgb.Drivers.Rk;
 
 /// <summary>
-/// RK R98 RGB 2.0（G5KB）：逐键 RGB 通过「Gaoshou（自定义逐键）」灯效的 SetGame 命令写入，
+/// RK R98 RGB 2.0：逐键 RGB 通过「Gaoshou（自定义逐键）」灯效的 SetGame 命令写入，
 /// 每组 3 个 126 字节颜色平面（红/绿/蓝平面顺序按设备的 RGBIndex 映射）。
 /// 有线（258A:0143）使用 0x208 Feature 报告，2.4G 无线（3554:FA09）使用 20 字节输入/输出报告。
 /// 同时通过固件预设暴露键盘固件内置灯效（写 0x80 配置块模式字节）。
@@ -170,13 +170,13 @@ public sealed class RkLightingDevice : ILightingDevice
     }
 
     /// <summary>读取当前固件内置灯效的可调参数；未初始化时不触发硬件 IO。</summary>
-    internal bool TryGetTuning(out FirmwareTuning tuning)
+    internal bool TryGetTuning(out RkTuning tuning)
     {
         lock (_gate)
         {
             if (_disposed || _faulted || _customMode)
             {
-                tuning = FirmwareTuning.Unsupported;
+                tuning = RkTuning.Unsupported;
                 return false;
             }
             if (!_initialized)
@@ -184,20 +184,20 @@ public sealed class RkLightingDevice : ILightingDevice
                 long now = Environment.TickCount64;
                 if (_tuningInitFailedMs != 0 && now - _tuningInitFailedMs < 2000)
                 {
-                    tuning = FirmwareTuning.Unsupported;
+                    tuning = RkTuning.Unsupported;
                     return false;
                 }
                 if (!EnsureInitializedLocked())
                 {
                     _tuningInitFailedMs = now;
-                    tuning = FirmwareTuning.Unsupported;
+                    tuning = RkTuning.Unsupported;
                     return false;
                 }
                 _tuningInitFailedMs = 0;
             }
             if (!RkProtocol.HasValidSignature(_baseProfile))
             {
-                tuning = FirmwareTuning.Unsupported;
+                tuning = RkTuning.Unsupported;
                 return false;
             }
             byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
@@ -225,7 +225,7 @@ public sealed class RkLightingDevice : ILightingDevice
                 color = FormatColor(_modeColors[mode - 1, 0]);
                 mix = (_baseProfile[RkProtocol.ModeSpeedOffset(mode)] & 0x0F) == 7;
             }
-            tuning = new FirmwareTuning(
+            tuning = new RkTuning(
                 light, light ? brightness : 0, BrightnessMax,
                 speedSupported, speed, SpeedMax,
                 colorSupported, color, mixSupported, mixSupported && mix);
@@ -335,6 +335,44 @@ public sealed class RkLightingDevice : ILightingDevice
         }
     }
 
+    /// <summary>写入当前模式的 7 色槽颜色表（1 色写槽 0，多色依次写入前 N 槽），不改变混色开关。</summary>
+    internal bool SetPalette(IReadOnlyList<RgbColor> colors)
+    {
+        if (colors.Count == 0) return false;
+        lock (_gate)
+        {
+            if (_disposed || _faulted || _customMode) return false;
+            if (!EnsureInitializedLocked()) { FaultLocked(); return false; }
+            if (!RkProtocol.HasValidSignature(_baseProfile)) return false;
+            byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
+            if (!RkBuiltInEffects.SupportsColor(mode)) return false;
+            if (mode < 1 || mode > RkProtocol.ColorTableModeCount) return false;
+            int count = Math.Min(colors.Count, RkProtocol.ColorTableColorSlots);
+            for (int i = 0; i < count; i++)
+            {
+                RgbColor c = colors[i];
+                _modeColors[mode - 1, i] = (uint)(c.R | (c.G << 8) | (c.B << 16));
+            }
+            return _transport.SendColorTable(BuildColorTable(), ProfileIoDelayMs);
+        }
+    }
+
+    internal RgbColor[] GetCurrentPalette()
+    {
+        lock (_gate)
+        {
+            byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
+            if (mode < 1 || mode > RkProtocol.ColorTableModeCount) return [];
+            var colors = new RgbColor[RkProtocol.ColorTableColorSlots];
+            for (int i = 0; i < colors.Length; i++)
+            {
+                uint c = _modeColors[mode - 1, i];
+                colors[i] = new RgbColor((byte)(c & 0xFF), (byte)((c >> 8) & 0xFF), (byte)((c >> 16) & 0xFF));
+            }
+            return colors;
+        }
+    }
+
     private byte[] BuildColorTable()
     {
         byte[] table = new byte[RkProtocol.ColorTableSize];
@@ -430,4 +468,20 @@ public sealed class RkLightingDevice : ILightingDevice
         _firmware.SetActivePreset(ActivePresetFromProfile(_baseProfile));
         return true;
     }
+}
+
+/// <summary>当前固件内置灯效的可调参数（亮度 / 速度档位从 0 起）。</summary>
+internal sealed record RkTuning(
+    bool BrightnessSupported,
+    int Brightness,
+    int BrightnessMax,
+    bool SpeedSupported,
+    int Speed,
+    int SpeedMax,
+    bool ColorSupported = false,
+    string? Color = null,
+    bool MixSupported = false,
+    bool Mix = false)
+{
+    public static readonly RkTuning Unsupported = new(false, 0, 0, false, 0, 0);
 }

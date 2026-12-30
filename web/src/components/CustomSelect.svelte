@@ -27,14 +27,25 @@
   }: Props = $props();
 
   let open = $state(false);
+  let dropUp = $state(false);
   let rootEl = $state<HTMLDivElement>();
 
   const currentLabel = $derived(
     options.find((o) => o.value === value)?.label ?? (value || placeholder)
   );
 
+  function measurePlacement() {
+    if (!rootEl) return;
+    const rect = rootEl.getBoundingClientRect();
+    const needed = Math.min(260, 12 + options.length * 36);
+    const below = window.innerHeight - rect.bottom;
+    const above = rect.top;
+    dropUp = below < needed && above > below;
+  }
+
   function toggle() {
     if (disabled) return;
+    if (!open) measurePlacement();
     open = !open;
   }
 
@@ -64,7 +75,7 @@
 
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
-<div class="csel" class:is-open={open} class:is-compact={compact} class:is-disabled={disabled} bind:this={rootEl}>
+<div class="csel" class:is-open={open} class:is-up={dropUp} class:is-compact={compact} class:is-disabled={disabled} bind:this={rootEl}>
   <button
     type="button"
     class="csel-trigger"

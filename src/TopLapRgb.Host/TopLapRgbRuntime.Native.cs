@@ -38,9 +38,8 @@ public sealed partial class TopLapRgbRuntime
     private NativeEffectRequest? ResolveNativeRequestLocked(DeviceSlot slot)
     {
         var g = _document.Global;
-        if (g.RunMode == RunMode.Idle && g.IdleBehavior == IdleBehavior.Blackout) return NativeEffectRequest.Off;
-        if (g.RunMode != RunMode.ActiveSoftware) return null;
-        if (_idleActive) return NativeEffectRequest.Off;
+        if (g.Lifecycle == AppLifecycle.Idle) return NativeEffectRequest.Off;
+        if (slot.IdleActive) return NativeEffectRequest.Off;
         var s = slot.State;
         float brightness = (float)Math.Clamp(s.Brightness * (g.MasterBrightness / 100.0), 0, 1);
         if (!s.Enabled || brightness <= 0f) return NativeEffectRequest.Off;
@@ -202,7 +201,7 @@ public sealed partial class TopLapRgbRuntime
         lock (slot.HwGate)
         {
             if (slot.Device is not INativeEffectDevice native) return;
-            if (_hardwareSuspended || !_hardwareOutputEnabled || _calibration.IsActive || slot.Faulted) return;
+            if (_hardwareSuspended || _calibration.IsActive || slot.Faulted) return;
             if (!slot.Device.SoftwareStreaming && !slot.Device.BeginSoftwareStreaming())
             {
                 if (slot.Device.Faulted)

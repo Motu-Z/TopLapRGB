@@ -48,8 +48,13 @@ public static class HidKeyboardScoring
     public static bool IsNonKeyboardInterface(ushort productId) =>
         productId is TongfangIds.FourZoneProductId or TongfangIds.LampArrayProductId or TongfangIds.SpectrumProductId;
 
+    public static bool IsExcludedPerKeyProductId(ushort productId) =>
+        productId is TongfangIds.FourZoneCompanionProductId or 0x6008 or 0x6010;
+
     public static bool IsPerKeyKeyboard(ushort productId) =>
-        productId >= TongfangIds.PerKeyKeyboardFirst && productId <= TongfangIds.PerKeyKeyboardLast;
+        productId >= TongfangIds.PerKeyKeyboardFirst
+        && productId <= TongfangIds.PerKeyKeyboardLast
+        && !IsExcludedPerKeyProductId(productId);
 
     public static bool IsFourZoneDevice(HidDeviceDescriptor d) =>
         d.VendorId == TongfangIds.VendorId && d.ProductId == TongfangIds.FourZoneProductId && d.UsagePage == TongfangIds.FourZoneUsagePage;
@@ -90,6 +95,7 @@ public static class HidKeyboardScoring
         if (productId == TongfangIds.LampArrayProductId) return "HID LampArray 辅助设备";
         if (productId == TongfangIds.SpectrumProductId) return "Spectrum 辅助灯效设备";
         if (productId == TongfangIds.FourZoneProductId) return "四分区或灯带通道";
+        if (IsExcludedPerKeyProductId(productId)) return "辅助通道 PID";
         if (!IsPerKeyKeyboard(productId)) return "非逐键键盘 PID";
         if (usagePage != TongfangIds.PerKeyUsagePage) return "需要单键 RGB 用途页 FF03";
         if (usage != 1) return "需要用途 0001";
@@ -145,8 +151,7 @@ public static class TongfangChannelInspector
                 continue;
             }
             if (HidKeyboardScoring.IsLightingAuxiliary(d.ProductId)) continue;
-            // CE00 四分区通道在场时，同厂 6005/FF03 不得作为逐键键盘抢占。
-            if (fourZone && d.ProductId == TongfangIds.FourZoneCompanionProductId) continue;
+            if (HidKeyboardScoring.IsExcludedPerKeyProductId(d.ProductId)) continue;
             if (HidKeyboardScoring.IsPerKeyCandidate(d)) perKey.Add(d);
         }
         perKey.Sort((a, b) =>
@@ -178,8 +183,16 @@ public readonly record struct IteLightingCapability(byte Raw, bool IsIdxFamily)
     {
         capability = default;
         string? family = NormalizeFamily(biosProject);
-        if (family == null) return false;
-        capability = new IteLightingCapability(raw, family is "IDX" or "IDZ");
-        return true;
+        if (family != null)
+        {
+            capability = new IteLightingCapability(raw, family is "IDX" or "IDZ");
+            return true;
+        }
+        if (raw is 2 or 3 or 7 or 8 or 9 or 10 or 11)
+        {
+            capability = new IteLightingCapability(raw, false);
+            return true;
+        }
+        return false;
     }
 }

@@ -16,6 +16,7 @@ internal static class Program
 {
     private const string SingleInstanceMutexName = @"Local\TopLapRGB.SingleInstance";
     private const string ActivateEventName = @"Local\TopLapRGB.Activate";
+    private const string StartupArgument = "--autostart";
     private const string ConsoleTitle = "TopLapRGB";
     private const int AsfwAny = -1;
     private const int AttachParentProcess = -1;
@@ -55,6 +56,8 @@ internal static class Program
         using var mutex = TryCreateSingleInstanceMutex(out bool createdNew);
         if (!createdNew || mutex == null)
         {
+            // 自启动拉起时已有实例在运行则静默退出，不抢前台也不弹控制台。
+            if (!createdNew && args.Contains(StartupArgument)) return 0;
             // 已有实例，或命名锁因权限打不开：先发激活信号，再尝试唤回已有窗口。
             AllowSetForegroundWindow(AsfwAny);
             try { activateEvent.Set(); } catch { }
@@ -136,12 +139,13 @@ internal static class Program
         return new StreamWriter(stream, Console.OutputEncoding) { AutoFlush = true };
     }
 
+    private static string LogDirectoryPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "TopLapRgb");
+
     private static void RedirectLogToFile()
     {
-        string logPath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TopLapRgb",
-            LogFileName);
+        string logPath = Path.Combine(LogDirectoryPath, LogFileName);
         var writer = new LogFileWriter(logPath, LogMaxBytes);
         Console.SetOut(writer);
         Console.SetError(writer);
@@ -173,8 +177,9 @@ internal static class Program
     private static int Run(string[] args, EventWaitHandle activateEvent)
     {
         bool consoleMode = args.Contains("--console");
+        bool autostart = args.Contains(StartupArgument);
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new LampArrayDriverEntry(), new LangtuDriverEntry(), new RkDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new EcSingleZoneKeyboardDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new EcLightbarDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry(), new RkDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
@@ -217,7 +222,17 @@ internal static class Program
             .Select(o => o.Device.Key.Value)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => AppLog.Info("[状态] " + msg), deviceKeys);
+        var deviceKinds = new Dictionary<string, LegacyDeviceKind>(StringComparer.Ordinal);
+        foreach (var o in opened)
+        {
+            var dev = o.Device;
+            bool native = dev is INativeEffectDevice || dev.Capabilities.NativeEffects is { Count: > 0 };
+            bool firmware = !native && dev.Firmware is { } fw && fw.State.Supported;
+            deviceKinds[dev.Key.Value] = native ? LegacyDeviceKind.Native
+                : firmware ? LegacyDeviceKind.Firmware
+                : LegacyDeviceKind.Software;
+        }
+        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => AppLog.Info("[状态] " + msg), deviceKeys, deviceKinds);
         var hotkeys = HotkeyConfigJson.ReadFromStateFile(statePath, msg => AppLog.Info("[热键] " + msg));
         AppLog.SetLevel(document.Global.LogLevel);
 
@@ -255,6 +270,7 @@ internal static class Program
             deviceOptions.Add(new RuntimeDeviceOptions { Device = null, Layout = layout });
 
         TopLapRgbServer? server = null;
+        UserStartupRegistration? startupRegistration = CreateStartupRegistration();
         IReadOnlyList<RuntimeDeviceOptions> DiscoverDevices(string? path)
         {
             var known = new HashSet<string>(StringComparer.Ordinal);
@@ -267,8 +283,8 @@ internal static class Program
             var found = new List<RuntimeDeviceOptions>();
             foreach (var entry in drivers)
             {
-                // EC Logo 不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
-                if (entry is EcLogoDriverEntry) continue;
+                // EC Logo / EC 直控灯带不随 HID 到达变化；同方键盘仅在到达路径匹配其 VID/PID 时探测，避免无关 HID 触发键盘探测。
+                if (entry is EcLogoDriverEntry or EcSingleZoneKeyboardDriverEntry or EcLightbarDriverEntry) continue;
                 if (entry is TongfangDriverEntry tongfang && !string.IsNullOrEmpty(path) && !tongfang.InterfacePathFilter(path)) continue;
                 if (entry is IteAuxDriverEntry aux && !string.IsNullOrEmpty(path) && !aux.InterfacePathFilter(path)) continue;
                 if (entry is LangtuDriverEntry && !string.IsNullOrEmpty(path) && !entry.InterfacePathFilter(path)) continue;
@@ -369,6 +385,9 @@ internal static class Program
             PreferredPort = document.Global.PreferredPort,
             Log = msg => AppLog.Info(msg),
             LogLevelChanged = level => AppLog.SetLevel(level),
+            LogDirectory = LogDirectoryPath,
+            StartupEnabled = startupRegistration != null ? startupRegistration.IsEnabled : null,
+            SetStartup = startupRegistration != null ? enabled => enabled ? startupRegistration.Enable() : startupRegistration.Disable() : null,
             StatePersistAsync = PersistStateAsync,
             HardwareRecoverer = failed =>
             {
@@ -515,7 +534,7 @@ internal static class Program
             if (!powerNotification.IsRegistered)
                 AppLog.Error($"电源事件订阅失败：Win32 {powerNotification.LastError}");
             AppLog.Info($"TopLapRGB: {server.Url}");
-            if (!args.Contains("--no-browser"))
+            if (!args.Contains("--no-browser") && !autostart)
             {
                 var openState = server.Runtime.GetGlobalStateSnapshot();
                 OpenBrowser(server.Url, openState.OpenInAppWindow, openState.Window);
@@ -567,6 +586,14 @@ internal static class Program
         if (OnDemandScreenSampleSource.TryCreate(out var source, out error, columns, rows, msg => AppLog.Warn(msg)) && source != null)
             return source;
         return null;
+    }
+
+    private static UserStartupRegistration? CreateStartupRegistration()
+    {
+        string? exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath)) return null;
+        if (string.Equals(Path.GetFileNameWithoutExtension(exePath), "dotnet", StringComparison.OrdinalIgnoreCase)) return null;
+        return new UserStartupRegistration(exePath, StartupArgument);
     }
 
     private static void FirmwareLog(string message) => AppLog.Info("[固件] " + message);

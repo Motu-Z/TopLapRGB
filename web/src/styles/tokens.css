@@ -1,0 +1,199 @@
+/* 设计 token（浅/深色）、基础 reset、滚动条、背景网格与全局可访问性基线。 */
+/* =====================================================================
+   TopLapRGB Design System
+   Calm misty sky-teal accent (#9bc0c9), crisp slate ink, soft elevation.
+   ===================================================================== */
+:root {
+  --font-sans: "Instrument Sans", "Inter", "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --bar-height: 64px;
+  --radius-card: 20px;
+  --radius-card-sm: 14px;
+  --radius-control: 10px;
+  --radius-chip: 8px;
+  --radius-pill: 999px;
+  --text-caption: 11px;
+  --text-meta: 12px;
+  --text-body: 13px;
+  --text-subtitle: 14px;
+  --text-section: 16px;
+  --motion-fast: 260ms;
+  --motion-base: 420ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Light theme tokens */
+  --bg: #fcfdff;
+  --surface: #ffffff;
+  --surface-card: #fcfdfd;
+  --surface-subtle: #f0f6f7;
+  --surface-hover: #e6eff1;
+  --surface-active: #dce8eb;
+  --accent: #9bc0c9;
+  --accent-strong: #588a97;
+  --accent-container: #e0eef1;
+  --on-accent-container: #24404a;
+  --on-accent: #ffffff;
+  --ink: #202738;
+  --muted: #556278;
+  --subtle: #6b788e;
+  --line: rgba(35, 51, 85, 0.09);
+  --line-strong: rgba(35, 51, 85, 0.16);
+  --grid-line: rgba(32, 39, 56, 0.045);
+  --shadow-card: 0 2px 6px rgba(35, 51, 85, 0.08), 0 0 0 1px rgba(35, 51, 85, 0.05);
+  --shadow-card-hover: 0 6px 18px rgba(35, 51, 85, 0.11), 0 0 0 1px rgba(35, 51, 85, 0.08);
+  --shadow-panel: 0 14px 36px rgba(35, 51, 85, 0.14), 0 0 0 1px rgba(35, 51, 85, 0.08);
+  --board-bg: #eef3f6;
+  --board-frame: #dfe8ed;
+  --key-well: rgba(255, 255, 255, 0.72);
+  --key-border: rgba(32, 39, 56, 0.09);
+  --scrim: rgba(17, 22, 31, 0.36);
+  --danger: #b84a4f;
+  --danger-bg: rgba(184, 74, 79, 0.09);
+  --ok: #3f846b;
+  --ok-bg: rgba(63, 132, 107, 0.12);
+  --scrollbar-thumb: rgba(100, 116, 139, 0.38);
+  --scrollbar-thumb-hover: rgba(100, 116, 139, 0.6);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #11161f;
+  --surface: #18202d;
+  --surface-card: #161d29;
+  --surface-subtle: #1f2838;
+  --surface-hover: #263144;
+  --surface-active: #2e3b52;
+  --accent: #9bc0c9;
+  --accent-strong: #9bc0c9;
+  --accent-container: #253c46;
+  --on-accent-container: #d8ecf0;
+  --on-accent: #102027;
+  --ink: #ecf1f7;
+  --muted: #9aa8be;
+  --subtle: #7f8ea6;
+  --line: rgba(215, 228, 245, 0.09);
+  --line-strong: rgba(215, 228, 245, 0.16);
+  --grid-line: rgba(220, 232, 248, 0.04);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(215, 228, 245, 0.07);
+  --shadow-card-hover: 0 8px 22px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(215, 228, 245, 0.12);
+  --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(215, 228, 245, 0.12);
+  --board-bg: #0f141d;
+  --board-frame: #0a0e14;
+  --key-well: rgba(255, 255, 255, 0.055);
+  --key-border: rgba(255, 255, 255, 0.08);
+  --scrim: rgba(6, 9, 14, 0.62);
+  --danger: #e28085;
+  --danger-bg: rgba(226, 128, 133, 0.14);
+  --ok: #79bea4;
+  --ok-bg: rgba(121, 190, 164, 0.14);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.38);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.6);
+  color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-subtitle);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Unified slim scrollbars (light/dark): hidden until hover */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  background-clip: content-box;
+  transition: background-color 200ms var(--ease-out);
+}
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scrollbar-thumb-hover);
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-button {
+  display: none;
+}
+
+body {
+  min-width: 420px;
+  overflow-x: hidden;
+  transition: background-color var(--motion-base) var(--ease-out), color var(--motion-base) var(--ease-out);
+}
+
+/* Quiet architectural grid backdrop (from TopLapRGB App.svelte) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 72px 72px;
+  -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
+  mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible,
+a:focus-visible,
+summary:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+.skip {
+  position: fixed;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--radius-control);
+  background: var(--ink);
+  color: var(--bg);
+  text-decoration: none;
+}
+.skip:focus { left: 12px; }
+
+
+/* =====================================================================
+   Main View Switching
+   ===================================================================== */
+main {
+  position: relative;
+  z-index: 1;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+[hidden] { display: none !important; }
+
+html, body { overflow-x: hidden; }
+#app { position: relative; min-width: 420px; min-height: 100dvh; }
+#app-main { width: 100%; }

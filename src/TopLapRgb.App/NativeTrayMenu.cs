@@ -10,7 +10,8 @@ internal static class NativeTrayMenu
     public const int CommandBrightnessBase = 10;
     public const int CommandModeSoftware = 20;
     public const int CommandModeFirmware = 21;
-    public const int CommandModeIdle = 22;
+    public const int CommandLifecycleActive = 22;
+    public const int CommandLifecyclePaused = 23;
     public const int CommandExit = 4;
     public static readonly int[] BrightnessPercents = [0, 25, 50, 75, 100];
 
@@ -29,7 +30,7 @@ internal static class NativeTrayMenu
 
     private static bool? _appliedDark;
 
-    public static int Show(IntPtr owner, bool darkTaskbar, int activeBrightnessTier, RunMode currentMode)
+    public static int Show(IntPtr owner, bool darkTaskbar, int activeBrightnessTier, bool paused, DeviceControlSource? primarySource, bool primaryFirmwareCapable)
     {
         ApplyTheme(darkTaskbar);
         IntPtr menu = CreatePopupMenu();
@@ -50,13 +51,21 @@ internal static class NativeTrayMenu
                 AppendMenuW(menu, MF_POPUP, brightness, "全局亮度");
             }
 
-            IntPtr modes = CreatePopupMenu();
-            if (modes != IntPtr.Zero)
+            IntPtr lifecycle = CreatePopupMenu();
+            if (lifecycle != IntPtr.Zero)
             {
-                AppendModeItem(modes, CommandModeSoftware, "软件", currentMode == RunMode.ActiveSoftware);
-                AppendModeItem(modes, CommandModeFirmware, "固件", currentMode == RunMode.FirmwareNative);
-                AppendModeItem(modes, CommandModeIdle, "空闲", currentMode == RunMode.Idle);
-                AppendMenuW(menu, MF_POPUP, modes, "运行模式");
+                AppendModeItem(lifecycle, CommandLifecycleActive, "运行", !paused);
+                AppendModeItem(lifecycle, CommandLifecyclePaused, "暂停", paused);
+                AppendMenuW(menu, MF_POPUP, lifecycle, "运行状态");
+            }
+
+            IntPtr control = CreatePopupMenu();
+            if (control != IntPtr.Zero)
+            {
+                AppendModeItem(control, CommandModeSoftware, "软件", !paused && primarySource == DeviceControlSource.Software);
+                if (primaryFirmwareCapable)
+                    AppendModeItem(control, CommandModeFirmware, "固件", !paused && primarySource == DeviceControlSource.Firmware);
+                AppendMenuW(menu, MF_POPUP, control, "键盘控制");
             }
 
             AppendMenuW(menu, MF_STRING, (IntPtr)CommandExit, "退出");

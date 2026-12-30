@@ -9,6 +9,8 @@ public sealed class IteAuxDriverTests
 {
     private static readonly byte[] OffLightbar = [0, 8, 34, 255, 1, 50, 0, 0, 0];
     private static readonly byte[] OffLogo = [0, 8, 35, 255, 1, 50, 0, 0, 0];
+    private static readonly byte[] OffHinge = [0, 8, 33, 255, 1, 50, 0, 0, 0];
+    private static readonly byte[] HingeWake = [0, 8, 1, 0, 0, 0, 0, 0, 0];
 
     [Fact]
     public void Protocol_LightbarColorEffects()
@@ -68,6 +70,49 @@ public sealed class IteAuxDriverTests
     }
 
     [Fact]
+    public void Device_LetteringLogo_SwitchesNativeEffectCodes()
+    {
+        var hid = new FakeHidChannel(Descriptor(0x7001));
+        var channel = new IteAuxChannel(() => hid);
+        using var device = new IteUsbLogoDevice(channel, new DeviceKey("hid:048D:7001:FF02:0:logo"), lettering: true);
+        channel.Dispose();
+        Assert.True(device.BeginSoftwareStreaming());
+
+        foreach ((string effect, byte code) in new[] { ("static", (byte)1), ("breathing", (byte)2), ("wave", (byte)3), ("rain", (byte)6), ("color-cycle", (byte)9) })
+        {
+            hid.SetReports.Clear();
+            Assert.True(device.ApplyNativeEffect(new NativeEffectRequest(effect, "#FF8000", 0.5f, 1f, true)));
+            byte[][] effectReports = hid.SetReports.Where(r => r.Length == 9 && r[1] == 8).ToArray();
+            Assert.NotEmpty(effectReports);
+            Assert.All(effectReports, r =>
+            {
+                Assert.Equal((byte)35, r[2]);
+                Assert.Equal(code, r[3]);
+                Assert.Equal((byte)1, r[7]);
+            });
+            Assert.Equal(effect == "static" ? 2 : 1, effectReports.Length);
+        }
+    }
+
+    [Fact]
+    public void Protocol_HingeUsesControl33Blank1AndNonLetterMapping()
+    {
+        Assert.Equal((byte)33, IteAuxProtocol.Control(IteAuxKind.Hinge));
+        Assert.Equal((byte)1, IteAuxProtocol.Blank(IteAuxKind.Hinge));
+
+        var staticReports = IteAuxProtocol.BuildApply(IteAuxKind.Hinge, false, "static", "#FF8000", 1f, 0.5f);
+        Assert.Equal(2, staticReports.Count);
+        Assert.Equal(new byte[] { 0, 20, 1, 1, 255, 128, 0, 0, 0 }, staticReports[0]);
+        Assert.Equal(new byte[] { 0, 8, 33, 1, 5, 100, 1, 0, 0 }, staticReports[1]);
+
+        var colorCycle = IteAuxProtocol.BuildApply(IteAuxKind.Hinge, false, "color-cycle", "#112233", 1f, 0.5f);
+        Assert.Equal(8, colorCycle.Count);
+        Assert.Equal(new byte[] { 0, 20, 1, 7, 139, 0, 255, 0, 0 }, colorCycle[0]);
+        Assert.Equal(new byte[] { 0, 8, 33, 2, 5, 100, 8, 0, 0 }, colorCycle[7]);
+        Assert.Equal(OffHinge, IteAuxProtocol.BuildOff(IteAuxKind.Hinge));
+    }
+
+    [Fact]
     public void Protocol_BuildOffReports()
     {
         Assert.Equal(OffLightbar, IteAuxProtocol.BuildOff(IteAuxKind.Lightbar));
@@ -110,6 +155,12 @@ public sealed class IteAuxDriverTests
         Assert.Equal("七彩跑马", lettering.Capabilities.NativeEffects!["color-cycle"]);
         using var named = new IteLightbarDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7001))), new DeviceKey("k:named"), "ITE Lamp");
         Assert.Equal("ITE Lamp", named.Capabilities.DefaultName);
+        using var hinge = new IteHingeDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7000))), new DeviceKey("k:hinge"));
+        Assert.Equal("tongfang-ite-hinge", hinge.DriverId);
+        Assert.Equal(DeviceFormFactor.LightBar, hinge.Capabilities.FormFactor);
+        Assert.Equal(["static", "breathing", "wave", "rain", "color-cycle"], hinge.Capabilities.SupportedEffects!);
+        Assert.Equal(new EffectParamSupport("none", true, true, false), hinge.Capabilities.EffectParams!["color-cycle"]);
+        Assert.Equal("Hinge Light", hinge.Capabilities.DefaultName);
     }
 
     [Fact]
@@ -201,6 +252,44 @@ public sealed class IteAuxDriverTests
 
         Assert.True(device.ApplyNativeEffect(NativeEffectRequest.Off));
         Assert.Equal(OffLogo, Assert.Single(hid.SetReports));
+    }
+
+    [Fact]
+    public void Device_HingeSendsWakeBeforeColorAndEffectReports()
+    {
+        var hid = new FakeHidChannel(Descriptor(0x7000, usage: 0));
+        var channel = new IteAuxChannel(() => hid);
+        using var device = new IteHingeDevice(channel, new DeviceKey("hid:048D:7000:FF02:0:hinge"));
+        channel.Dispose();
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(new NativeEffectRequest("static", "#FF8000", 0.5f, 1f, true)));
+        Assert.Equal(4, hid.SetReports.Count);
+        Assert.Equal(HingeWake, hid.SetReports[0]);
+        Assert.Equal(new byte[] { 0, 20, 1, 1, 255, 128, 0, 0, 0 }, hid.SetReports[1]);
+        Assert.Equal(new byte[] { 0, 8, 33, 1, 5, 100, 1, 0, 0 }, hid.SetReports[2]);
+        Assert.Equal(hid.SetReports[2], hid.SetReports[3]);
+        Assert.All(hid.SetReports, r => Assert.Equal(0, r[8]));
+
+        hid.SetReports.Clear();
+        Assert.True(device.ApplyNativeEffect(NativeEffectRequest.Off));
+        Assert.Equal(OffHinge, Assert.Single(hid.SetReports));
+    }
+
+    [Fact]
+    public void Device_LogoOnHingeSendsWakeBeforeEffectReports()
+    {
+        var hid = new FakeHidChannel(Descriptor(0x7000));
+        var channel = new IteAuxChannel(() => hid);
+        using var device = new IteUsbLogoDevice(channel, new DeviceKey("hid:048D:7000:FF02:0:logo"), lettering: false, wakeBeforeApply: true);
+        channel.Dispose();
+        Assert.True(device.BeginSoftwareStreaming());
+
+        Assert.True(device.ApplyNativeEffect(new NativeEffectRequest("breathing", "#FF0000", 0.5f, 1f, true)));
+        Assert.Equal(3, hid.SetReports.Count);
+        Assert.Equal(HingeWake, hid.SetReports[0]);
+        Assert.Equal(new byte[] { 0, 20, 3, 1, 255, 0, 0, 0, 0 }, hid.SetReports[1]);
+        Assert.Equal(new byte[] { 0, 8, 35, 2, 5, 100, 1, 0, 0 }, hid.SetReports[2]);
     }
 
     [Fact]
@@ -321,7 +410,7 @@ public sealed class IteAuxDriverTests
     }
 
     [Fact]
-    public void DriverEntry_7000Without7001MountsIconLogo()
+    public void DriverEntry_7000Without7001MountsIconLogoAndHinge()
     {
         var descriptor = Descriptor(0x7000, usage: 1);
         var fake = new FakeHidChannel(descriptor);
@@ -329,19 +418,108 @@ public sealed class IteAuxDriverTests
         var devices = new List<ILightingDevice>();
 
         Assert.True(entry.TryOpen(Layout(), devices, out string detail));
-        var device = Assert.Single(devices);
-        Assert.Equal("hid:048D:7000:FF02:0:logo", device.Key.Value);
-        Assert.Equal(["static", "breathing"], device.Capabilities.SupportedEffects!);
+        Assert.Equal(2, devices.Count);
+        Assert.Equal("hid:048D:7000:FF02:0:logo", devices[0].Key.Value);
+        Assert.Equal(IteUsbLogoDevice.Id, devices[0].DriverId);
+        Assert.Equal(["static", "breathing"], devices[0].Capabilities.SupportedEffects!);
+        Assert.Equal("hid:048D:7000:FF02:0:hinge", devices[1].Key.Value);
+        Assert.Equal(IteHingeDevice.Id, devices[1].DriverId);
+        Assert.Equal(["static", "breathing", "wave", "rain", "color-cycle"], devices[1].Capabilities.SupportedEffects!);
         Assert.Contains("图标形", detail);
-        device.Dispose();
+        Assert.Contains("铰链灯", detail);
+        Assert.Contains("experimental", detail);
+        foreach (var device in devices) device.Dispose();
     }
 
     [Fact]
-    public void DriverEntry_7001WithoutBiosProjectDoesNotDecodeCapability()
+    public void DriverEntry_7000LogoAndHingeShareChannelAndSendWake()
+    {
+        var descriptor = Descriptor(0x7000, usage: 1);
+        var fake = new FakeHidChannel(descriptor);
+        int factoryCalls = 0;
+        using var entry = new IteAuxDriverEntry(() => [descriptor], d =>
+        {
+            factoryCalls++;
+            return new IteAuxChannel(() => fake);
+        }, new FakeEc(), TestLeaseProvider());
+        var devices = new List<ILightingDevice>();
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.Equal(1, factoryCalls);
+        Assert.Equal(2, devices.Count);
+
+        Assert.True(devices[0].BeginSoftwareStreaming());
+        Assert.True(((INativeEffectDevice)devices[0]).ApplyNativeEffect(new NativeEffectRequest("breathing", "#FF0000", 0.5f, 1f, true)));
+        Assert.Equal(HingeWake, fake.SetReports[0]);
+        Assert.Equal((byte)35, fake.SetReports[^1][2]);
+
+        fake.SetReports.Clear();
+        Assert.True(devices[1].BeginSoftwareStreaming());
+        Assert.True(((INativeEffectDevice)devices[1]).ApplyNativeEffect(new NativeEffectRequest("wave", "#112233", 0.5f, 1f, true)));
+        Assert.Equal(HingeWake, fake.SetReports[0]);
+        Assert.Equal((byte)33, fake.SetReports[^1][2]);
+        Assert.All(fake.SetReports, r => Assert.Equal(0, r[8]));
+
+        devices[0].Dispose();
+        Assert.False(fake.Disposed);
+        devices[1].Dispose();
+        Assert.True(fake.Disposed);
+    }
+
+    [Fact]
+    public void DriverEntry_7001With7000MountsHingeOnSeparateChannel()
+    {
+        var ec = new FakeEc();
+        ec.Registers[IteBiosProject.Address] = 1; // IDX 表
+        var lightbar = Descriptor(0x7001);
+        var hinge = Descriptor(0x7000, usage: 1);
+        var barFake = new FakeHidChannel(lightbar) { CapabilityByte = 4 }; // IDX：灯带 + 图标形 Logo + 铰链
+        var hingeFake = new FakeHidChannel(hinge);
+        using var entry = new IteAuxDriverEntry(() => [lightbar, hinge],
+            d => new IteAuxChannel(() => d.ProductId == 0x7001 ? barFake : hingeFake),
+            ec, TestLeaseProvider());
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Equal(3, devices.Count);
+        Assert.Equal("hid:048D:7001:FF02:0:lightbar", devices[0].Key.Value);
+        Assert.Equal("hid:048D:7001:FF02:0:logo", devices[1].Key.Value);
+        Assert.Equal("hid:048D:7000:FF02:0:hinge", devices[2].Key.Value);
+        Assert.Contains("experimental", detail);
+
+        Assert.True(devices[2].BeginSoftwareStreaming());
+        Assert.True(((INativeEffectDevice)devices[2]).ApplyNativeEffect(new NativeEffectRequest("breathing", "#FF0000", 0.5f, 1f, true)));
+        Assert.Equal(HingeWake, hingeFake.SetReports[0]);
+        Assert.Equal((byte)33, hingeFake.SetReports[^1][2]);
+        Assert.All(barFake.SetReports, r => Assert.NotEqual((byte)33, r[2]));
+        foreach (var device in devices) device.Dispose();
+    }
+
+    [Fact]
+    public void DriverEntry_CapabilityHingeFalseSkipsHinge()
+    {
+        var ec = new FakeEc();
+        ec.Registers[IteBiosProject.Address] = 1; // IDX 表
+        var lightbar = Descriptor(0x7001);
+        var hinge = Descriptor(0x7000, usage: 1);
+        var barFake = new FakeHidChannel(lightbar) { CapabilityByte = 2 }; // IDX：无灯带 / 无铰链 / 无 Logo
+        var hingeFake = new FakeHidChannel(hinge);
+        using var entry = new IteAuxDriverEntry(() => [lightbar, hinge],
+            d => new IteAuxChannel(() => d.ProductId == 0x7001 ? barFake : hingeFake),
+            ec, TestLeaseProvider());
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.DoesNotContain(devices, d => d.DriverId == IteHingeDevice.Id);
+        Assert.DoesNotContain("铰链灯", detail);
+        foreach (var device in devices) device.Dispose();
+    }
+
+    [Fact]
+    public void DriverEntry_7001WithoutBiosProjectOverlappingCapabilityDoesNotGuessLogo()
     {
         var ec = new FakeEc { FailReads = true };
         var descriptor = Descriptor(0x7001);
-        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 8 };
+        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 4 }; // 两表重叠值：无项目码不乱猜
         using var entry = new IteAuxDriverEntry(() => [descriptor], d => new IteAuxChannel(() => fake), ec, TestLeaseProvider());
         var devices = new List<ILightingDevice>();
 
@@ -349,7 +527,30 @@ public sealed class IteAuxDriverTests
         var device = Assert.Single(devices);
         Assert.Equal(IteLightbarDevice.Id, device.DriverId);
         Assert.DoesNotContain("0xA2=", detail);
+        Assert.DoesNotContain("推断", detail);
         device.Dispose();
+    }
+
+    [Fact]
+    public void DriverEntry_7001WithoutBiosProjectUniqueCapabilityInfersLetteringLogo()
+    {
+        var ec = new FakeEc { FailReads = true };
+        var descriptor = Descriptor(0x7001);
+        var fake = new FakeHidChannel(descriptor) { CapabilityByte = 0x09 }; // 仅 IDA/IDB 表：灯带 + 字母形 Logo
+        using var entry = new IteAuxDriverEntry(() => [descriptor], d => new IteAuxChannel(() => fake), ec, TestLeaseProvider());
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(IteLightbarDevice.Id, devices[0].DriverId);
+        Assert.Equal(IteUsbLogoDevice.Id, devices[1].DriverId);
+        Assert.Equal(
+            ["static", "breathing", "wave", "rain", "color-cycle"],
+            devices[1].Capabilities.SupportedEffects!);
+        Assert.Contains("无项目码按唯一能力位推断", detail);
+        Assert.Contains("0xA2=0x09", detail);
+        Assert.Contains("字母形", detail);
+        foreach (var device in devices) device.Dispose();
     }
 
     [Fact]
@@ -425,6 +626,7 @@ public sealed class IteAuxDriverTests
             "hid:048D:7001:FF02:0:lightbar",
             "hid:048D:7001:FF02:0:logo",
             "hid:048D:7000:FF02:1:logo",
+            "hid:048D:7000:FF02:1:hinge",
         })
         {
             var key = new DeviceKey(value);

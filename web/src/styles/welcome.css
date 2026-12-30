@@ -1,0 +1,296 @@
+/* 首页欢迎屏、编辑式 About 区块与欢迎动画。 */
+/* Home welcome screen (asymmetric TR Logo + hidden editorial About) */
+.welcome-root {
+  position: relative;
+}
+.welcome-hero {
+  position: relative;
+  min-height: 100dvh;
+  padding: calc(var(--bar-height) + 16px) clamp(20px, 5vw, 48px) 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.welcome-grid-inner {
+  width: 100%;
+  max-width: 760px;
+  margin: auto 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(32px, 6vw, 68px);
+}
+.welcome-mark-wrap {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  display: grid;
+  place-items: center;
+  color: var(--accent-strong);
+}
+.welcome-orbits {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.52;
+  pointer-events: none;
+}
+.welcome-logo-settle {
+  position: relative;
+  z-index: 1;
+  transform-origin: center center;
+  animation: logoSettle 1600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.welcome-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.welcome-kicker {
+  margin: 0;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--accent-strong);
+}
+.welcome-title {
+  margin: 0;
+  font-size: clamp(38px, 5vw, 52px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  color: var(--ink);
+}
+.welcome-sub {
+  margin: 0;
+  font-size: var(--text-section);
+  color: var(--muted);
+  max-width: 42ch;
+}
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.welcome-enter {
+  height: 44px;
+  padding: 0 24px;
+}
+.welcome-icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  text-decoration: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+.welcome-icon-link:hover {
+  color: var(--ink);
+  background: var(--surface-subtle);
+  border-color: var(--line-strong);
+}
+.welcome-scroll-btn {
+  flex: none;
+  margin-top: 14px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--subtle);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+}
+.welcome-scroll-btn:hover {
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+.welcome-scroll-btn svg {
+  transition: transform 220ms var(--ease-out);
+}
+
+/* Editorial About below SCROLL */
+.welcome-about {
+  border-top: 1px solid var(--line);
+  padding: 88px clamp(20px, 5vw, 48px) 96px;
+  background: color-mix(in srgb, var(--surface-subtle) 45%, var(--bg));
+}
+.wa-inner {
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+}
+.wa-kicker,
+.wa-label {
+  margin: 0 0 12px;
+  font-size: var(--text-meta);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--accent-strong);
+}
+.wa-title {
+  margin: 0 0 14px;
+  font-size: clamp(24px, 3vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ink);
+  text-wrap: balance;
+}
+.wa-desc {
+  margin: 0;
+  font-size: var(--text-subtitle);
+  line-height: 1.75;
+  color: var(--muted);
+  max-width: 72ch;
+}
+.wa-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 40px 56px;
+}
+.wa-author {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 14px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.wa-author:visited,
+.wa-author:hover,
+.wa-author:active {
+  color: inherit;
+  text-decoration: none;
+}
+.wa-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  display: grid;
+  place-items: center;
+  font-size: var(--text-section);
+  font-weight: 700;
+  flex: none;
+  overflow: hidden;
+}
+.wa-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wa-author-name {
+  font-size: var(--text-subtitle);
+  font-weight: 700;
+  color: var(--ink);
+  transition: color 150ms var(--ease-out);
+}
+.wa-author:hover .wa-author-name,
+.wa-author:focus-visible .wa-author-name {
+  color: var(--accent-strong);
+}
+.wa-author:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 4px;
+  border-radius: var(--radius-pill);
+}
+.wa-author-sub {
+  font-size: var(--text-body);
+  color: var(--muted);
+}
+.wa-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+.wa-credits {
+  margin: 0;
+  font-size: var(--text-subtitle);
+  line-height: 1.7;
+  color: var(--muted);
+}
+.wa-oss-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+.ref-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ref-group-label {
+  margin: 0;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.ref-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ref-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 12px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  text-decoration: none;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+.ref-item:hover {
+  border-color: color-mix(in srgb, var(--accent-strong) 45%, var(--line));
+  background: var(--surface-subtle);
+}
+.ref-name {
+  color: var(--ink);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.wa-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+
+.tr-logo { display: block; flex: none; }
+.tr-inset-bottom { fill: color-mix(in srgb, var(--accent-strong) 68%, var(--muted)); }
+
+@keyframes logoSettle {
+  0% { opacity: 0; transform: scale(0.84); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.welcome-orbits {
+  transform-origin: center center;
+  animation: orbitsEnter 2000ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes orbitsEnter {
+  0% { opacity: 0; transform: scale(0.88) rotate(-24deg); }
+  100% { opacity: 0.52; transform: scale(1) rotate(0deg); }
+}

@@ -9,15 +9,17 @@
     canonicalZoneLabel,
     filterSchemaForCap,
     fmtNum,
-    fwPresetName,
+    fwPresetLabel,
     isCustomPaintLayer,
     isSimplifiedCaps,
     paramVisible,
     pctFill,
+    visibleZonesOf,
   } from '../lib/meta';
   import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
+  import type { FirmwarePresetOptions } from '../lib/api';
   import { store } from '../lib/store.svelte';
-  import type { ParamDef } from '../lib/types';
+  import type { ParamDef, RgbColor } from '../lib/types';
 
   let newZoneName = $state('');
   let selectionOpen = $state(false);
@@ -29,20 +31,30 @@
   const primary = $derived(store.primary);
   const layer = $derived(store.selectedLayer);
   const isNative = $derived(store.isNativeEffectDevice(dev));
-  const fwMode = $derived(store.global.outputMode === 'firmware');
+  const isFirmware = $derived(!!dev && dev.controlSource === 'Firmware' && store.lifecycle === 'Active');
   const fwPresets = $derived(store.firmware?.presets ?? []);
   const fwPreset = $derived(fwPresets.find((p) => p.id === store.firmware?.activePreset) ?? null);
-  const fwTuning = $derived(store.firmwareTuning);
-  const showFirmwareCard = $derived(fwMode && fwPresets.length > 0);
-  const fwHasTuning = $derived(!!fwTuning && (fwTuning.brightnessSupported || fwTuning.speedSupported || fwTuning.colorSupported || fwTuning.mixSupported));
+  const fwParams = $derived(store.firmware?.currentParams ?? null);
+  const showFirmwareCard = $derived(isFirmware && fwPresets.length > 0);
+  const FW_SPEED_LEVELS = [2, 5, 8, 10] as const;
+  const fwBriSupported = $derived(!!fwPreset && (fwPreset.hasSpeed || fwPreset.editableColor));
+  const fwSpdSupported = $derived(!!fwPreset && fwPreset.hasSpeed);
+  const fwColorSupported = $derived(!!fwPreset && fwPreset.editableColor);
+  const fwMixSupported = $derived(fwColorSupported);
+  const fwHasTuning = $derived(fwBriSupported || fwSpdSupported || fwColorSupported || fwMixSupported);
   let fwBriDraft = $state<number | null>(null);
   let fwSpdDraft = $state<number | null>(null);
   let fwColorDraft = $state<string | null>(null);
+  let fwMixDraft = $state<boolean | null>(null);
   let fwColorTimer: ReturnType<typeof setTimeout> | undefined;
   let fwBusy = $state(false);
-  $effect(() => { fwBriDraft = fwTuning?.brightness ?? null; });
-  $effect(() => { fwSpdDraft = fwTuning?.speed ?? null; });
-  $effect(() => { fwColorDraft = fwTuning?.color ?? null; });
+  $effect(() => { fwBriDraft = fwParams?.brightness ?? null; });
+  $effect(() => {
+    const speed = fwParams?.speed;
+    fwSpdDraft = typeof speed === 'number' ? Math.max(1, Math.min(4, Math.floor((speed + 2) / 3))) : null;
+  });
+  $effect(() => { fwColorDraft = fwParams?.colors?.[0] ? rgbHex(fwParams.colors[0]) : null; });
+  $effect(() => { fwMixDraft = fwParams?.mix ?? null; });
   $effect(() => () => { if (fwColorTimer) clearTimeout(fwColorTimer); });
   const activeFxSupport = $derived(layer ? caps?.effectParams?.[layer.fxId] : undefined);
   const nativeColor = $derived(String(layer?.params?.['color'] ?? '#ffffff'));
@@ -66,14 +78,7 @@
   const showPaintTools = $derived(store.canEditActive && !!dev && dev.capabilities.formFactor === 'Keyboard' && isCustomPaintLayer(layer));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
-  const visibleZones = $derived(
-    (store.layout?.zones || []).filter((z) => {
-      if (z.id === 3 || z.name === 'numpad' || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad') {
-        return store.keys.some((k) => k.zone === z.id);
-      }
-      return true;
-    })
-  );
+  const visibleZones = $derived(visibleZonesOf(store.layout?.zones, store.keys));
   const selectedCount = $derived(
     !layer ? 0 : layer.mask === null ? totalKeys : layer.mask.size
   );
@@ -147,15 +152,26 @@
     layer.params[key] = value;
   }
 
+  function rgbHex(c: RgbColor): string {
+    const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
+  }
+
   async function commitFwTuning(patch: { brightness?: number; speed?: number; color?: string; mix?: boolean }) {
-    if (fwBusy || linked) return;
+    if (fwBusy || linked || !fwPreset) return;
     fwBusy = true;
-    const err = await store.setFirmwareTuning(patch);
+    const options: FirmwarePresetOptions = {};
+    if (patch.brightness !== undefined) options.brightness = Math.max(0, Math.min(100, Math.round(patch.brightness)));
+    if (patch.speed !== undefined) options.speed = FW_SPEED_LEVELS[Math.max(1, Math.min(4, patch.speed)) - 1];
+    if (patch.color !== undefined) options.colors = [patch.color];
+    if (patch.mix !== undefined) options.mix = patch.mix;
+    const err = await store.switchFirmwarePreset(fwPreset.id, false, options);
     fwBusy = false;
     if (err) {
       fwBriDraft = null;
       fwSpdDraft = null;
       fwColorDraft = null;
+      fwMixDraft = null;
     }
   }
 
@@ -206,6 +222,16 @@
 
 <div class="card inspector">
   {#if dev}
+    {#if store.lifecycle === 'Idle'}
+      <div class="insp-empty">{store.t('idleModeTitle')}</div>
+    {:else if isFirmware && fwPresets.length === 0}
+      <div class="insp-body">
+        <div class="insp-head">
+          <h3 class="insp-title">{store.t('firmwareMode')}</h3>
+        </div>
+        <p class="set-note">{store.t('fwInspectorHint')}</p>
+      </div>
+    {:else}
     {#if linked && primary}
       <div class="insp-follow-note">
         <span class="insp-follow-text">{store.t('inspFollowHint')}</span>
@@ -217,16 +243,16 @@
       <div class="insp-body" class:insp-readonly={linked}>
         <div class="insp-head">
           <div>
-            <h3 class="insp-title">{fwPreset ? fwPresetName(fwPreset, store.lang) : store.t('firmwareMode')}</h3>
+            <h3 class="insp-title">{fwPreset ? fwPresetLabel(fwPreset, store.lang) : store.t('firmwareMode')}</h3>
             {#if fwPreset}<p class="insp-sub">{store.t('fwBuiltInPrefix')}{fwPreset.id}</p>{/if}
           </div>
         </div>
         {#if !fwPreset}
           <p class="insp-empty">{store.t('firmwareNativeDesc')}</p>
-        {:else if fwHasTuning && fwTuning}
+        {:else if fwHasTuning}
           <section class="insp-sec span-full">
             <h4>{store.t('secMotion')}</h4>
-            {#if fwTuning.brightnessSupported}
+            {#if fwBriSupported}
               <div class="insp-row">
                 <span class="insp-label">{store.t('fwBrightness')}</span>
                 <div class="slider-wrap">
@@ -234,57 +260,57 @@
                     type="range"
                     class="md-slider"
                     min="0"
-                    max={fwTuning.brightnessMax}
-                    step="1"
-                    value={fwBriDraft ?? fwTuning.brightness}
+                    max="100"
+                    step="25"
+                    value={fwBriDraft ?? fwParams?.brightness ?? 100}
                     disabled={linked}
-                    style={pctFill(fwBriDraft ?? fwTuning.brightness, 0, Math.max(1, fwTuning.brightnessMax))}
+                    style={pctFill(fwBriDraft ?? fwParams?.brightness ?? 100, 0, 100)}
                     aria-label={store.t('fwBrightness')}
                     oninput={(e) => { fwBriDraft = Number((e.currentTarget as HTMLInputElement).value); }}
                     onchange={(e) => { const v = Number((e.currentTarget as HTMLInputElement).value); fwBriDraft = v; void commitFwTuning({ brightness: v }); }}
                   />
-                  <span class="slider-val">{Math.round(((fwBriDraft ?? fwTuning.brightness) / Math.max(1, fwTuning.brightnessMax)) * 100)}%</span>
+                  <span class="slider-val">{Math.round(fwBriDraft ?? fwParams?.brightness ?? 100)}%</span>
                 </div>
               </div>
             {/if}
-            {#if fwTuning.speedSupported}
+            {#if fwSpdSupported}
               <div class="insp-row">
                 <span class="insp-label">{store.t('fwSpeed')}</span>
                 <div class="slider-wrap">
                   <input
                     type="range"
                     class="md-slider"
-                    min="0"
-                    max={fwTuning.speedMax}
+                    min="1"
+                    max="4"
                     step="1"
-                    value={fwSpdDraft ?? fwTuning.speed}
+                    value={fwSpdDraft ?? 1}
                     disabled={linked}
-                    style={pctFill(fwSpdDraft ?? fwTuning.speed, 0, Math.max(1, fwTuning.speedMax))}
+                    style={pctFill((fwSpdDraft ?? 1) - 1, 0, 3)}
                     aria-label={store.t('fwSpeed')}
                     oninput={(e) => { fwSpdDraft = Number((e.currentTarget as HTMLInputElement).value); }}
                     onchange={(e) => { const v = Number((e.currentTarget as HTMLInputElement).value); fwSpdDraft = v; void commitFwTuning({ speed: v }); }}
                   />
-                  <span class="slider-val">{(fwSpdDraft ?? fwTuning.speed) + 1}/{fwTuning.speedMax + 1}</span>
+                  <span class="slider-val">{fwSpdDraft ?? 1}/4</span>
                 </div>
               </div>
             {/if}
           </section>
-          {#if fwTuning.colorSupported || fwTuning.mixSupported}
+          {#if fwColorSupported || fwMixSupported}
             <section class="insp-sec span-full">
               <h4>{store.t('secColor')}</h4>
-              {#if fwTuning.colorSupported}
+              {#if fwColorSupported}
                 <div class="insp-row">
                   <span class="insp-label">{store.t('fwColor')}</span>
                   <div class="insp-control">
                     <ColorField
-                      value={fwColorDraft ?? fwTuning.color ?? '#ffffff'}
+                      value={fwColorDraft ?? (fwParams?.colors?.[0] ? rgbHex(fwParams.colors[0]) : '#ffffff')}
                       label={store.t('fwColor')}
                       onchange={onFwColorChange}
                     />
                   </div>
                 </div>
               {/if}
-              {#if fwTuning.mixSupported}
+              {#if fwMixSupported}
                 <div class="insp-row">
                   <span class="insp-label">{store.t('fwMix')}</span>
                   <div class="insp-control">
@@ -292,10 +318,10 @@
                       type="button"
                       class="md-switch"
                       role="switch"
-                      aria-checked={!!fwTuning.mix}
+                      aria-checked={!!(fwMixDraft ?? fwParams?.mix)}
                       aria-label={store.t('fwMix')}
                       disabled={linked}
-                      onclick={() => void commitFwTuning({ mix: !fwTuning.mix })}
+                      onclick={() => { const next = !(fwMixDraft ?? fwParams?.mix); fwMixDraft = next; void commitFwTuning({ mix: next }); }}
                     ></button>
                   </div>
                 </div>
@@ -544,6 +570,7 @@
           </div>
         </div>
       </details>
+    {/if}
     {/if}
   {:else}
     <div class="insp-empty">{store.t('loading')}</div>

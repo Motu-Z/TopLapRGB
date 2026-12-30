@@ -71,7 +71,7 @@ internal sealed class RkWirelessTransport : IRkTransport
 
     /// <summary>
     /// 逐包写入并等待同命令、同序号 ACK。2.4G 接收器对多包流水线会触发 RF 重传风暴（实测多包连发反而到秒级），
-    /// 逐包流控时每包约 10 ms，27 包整帧约 0.3 s；盲等官方 15 ms / 旧实现 25 ms 是此前的帧率瓶颈。
+    /// 逐包流控时每包约 10 ms，27 包整帧约 0.3 s；此前固定盲等 15 ms / 25 ms 是帧率瓶颈。
     /// </summary>
     private bool WriteBlock(byte command, byte block, ReadOnlySpan<byte> payload, int delayMs)
     {

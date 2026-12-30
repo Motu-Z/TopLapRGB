@@ -126,6 +126,7 @@ internal interface ILoopbackCaptureDevice : IDisposable
 internal interface ILoopbackCaptureFactory : IDisposable
 {
     string GetDefaultDeviceId();
+    LoopbackAudioFormat ReadDefaultFormat();
     ILoopbackCaptureDevice CreateDefault();
 }
 
@@ -146,6 +147,35 @@ internal sealed unsafe class WasapiLoopbackCaptureFactory : ILoopbackCaptureFact
         }
         finally
         {
+            if (device != null) device->Release();
+            if (enumerator != null) enumerator->Release();
+        }
+    }
+
+    // 只读取默认输出设备的混音格式，不创建环回客户端也不调用 Initialize。
+    public LoopbackAudioFormat ReadDefaultFormat()
+    {
+        IMMDeviceEnumerator* enumerator = null;
+        IMMDevice* device = null;
+        IAudioClient* audioClient = null;
+        WAVEFORMATEX* mixFormat = null;
+        try
+        {
+            CreateEnumerator(&enumerator);
+            enumerator->GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eMultimedia, &device);
+            if (device == null) throw new InvalidOperationException("未找到默认音频输出设备");
+            Guid audioClientIid = typeof(IAudioClient).GUID;
+            void* rawClient = null;
+            device->Activate(&audioClientIid, CLSCTX.CLSCTX_ALL, null, &rawClient);
+            if (rawClient == null) throw new InvalidOperationException("激活音频客户端返回空接口");
+            audioClient = (IAudioClient*)rawClient;
+            audioClient->GetMixFormat(&mixFormat);
+            return WasapiLoopbackCaptureDevice.ReadFormat(mixFormat);
+        }
+        finally
+        {
+            if (mixFormat != null) PInvoke.CoTaskMemFree(mixFormat);
+            if (audioClient != null) audioClient->Release();
             if (device != null) device->Release();
             if (enumerator != null) enumerator->Release();
         }
@@ -265,7 +295,7 @@ internal sealed unsafe class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevic
         }
     }
 
-    private static LoopbackAudioFormat ReadFormat(WAVEFORMATEX* format)
+    internal static LoopbackAudioFormat ReadFormat(WAVEFORMATEX* format)
     {
         if (format == null) throw new InvalidOperationException("混音格式为空");
         int sampleRate = (int)format->nSamplesPerSec;
@@ -432,12 +462,16 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
     private readonly ILoopbackCaptureFactory _factory;
     private readonly int _deviceCheckIntervalMs;
     private readonly object _sync = new(); // 频段缓冲交换
-    private readonly object _captureGate = new(); // capture 生命周期与设备检测（回调线程不获取）
+    private readonly object _captureGate = new(); // capture 生命周期、目标状态与后台 worker 调度（回调线程不获取）
     private readonly float[] _ring = new float[SpectrumAnalyzer.FftSize];
     private readonly float[] _linear = new float[SpectrumAnalyzer.FftSize];
     private readonly float[][] _bandBuffers = [new float[SpectrumAnalyzer.BandCount], new float[SpectrumAnalyzer.BandCount]];
     private ILoopbackCaptureDevice? _capture;
     private string _deviceId = "";
+    private long _generation;
+    private bool _wanted;
+    private bool _checkDevice;
+    private Thread? _worker;
     private int _ringWrite;
     private int _ringCount;
     private int _front = 1;
@@ -453,13 +487,13 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
     {
         _factory = factory;
         _deviceCheckIntervalMs = deviceCheckIntervalMs;
-        if (capture != null) AttachCaptureLocked(capture);
+        if (capture != null) AttachCaptureLocked(capture, started: false);
     }
 
     public int BandCount => SpectrumAnalyzer.BandCount;
     public bool IsRecording => _recording;
 
-    // 启动时只验证默认输出设备与混音格式，不保留采集客户端也不启动采集线程。
+    // 启动时只验证默认输出设备与混音格式，不创建采集客户端也不启动采集线程。
     public static bool TryCreate(out WasapiLoopbackAudioSource? source, out string? error)
     {
         source = null;
@@ -468,15 +502,12 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         try
         {
             factory = new WasapiLoopbackCaptureFactory();
-            using (var probe = factory.CreateDefault())
+            var format = factory.ReadDefaultFormat();
+            if (!IsSupportedFormat(format))
             {
-                var format = probe.Format;
-                if (!IsSupportedFormat(format))
-                {
-                    error = $"不支持的环回采样格式：{format}";
-                    factory.Dispose();
-                    return false;
-                }
+                error = $"不支持的环回采样格式：{format}";
+                factory.Dispose();
+                return false;
             }
             source = new WasapiLoopbackAudioSource(factory, null, DeviceCheckIntervalMs);
             factory = null;
@@ -494,23 +525,25 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         (format.IsFloat && format.BitsPerSample == 32 || !format.IsFloat && format.BitsPerSample == 16)
         && format.Channels > 0 && format.SampleRate > 0;
 
+    // 只更新目标状态并唤醒后台 worker，创建与 Start 都不在调用线程上执行。
     public void StartRecording()
     {
         lock (_captureGate)
         {
-            if (_disposed || _recording) return;
+            if (_disposed || _wanted) return;
+            _wanted = true;
+            _generation++;
             _nextDeviceCheckMs = Environment.TickCount64 + _deviceCheckIntervalMs;
-            string? defaultId = null;
-            try { defaultId = _factory.GetDefaultDeviceId(); }
-            catch { }
-            if (_capture == null || (defaultId != null && defaultId != _deviceId))
+            if (_worker == null)
             {
-                RebuildCaptureLocked();
-                return;
+                _worker = new Thread(WorkerLoop)
+                {
+                    IsBackground = true,
+                    Name = "WasapiLoopbackAudioSource",
+                };
+                _worker.Start();
             }
-            _recording = true;
-            try { _capture.StartRecording(); }
-            catch { _recording = false; }
+            Monitor.PulseAll(_captureGate);
         }
     }
 
@@ -519,13 +552,17 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         lock (_captureGate)
         {
             if (_disposed) return;
+            _wanted = false;
+            _generation++;
+            _checkDevice = false;
             DetachCaptureLocked();
+            Monitor.PulseAll(_captureGate);
         }
     }
 
     public void ReadSpectrum(Span<float> bands)
     {
-        CheckDeviceChange();
+        RequestDeviceCheck();
         lock (_sync)
         {
             var front = _bandBuffers[_front];
@@ -535,49 +572,134 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         }
     }
 
-    private void CheckDeviceChange()
+    // 渲染线程只负责按间隔通知后台检查默认设备，不做 COM 调用。
+    private void RequestDeviceCheck()
     {
         if (_disposed || !_recording) return;
+        long now = Environment.TickCount64;
+        if (now < Volatile.Read(ref _nextDeviceCheckMs)) return;
         lock (_captureGate)
         {
-            if (_disposed || !_recording) return;
-            long now = Environment.TickCount64;
+            if (_disposed || !_recording || _checkDevice) return;
             if (now < _nextDeviceCheckMs) return;
             _nextDeviceCheckMs = now + _deviceCheckIntervalMs;
-            string currentId;
-            try { currentId = _factory.GetDefaultDeviceId(); }
-            catch { return; }
-            if (currentId == _deviceId) return;
-            RebuildCaptureLocked();
+            _checkDevice = true;
+            Monitor.PulseAll(_captureGate);
         }
     }
 
-    private void RebuildCaptureLocked()
+    private void WorkerLoop()
     {
-        DetachCaptureLocked();
-        ILoopbackCaptureDevice? next = null;
-        try
+        while (true)
         {
-            next = _factory.CreateDefault();
-            if (!IsSupportedFormat(next.Format))
+            bool checkDevice;
+            long generation;
+            lock (_captureGate)
             {
-                next.Dispose();
+                while (!_disposed && !(_wanted && (!_recording || _checkDevice)))
+                    Monitor.Wait(_captureGate);
+                if (_disposed) break;
+                checkDevice = _recording && _checkDevice;
+                _checkDevice = false;
+                generation = _generation;
+            }
+
+            if (checkDevice)
+            {
+                string? currentId = null;
+                try { currentId = _factory.GetDefaultDeviceId(); }
+                catch { }
+                if (currentId == null) continue;
+                ILoopbackCaptureDevice? old = null;
+                lock (_captureGate)
+                {
+                    if (_disposed || !_wanted || !_recording) continue;
+                    if (currentId == _deviceId) continue;
+                    old = _capture;
+                    _capture = null;
+                    _recording = false;
+                    _deviceId = "";
+                    _generation++;
+                    generation = _generation;
+                }
+                DiscardCapture(old);
+                ResetBuffers();
+                continue;
+            }
+
+            ILoopbackCaptureDevice? candidate = null;
+            lock (_captureGate)
+            {
+                if (_disposed || !_wanted || _recording || _generation != generation) continue;
+                if (_capture != null)
+                {
+                    candidate = _capture;
+                    _capture = null;
+                    _deviceId = "";
+                }
+            }
+            StartCandidate(candidate, generation);
+        }
+        _factory.Dispose();
+    }
+
+    private void StartCandidate(ILoopbackCaptureDevice? candidate, long generation)
+    {
+        string? defaultId = null;
+        try { defaultId = _factory.GetDefaultDeviceId(); }
+        catch { }
+
+        if (candidate != null && defaultId != null && defaultId != candidate.DeviceId)
+        {
+            DiscardCapture(candidate);
+            candidate = null;
+        }
+        if (candidate == null)
+        {
+            try { candidate = _factory.CreateDefault(); }
+            catch
+            {
+                MarkStartFailed(generation);
                 return;
             }
-            AttachCaptureLocked(next);
-            next = null;
-            var capture = _capture!;
-            _recording = true;
-            try { capture.StartRecording(); }
-            catch { _recording = false; }
         }
+        if (!IsSupportedFormat(candidate.Format))
+        {
+            DiscardCapture(candidate);
+            MarkStartFailed(generation);
+            return;
+        }
+
+        candidate.DataAvailable -= OnDataAvailable;
+        try { candidate.StartRecording(); }
         catch
         {
-            next?.Dispose();
+            DiscardCapture(candidate);
+            MarkStartFailed(generation);
+            return;
+        }
+
+        bool attached = false;
+        lock (_captureGate)
+        {
+            if (!_disposed && _wanted && _generation == generation && _capture == null)
+            {
+                AttachCaptureLocked(candidate, started: true);
+                attached = true;
+            }
+        }
+        if (!attached) DiscardCapture(candidate);
+    }
+
+    private void MarkStartFailed(long generation)
+    {
+        lock (_captureGate)
+        {
+            if (_generation == generation && !_disposed) _wanted = false;
         }
     }
 
-    private void AttachCaptureLocked(ILoopbackCaptureDevice capture)
+    private void AttachCaptureLocked(ILoopbackCaptureDevice capture, bool started)
     {
         var format = capture.Format;
         _capture = capture;
@@ -586,8 +708,9 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         _channels = format.Channels;
         _isFloat = format.IsFloat && format.BitsPerSample == 32;
         _bytesPerSample = format.BitsPerSample / 8;
-        ResetBuffersLocked();
+        ResetBuffers();
         capture.DataAvailable += OnDataAvailable;
+        if (started) _recording = true;
     }
 
     private void DetachCaptureLocked()
@@ -595,18 +718,22 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
         _recording = false;
         var capture = _capture;
         _capture = null;
-        if (capture != null)
-        {
-            capture.DataAvailable -= OnDataAvailable;
-            try { capture.StopRecording(); }
-            catch { }
-            try { capture.Dispose(); }
-            catch { }
-        }
-        ResetBuffersLocked();
+        _deviceId = "";
+        DiscardCapture(capture);
+        ResetBuffers();
     }
 
-    private void ResetBuffersLocked()
+    private void DiscardCapture(ILoopbackCaptureDevice? capture)
+    {
+        if (capture == null) return;
+        capture.DataAvailable -= OnDataAvailable;
+        try { capture.StopRecording(); }
+        catch { }
+        try { capture.Dispose(); }
+        catch { }
+    }
+
+    private void ResetBuffers()
     {
         lock (_sync)
         {
@@ -659,12 +786,25 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
 
     public void Dispose()
     {
+        ILoopbackCaptureDevice? capture;
+        bool disposeFactory;
         lock (_captureGate)
         {
             if (_disposed) return;
             _disposed = true;
-            DetachCaptureLocked();
-            _factory.Dispose();
+            _wanted = false;
+            _checkDevice = false;
+            _generation++;
+            capture = _capture;
+            _capture = null;
+            _recording = false;
+            _deviceId = "";
+            // worker 仍在创建/启动候选 capture 时由它退出前释放 factory，避免 use-after-dispose。
+            disposeFactory = _worker == null;
+            Monitor.PulseAll(_captureGate);
         }
+        DiscardCapture(capture);
+        ResetBuffers();
+        if (disposeFactory) _factory.Dispose();
     }
 }

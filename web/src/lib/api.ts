@@ -84,32 +84,28 @@ export async function releaseAll(): Promise<void> {
   if (!res.ok) throw new Error('HTTP ' + res.status);
 }
 
-export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string): Promise<void> {
+export interface FirmwarePresetOptions {
+  brightness?: number;
+  speed?: number;
+  direction?: number;
+  colors?: string[];
+  mix?: boolean;
+}
+
+export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string, options?: FirmwarePresetOptions): Promise<void> {
   const res = await fetch('/api/firmware/preset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ presetId, persist, deviceKey }),
+    body: JSON.stringify({ presetId, persist, deviceKey, ...options }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
-export async function postFirmwareSave(persist: boolean, deviceKey?: string): Promise<void> {
+export async function postFirmwareSave(persist: boolean, deviceKey?: string, keyColors?: string[]): Promise<void> {
   const res = await fetch('/api/firmware/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ persist, deviceKey }),
-  });
-  if (!res.ok) throw new Error(await errorMessage(res));
-}
-
-export async function postFirmwareTuning(
-  patch: { brightness?: number; speed?: number; color?: string; mix?: boolean },
-  deviceKey?: string,
-): Promise<void> {
-  const res = await fetch('/api/firmware/tuning', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ ...patch, deviceKey }),
+    body: JSON.stringify(keyColors ? { persist, deviceKey, keyColors } : { persist, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }
@@ -137,6 +133,35 @@ export async function postHotkeys(config: HotkeyConfig): Promise<HotkeyConfig> {
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<HotkeyConfig>;
+}
+
+export async function openLogDirectory(): Promise<void> {
+  const res = await fetch('/api/logs/open', {
+    method: 'POST',
+    headers: { 'X-Token': token },
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
+export interface StartupState {
+  supported: boolean;
+  enabled: boolean;
+}
+
+export async function fetchStartupState(): Promise<StartupState> {
+  const res = await fetch('/api/startup', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<StartupState>;
+}
+
+export async function setStartupEnabled(enabled: boolean): Promise<StartupState> {
+  const res = await fetch('/api/startup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<StartupState>;
 }
 
 export async function startCalibration(mode: CalibrationMode, deviceKey?: string): Promise<CalibrationEvent> {

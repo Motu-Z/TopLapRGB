@@ -1,6 +1,6 @@
-# TopLapRGB
-
 <div align="center">
+
+# TopLapRGB
 
 <a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB"></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
@@ -23,7 +23,7 @@
 
 ## 开始
 
-目前仅支持 Windows x64，仍处于早期阶段。已接入同方系部分笔记本键盘、标准 HID LampArray、Logo / 灯带附属灯、LANGTU T98 与 RK R98 RGB 2.0 外接键盘；全部设备为实验性支持，具体标识、DMI 匹配与验证范围详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
+目前仅支持 Windows x64，仍处于早期阶段。已接入同方系部分笔记本键盘、标准 HID LampArray、Logo / 灯带附属灯、LANGTU T98 与 RK R98 RGB 2.0 外接键盘；其中同方逐键 HID 键盘、`0x1A` EC Logo 与 `048D:7001` ITE 灯带 / Logo 已真机确认可用，其余设备为实验性支持，具体标识、DMI 匹配与验证范围详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
 
 从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载所需内容：
 
@@ -33,13 +33,12 @@
 ## 文档
 
 - 支持与兼容状态：[`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- 已知限制与后续规划：[`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)
 - 适配新设备：[`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
 - 键盘布局规范：[`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
 - 集成到其他宿主：[`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
 - 架构说明：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - 第三方声明：[`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- 参与贡献：[`CONTRIBUTING.md`](CONTRIBUTING.md)
+- 参与贡献：[`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
 - 更新日志：[`CHANGELOG.md`](CHANGELOG.md)
 
 ## 反馈
@@ -58,4 +57,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 本项目以 [`Apache-2.0`](LICENSE) 许可证发布，对其他项目的引用详见 [`NOTICE`](NOTICE)。
 
-另附独立的[社区承诺](COMMITMENT.md)，仅表达社区立场，不修改、不限制上述授权条款。
+另附独立的[社区承诺](docs/COMMITMENT.md)，仅表达社区立场，不修改、不限制上述授权条款。

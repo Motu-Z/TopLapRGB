@@ -69,19 +69,28 @@ public enum HwCapability
     PerKey,
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter<AppLifecycle>))]
+public enum AppLifecycle
+{
+    Active,
+    Idle,
+}
+
+/// <summary>单设备控制源：Software 逐帧软件输出，Firmware 固件预设，Native 原厂效果直控。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<DeviceControlSource>))]
+public enum DeviceControlSource
+{
+    Software,
+    Firmware,
+    Native,
+}
+
 [JsonConverter(typeof(JsonStringEnumConverter<RunMode>))]
 public enum RunMode
 {
     ActiveSoftware,
     FirmwareNative,
     Idle,
-}
-
-[JsonConverter(typeof(JsonStringEnumConverter<IdleBehavior>))]
-public enum IdleBehavior
-{
-    Blackout,
-    HandBack,
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<PowerEnv>))]

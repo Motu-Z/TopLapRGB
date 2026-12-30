@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Rk;
 
-/// <summary>布局键 id → R98 RGB 2.0 灯位编号（KB.ini 的 Led 列，0..112）。</summary>
+/// <summary>布局键 id → R98 RGB 2.0 灯位编号（0..112）。</summary>
 public static class RkKeyMap
 {
     private static readonly (string Id, int LedSlot)[] Entries =

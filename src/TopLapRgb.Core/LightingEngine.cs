@@ -28,16 +28,23 @@ public sealed class LightingEngine
     private readonly ITelemetryProvider? _telemetry;
     private List<CompiledLayer> _layers = new();
 
+    private const int DcPowerSaveDefaultMaxFps = 8;
+    private const float DcPowerSaveDefaultBrightnessCap = 0.3f;
+    private const float DcPowerSaveDefaultSpeedScale = 0.8f;
+    private const int DefaultEcoIdleMaxFps = 8;
+    private const float DefaultEcoIdleBrightnessCap = 0.3f;
+    private const float DefaultEcoIdleSpeedScale = 0.8f;
+
     private float _brightness = 1f;
     private int _targetFps = 15;
     private float _globalSpeed = 1f;
     private int _idleTimeout;
     private int _idleFadeSeconds;
     private int _wakeFadeSeconds;
-    private string _idleAction = LightingOptions.IdleActionOff;
-    private int _ecoMaxFps = 12;
-    private float _ecoCap = 0.35f;
-    private float _ecoSpeed = 0.5f;
+    private string _idleAction = LightingOptions.IdleActionEco;
+    private int _ecoMaxFps = DefaultEcoIdleMaxFps;
+    private float _ecoBrightnessCap = DefaultEcoIdleBrightnessCap;
+    private float _ecoSpeedScale = DefaultEcoIdleSpeedScale;
     private double _wakeStartTime = double.NaN;
     private double _wakeFrom;
     private double _ecoFadeStart = double.NaN;
@@ -46,10 +53,10 @@ public sealed class LightingEngine
     private HwCapability _hwCap = HwCapability.PerKey;
     private RunMode _runMode = RunMode.ActiveSoftware;
     private PowerEnv _powerEnv = PowerEnv.AC;
-    private DcPolicy _dcPolicy = DcPolicy.Normal;
-    private int _dcMaxFps = 12;
-    private float _dcCap = 0.5f;
-    private float _dcSpeed = 0.7f;
+    private DcPolicy _dcPolicy = DcPolicy.PowerSave;
+    private int _dcMaxFps = DcPowerSaveDefaultMaxFps;
+    private float _dcBrightnessCap = DcPowerSaveDefaultBrightnessCap;
+    private float _dcSpeedScale = DcPowerSaveDefaultSpeedScale;
 
     private double _lastTime;
     private double _worldTime;
@@ -73,7 +80,7 @@ public sealed class LightingEngine
     public double WorldTime => _worldTime;
     public bool AudioConsumersActive { get; private set; }
     public bool ScreenConsumersActive { get; private set; }
-    /// <summary>实时联动灯效（音频律动 / 屏幕同步）生效时不受待机节能压低帧率、亮度与速度。</summary>
+    /// <summary>实时联动灯效（音频律动 / 屏幕同步）生效时不受省电压低帧率、亮度与速度。</summary>
     public bool RealtimeConsumersActive { get; private set; }
 
     public int EffectiveFps => EffectiveFpsAt(_lastTime);
@@ -92,7 +99,7 @@ public sealed class LightingEngine
         get
         {
             bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
-            return save ? MathF.Min(_brightness, _dcCap) : _brightness;
+            return save ? MathF.Min(_brightness, _dcBrightnessCap) : _brightness;
         }
     }
 
@@ -101,7 +108,7 @@ public sealed class LightingEngine
         get
         {
             bool save = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.PowerSave;
-            return save ? MathF.Min(_globalSpeed, _dcSpeed) : _globalSpeed;
+            return save ? MathF.Min(_globalSpeed, _dcSpeedScale) : _globalSpeed;
         }
     }
 
@@ -114,17 +121,17 @@ public sealed class LightingEngine
         _idleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         _wakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
         _idleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
-        _ecoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 12 : state.IdleEcoMaxFps, 1, 30);
-        _ecoCap = (float)Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
-        _ecoSpeed = (float)Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
+        _ecoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? DefaultEcoIdleMaxFps : state.IdleEcoMaxFps, 1, 30);
+        _ecoBrightnessCap = (float)Math.Clamp(double.IsFinite(state.IdleEcoBrightnessCap) ? state.IdleEcoBrightnessCap : DefaultEcoIdleBrightnessCap, 0.05, 1.0);
+        _ecoSpeedScale = (float)Math.Clamp(double.IsFinite(state.IdleEcoSpeedScale) ? state.IdleEcoSpeedScale : DefaultEcoIdleSpeedScale, 0.2, 1.5);
         if (_wakeFadeSeconds <= 0) _wakeStartTime = double.NaN;
         _hwCap = state.HwCap;
         _runMode = state.RunMode;
         _powerEnv = state.PowerEnv;
         _dcPolicy = state.DcPolicy;
-        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 12 : state.DcMaxFps, 1, 30);
-        _dcCap = (float)Math.Clamp(state.DcBrightnessCap, 0, 1);
-        _dcSpeed = (float)Math.Clamp(state.DcSpeedScale, Fx.SpeedMin, Fx.SpeedMax);
+        _dcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? DcPowerSaveDefaultMaxFps : state.DcMaxFps, 1, 30);
+        _dcBrightnessCap = (float)Math.Clamp(double.IsFinite(state.DcBrightnessCap) ? state.DcBrightnessCap : DcPowerSaveDefaultBrightnessCap, 0, 1);
+        _dcSpeedScale = (float)Math.Clamp(double.IsFinite(state.DcSpeedScale) ? state.DcSpeedScale : DcPowerSaveDefaultSpeedScale, Fx.SpeedMin, Fx.SpeedMax);
         MarkUserActivity(_lastTime);
 
         var existing = new Dictionary<string, CompiledLayer>(_layers.Count);
@@ -183,7 +190,7 @@ public sealed class LightingEngine
     private float EcoDimRatio()
     {
         float baseBrightness = EffectiveBrightness;
-        return baseBrightness > 0f ? MathF.Min(1f, _ecoCap / baseBrightness) : 1f;
+        return baseBrightness > 0f ? MathF.Min(1f, _ecoBrightnessCap / baseBrightness) : 1f;
     }
 
     private float EcoDimLevelAt(double time)
@@ -213,10 +220,10 @@ public sealed class LightingEngine
     private float SpeedScaleAt(double time)
     {
         float scale = EffectiveSpeedScale;
-        return IsEcoIdleAt(time) ? scale * _ecoSpeed : scale;
+        return IsEcoIdleAt(time) ? scale * _ecoSpeedScale : scale;
     }
 
-    /// <summary>空闲熄灯渐暗系数：1 表示正常亮度，0 表示已完全熄灭；省电动作下不渐暗。</summary>
+    /// <summary>空闲熄灯渐暗系数：1 表示正常亮度，0 表示已完全熄灭；省电模式不归零，由省电渐暗系数单独处理。</summary>
     public double IdleFadeLevelAt(double time)
     {
         if (!IsIdleAt(time)) return 1.0;

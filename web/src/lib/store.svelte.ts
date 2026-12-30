@@ -5,32 +5,34 @@ import {
 } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postFirmwareTuning, postGlobalState, postHardwareReconnect, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHardwareReconnect, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
+import {
+  BLEND_FROM_WIRE, BLEND_TO_WIRE, DEFAULT_GLOBAL_BINDINGS, persistCustomPresets, persistCustomZones, persistGlobalBindings,
+  persistHiddenBuiltinZones, persistPaintPresets, readCustomZones, readGlobalBindings, readHiddenBuiltinZones, readPaintPresets,
+  readStoredPresets,
+} from './persist';
+import type { CustomPreset, CustomZone, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
+export type { CustomPreset, CustomZone, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
 import type {
-  BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
-  DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, FirmwareTuning, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
-  HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
-  IdleBehavior, SyncMode, ThemePref, UIRunMode, UnadaptedDevice, ViewId, WireLayerState,
-  QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
+  AppLifecycle, BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo,
+  DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState,
+  GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv,
+  PowerSource, ScreenSettings, SystemCapabilities, SyncMode, ThemePref, UnadaptedDevice, ViewId,
+  WireLayerState, QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
-const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'runMode', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'idleAction', 'battery', 'batteryLimits'];
+const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'lifecycle', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'idleAction', 'battery', 'batteryLimits'];
 const QUICK_MENU_PRESETS: Record<'compact' | 'detailed', Record<QuickMenuItemId, boolean>> = {
-  compact: { device: false, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: false, wakeFade: false, idleAction: false, battery: true, batteryLimits: false },
-  detailed: { device: true, runMode: true, brightness: true, speed: true, fps: true, idle: true, idleFade: true, wakeFade: true, idleAction: true, battery: true, batteryLimits: true },
+  compact: { device: false, lifecycle: true, brightness: true, speed: true, fps: true, idle: true, idleFade: false, wakeFade: false, idleAction: false, battery: true, batteryLimits: false },
+  detailed: { device: true, lifecycle: true, brightness: true, speed: true, fps: true, idle: true, idleFade: true, wakeFade: true, idleAction: true, battery: true, batteryLimits: true },
 };
 
-const BLEND_TO_WIRE: Record<BlendMode, string> = { normal: 'Normal', add: 'Add', screen: 'Screen', multiply: 'Multiply' };
-const BLEND_FROM_WIRE: Record<string, BlendMode> = { Normal: 'normal', Add: 'add', Screen: 'screen', Multiply: 'multiply' };
 const BAT_TO_WIRE: Record<BatteryMode, DcPolicy> = { normal: 'Normal', powersave: 'PowerSave', off: 'Off' };
 const BAT_FROM_WIRE: Record<string, BatteryMode> = { Normal: 'normal', PowerSave: 'powersave', Off: 'off' };
 const CAP_FROM_WIRE: Record<string, HardwareCap> = { PerKey: 'perkey', FourZone: '4zone', OneZone: '1zone', None: 'none' };
-const RUN_FROM_WIRE: Record<string, UIRunMode> = { ActiveSoftware: 'software', FirmwareNative: 'firmware', Idle: 'idle' };
-const RUN_TO_WIRE: Record<UIRunMode, RunMode> = { software: 'ActiveSoftware', firmware: 'FirmwareNative', idle: 'Idle' };
 
 const MAX_TARGET_FPS = 60;
-const MAX_DC_FPS = 30;
 const IDLE_PRESETS = [0, 10, 180];
 const FADE_PRESETS = [0, 2, 5];
 
@@ -43,7 +45,6 @@ interface DeviceUi {
   leaseWarning: string;
   capabilities: DeviceCapabilities;
   firmware: FirmwareState;
-  firmwareTuning: FirmwareTuning;
   layout: Layout;
   keys: KeyGeom[];
   canvasH: number;
@@ -54,6 +55,11 @@ interface DeviceUi {
   coordRect: CoordRect;
   zIndex: number;
   brightness: number;
+  controlSource: DeviceControlSource;
+  targetFps: number;
+  idleOverride: DeviceIdleOverride | null;
+  fwDraftCustom: boolean;
+  fwPaint: Record<string, string>;
   layers: LayerState[];
   selectedId: number;
   nativeColor: string | null;
@@ -66,13 +72,9 @@ const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
   supportsIdleControl: false, supportsLayers: true, supportsMask: false,
   defaultCoordRect: { x: 0, y: 0, w: 1, h: 1 }, defaultName: '', supportedEffects: [],
 };
-const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
-const EMPTY_TUNING: FirmwareTuning = { brightnessSupported: false, brightness: 0, brightnessMax: 0, speedSupported: false, speed: 0, speedMax: 0 };
+const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [], currentParams: null };
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
-const PRESET_KEY = 'tlr.presets';
 export const AUX_VIEW_KEY = '__aux__';
-const PRESET_BAK_KEY = 'tlr.presets.bak';
-const PAINT_PRESETS_KEY = 'tlr.paintPresets';
 const SKIP_KEY = 'tlr.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -106,100 +108,7 @@ export interface PresetSeed {
   keyColors?: Record<string, string>;
 }
 
-export interface CustomPreset {
-  id: string;
-  name: string;
-  layers: {
-    fxId: string;
-    enabled: boolean;
-    blend: BlendMode;
-    opacity: number;
-    lumaKey: boolean;
-    params: Record<string, string>;
-    mask: number[] | null;
-    keyColors: Record<string, string>;
-  }[];
-}
-
-export interface PaintPreset {
-  id: string;
-  name: string;
-  keyColors: Record<string, string>;
-}
-
 export type SettingsTab = 'general' | 'output' | 'devices' | 'input' | 'sources' | 'firmware' | 'config' | 'about';
-export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
-
-export interface GlobalHotkeyBinding {
-  combo: string;
-  action: GlobalHotkeyAction;
-}
-
-export interface CustomZone {
-  id: string;
-  name: string;
-  keys: number[];
-}
-
-export const DEFAULT_GLOBAL_BINDINGS: GlobalHotkeyBinding[] = [
-  { combo: 'Ctrl+Alt+F9', action: 'toggleLighting' },
-  { combo: 'Ctrl+Alt+F10', action: 'nextEffect' },
-  { combo: 'Ctrl+Shift+F6', action: 'restoreSoftware' },
-  { combo: 'Ctrl+Shift+F7', action: 'restoreAndNextEffect' },
-];
-
-const CUSTOM_ZONES_KEY = 'tlr.customZones';
-const HIDDEN_BUILTIN_ZONES_KEY = 'tlr.hiddenBuiltinZones';
-const GLOBAL_BINDINGS_KEY = 'tlr.globalBindings';
-
-function parseStoredPresets(raw: string | null): CustomPreset[] | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    return parsed
-      .filter((x) => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.layers))
-      .map((x) => ({
-        id: String(x.id),
-        name: String(x.name),
-        layers: x.layers.map(normalizeStoredLayer).filter((l): l is CustomPreset['layers'][number] => !!l),
-      }))
-      .filter((p) => p.layers.length > 0);
-  } catch {
-    return null;
-  }
-}
-
-function readStoredPresets(): CustomPreset[] {
-  try {
-    const main = parseStoredPresets(localStorage.getItem(PRESET_KEY));
-    if (main) return main;
-    return parseStoredPresets(localStorage.getItem(PRESET_BAK_KEY)) || [];
-  } catch {
-    return [];
-  }
-}
-
-function normalizeStoredLayer(l: Record<string, unknown>): CustomPreset['layers'][number] | null {
-  if (!l || typeof l !== 'object') return null;
-  const legacy = typeof l.effect === 'string' && typeof l.fxId !== 'string';
-  const fxId = String(legacy ? l.effect : l.fxId || '');
-  if (!fxId) return null;
-  const blendRaw = String(l.blend || 'Normal');
-  const blend = (BLEND_FROM_WIRE[blendRaw] || blendRaw.toLowerCase()) as BlendMode;
-  const opacity = typeof l.opacity === 'number' ? (legacy ? l.opacity * 100 : l.opacity) : 100;
-  return {
-    fxId,
-    enabled: legacy ? l.visible !== false : l.enabled !== false,
-    blend: BLEND_TO_WIRE[blend] ? blend : 'normal',
-    opacity: clamp(Math.round(opacity), 0, 100),
-    lumaKey: !!l.lumaKey,
-    params: l.params && typeof l.params === 'object' ? { ...(l.params as Record<string, string>) } : {},
-    mask: Array.isArray(l.mask) ? [...(l.mask as number[])] : null,
-    keyColors: l.keyColors && typeof l.keyColors === 'object' ? { ...(l.keyColors as Record<string, string>) } : {},
-  };
-}
-
 class AppStore {
   ready = $state(false);
   error = $state('');
@@ -291,31 +200,29 @@ class AppStore {
   paintVersion = $state(0);
   reconnecting = $state(false);
 
-  runMode = $state<RunMode>('ActiveSoftware');
-  idleBehavior = $state<IdleBehavior>('Blackout');
+  lifecycle = $state<AppLifecycle>('Active');
   _masterBrightness = $state(100);
+  globalSpeedScale = $state(1);
   primaryDeviceKey = $state<string | null>(null);
   unadaptedDevices = $state<UnadaptedDevice[]>([]);
-  syncCanvasAspect = $state(16 / 9);
   powerEnv = $state<PowerEnv>('AC');
-  targetFps = $state(15);
-  globalSpeedScale = $state(1);
   useGlobalInput = $state(true);
   openInAppWindow = $state(true);
   preferredPort = $state(0);
   idleTimeoutSeconds = $state(0);
   idleFadeSeconds = $state(2);
   wakeFadeSeconds = $state(2);
-  idleAction = $state<IdleAction>('off');
-  idleEcoMaxFps = $state(10);
-  idleEcoBrightnessCap = $state(0.35);
-  idleEcoSpeedScale = $state(0.5);
+  idleAction = $state<IdleAction>('eco');
+  idleEcoMaxFps = $state(8);
+  idleEcoBrightnessCap = $state(0.3);
+  idleEcoSpeedScale = $state(0.8);
   screenBackendPref = $state<ScreenBackendPref>('Auto');
   logLevel = $state<LogLevel>('info');
-  dcPolicy = $state<DcPolicy>('Normal');
-  dcMaxFps = $state(15);
-  dcBrightnessCap = $state(0.5);
-  dcSpeedScale = $state(0.7);
+  dcPolicy = $state<DcPolicy>('PowerSave');
+  dcMaxFps = $state(8);
+  dcBrightnessCap = $state(0.3);
+  dcSpeedScale = $state(0.8);
+  syncCanvasAspect = $state(16 / 9);
 
   _fpsCustom = $state(false);
   _idleCustom = $state(false);
@@ -374,8 +281,70 @@ class AppStore {
   }
   get canEditActive(): boolean {
     const a = this.active;
-    return !!a && !this.isLinked(a) && a.enabled && this.runMode === 'ActiveSoftware';
+    return !!a && !this.isLinked(a) && a.enabled && this.lifecycle === 'Active' && a.controlSource === 'Software';
   }
+  /** 主控只取键盘，排除 EC Logo 等纯辅助原厂直控设备。 */
+  get primaryCandidates(): DeviceUi[] { return this.keyboards.filter((d) => !this.isNativeEffectDevice(d)); }
+  isFirmwareCapable(d: DeviceUi | null | undefined): boolean {
+    return !!d && d.capabilities.formFactor === 'Keyboard' && !this.isNativeEffectDevice(d)
+      && (!!d.firmware?.supported || d.capabilities.supportsFirmwareRead);
+  }
+  supportsFrameRate(d: DeviceUi | null | undefined): boolean {
+    return !!d && d.capabilities.formFactor === 'Keyboard' && !this.isNativeEffectDevice(d);
+  }
+  setLifecycle(lifecycle: AppLifecycle): void {
+    if (this.lifecycle !== lifecycle) this.lifecycle = lifecycle;
+  }
+  setDeviceControlSource(key: string, source: 'Software' | 'Firmware'): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d || this.isNativeEffectDevice(d) || d.controlSource === source) return;
+    if (source === 'Firmware' && !this.isFirmwareCapable(d)) return;
+    d.controlSource = source;
+    d.fwDraftCustom = false;
+    d.fwPaint = {};
+    this.paintVersion++;
+    this.normalizeBoardMode();
+    this.scheduleSave();
+  }
+  setActiveControlSource(source: 'Software' | 'Firmware'): void {
+    const a = this.active;
+    if (a) this.setDeviceControlSource(a.deviceKey, source);
+  }
+  /** 固件自定义槽位不走预设切换接口，先进入固件模式并开启逐键涂色草稿。 */
+  selectFirmwareCustomPreset(): void {
+    const a = this.active;
+    if (!a || !this.isFirmwareCapable(a)) return;
+    if (a.controlSource !== 'Firmware') {
+      a.controlSource = 'Firmware';
+      this.scheduleSave();
+    }
+    a.fwDraftCustom = true;
+    a.fwPaint = {};
+    this.paintVersion++;
+    this.normalizeBoardMode();
+  }
+  get idleTimeoutBehavior(): 'eco' | 'blackout' {
+    return this.idleAction === 'eco' ? 'eco' : 'blackout';
+  }
+  set idleTimeoutBehavior(v: 'eco' | 'blackout') {
+    this.idleAction = v === 'eco' ? 'eco' : 'off';
+  }
+  setDeviceTargetFps(key: string, v: number): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d) return;
+    d.targetFps = clamp(Math.round(Number(v) || 15), 1, this.maxFpsOf(d));
+  }
+  maxFpsOf(d: DeviceUi | undefined): number {
+    const cap = d?.capabilities.maxFps;
+    return cap && cap > 0 ? Math.min(MAX_TARGET_FPS, Math.floor(cap)) : MAX_TARGET_FPS;
+  }
+  get targetFps(): number { return this.active?.targetFps ?? 15; }
+  set targetFps(v: number) {
+    const a = this.active;
+    if (a) a.targetFps = clamp(Math.round(Number(v) || 15), 1, this.maxFpsOf(a));
+  }
+  get fpsCustom(): boolean { return this._fpsCustom || !FPS_PRESETS.includes(this.targetFps); }
+  set fpsCustom(v: boolean) { this._fpsCustom = !!v; }
   get devIdx(): number { return this.active?.devIdx ?? 0; }
   get layout(): Layout | null { return this.active?.layout ?? null; }
   get keys(): KeyGeom[] { return this.active?.keys ?? []; }
@@ -413,7 +382,6 @@ class AppStore {
     return d.layers.find((l) => l.id === d.selectedId) ?? d.layers[d.layers.length - 1];
   }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
-  get firmwareTuning(): FirmwareTuning | null { return this.active?.firmwareTuning ?? null; }
   get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
   get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }
   get hardwareFaulted(): boolean { return this.devices.some((d) => d.faulted); }
@@ -450,19 +418,8 @@ class AppStore {
       Object.defineProperty(obj, name, { enumerable: true, configurable: true, get, set });
     };
 
-    prop(g, 'outputMode', () => RUN_FROM_WIRE[s.runMode] || 'software', (v) => { s.runMode = RUN_TO_WIRE[v as UIRunMode] || 'ActiveSoftware'; });
-    prop(g, 'idleBehavior', () => s.idleBehavior, (v) => { s.idleBehavior = v === 'HandBack' ? 'HandBack' : 'Blackout'; });
-    prop(g, 'fps', () => s.targetFps, (v) => {
-      const n = clamp(Math.round(Number(v) || 0), 1, MAX_TARGET_FPS);
-      if (!FPS_PRESETS.includes(n)) s._fpsCustom = true;
-      s.targetFps = n;
-    });
-    prop(g, 'fpsCustom', () => s._fpsCustom || !FPS_PRESETS.includes(s.targetFps), (v) => {
-      if (v) s._fpsCustom = true;
-      else s._fpsCustom = false;
-    });
-    prop(g, 'speed', () => s.globalSpeedScale, (v) => { s.globalSpeedScale = clamp(Number(v) || 1, 0.25, 2); });
     prop(g, 'keyHook', () => s.useGlobalInput, (v) => { s.useGlobalInput = !!v; });
+    prop(g, 'speed', () => s.globalSpeedScale, (v) => { s.globalSpeedScale = clamp(Number(v) || 1, 0.25, 2); });
     prop(g, 'idle', () => s.idleTimeoutSeconds, (v) => {
       const n = clamp(Math.round(Number(v) || 0), 0, 3600);
       if (!IDLE_PRESETS.includes(n)) s._idleCustom = true;
@@ -482,8 +439,8 @@ class AppStore {
     prop(g, 'wakeFade', () => s.wakeFadeSeconds, (v) => { const n = clamp(Math.round(Number(v) || 0), 0, 60); s.wakeFadeSeconds = n; s._wakeFadeCustom = !FADE_PRESETS.includes(n); });
     prop(g, 'wakeFadeCustom', () => s._wakeFadeCustom, (v) => { if (v) { s._wakeFadeCustom = true; if (FADE_PRESETS.includes(s.wakeFadeSeconds)) s.wakeFadeSeconds = 3; } else { s._wakeFadeCustom = false; } });
     prop(g, 'batMode', () => BAT_FROM_WIRE[s.dcPolicy] || 'normal', (v) => { s.dcPolicy = BAT_TO_WIRE[v as BatteryMode] || 'Normal'; });
-    prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, MAX_DC_FPS); });
-    prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 0, 100) / 100; });
+    prop(g, 'batFps', () => s.dcMaxFps, (v) => { s.dcMaxFps = clamp(Math.round(Number(v) || 1), 1, 30); });
+    prop(g, 'batBri', () => Math.round(s.dcBrightnessCap * 100), (v) => { s.dcBrightnessCap = clamp(Number(v) || 0, 5, 100) / 100; });
     prop(g, 'batSpeed', () => s.dcSpeedScale, (v) => { s.dcSpeedScale = clamp(Number(v) || 0.1, 0.1, 2); });
     this.global = g;
 
@@ -513,6 +470,14 @@ class AppStore {
 
   get paintMap(): Map<number, string> {
     const m = new Map<number, string>();
+    const a = this.active;
+    if (this.fwPaintActive && a) {
+      for (const k in a.fwPaint) {
+        const n = Number(k);
+        if (Number.isFinite(n)) m.set(n, a.fwPaint[k]);
+      }
+      return m;
+    }
     const l = this.selectedLayer;
     if (!l?.keyColors) return m;
     for (const k in l.keyColors) {
@@ -524,22 +489,22 @@ class AppStore {
 
 
   get effectiveSpeed(): number {
-    return this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
-      ? Math.min(this.global.speed, this.global.batSpeed)
-      : this.global.speed;
+    let scale = this.globalSpeedScale;
+    if (this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave') scale = Math.min(scale, this.dcSpeedScale);
+    return scale;
   }
 
   get effectiveBrightness(): number {
-    if (this.global.outputMode === 'idle') return 0;
-    const cap = this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
-      ? this.global.batBri / 100 : 1;
+    if (this.lifecycle === 'Idle' && this.active?.controlSource === 'Software') return 0;
+    let cap = 1;
+    if (this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave') cap = Math.min(cap, this.dcBrightnessCap);
     return Math.min(this.brightness * (this.masterBrightness / 100), cap);
   }
 
   get effectiveFps(): number {
-    if (this.global.outputMode === 'idle') return 0;
-    return this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave'
-      ? Math.min(this.global.fps, this.global.batFps) : this.global.fps;
+    if (this.lifecycle === 'Idle' && this.active?.controlSource === 'Software') return 0;
+    if (this.detected.hasBattery && this.detected.power === 'dc' && this.global.batMode === 'powersave') return Math.min(this.targetFps, this.dcMaxFps);
+    return this.targetFps;
   }
 
   get effectiveIdleTimeout(): number {
@@ -624,11 +589,10 @@ class AppStore {
     const a = this.active;
     return {
       hwCap: this.hwCap,
-      runMode: this.runMode,
-      idleBehavior: this.idleBehavior,
+      runMode: this.lifecycle === 'Idle' ? 'Idle' : a?.controlSource === 'Firmware' ? 'FirmwareNative' : 'ActiveSoftware',
       powerEnv: this.powerEnv,
       brightness: a?.brightness ?? 1,
-      targetFps: clamp(Math.round(this.targetFps), 1, MAX_TARGET_FPS),
+      targetFps: clamp(Math.round(a?.targetFps ?? 15), 1, this.maxFpsOf(a)),
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
       openInAppWindow: this.openInAppWindow,
@@ -636,8 +600,14 @@ class AppStore {
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
       wakeFadeSeconds: clamp(Math.round(this.wakeFadeSeconds), 0, 60),
+      idleAction: this.idleAction === 'eco' ? 'eco' : 'off',
+      idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 8, 1, 30),
+      idleEcoBrightnessCap: clamp(this.idleEcoBrightnessCap, 0.05, 1),
+      idleEcoSpeedScale: clamp(this.idleEcoSpeedScale, 0.2, 1.5),
+      screenBackendPref: this.screenBackendPref === 'DXGI' || this.screenBackendPref === 'GDI' ? this.screenBackendPref : 'Auto',
+      logLevel: this.logLevel === 'debug' || this.logLevel === 'warn' || this.logLevel === 'error' ? this.logLevel : 'info',
       dcPolicy: this.dcPolicy,
-      dcMaxFps: clamp(Math.round(this.dcMaxFps), 1, MAX_DC_FPS),
+      dcMaxFps: clamp(Math.round(this.dcMaxFps) || 8, 1, 30),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
       dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
       layers: a ? [...a.layers].reverse().map((l) => this.toWireLayer(l, a)) : [],
@@ -646,22 +616,20 @@ class AppStore {
 
   private serializeGlobal(): GlobalLightingState {
     return {
-      runMode: this.runMode,
-      idleBehavior: this.idleBehavior,
-      targetFps: clamp(Math.round(this.targetFps) || 15, 1, MAX_TARGET_FPS),
+      lifecycle: this.lifecycle === 'Idle' ? 'Idle' : 'Active',
       globalSpeedScale: clamp(this.globalSpeedScale, 0.25, 2),
       useGlobalInput: this.useGlobalInput,
       idleTimeoutSeconds: clamp(Math.round(this.idleTimeoutSeconds), 0, 86400),
       idleFadeSeconds: clamp(Math.round(this.idleFadeSeconds), 0, 60),
       wakeFadeSeconds: clamp(Math.round(this.wakeFadeSeconds), 0, 60),
       idleAction: this.idleAction === 'eco' ? 'eco' : 'off',
-      idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 10, 1, 30),
+      idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 8, 1, 30),
       idleEcoBrightnessCap: clamp(this.idleEcoBrightnessCap, 0.05, 1),
       idleEcoSpeedScale: clamp(this.idleEcoSpeedScale, 0.2, 1.5),
       screenBackendPref: this.screenBackendPref === 'DXGI' || this.screenBackendPref === 'GDI' ? this.screenBackendPref : 'Auto',
       logLevel: this.logLevel === 'debug' || this.logLevel === 'warn' || this.logLevel === 'error' ? this.logLevel : 'info',
-      dcPolicy: this.dcPolicy,
-      dcMaxFps: clamp(Math.round(this.dcMaxFps) || 15, 1, MAX_DC_FPS),
+      dcPolicy: this.dcPolicy === 'PowerSave' || this.dcPolicy === 'Off' ? this.dcPolicy : 'PowerSave',
+      dcMaxFps: clamp(Math.round(this.dcMaxFps) || 8, 1, 30),
       dcBrightnessCap: clamp(this.dcBrightnessCap, 0, 1),
       dcSpeedScale: clamp(this.dcSpeedScale, 0.1, 2),
       openInAppWindow: this.openInAppWindow,
@@ -683,6 +651,17 @@ class AppStore {
       coordRect: { x: clamp(a.coordRect.x, 0, 1), y: clamp(a.coordRect.y, 0, 1), w: clamp(a.coordRect.w, 0, 1), h: clamp(a.coordRect.h, 0, 1) },
       zIndex: Math.round(Number(a.zIndex) || 0),
       brightness: clamp(a.brightness, 0, 1),
+      controlSource: this.isNativeEffectDevice(a) ? 'Native' : a.controlSource === 'Firmware' ? 'Firmware' : 'Software',
+      targetFps: clamp(Math.round(a.targetFps) || 15, 1, this.maxFpsOf(a)),
+      idleOverride: a.idleOverride ? {
+        timeoutSeconds: clamp(Math.round(a.idleOverride.timeoutSeconds), 0, 86400),
+        behavior: a.idleOverride.behavior === 'Eco' ? 'Eco' : 'Blackout',
+        idleFadeSeconds: a.idleOverride.idleFadeSeconds ?? null,
+        wakeFadeSeconds: a.idleOverride.wakeFadeSeconds ?? null,
+        idleEcoMaxFps: typeof a.idleOverride.idleEcoMaxFps === 'number' ? clamp(Math.round(a.idleOverride.idleEcoMaxFps) || 8, 1, 30) : null,
+        idleEcoBrightnessCap: typeof a.idleOverride.idleEcoBrightnessCap === 'number' ? clamp(a.idleOverride.idleEcoBrightnessCap, 0.05, 1) : null,
+        idleEcoSpeedScale: typeof a.idleOverride.idleEcoSpeedScale === 'number' ? clamp(a.idleOverride.idleEcoSpeedScale, 0.2, 1.5) : null,
+      } : null,
       layers: [...a.layers].reverse().map((l) => this.toWireLayer(l, a)),
     };
   }
@@ -692,10 +671,8 @@ class AppStore {
       const n = typeof v === 'number' ? v : Number(v);
       return Number.isFinite(n) ? n : def;
     };
-    if (st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware') this.runMode = st.runMode;
-    this.idleBehavior = st.idleBehavior === 'HandBack' ? 'HandBack' : 'Blackout';
+    if (st.runMode === 'FirmwareNative' || st.runMode === 'Idle' || st.runMode === 'ActiveSoftware') this.lifecycle = st.runMode === 'Idle' ? 'Idle' : 'Active';
     if (st.powerEnv === 'DC' || st.powerEnv === 'None' || st.powerEnv === 'AC') this.powerEnv = st.powerEnv;
-    this.targetFps = clamp(Math.round(num(st.targetFps, 15)) || 15, 1, MAX_TARGET_FPS);
     this.globalSpeedScale = clamp(num(st.globalSpeedScale, 1), 0.25, 2);
     this.useGlobalInput = st.useGlobalInput !== false;
     this.openInAppWindow = st.openInAppWindow !== false;
@@ -704,17 +681,16 @@ class AppStore {
     this.idleTimeoutSeconds = clamp(Math.round(num(st.idleTimeoutSeconds, 0)), 0, 86400);
     this.idleFadeSeconds = clamp(Math.round(num(st.idleFadeSeconds, 2)), 0, 60);
     this.wakeFadeSeconds = clamp(Math.round(num(st.wakeFadeSeconds, 2)), 0, 60);
-    this.idleAction = st.idleAction === 'eco' ? 'eco' : 'off';
-    this.idleEcoMaxFps = clamp(Math.round(num(st.idleEcoMaxFps, 10)) || 10, 1, 30);
-    this.idleEcoBrightnessCap = clamp(num(st.idleEcoBrightnessCap, 0.35), 0.05, 1);
-    this.idleEcoSpeedScale = clamp(num(st.idleEcoSpeedScale, 0.5), 0.2, 1.5);
+    this.idleAction = st.idleAction === 'off' ? 'off' : 'eco';
+    this.idleEcoMaxFps = clamp(Math.round(num(st.idleEcoMaxFps, 8)) || 8, 1, 30);
+    this.idleEcoBrightnessCap = clamp(num(st.idleEcoBrightnessCap, 0.3), 0.05, 1);
+    this.idleEcoSpeedScale = clamp(num(st.idleEcoSpeedScale, 0.8), 0.2, 1.5);
     this.screenBackendPref = st.screenBackendPref === 'DXGI' || st.screenBackendPref === 'GDI' ? st.screenBackendPref : 'Auto';
     this.logLevel = st.logLevel === 'debug' || st.logLevel === 'warn' || st.logLevel === 'error' ? st.logLevel : 'info';
-    this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'Normal';
-    this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 15)) || 15, 1, MAX_DC_FPS);
-    this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.5), 0, 1);
-    this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.7), 0.1, 2);
-    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
+    this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'PowerSave';
+    this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 8)) || 8, 1, 30);
+    this.dcBrightnessCap = clamp(num(st.dcBrightnessCap, 0.3), 0, 1);
+    this.dcSpeedScale = clamp(num(st.dcSpeedScale, 0.8), 0.1, 2);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
     this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
     this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
@@ -722,6 +698,10 @@ class AppStore {
     if (a) {
       const prevBid = keepSelection ? a.layers.find((l) => l.id === a.selectedId)?.bid : undefined;
       if (typeof st.brightness === 'number' && Number.isFinite(st.brightness)) a.brightness = clamp(st.brightness, 0, 1);
+      if (st.runMode === 'ActiveSoftware') a.controlSource = 'Software';
+      else if (st.runMode === 'FirmwareNative' && !this.isNativeEffectDevice(a)) a.controlSource = 'Firmware';
+      if (typeof st.targetFps === 'number' && Number.isFinite(st.targetFps)) a.targetFps = clamp(Math.round(st.targetFps) || 15, 1, this.maxFpsOf(a));
+      this._fpsCustom = !FPS_PRESETS.includes(a.targetFps);
       const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
       const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w, this.active?.capabilities.primary));
       if (!ui.length) ui.push(this.chooseDefaultLayer(a));
@@ -734,11 +714,12 @@ class AppStore {
   }
 
   private applyGlobalWire(g: Partial<GlobalLightingState>): void {
-    if (g.runMode === 'FirmwareNative' || g.runMode === 'Idle' || g.runMode === 'ActiveSoftware') this.runMode = g.runMode;
-    if (g.idleBehavior === 'Blackout' || g.idleBehavior === 'HandBack') this.idleBehavior = g.idleBehavior;
-    if (typeof g.targetFps === 'number') this.targetFps = clamp(Math.round(g.targetFps) || 15, 1, MAX_TARGET_FPS);
-    if (typeof g.globalSpeedScale === 'number') this.globalSpeedScale = clamp(g.globalSpeedScale, 0.25, 2);
+    const legacyRunMode = (g as { runMode?: string }).runMode;
+    if (g.lifecycle === 'Active' || g.lifecycle === 'Idle') this.lifecycle = g.lifecycle;
+    else if (legacyRunMode === 'Idle') this.lifecycle = 'Idle';
+    else if (legacyRunMode === 'FirmwareNative' || legacyRunMode === 'ActiveSoftware') this.lifecycle = 'Active';
     if (typeof g.useGlobalInput === 'boolean') this.useGlobalInput = g.useGlobalInput;
+    if (typeof g.globalSpeedScale === 'number') this.globalSpeedScale = clamp(g.globalSpeedScale, 0.25, 2);
     if (typeof g.openInAppWindow === 'boolean') this.openInAppWindow = g.openInAppWindow;
     if (typeof g.preferredPort === 'number') {
       const pp = Math.round(g.preferredPort);
@@ -748,24 +729,23 @@ class AppStore {
     if (typeof g.idleFadeSeconds === 'number') this.idleFadeSeconds = clamp(Math.round(g.idleFadeSeconds), 0, 60);
     if (typeof g.wakeFadeSeconds === 'number') this.wakeFadeSeconds = clamp(Math.round(g.wakeFadeSeconds), 0, 60);
     if (g.idleAction === 'off' || g.idleAction === 'eco') this.idleAction = g.idleAction;
-    if (typeof g.idleEcoMaxFps === 'number') this.idleEcoMaxFps = clamp(Math.round(g.idleEcoMaxFps) || 10, 1, 30);
+    if (typeof g.idleEcoMaxFps === 'number') this.idleEcoMaxFps = clamp(Math.round(g.idleEcoMaxFps) || 8, 1, 30);
     if (typeof g.idleEcoBrightnessCap === 'number') this.idleEcoBrightnessCap = clamp(g.idleEcoBrightnessCap, 0.05, 1);
     if (typeof g.idleEcoSpeedScale === 'number') this.idleEcoSpeedScale = clamp(g.idleEcoSpeedScale, 0.2, 1.5);
     if (g.screenBackendPref === 'Auto' || g.screenBackendPref === 'DXGI' || g.screenBackendPref === 'GDI') this.screenBackendPref = g.screenBackendPref;
     if (g.logLevel === 'debug' || g.logLevel === 'info' || g.logLevel === 'warn' || g.logLevel === 'error') this.logLevel = g.logLevel;
     if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
-    if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 15, 1, MAX_DC_FPS);
+    if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 8, 1, 30);
     if (typeof g.dcBrightnessCap === 'number') this.dcBrightnessCap = clamp(g.dcBrightnessCap, 0, 1);
     if (typeof g.dcSpeedScale === 'number') this.dcSpeedScale = clamp(g.dcSpeedScale, 0.1, 2);
     if (typeof g.lastUsedPort === 'number') this.lastUsedPort = g.lastUsedPort;
     if (typeof g.masterBrightness === 'number') this.masterBrightness = g.masterBrightness;
-    this.primaryDeviceKey = typeof g.primaryDeviceKey === 'string' && g.primaryDeviceKey ? g.primaryDeviceKey : null;
     if (typeof g.syncCanvasAspect === 'number' && Number.isFinite(g.syncCanvasAspect) && g.syncCanvasAspect > 0) this.syncCanvasAspect = g.syncCanvasAspect;
+    this.primaryDeviceKey = typeof g.primaryDeviceKey === 'string' && g.primaryDeviceKey ? g.primaryDeviceKey : null;
     const sc = g.screen;
     this.screen = sc && typeof sc === 'object'
       ? { displayId: sc.displayId ?? null, roi: sc.roi ?? null }
       : { displayId: null, roi: null };
-    this._fpsCustom = !FPS_PRESETS.includes(this.targetFps);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
     this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
     this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
@@ -783,6 +763,7 @@ class AppStore {
 
   private applyDeviceWire(device: DeviceUi, st: Partial<DeviceLightingState> | undefined | null, keepSelection: boolean): void {
     const prevBid = keepSelection ? device.layers.find((l) => l.id === device.selectedId)?.bid : undefined;
+    const prevSource = device.controlSource;
     const num = (v: unknown, def: number): number => {
       const n = typeof v === 'number' ? v : Number(v);
       return Number.isFinite(n) ? n : def;
@@ -797,8 +778,27 @@ class AppStore {
     device.alias = typeof st?.alias === 'string' && st.alias.trim() ? st.alias.trim() : null;
     device.enabled = st?.enabled !== false;
     device.brightness = clamp(num(st?.brightness, 1), 0, 1);
+    const nativeDevice = this.isNativeEffectDevice(device);
+    const firmwareCapable = !!device.firmware?.supported || device.capabilities.supportsFirmwareRead;
+    device.controlSource = nativeDevice ? 'Native' : st?.controlSource === 'Firmware' && firmwareCapable ? 'Firmware' : 'Software';
+    if (prevSource === 'Firmware' && device.controlSource !== 'Firmware') {
+      device.fwDraftCustom = false;
+      device.fwPaint = {};
+    }
+    device.targetFps = clamp(Math.round(num(st?.targetFps, 15)) || 15, 1, this.maxFpsOf(device));
+    const io = st?.idleOverride;
+    device.idleOverride = io
+      ? {
+          timeoutSeconds: clamp(Math.round(num(io.timeoutSeconds, 0)), 0, 86400),
+          behavior: io.behavior === 'Eco' ? 'Eco' : 'Blackout',
+          idleFadeSeconds: typeof io.idleFadeSeconds === 'number' ? clamp(Math.round(io.idleFadeSeconds), 0, 60) : null,
+          wakeFadeSeconds: typeof io.wakeFadeSeconds === 'number' ? clamp(Math.round(io.wakeFadeSeconds), 0, 60) : null,
+          idleEcoMaxFps: typeof io.idleEcoMaxFps === 'number' ? clamp(Math.round(io.idleEcoMaxFps) || 8, 1, 30) : null,
+          idleEcoBrightnessCap: typeof io.idleEcoBrightnessCap === 'number' ? clamp(io.idleEcoBrightnessCap, 0.05, 1) : null,
+          idleEcoSpeedScale: typeof io.idleEcoSpeedScale === 'number' ? clamp(io.idleEcoSpeedScale, 0.2, 1.5) : null,
+        }
+      : null;
     device.syncMode = st?.syncMode === 'linked' ? 'linked' : st?.syncMode === 'canvas' ? 'canvas' : 'independent';
-    device.coordRect = { x: clamp(num(r?.x, 0), 0, 1), y: clamp(num(r?.y, 0), 0, 1), w: clamp(num(r?.w, 1), 0, 1), h: clamp(num(r?.h, 1), 0, 1) };
     device.zIndex = Number.isFinite(st?.zIndex) ? Math.round(Number(st!.zIndex)) : 0;
     device.layoutId = st?.layoutId || device.layout.id;
     const wireLayers = Array.isArray(st?.layers) ? st!.layers.filter((w) => w && typeof w === 'object') : [];
@@ -812,6 +812,7 @@ class AppStore {
       device.selectedId = ui[ui.length - 1].id;
     }
     if (device === this.active) {
+      this._fpsCustom = !FPS_PRESETS.includes(device.targetFps);
       this.paintVersion++;
       this.normalizeBoardMode();
     }
@@ -828,7 +829,6 @@ class AppStore {
       leaseWarning: e.leaseWarning ?? '',
       capabilities: e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS },
       firmware: e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] },
-      firmwareTuning: e.firmwareTuning ? { ...e.firmwareTuning } : { ...EMPTY_TUNING },
       layout: e.layout,
       keys: built.keys,
       canvasH: built.height,
@@ -839,6 +839,11 @@ class AppStore {
       coordRect: { ...DEFAULT_COORD },
       zIndex: 0,
       brightness: 1,
+      controlSource: 'Software',
+      targetFps: 15,
+      idleOverride: null,
+      fwDraftCustom: false,
+      fwPaint: {},
       layers: [],
       selectedId: 0,
       nativeColor: null,
@@ -855,9 +860,23 @@ class AppStore {
     ui.faulted = !!e.faulted;
     ui.leaseWarning = e.leaseWarning ?? '';
     ui.capabilities = e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS };
+    const prevPreset = ui.firmware?.activePreset ?? null;
+    const prevLayoutId = ui.layout?.id ?? '';
     ui.firmware = e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] };
-    ui.firmwareTuning = e.firmwareTuning ? { ...e.firmwareTuning } : { ...EMPTY_TUNING };
     ui.layout = e.layout;
+    const nextPreset = ui.firmware.activePreset ?? null;
+    if ((e.layout?.id ?? '') !== prevLayoutId) {
+      ui.fwPaint = {};
+      ui.fwDraftCustom = false;
+      this.paintVersion++;
+    } else if (nextPreset !== prevPreset) {
+      const nextIsCustom = !!ui.firmware.presets.find((p) => p.id === nextPreset)?.isCustom;
+      ui.fwDraftCustom = false;
+      if (!nextIsCustom) {
+        ui.fwPaint = {};
+        this.paintVersion++;
+      }
+    }
     const built = buildKeys(e.layout);
     ui.keys = built.keys;
     ui.canvasH = built.height;
@@ -988,6 +1007,34 @@ class AppStore {
     return d.enabled ? this.t('devStatusIndependent') : this.t('devStatusDisabled');
   }
 
+  setDeviceIdleOverride(key: string, value: DeviceIdleOverride | null): void {
+    const d = this.devices.find((x) => x.deviceKey === key);
+    if (!d) return;
+    if (!value) {
+      if (d.idleOverride === null) return;
+      d.idleOverride = null;
+    } else {
+      const next: DeviceIdleOverride = {
+        timeoutSeconds: clamp(Math.round(value.timeoutSeconds), 0, 86400),
+        behavior: value.behavior === 'Eco' ? 'Eco' : 'Blackout',
+        idleFadeSeconds: typeof value.idleFadeSeconds === 'number' ? clamp(Math.round(value.idleFadeSeconds), 0, 60) : null,
+        wakeFadeSeconds: typeof value.wakeFadeSeconds === 'number' ? clamp(Math.round(value.wakeFadeSeconds), 0, 60) : null,
+        idleEcoMaxFps: typeof value.idleEcoMaxFps === 'number' ? clamp(Math.round(value.idleEcoMaxFps) || 8, 1, 30) : null,
+        idleEcoBrightnessCap: typeof value.idleEcoBrightnessCap === 'number' ? clamp(value.idleEcoBrightnessCap, 0.05, 1) : null,
+        idleEcoSpeedScale: typeof value.idleEcoSpeedScale === 'number' ? clamp(value.idleEcoSpeedScale, 0.2, 1.5) : null,
+      };
+      const prev = d.idleOverride;
+      if (prev && prev.timeoutSeconds === next.timeoutSeconds && prev.behavior === next.behavior
+        && (prev.idleFadeSeconds ?? null) === next.idleFadeSeconds
+        && (prev.wakeFadeSeconds ?? null) === next.wakeFadeSeconds
+        && (prev.idleEcoMaxFps ?? null) === next.idleEcoMaxFps
+        && (prev.idleEcoBrightnessCap ?? null) === next.idleEcoBrightnessCap
+        && (prev.idleEcoSpeedScale ?? null) === next.idleEcoSpeedScale) return;
+      d.idleOverride = next;
+    }
+    this.scheduleSave();
+  }
+
   setDeviceBrightnessPercent(key: string, percent: number): void {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d) return;
@@ -1010,10 +1057,10 @@ class AppStore {
       this.skipHome = false;
     }
     this.customPresets = readStoredPresets();
-    this.paintPresets = this.readPaintPresets();
-    this.customZones = this.readCustomZones();
-    this.hiddenBuiltinZones = this.readHiddenBuiltinZones();
-    this.globalBindings = this.readGlobalBindings();
+    this.paintPresets = readPaintPresets();
+    this.customZones = readCustomZones();
+    this.hiddenBuiltinZones = readHiddenBuiltinZones();
+    this.globalBindings = readGlobalBindings();
     const qv = q.get('view');
     if (qv === 'about') {
       this.view = 'settings';
@@ -1215,7 +1262,7 @@ class AppStore {
       const applied = (await postHotkeys(payload)) as HotkeyConfigWithGlobal;
       this.hotkeys = applied;
       if (Array.isArray(applied.globalBindings)) this.applyWireGlobalBindings(applied.globalBindings);
-      else this.persistGlobalBindings();
+      else persistGlobalBindings(this.globalBindings);
       return null;
     } catch (e) {
       this.hotkeys = prev;
@@ -1226,9 +1273,11 @@ class AppStore {
     }
   }
 
-  async switchFirmwarePreset(presetId: string, persist = false): Promise<string | null> {
+  async switchFirmwarePreset(presetId: string, persist = false, options?: FirmwarePresetOptions): Promise<string | null> {
     try {
-      await postFirmwarePreset(presetId, persist, this.activeDeviceKey || undefined);
+      await postFirmwarePreset(presetId, persist, this.activeDeviceKey || undefined, options);
+      const a = this.active;
+      if (a) a.fwDraftCustom = false;
       await this.pullState();
       return null;
     } catch (e) {
@@ -1239,20 +1288,14 @@ class AppStore {
   }
 
   async saveFirmwareFrame(persist = false): Promise<string | null> {
+    const a = this.active;
+    const keyColors = this.fwPaintActive && a
+      ? a.layout.leds.map((led) => a.fwPaint[String(led.index)] || '#000000')
+      : undefined;
     try {
-      await postFirmwareSave(persist, this.activeDeviceKey || undefined);
-      await this.pullState();
-      return null;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      this.toast(msg);
-      return msg;
-    }
-  }
-
-  async setFirmwareTuning(patch: { brightness?: number; speed?: number; color?: string; mix?: boolean }): Promise<string | null> {
-    try {
-      await postFirmwareTuning(patch, this.activeDeviceKey || undefined);
+      await postFirmwareSave(persist, this.activeDeviceKey || undefined, keyColors);
+      const cur = this.active;
+      if (cur) cur.fwDraftCustom = false;
       await this.pullState();
       return null;
     } catch (e) {
@@ -1280,8 +1323,21 @@ class AppStore {
     }
   }
 
+  fwPaintActiveOf(d: DeviceUi | undefined): boolean {
+    if (!d || d.capabilities.formFactor !== 'Keyboard' || this.lifecycle !== 'Active' || d.controlSource !== 'Firmware') return false;
+    if (d.fwDraftCustom) return true;
+    const preset = d.firmware?.presets?.find((p) => p.id === d.firmware?.activePreset);
+    return !!preset?.isCustom;
+  }
+  get fwPaintActive(): boolean { return this.fwPaintActiveOf(this.active); }
+
   async switchLayout(layoutId: string): Promise<string | null> {
     try {
+      const a = this.active;
+      if (a) {
+        a.fwPaint = {};
+        a.fwDraftCustom = false;
+      }
       await selectCalibrationLayout({ layoutId, deviceKey: this.activeDeviceKey || undefined });
       await this.pullState();
       return null;
@@ -1309,13 +1365,14 @@ class AppStore {
 
   private trackAll(): void {
     void [
-      this.runMode, this.idleBehavior, this.powerEnv, this.targetFps, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
-      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.idleAction, this.idleEcoMaxFps,
-      this.idleEcoBrightnessCap, this.idleEcoSpeedScale, this.screenBackendPref, this.logLevel, this.primaryDeviceKey,
-      this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale, this.masterBrightness, this.screen.displayId, this.screen.roi,
+      this.lifecycle, this.powerEnv, this.globalSpeedScale, this.useGlobalInput, this.openInAppWindow,
+      this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.idleAction,
+      this.idleEcoMaxFps, this.idleEcoBrightnessCap, this.idleEcoSpeedScale, this.screenBackendPref,
+      this.logLevel, this.primaryDeviceKey, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
+      this.masterBrightness, this.syncCanvasAspect, this.screen.displayId, this.screen.roi,
     ];
     for (const d of this.devices) {
-      void [d.alias, d.enabled, d.brightness, d.syncMode, d.coordRect.x, d.coordRect.y, d.coordRect.w, d.coordRect.h, d.zIndex, d.selectedId];
+      void [d.alias, d.enabled, d.brightness, d.syncMode, d.controlSource, d.targetFps, d.idleOverride?.timeoutSeconds, d.idleOverride?.behavior, d.idleOverride?.idleFadeSeconds, d.idleOverride?.wakeFadeSeconds, d.idleOverride?.idleEcoMaxFps, d.idleOverride?.idleEcoBrightnessCap, d.idleOverride?.idleEcoSpeedScale, d.coordRect.x, d.coordRect.y, d.coordRect.w, d.coordRect.h, d.zIndex, d.selectedId];
     }
     const src = this.layerSource;
     if (!src) return;
@@ -1448,17 +1505,26 @@ class AppStore {
 
   canPaint(): boolean {
     const a = this.active;
-    return this.canEditActive && !!a && a.capabilities.formFactor === 'Keyboard' && !!a.capabilities.supportsMask
+    if (!a) return false;
+    if (this.fwPaintActive) return a.enabled && !this.isLinked(a) && a.capabilities.formFactor === 'Keyboard';
+    return this.canEditActive && a.capabilities.formFactor === 'Keyboard' && !!a.capabilities.supportsMask
       && isCustomPaintLayer(this.selectedLayer);
   }
 
   canMask(): boolean {
+    if (this.fwPaintActive) return false;
     const a = this.active;
     return this.canEditActive && !!a && !!a.capabilities.supportsMask && this.keys.length > 0
       && a.capabilities.formFactor === 'Keyboard' && !isSimplifiedCaps(a.capabilities);
   }
 
   normalizeBoardMode(): void {
+    if (this.fwPaintActive) {
+      this.paintSessionActive = false;
+      this.paintSnapshot = null;
+      if (this.boardMode !== 'trigger') this.boardMode = 'trigger';
+      return;
+    }
     if (!this.canPaint()) {
       this.paintSessionActive = false;
       this.paintSnapshot = null;
@@ -1517,7 +1583,7 @@ class AppStore {
     this.normalizeBoardMode();
   }
 
-  /** 附属灯行内直接改自己的图层，不切换 active。 */
+  /** 辅助灯光行内直接改自己的图层，不切换 active。 */
   setDeviceEffect(key: string, fxId: string): void {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d || !d.enabled || this.isLinked(d)) return;
@@ -1657,6 +1723,15 @@ class AppStore {
 
   /* ---------- paint ---------- */
   paintKey(idx: number, erase: boolean): void {
+    if (this.fwPaintActive) {
+      const a = this.active;
+      if (!a || !this.canPaint()) return;
+      const fwKey = String(idx);
+      if (erase) delete a.fwPaint[fwKey];
+      else a.fwPaint[fwKey] = this.brush;
+      this.paintVersion++;
+      return;
+    }
     const l = this.selectedLayer;
     if (!l || !this.canPaint()) return;
     const key = String(idx);
@@ -1669,6 +1744,13 @@ class AppStore {
   }
 
   clearPaint(): void {
+    if (this.fwPaintActive) {
+      const a = this.active;
+      if (!a || !this.canPaint()) return;
+      a.fwPaint = {};
+      this.paintVersion++;
+      return;
+    }
     const l = this.selectedLayer;
     if (!l || !this.canPaint()) return;
     l.keyColors = {};
@@ -1703,6 +1785,7 @@ class AppStore {
   }
 
   private ensureCustomPaintLayer(): LayerState | null {
+    if (this.fwPaintActive) return null;
     const l = this.selectedLayer;
     if (l && isCustomPaintLayer(l)) return l;
     const a = this.active;
@@ -1722,30 +1805,6 @@ class AppStore {
   }
 
   /* ---------- paint presets (local frontend storage) ---------- */
-  private readPaintPresets(): PaintPreset[] {
-    try {
-      const raw = localStorage.getItem(PAINT_PRESETS_KEY);
-      if (!raw) return [];
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) return [];
-      return arr
-        .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.keyColors && typeof p.keyColors === 'object' && !Array.isArray(p.keyColors))
-        .map((p) => ({
-          id: String(p.id),
-          name: String(p.name),
-          keyColors: Object.fromEntries(
-            Object.entries(p.keyColors as Record<string, unknown>).filter(([k, v]) => Number.isFinite(Number(k)) && typeof v === 'string'),
-          ) as Record<string, string>,
-        }));
-    } catch {
-      return [];
-    }
-  }
-
-  private persistPaintPresets(): void {
-    try { localStorage.setItem(PAINT_PRESETS_KEY, JSON.stringify(this.paintPresets)); } catch { /* ignore */ }
-  }
-
   private uniquePaintPresetName(base: string): string {
     const taken = new Set(this.paintPresets.map((p) => p.name));
     if (!taken.has(base)) return base;
@@ -1765,7 +1824,7 @@ class AppStore {
       keyColors: { ...l.keyColors },
     };
     this.paintPresets.push(p);
-    this.persistPaintPresets();
+    persistPaintPresets(this.paintPresets);
     return p;
   }
 
@@ -1789,7 +1848,7 @@ class AppStore {
     const i = this.paintPresets.findIndex((p) => p.id === id);
     if (i < 0) return;
     this.paintPresets.splice(i, 1);
-    this.persistPaintPresets();
+    persistPaintPresets(this.paintPresets);
   }
 
   private parsePaintKeyColors(raw: unknown): Record<string, string> | null {
@@ -1821,61 +1880,23 @@ class AppStore {
         keyColors,
       };
       this.paintPresets.push(p);
-      this.persistPaintPresets();
+      persistPaintPresets(this.paintPresets);
     }
     this.applyPaintPreset({ id: '', name: name || '', keyColors });
     return true;
   }
 
   /* ---------- custom zones (local frontend storage) ---------- */
-  private readCustomZones(): CustomZone[] {
-    try {
-      const raw = localStorage.getItem(CUSTOM_ZONES_KEY);
-      if (!raw) return [];
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) return [];
-      return arr
-        .filter((z) => z && typeof z.id === 'string' && typeof z.name === 'string' && Array.isArray(z.keys))
-        .map((z) => ({
-          id: String(z.id),
-          name: String(z.name),
-          keys: z.keys.filter((n: unknown) => typeof n === 'number' && Number.isFinite(n)),
-        }));
-    } catch {
-      return [];
-    }
-  }
-
-  private persistCustomZones(): void {
-    try { localStorage.setItem(CUSTOM_ZONES_KEY, JSON.stringify(this.customZones)); } catch { /* ignore */ }
-  }
-
-  private readHiddenBuiltinZones(): number[] {
-    try {
-      const raw = localStorage.getItem(HIDDEN_BUILTIN_ZONES_KEY);
-      if (!raw) return [];
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr)) return [];
-      return arr.filter((n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0);
-    } catch {
-      return [];
-    }
-  }
-
-  private persistHiddenBuiltinZones(): void {
-    try { localStorage.setItem(HIDDEN_BUILTIN_ZONES_KEY, JSON.stringify(this.hiddenBuiltinZones)); } catch { /* ignore */ }
-  }
-
   hideBuiltinZonePreset(zone: number): void {
     if (this.hiddenBuiltinZones.includes(zone)) return;
     this.hiddenBuiltinZones.push(zone);
-    this.persistHiddenBuiltinZones();
+    persistHiddenBuiltinZones(this.hiddenBuiltinZones);
   }
 
   restoreBuiltinZonePresets(): void {
     if (!this.hiddenBuiltinZones.length) return;
     this.hiddenBuiltinZones = [];
-    this.persistHiddenBuiltinZones();
+    persistHiddenBuiltinZones(this.hiddenBuiltinZones);
   }
 
   createCustomZone(name: string, keys: number[] = []): CustomZone | null {
@@ -1891,7 +1912,7 @@ class AppStore {
       keys: [...new Set(keys)].sort((a, b) => a - b),
     };
     this.customZones.push(z);
-    this.persistCustomZones();
+    persistCustomZones(this.customZones);
     return z;
   }
 
@@ -1906,7 +1927,7 @@ class AppStore {
     const idx = this.customZones.findIndex((z) => z.id === id);
     if (idx < 0) return;
     this.customZones.splice(idx, 1);
-    this.persistCustomZones();
+    persistCustomZones(this.customZones);
   }
 
   applyCustomZoneMask(id: string): void {
@@ -1919,27 +1940,21 @@ class AppStore {
 
   fillCustomZone(id: string): void {
     const z = this.customZones.find((x) => x.id === id);
+    if (!z) return;
+    if (this.fwPaintActive) {
+      const a = this.active;
+      if (!a || !this.canPaint()) return;
+      for (const k of z.keys) a.fwPaint[String(k)] = this.brush;
+      this.paintVersion++;
+      return;
+    }
     const l = this.selectedLayer;
-    if (!z || !l || !this.canPaint()) return;
+    if (!l || !this.canPaint()) return;
     for (const k of z.keys) l.keyColors[String(k)] = this.brush;
     this.paintVersion++;
   }
 
   /* ---------- application-level global hotkeys ---------- */
-  private readGlobalBindings(): GlobalHotkeyBinding[] {
-    try {
-      const raw = localStorage.getItem(GLOBAL_BINDINGS_KEY);
-      if (!raw) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
-      const arr = JSON.parse(raw);
-      if (!Array.isArray(arr) || !arr.length) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
-      return arr
-        .filter((b) => b && typeof b.combo === 'string' && typeof b.action === 'string')
-        .map((b) => ({ combo: String(b.combo), action: b.action as GlobalHotkeyAction }));
-    } catch {
-      return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
-    }
-  }
-
   setGlobalBinding(index: number, next: Partial<GlobalHotkeyBinding>): string | null {
     const cur = this.globalBindings[index];
     if (!cur) return null;
@@ -1949,19 +1964,15 @@ class AppStore {
       return `${this.t('shortcutConflictPrefix')}${combo}`;
     }
     this.globalBindings[index] = { combo, action };
-    this.persistGlobalBindings();
+    persistGlobalBindings(this.globalBindings);
     void this.saveHotkeys(this.hotkeys);
     return null;
   }
 
   resetGlobalBindings(): void {
     this.globalBindings = DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
-    this.persistGlobalBindings();
+    persistGlobalBindings(this.globalBindings);
     void this.saveHotkeys(this.hotkeys);
-  }
-
-  private persistGlobalBindings(): void {
-    try { localStorage.setItem(GLOBAL_BINDINGS_KEY, JSON.stringify(this.globalBindings)); } catch { /* ignore */ }
   }
 
   /** 前端 combo 转线格式；空 combo 视为未绑定，无法识别的组合跳过并回报。 */
@@ -2012,7 +2023,7 @@ class AppStore {
       next.push({ combo, action: action as GlobalHotkeyAction });
     }
     this.globalBindings = next;
-    this.persistGlobalBindings();
+    persistGlobalBindings(this.globalBindings);
   }
 
   diagSnapshot(): string {
@@ -2023,7 +2034,8 @@ class AppStore {
       topologyEpoch: this.topologyEpoch,
       activeDeviceKey: this.activeDeviceKey || null,
       powerEnv: this.powerEnv,
-      runMode: this.runMode,
+      lifecycle: this.lifecycle,
+      controlSource: this.active?.controlSource ?? null,
       hardwareAttached: this.hardwareAttached,
       hardwareFaulted: this.hardwareFaulted,
       leaseWarning: this.leaseWarning || null,
@@ -2031,7 +2043,6 @@ class AppStore {
       effectiveFps: this.effectiveFps,
       idleFadeSeconds: this.idleFadeSeconds,
       wakeFadeSeconds: this.wakeFadeSeconds,
-      globalSpeedScale: this.globalSpeedScale,
       useGlobalInput: this.useGlobalInput,
       server: {
         preferredPort: this.serverInfo.preferredPort,
@@ -2054,6 +2065,8 @@ class AppStore {
         enabled: d.enabled,
         syncMode: d.syncMode,
         zIndex: d.zIndex,
+        controlSource: d.controlSource,
+        targetFps: d.targetFps,
         supportsCalibration: d.capabilities.supportsCalibration,
         supportsFirmwareRead: d.capabilities.supportsFirmwareRead,
         supportsFirmwarePersist: d.capabilities.supportsFirmwarePersist,
@@ -2069,9 +2082,18 @@ class AppStore {
   }
 
   fillZone(zone: 'main' | 'func' | 'nav' | 'all' | number): void {
+    const zoneId = zone === 'main' ? 0 : zone === 'func' ? 1 : zone === 'nav' ? 2 : zone;
+    if (this.fwPaintActive) {
+      const a = this.active;
+      if (!a || !this.canPaint()) return;
+      for (const k of this.keys) {
+        if (zone === 'all' || k.zone === zoneId) a.fwPaint[String(k.idx)] = this.brush;
+      }
+      this.paintVersion++;
+      return;
+    }
     const l = this.selectedLayer;
     if (!l || !this.canPaint()) return;
-    const zoneId = zone === 'main' ? 0 : zone === 'func' ? 1 : zone === 'nav' ? 2 : zone;
     for (const k of this.keys) {
       if (zone === 'all' || k.zone === zoneId) l.keyColors[String(k.idx)] = this.brush;
     }
@@ -2118,7 +2140,6 @@ class AppStore {
     this.applyWire({
       hwCap: this.hwCap,
       runMode: 'ActiveSoftware',
-      idleBehavior: 'Blackout',
       powerEnv: this.powerEnv,
       brightness: 1,
       targetFps: 15,
@@ -2129,10 +2150,14 @@ class AppStore {
       idleTimeoutSeconds: 0,
       idleFadeSeconds: 2,
       wakeFadeSeconds: 2,
-      dcPolicy: 'Normal',
-      dcMaxFps: 15,
-      dcBrightnessCap: 0.5,
-      dcSpeedScale: 0.7,
+      idleAction: 'eco',
+      idleEcoMaxFps: 8,
+      idleEcoBrightnessCap: 0.3,
+      idleEcoSpeedScale: 0.8,
+      dcPolicy: 'PowerSave',
+      dcMaxFps: 8,
+      dcBrightnessCap: 0.3,
+      dcSpeedScale: 0.8,
       layers: [layer],
     });
     this.scheduleSave();
@@ -2212,23 +2237,16 @@ class AppStore {
       keyColors: { ...l.keyColors },
     }));
     this.customPresets.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: clean, layers });
-    this.persistCustomPresets();
+    persistCustomPresets(this.customPresets);
   }
 
   deleteCustomPreset(id: string): void {
     const i = this.customPresets.findIndex((p) => p.id === id);
     if (i < 0) return;
     this.customPresets.splice(i, 1);
-    this.persistCustomPresets();
+    persistCustomPresets(this.customPresets);
   }
 
-  private persistCustomPresets(): void {
-    try {
-      const prev = localStorage.getItem(PRESET_KEY);
-      if (prev !== null) localStorage.setItem(PRESET_BAK_KEY, prev);
-      localStorage.setItem(PRESET_KEY, JSON.stringify(this.customPresets));
-    } catch { /* ignore */ }
-  }
 }
 
 export const store = new AppStore();

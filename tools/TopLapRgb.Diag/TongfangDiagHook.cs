@@ -55,7 +55,7 @@ internal sealed class EmptyDiagDriverHook : IDiagDriverHook
 
 internal sealed class TongfangDiagHook : IDiagDriverHook
 {
-    public const string DriverIdValue = "tongfang";
+    public const string DriverIdValue = TongfangLightingDevice.Id;
     private const ushort LampArrayUsagePage = 0x0059;
 
     private readonly TongfangChannels _channels;

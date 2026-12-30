@@ -27,7 +27,6 @@ internal static class Program
 
     internal const string SafetyNotice = "本工具只临时写帧、退出自动交还固件，不修改固件持久化配置或源码。";
 
-    private const int MaxFileNameSegmentLength = 48;
     private const string BiosRegistryPath = @"HARDWARE\DESCRIPTION\System\BIOS";
     private const byte TestRed = 255;
     private const byte TestGreen = 0;
@@ -616,21 +615,12 @@ internal static class Program
         {
             string token = raw.Trim();
             if (token.Length == 0) continue;
-            if (int.TryParse(token, out int numericOffset))
-            {
-                if (numericOffset < 0 || numericOffset + 2 >= frameSize)
-                    list.Add(new VerifyTarget(token, null, null, $"offset 超出帧范围 (0..{frameSize - 3})"));
-                else
-                    list.Add(new VerifyTarget(token, numericOffset, null, null));
-            }
-            else if (referenceKeyMap.TryGetValue(token, out int mappedOffset))
-            {
-                list.Add(new VerifyTarget(token, mappedOffset, token, null));
-            }
-            else
-            {
-                list.Add(new VerifyTarget(token, null, null, "TongfangKeyMap 中未找到该键名"));
-            }
+            bool numeric = int.TryParse(token, out _);
+            list.Add(KeyCalibrationVerifyResolver.TryResolve(
+                token, referenceKeyMap, frameSize, SlotStride, FirstSlotOffset,
+                out int offset, out _, out string error)
+                ? new VerifyTarget(token, offset, numeric ? null : token, null)
+                : new VerifyTarget(token, null, null, error));
         }
         return list;
     }
@@ -802,44 +792,8 @@ internal static class Program
     internal static string BuildReportFileName(DeviceContext context, HidDeviceDescriptor device) =>
         BuildReportFileName(context.DmiBoard, context.SystemModel, $"{device.VendorId:X4}_{device.ProductId:X4}");
 
-    internal static string BuildReportFileName(string? dmiBoard, string? systemModel, string vidPid)
-    {
-        string rawBoard = !string.IsNullOrWhiteSpace(dmiBoard)
-            ? dmiBoard
-            : !string.IsNullOrWhiteSpace(systemModel)
-                ? systemModel
-                : "Unknown";
-        string boardSegment = SanitizeFileNameSegment(rawBoard);
-        return $"TopLapRgb-KeySlots-{boardSegment}-{vidPid}.md";
-    }
-
-    internal static string SanitizeFileNameSegment(string? input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return "Unknown";
-        var sb = new StringBuilder(input.Length);
-        bool lastUnderscore = false;
-        foreach (char ch in input.Trim())
-        {
-            bool invalid = char.IsWhiteSpace(ch) || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|';
-            if (invalid)
-            {
-                if (!lastUnderscore)
-                {
-                    sb.Append('_');
-                    lastUnderscore = true;
-                }
-            }
-            else
-            {
-                sb.Append(ch);
-                lastUnderscore = ch == '_';
-            }
-        }
-        string cleaned = sb.ToString().Trim('_');
-        if (cleaned.Length > MaxFileNameSegmentLength)
-            cleaned = cleaned[..MaxFileNameSegmentLength].TrimEnd('_');
-        return cleaned.Length == 0 ? "Unknown" : cleaned;
-    }
+    internal static string BuildReportFileName(string? dmiBoard, string? systemModel, string vidPid) =>
+        KeyCalibrationFileNaming.BuildFileName(dmiBoard, systemModel, vidPid);
 
     private static Dictionary<string, int> BuildReferenceKeyMap()
     {

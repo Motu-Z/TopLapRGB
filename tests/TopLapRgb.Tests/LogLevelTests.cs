@@ -24,7 +24,7 @@ public class LogLevelTests
         var dev = new FakeLightingDevice(key: "hid:FAKE:9301:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, LogLevel = "error" },
+            Global = new GlobalLightingState { LogLevel = "error" },
         };
         doc.Devices[dev.Key.Value] = new DeviceLightingState
         {
@@ -33,6 +33,7 @@ public class LogLevelTests
             CoordRect = new CoordRect(),
             Brightness = 1,
             Enabled = true,
+            TargetFps = 60,
             Layers = [new LayerState { Id = "l1", Effect = "static-solid", Params = new() { ["color"] = "#ff0000" } }],
         };
         var logs = new List<string>();
@@ -90,13 +91,11 @@ public class LogLevelTests
             Global = new GlobalLightingState
             {
                 IdleAction = " ECO ",
-                IdleEcoMaxFps = 99,
-                IdleEcoBrightnessCap = 5,
-                IdleEcoSpeedScale = 0,
                 ScreenBackendPref = "dxgi",
                 LogLevel = "verbose",
             },
         };
+        doc.Devices[device.Key.Value] = new DeviceLightingState { TargetFps = 0 };
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
             State = doc,
@@ -104,20 +103,14 @@ public class LogLevelTests
         });
         var g = runtime.GetGlobalStateSnapshot();
         Assert.Equal("eco", g.IdleAction);
-        Assert.Equal(30, g.IdleEcoMaxFps);
-        Assert.Equal(1.0, g.IdleEcoBrightnessCap, 6);
-        Assert.Equal(0.2, g.IdleEcoSpeedScale, 6);
         Assert.Equal("DXGI", g.ScreenBackendPref);
         Assert.Equal("info", g.LogLevel);
+        Assert.Equal(15, runtime.GetDeviceState(device.Key.Value)!.TargetFps);
 
-        g.IdleEcoMaxFps = 0;
-        g.IdleEcoBrightnessCap = 0.01;
         g.ScreenBackendPref = "gdi";
         g.LogLevel = "Error";
         runtime.ApplyGlobalState(g);
         var n = runtime.GetGlobalStateSnapshot();
-        Assert.Equal(12, n.IdleEcoMaxFps);
-        Assert.Equal(0.05, n.IdleEcoBrightnessCap, 6);
         Assert.Equal("GDI", n.ScreenBackendPref);
         Assert.Equal("error", n.LogLevel);
     }

@@ -1,4 +1,4 @@
-import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef } from './types';
+import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef, Zone } from './types';
 import { gradCss } from './effects';
 
 export const BLEND_MODES: { id: BlendMode; zh: string; en: string }[] = [
@@ -116,6 +116,14 @@ export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' 
       : id === 3 || n === 'numpad' || n === '小键盘' || n === '数字键盘' || n === 'Numpad' ? 'numpad'
       : '';
   return localizeTerm(key || n, lang);
+}
+
+/** 无对应按键的小键盘分区不展示，避免分区快捷操作出现空按钮。 */
+export function visibleZonesOf(zones: Zone[] | undefined, keys: { zone: number }[]): Zone[] {
+  return (zones || []).filter((z) => {
+    const isNumpad = z.id === 3 || z.name === 'numpad' || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad';
+    return !isNumpad || keys.some((k) => k.zone === z.id);
+  });
 }
 
 // 透传后端 schema（visibleWhen / 标签 / 默认值 / 枚举项均以后端为准）。
@@ -418,36 +426,9 @@ export function isCustomPaintLayer(layer: LayerState | null | undefined): boolea
   return layer?.fxId === CUSTOM_PAINT_ID;
 }
 
-// 固件预设英文名按 Linux 权威码位名（controller.go EffectIDs）直译，与 Catalog 显示名一一对应。
-export const FW_PRESET_NAME_EN: Record<string, string> = {
-  '1': 'Single',
-  '2': 'Breathing',
-  '3': 'Wave',
-  '4': 'Reactive',
-  '5': 'Rainbow',
-  '6': 'Ripple',
-  '9': 'Marquee',
-  '10': 'Raindrop',
-  '14': 'Aurora',
-  '17': 'Spark',
-  '21': 'Gaming',
-  '51': 'Custom',
-};
-
-const RK_BUILTIN_NAME_EN: Record<string, string> = {
-  'rk-1': 'Solid', 'rk-2': 'Breathing', 'rk-3': 'Dreamy Rainbow', 'rk-4': 'One-Touch Trigger',
-  'rk-5': 'Rain Walk', 'rk-6': 'Rainbow Wheel', 'rk-7': 'Ripple', 'rk-8': 'Starfield',
-  'rk-9': 'Snow Trail', 'rk-10': 'Endless Flow', 'rk-11': 'Drifting Waves', 'rk-12': 'Shadow Follow',
-  'rk-13': 'Sine Wave', 'rk-14': 'Spinning Windmill', 'rk-15': 'Colorful Waterfall', 'rk-16': 'Blossom',
-  'rk-18': 'Off',
-};
-
-export function fwPresetName(fp: { id: string; name: string }, lang: string): string {
-  if (lang !== 'en') return fp.name;
-  const rk = RK_BUILTIN_NAME_EN[fp.id];
-  if (rk) return rk;
-  const code = fp.id.replace(/^fw-/, '');
-  return FW_PRESET_NAME_EN[code] || fp.name;
+// 固件预设显示名由后端下发（含英文名），前端不再按协议数字码做映射。
+export function fwPresetLabel(fp: { name: string; nameEn?: string | null }, lang: string): string {
+  return lang === 'en' && fp.nameEn ? fp.nameEn : fp.name;
 }
 
 export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {
@@ -459,7 +440,7 @@ export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {
   七彩跑马: 'Color Marquee',
 };
 
-// 与后端 MapDirectNativeEffect 保持一致：只有这些效果可原样直通原厂直控设备。
+// 与后端 MapDirectNativeEffect 保持一致：只有这些效果可原样直通原生直控设备。
 export const NATIVE_DIRECT_MAP: Record<string, string> = {
   'static': 'static',
   'static-solid': 'static',
@@ -469,12 +450,12 @@ export const NATIVE_DIRECT_MAP: Record<string, string> = {
   'color-cycle': 'color-cycle',
 };
 
-/** 原厂效果 id 映射到设备硬件能力里的简化效果 id；无法直通返回 null。 */
+/** 原生直控效果 id 映射到设备硬件能力里的简化效果 id；无法直通返回 null。 */
 export function nativeDirectEffect(fxId: string): string | null {
   return NATIVE_DIRECT_MAP[fxId] ?? null;
 }
 
-/** 按 RGB 粗略命名颜色，用于附属灯状态文案（如「呼吸 · 冰蓝」）。 */
+/** 按 RGB 粗略命名颜色，用于辅助灯光状态文案（如「呼吸 · 冰蓝」）。 */
 export function colorName(hex: string | null | undefined, lang: 'zh' | 'en'): string {
   const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
   if (!m) return lang === 'en' ? 'White' : '白色';

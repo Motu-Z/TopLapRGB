@@ -1,0 +1,155 @@
+/* 响应式：宽屏 >=1200、中屏 750-1199、窄屏 <=749，以及短视口与触屏补丁。 */
+@media (hover: none), (max-width: 749px) {
+  .pp-del { opacity: 0.55; }
+}
+@media (hover: none), (max-width: 749px) {
+  .zone-chip-del { opacity: 0.55; }
+}
+
+/* ===== Three-tier responsive breakpoints: wide >=1200 | mid 750-1199 | narrow <=749 ===== */
+@media (min-width: 1200px) {
+  .console-inner { grid-template-columns: minmax(0, 1fr) 372px; }
+  .console-inner.is-solo { grid-template-columns: minmax(0, 1fr); }
+  .console-side.is-docked { position: sticky; top: calc(var(--bar-height) + 24px); }
+  .settings-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .settings-nav { position: sticky; top: calc(var(--bar-height) + 28px); }
+}
+@media (min-width: 750px) and (max-width: 1199px) {
+  .sec-collapse-btn { display: inline-flex; }
+  .console-block.is-collapsed > :not(.console-head) { display: none; }
+  .console-block.is-collapsed .console-tools,
+  .console-block.is-collapsed #group-filters { display: none; }
+  .console-head-left { flex: 1 1 auto; }
+  .site-header { padding: 0 20px; gap: 10px; }
+  .brand-status { max-width: 200px; }
+  .main-nav { margin-right: 2px; }
+  .nav-item { padding: 0 10px; gap: 5px; }
+  .settings-layout { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .settings-nav { position: sticky; top: calc(var(--bar-height) + 28px); }
+  .inspector {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+    align-items: start;
+  }
+  .inspector > .insp-follow-note,
+  .inspector > .insp-head,
+  .inspector > .insp-fold,
+  .inspector > .insp-empty { grid-column: 1 / -1; }
+  .insp-body {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 24px;
+    align-items: start;
+  }
+  .insp-body > .insp-param-pair { display: contents; }
+  .insp-body > .insp-head,
+  .insp-body > .insp-follow-note { grid-column: 1 / -1; }
+  .insp-body > .insp-sec.span-full,
+  .insp-body > .insp-sec:only-child { grid-column: 1 / -1; }
+  .insp-fold-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px 24px;
+    align-items: start;
+  }
+  .insp-fold-grid > .insp-fold-col + .insp-fold-col {
+    border-top: 0;
+    padding-top: 0;
+    padding-left: 20px;
+    border-left: 1px solid var(--line);
+  }
+  .aux-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+}
+@media (max-width: 749px) {
+  .sec-collapse-btn { display: inline-flex; }
+  .console-block.is-collapsed > :not(.console-head) { display: none; }
+  .console-block.is-collapsed .console-tools,
+  .console-block.is-collapsed #group-filters { display: none; }
+  .console-head-left { flex: 1 1 auto; }
+  .main-nav { display: none; }
+  .header-actions .theme-menu,
+  .header-actions .language-menu { display: none; }
+  .drawer-trigger { display: inline-flex; }
+  .entry-card { gap: 10px; padding: 10px; grid-template-columns: 38px minmax(0, 1fr) auto; }
+  .entry-swatch { width: 38px; height: 38px; }
+  .icon-btn { width: 30px; height: 30px; }
+  .inspector { padding: 6px 16px 16px; }
+  .brand-status .status-extra { display: none; }
+  .brand-status { padding: 0 8px; font-size: var(--text-caption); }
+  .about-grid { grid-template-columns: 1fr; }
+  .welcome-grid-inner {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+    gap: 28px;
+  }
+  .welcome-mark-wrap {
+    width: 210px;
+    height: 210px;
+  }
+  .welcome-copy {
+    align-items: center;
+  }
+  .wa-cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+  .quick-custom-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-stage { padding: calc(var(--bar-height) + 18px) 16px 88px; }
+  .console-head { flex-direction: column; align-items: stretch; gap: 10px; }
+  .console-head-left { flex-wrap: nowrap; width: 100%; }
+  .console-head .dev-switch-wrap { flex: 0 1 auto; min-width: 0; }
+  .console-head .dev-switch-trigger { max-width: 100%; width: auto; font-size: var(--text-subtitle); }
+  .dev-switch-popover { width: calc(100vw - 32px); max-width: none; left: 0; }
+  .console-tools { width: 100%; }
+  .console-head.layer-head { flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 10px; }
+  .layer-head .sec-heading-btn { min-width: 0; flex: 1 1 auto; }
+  .layer-head .sec-heading { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .layer-head .preset-menu-wrap { flex: 0 0 auto; margin-left: auto; }
+  .board-card { padding: 10px; }
+  .board-well { min-height: 0; padding: 8px; }
+  .insp-row { grid-template-columns: 68px minmax(0, 1fr); gap: 10px; }
+  .insp-body { display: block; }
+  .insp-fold-grid { display: flex; flex-direction: column; gap: 16px; }
+  .inspector { display: block; }
+  .aux-cards { grid-template-columns: minmax(0, 1fr); max-width: none; }
+  .aux-cards.is-single { max-width: none; }
+  .settings-stage { padding: calc(var(--bar-height) + 18px) 16px 88px; }
+  .settings-layout { display: flex; flex-direction: column; gap: 16px; }
+  .settings-nav { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .settings-nav-btn {
+    width: auto;
+    height: 40px;
+    padding: 0 13px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    border-radius: var(--radius-pill);
+    font-size: var(--text-body);
+  }
+  .settings-nav-btn.is-current { border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .set-row { flex-direction: row; flex-wrap: wrap; }
+}
+
+/* Short viewports: shrink hero mark and spacing so logo, copy and CTA stay fully visible */
+@media (max-height: 680px) {
+  .welcome-hero {
+    padding: calc(var(--bar-height) + 8px) clamp(20px, 5vw, 48px) 12px;
+  }
+  .welcome-grid-inner { gap: 20px; }
+  .welcome-mark-wrap { width: 152px; height: 152px; }
+  .welcome-mark-wrap .tr-logo { width: 108px; height: 108px; }
+  .welcome-copy { gap: 8px; }
+  .welcome-title { font-size: clamp(32px, 5vw, 42px); }
+  .welcome-actions { margin-top: 10px; }
+  .welcome-enter { height: 40px; padding: 0 20px; }
+  .welcome-icon-link { width: 40px; height: 40px; }
+  .welcome-scroll-btn { margin-top: 10px; padding: 6px 14px; }
+}
+@media (min-width: 750px) and (max-height: 680px) {
+  .welcome-grid-inner { grid-template-columns: 152px minmax(0, 1fr); gap: 24px; }
+}
+@media (max-height: 540px) {
+  .welcome-scroll-btn { display: none; }
+}

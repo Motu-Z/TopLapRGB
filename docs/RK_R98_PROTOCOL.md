@@ -1,6 +1,6 @@
 # RK R98 RGB 2.0 协议与键位整理
 
-> 来源：设备 HID 描述符、设备配置表与真机实测整理。
+> 来源：设备 HID 描述符、设备配置块回读与真机实测整理。
 > 当前状态：`experimental`。有线（Feature Report）与 2.4G 无线（20 字节报告）均已在 R98 RGB 2.0 真机验证 GetPSD / GetLED / SetLED / SetGame 链路与交还恢复。
 
 ## 1. 设备与接口
@@ -67,7 +67,7 @@ Feature 读写首字节均需填充该接口的 Report ID。R98 RGB 2.0 实测�
 | `0x18` | 休眠时间 |
 | `0x7E..0x7F` | 校验字节 `5A A5`（校验顺序为 `'Z'`、`0xA5`） |
 
-R98 设备配置表关键参数：`RGBIndex=1,0,2`、`GameRGBIndex` 缺省（沿用 `RGBIndex`）、`GaoshouIndex=17`、`Fw=1`。
+R98 设备配置块关键参数：`RGBIndex=1,0,2`、`GameRGBIndex` 缺省（沿用 `RGBIndex`）、`GaoshouIndex=17`、`Fw=1`。
 
 驱动进入软件流时：
 
@@ -80,19 +80,19 @@ R98 设备配置表关键参数：`RGBIndex=1,0,2`、`GameRGBIndex` 缺省（沿
 ### 4.1 固件内置灯效与调参
 
 - 固件内置灯效通过「灯效 → 内置」分类暴露（模式 1..16、18，共 17 个预设 `rk-1`..`rk-16`、`rk-18`，名称对应设备灯效列表），切换时写偏移 9 = 0、偏移 10 = 模式码。
-- 可调项按设备配置表的 `LedOptN` 字段（`animation,speed,light,direct,random,colornum`）逐模式开放：亮度模式 1..16 支持；速度仅动态模式 2..16 支持（常亮和关闭不支持）；颜色 / 混色（`random`、`colornum`）仅单色类模式 1、2、4..14 支持，彩虹类 3、15、16 为固定多色。
+- 可调项按设备配置块的 `LedOptN` 字段（`animation,speed,light,direct,random,colornum`）逐模式开放：亮度模式 1..16 支持；速度仅动态模式 2..16 支持（常亮和关闭不支持）；颜色 / 混色（`random`、`colornum`）仅单色类模式 1、2、4..14 支持，彩虹类 3、15、16 为固定多色。
 - 亮度调参：当前模式 2 字节参数表的第 1 字节（`0x3A + 2×(模式-1)`）写入档位 `0..4`（共 5 档，对应 0..4）。
 - 速度调参：当前模式 2 字节参数表的第 2 字节（`0x3A + 2×(模式-1) + 1`）高 4 位写入 `档位+1`（1..4，共 4 档，对应 1..4），保留低 4 位（实测为 7）。
 - 混色：同一参数表第 2 字节低 4 位，`7` = 混色开、`0` = 关（与设备每模式混色标志一致）。混色开时固件使用该模式 7 个颜色槽；关闭时使用槽 0 的单色。
 - 颜色：`0x0A SetLedRgbTab` 负载长度 `(24+1)×21 = 525` 字节（2 个 512 字节分块）：前 21 字节头（全 0），随后为模式 1..24 的颜色条目，每个 21 字节 = 7 个颜色槽 × 3 字节；按 `RGBIndex=1,0,2` 每色字节顺序为 `[G, R, B]`。默认调色板为 `R,G,B,Y,M,C,W`，选择颜色写入槽 0 并自动关闭混色。
 - 无线 2.4G 的 SetLedRgbTab 命令字为 `0x09`（按无线协议命令序列推定，尚未真机验证）。
-- Host 接口：`POST /api/firmware/tuning`，请求体 `{ "brightness": 0..4, "speed": 0..3, "color": "#RRGGBB", "mix": true/false, "deviceKey"?: "..." }`（任选其一或多个），写入前自动进入 `FirmwareNative`；`/api/state` 的 `devices[].firmwareTuning` 返回当前档位、颜色与支持开关，前端在右侧效果卡中按 MD3 卡片样式渲染亮度 / 速度 / 颜色 / 混色控件。
+- Host 接口：`POST /api/firmware/preset` 在 `presetId` 之外可携带 `brightness`（0..100，映射到 0..4 档）、`speed`（1..10，映射到 1..4 档）、`colors`（1..7 色，单色写入槽 0 并关闭混色）与 `mix`（布尔值），写入前自动进入 `FirmwareNative`；`/api/state` 的 `devices[].firmware.currentParams` 返回当前亮度、速度、调色板与混色状态，前端在右侧效果卡中按 MD3 卡片样式渲染亮度 / 速度 / 颜色 / 混色控件。
 
 ## 5. 逐键颜色组（`0x06 SetGame`）
 
 - 负载固定 `0x17A`（378）字节 = 3 个平面 × `0x7E`（126）个灯位；未使用的灯位（0..112 之外，以及 R98 未占用的幽灵槽位）保持 0。
 - 平面顺序由 `GameRGBIndex`（缺省 `RGBIndex=1,0,2`）决定：红平面写入第 1 段、绿平面写入第 0 段、蓝平面写入第 2 段，即线上字节段为 `[绿 126][红 126][蓝 126]`。
-- 灯位编号取自设备配置表的 `Led` 列（0..112），与布局键 `id` 的对应关系见 `RkKeyMap`；R98 共使用 99 个槽位，其余槽位为空。
+- 灯位编号取自设备配置块的 `Led` 列（0..112），与布局键 `id` 的对应关系见 `RkKeyMap`；R98 共使用 99 个槽位，其余槽位为空。
 - 固件在选中 `GaoshouIndex` 灯效时按颜色组下发（组数由 `GaoshouGroupNum` 配置，默认 5）；TLR 固定使用组 0 承载整帧逐键颜色。
 
 ## 6. 实时数据（`0x08 SetRealData`，驱动未使用）
@@ -101,13 +101,13 @@ R98 设备配置表关键参数：`RGBIndex=1,0,2`、`GameRGBIndex` 缺省（沿
 
 ## 7. 键位与 98 键布局预览
 
-- 设备配置表的 `K1..K99` 包含 98 键配列与 `Fn`（`Led=59`），坐标字段 `x1,y1,x2,y2` 为设备配列原始坐标。
+- 设备配置块中的 `K1..K99` 包含 98 键配列与 `Fn`（`Led=59`），坐标字段 `x1,y1,x2,y2` 为设备配列原始坐标。
 - `layouts/rk-r98-ansi.json` 不再直接使用原始稀疏像素坐标，而是按 TLR 其他布局的统一网格重排：主键区 15u 标准 ANSI 宽（Shift 行 14u、底行 13u 为方向键让位）、方向键嵌于主区与数字区之间、数字区 4 列（`Num0` 1u、`NumPlus`/`NumEnter` 纵向 2u）、1u 间距、`defaultGap=0.005`、`height=0.316456`；键位顺序与 `Led` 列映射保持不变，键帽标签遵循 [`LAYOUT_GUIDE.md`](./LAYOUT_GUIDE.md)，99 个键位 `id` 唯一且几何无重叠。
 - 可用 `tools/LayoutPreview.html` 拖入该布局核对轮廓、分区与逐键位置。
 
 ## 8. 2.4G 无线接收器（`3554:FA09`，`0xFF02/0x0002`）
 
-无线接收器通过 20 字节输入/输出报告（HID `WriteFile` / `ReadFile`，无 Report ID）透传 G5KB 键盘协议，帧格式与有线 Feature Report 不同：
+无线接收器通过 20 字节输入/输出报告（HID `WriteFile` / `ReadFile`，无 Report ID）透传键盘私有协议，帧格式与有线 Feature Report 不同：
 
 | 偏移 | 长度 | 含义 |
 | --- | --- | --- |

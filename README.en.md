@@ -1,6 +1,6 @@
-# TopLapRGB
-
 <div align="center">
+
+# TopLapRGB
 
 <a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB"></a>
 <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
@@ -13,17 +13,17 @@
 
 </div>
 
-Words like "lightweight" and "beautiful" are cheap—better to see it for yourself.
+See it for yourself.
 
-TopLapRGB aims to be a one-stop lighting control platform for laptop keyboards and other RGB devices. Customize your lighting effects freely, rebuild the frontend UI and interactions however you like, or integrate it directly into your own projects.
+TopLapRGB controls lighting for laptop keyboards and other RGB devices. Customize effects, change the frontend, or integrate it into your own project.
 
-The project is still under active construction—thank you for your patience and support. If your device is not supported yet, feel free to open an issue using our template or submit a PR with an adapter.
+The project is still in development. Thank you for your patience and support. If your device is not supported yet, open an issue using our template or submit a PR with an adapter.
 
-If it helps you or you simply like it, a free Star is always appreciated!
+If it works for you, a Star is welcome.
 
 ## Getting Started
 
-TopLapRGB currently supports **Windows x64** only and is still in an early stage. Support is experimental across all connected devices, including select Tongfang-based laptop keyboards, standard HID LampArray devices, auxiliary lights (Logo / light bar), the LANGTU T98 external keyboard, and the RK R98 RGB 2.0 external keyboard—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for identifiers, DMI matching, and verification status.
+TopLapRGB currently supports **Windows x64** only and is still in an early stage. Connected devices include select Tongfang-based laptop keyboards, standard HID LampArray devices, auxiliary lights (Logo / light bar), the LANGTU T98 external keyboard, and the RK R98 RGB 2.0 external keyboard; Tongfang per-key HID keyboards, `0x1A` EC Logo, and `048D:7001` ITE light bar / Logo are confirmed on real hardware, while the rest remain experimental. See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for identifiers, DMI matching, and verification status.
 
 Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
 
@@ -33,13 +33,12 @@ Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/relea
 ## Documentation
 
 - Compatibility matrix: [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- Known limitations & roadmap: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)
 - Device adapter guide: [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
 - Keyboard layout guide: [`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
 - Host integration guide: [`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
 - Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Third-party notices: [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Contributing: [`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 
 ## Feedback
@@ -58,4 +57,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 This project is released under the [`Apache-2.0`](LICENSE) license. Attribution for adapted third-party code is listed in [`NOTICE`](NOTICE).
 
-Our voluntary stance is documented separately in the non-binding [Community Commitment](COMMITMENT.md), which does not modify or restrict the Apache License 2.0.
+Our voluntary stance is documented separately in the non-binding [Community Commitment](docs/COMMITMENT.md), which does not modify or restrict the Apache License 2.0.

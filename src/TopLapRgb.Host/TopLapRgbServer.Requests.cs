@@ -72,14 +72,14 @@ public sealed partial class TopLapRgbServer
             {
                 var views = _runtime.GetDeviceViews();
                 var global = _runtime.GetGlobalStateSnapshot();
-                bool audioAvailable = _options.Audio != null;
-                bool screenAvailable = _options.Screen != null;
-                bool telemetryAvailable = _options.Telemetry != null;
+                bool audioAvailable = _runtime.AudioAvailable;
+                bool screenAvailable = _runtime.ScreenAvailable;
+                bool telemetryAvailable = _runtime.TelemetryAvailable;
                 var capabilities = new CapabilitiesPayload(
                     audioAvailable,
                     screenAvailable,
                     telemetryAvailable,
-                    _options.Screen is IScreenBackendInfo info ? info.Backend : _options.ScreenBackend ?? (_options.Screen != null ? "DXGI" : "None"),
+                    _runtime.ScreenBackend,
                     _runtime.KnownAcpiKeys.ToArray());
                 var effects = _runtime.Effects;
                 var devices = views.Select(v => new DeviceStateResponsePayload(
@@ -91,7 +91,6 @@ public sealed partial class TopLapRgbServer
                     v.LeaseWarning,
                     ResolveCapabilities(v.Capabilities, v.DeviceKey, effects, audioAvailable, screenAvailable, telemetryAvailable),
                     v.Firmware.State,
-                    v.Tuning,
                     ToLayoutPayload(v.Layout),
                     v.State,
                     v.NativeColor,
@@ -112,6 +111,11 @@ public sealed partial class TopLapRgbServer
             {
                 var config = _runtime.GetHotkeys();
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/startup":
+            {
+                await HandleGetStartupAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             }
             case "/api/calibration/layouts":
@@ -183,9 +187,6 @@ public sealed partial class TopLapRgbServer
             case "/api/firmware/save":
                 await HandlePostFirmwareSaveAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
-            case "/api/firmware/tuning":
-                await HandlePostFirmwareTuningAsync(stream, req, cancellationToken).ConfigureAwait(false);
-                return;
             case "/api/hardware/reconnect":
                 await HandlePostHardwareReconnectAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
@@ -206,6 +207,12 @@ public sealed partial class TopLapRgbServer
                 return;
             case "/api/calibration/stop":
                 await HandlePostCalibrationStopAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/logs/open":
+                await HandlePostOpenLogsAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/startup":
+                await HandlePostStartupAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             default:
                 await WriteStatusAsync(stream, 404, cancellationToken).ConfigureAwait(false);
@@ -344,282 +351,6 @@ public sealed partial class TopLapRgbServer
         return true;
     }
 
-    private async Task HandlePostFirmwarePresetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
-        string? presetId = null;
-        string? deviceKey = null;
-        bool persist = false;
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (!doc.RootElement.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少 presetId", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            presetId = presetEl.GetString();
-            if (string.IsNullOrWhiteSpace(presetId))
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "presetId 不能为空", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out bool validKey))
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (doc.RootElement.TryGetProperty("persist", out var persistEl))
-            {
-                if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "persist 必须是布尔值", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                persist = persistEl.ValueKind == JsonValueKind.True;
-            }
-        }
-        catch (JsonException)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var status = _runtime.SwitchFirmwarePreset(deviceKey, presetId!, persist);
-        switch (status)
-        {
-            case FirmwareOperationStatus.Ok:
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwarePresetPayload(presetId!, persist), HostJsonContext.Default.FirmwarePresetPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.DeviceNotFound:
-                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "当前设备无固件预设控制能力", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.PresetNotFound:
-                await WriteControlErrorAsync(stream, 404, "preset_not_found", $"未知固件预设：{presetId}", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.PersistUnavailable:
-                await WriteControlErrorAsync(stream, 409, "persist_unavailable", "当前硬件不支持写入闪存存档", cancellationToken).ConfigureAwait(false);
-                break;
-            default:
-                await WriteControlErrorAsync(stream, 409, "switch_failed", "固件预设切换失败", cancellationToken).ConfigureAwait(false);
-                break;
-        }
-    }
-
-    private async Task HandlePostHardwareReconnectAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
-        string? deviceKey = null;
-        if (body != null && body.Length > 0)
-        {
-            try
-            {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out bool validKey) || !validKey)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-            }
-            catch (JsonException)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-        }
-
-        var status = _runtime.RequestHardwareReconnect(deviceKey);
-        switch (status)
-        {
-            case FirmwareOperationStatus.Ok:
-                await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.DeviceNotFound:
-                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "reconnect_unavailable", "当前环境不支持硬件重连", cancellationToken).ConfigureAwait(false);
-                break;
-            default:
-                await WriteControlErrorAsync(stream, 409, "reconnect_failed", "硬件重连请求失败", cancellationToken).ConfigureAwait(false);
-                break;
-        }
-    }
-
-    private async Task HandlePostFirmwareTuningAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
-        string? deviceKey = null;
-        int? brightness = null;
-        int? speed = null;
-        string? color = null;
-        bool? mix = null;
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out bool validKey) || !validKey)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (doc.RootElement.TryGetProperty("brightness", out var brightnessEl))
-            {
-                if (brightnessEl.ValueKind != JsonValueKind.Number || !brightnessEl.TryGetInt32(out int value))
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "brightness 必须是整数档位", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                brightness = value;
-            }
-            if (doc.RootElement.TryGetProperty("speed", out var speedEl))
-            {
-                if (speedEl.ValueKind != JsonValueKind.Number || !speedEl.TryGetInt32(out int value))
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "speed 必须是整数档位", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                speed = value;
-            }
-            if (doc.RootElement.TryGetProperty("color", out var colorEl))
-            {
-                if (colorEl.ValueKind != JsonValueKind.String)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "color 必须是 #RRGGBB 字符串", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                color = colorEl.GetString();
-                if (string.IsNullOrWhiteSpace(color))
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "color 不能为空", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-            }
-            if (doc.RootElement.TryGetProperty("mix", out var mixEl))
-            {
-                if (mixEl.ValueKind != JsonValueKind.True && mixEl.ValueKind != JsonValueKind.False)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "mix 必须是布尔值", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                mix = mixEl.ValueKind == JsonValueKind.True;
-            }
-        }
-        catch (JsonException)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        if (!brightness.HasValue && !speed.HasValue && color == null && !mix.HasValue)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少可调参数", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var status = _runtime.SetFirmwareTuning(deviceKey, brightness, speed, color, mix);
-        switch (status)
-        {
-            case FirmwareOperationStatus.Ok:
-                await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.DeviceNotFound:
-                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.InvalidArgument:
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "参数值无效或超出范围", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "当前固件模式不支持该参数调节", cancellationToken).ConfigureAwait(false);
-                break;
-            default:
-                await WriteControlErrorAsync(stream, 409, "tuning_failed", "固件参数写入失败", cancellationToken).ConfigureAwait(false);
-                break;
-        }
-    }
-
-    private async Task HandlePostFirmwareSaveAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, readStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (readStatus != 0) { await WriteStatusAsync(stream, readStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteStatusAsync(stream, 400, cancellationToken).ConfigureAwait(false); return; }
-        bool persist = false;
-        string? deviceKey = null;
-        try
-        {
-            using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out _))
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            if (doc.RootElement.TryGetProperty("persist", out var persistEl))
-            {
-                if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
-                {
-                    await WriteControlErrorAsync(stream, 400, "invalid_request", "persist 必须是布尔值", cancellationToken).ConfigureAwait(false);
-                    return;
-                }
-                persist = persistEl.ValueKind == JsonValueKind.True;
-            }
-        }
-        catch (JsonException)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不是有效 JSON", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var status = _runtime.SaveFirmwareFrame(deviceKey, persist);
-        switch (status)
-        {
-            case FirmwareOperationStatus.Ok:
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwareSavePayload(persist), HostJsonContext.Default.FirmwareSavePayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.DeviceNotFound:
-                await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.Unavailable:
-                await WriteControlErrorAsync(stream, 409, "firmware_unavailable", "当前设备无固件写入能力", cancellationToken).ConfigureAwait(false);
-                break;
-            case FirmwareOperationStatus.PersistUnavailable:
-                await WriteControlErrorAsync(stream, 409, "persist_unavailable", "当前硬件不支持写入闪存存档", cancellationToken).ConfigureAwait(false);
-                break;
-            default:
-                await WriteControlErrorAsync(stream, 409, "save_failed", "当前画面写入固件失败", cancellationToken).ConfigureAwait(false);
-                break;
-        }
-    }
-
     private async Task HandlePostHotkeysAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
@@ -756,16 +487,18 @@ public sealed partial class TopLapRgbServer
         WsClient[] targets;
         lock (_gate)
         {
-            _topologyEpoch = epoch;
-            _deviceLedCounts = counts;
-            _latestFrames = new RgbColor[counts.Length][];
-            _hasLatestFrames = new bool[counts.Length];
-            for (int i = 0; i < counts.Length; i++) _latestFrames[i] = new RgbColor[counts[i]];
+            ApplyTopologyLocked(epoch, counts);
             foreach (var client in _clients) client.UpdateTopology(counts, epoch);
             targets = _clients.ToArray();
         }
         foreach (var client in targets) client.Kick();
         BroadcastEvent(JsonSerializer.Serialize(new DevicesChangedEventPayload("devices-changed", epoch), HostJsonContext.Default.DevicesChangedEventPayload));
+    }
+
+    private void OnHardwareInterfaceArrived(string _)
+    {
+        InvalidateUnadaptedDevices();
+        OnStateDirty("devices");
     }
 
     private void OnDeviceStateChanged(RuntimeDeviceStateChange change) =>
@@ -780,224 +513,6 @@ public sealed partial class TopLapRgbServer
 
     private void OnStateDirty(string reason) =>
         BroadcastEvent(JsonSerializer.Serialize(new StateDirtyEventPayload("state-dirty", reason), HostJsonContext.Default.StateDirtyEventPayload));
-
-    private void OnCalibrationChanged(CalibrationEventSnapshot snapshot) =>
-        BroadcastEvent(JsonSerializer.Serialize(ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey), HostJsonContext.Default.CalibrationEventPayload));
-
-    private static async Task WriteOperationErrorAsync(
-        NetworkStream stream,
-        CalibrationOperationStatus status,
-        string? error,
-        int fallbackStatus,
-        string fallbackError,
-        string fallbackMessage,
-        CancellationToken cancellationToken)
-    {
-        switch (status)
-        {
-            case CalibrationOperationStatus.Busy:
-                await WriteControlErrorAsync(stream, 409, "calibration_busy", error ?? "其他设备正在进行校准", cancellationToken).ConfigureAwait(false);
-                break;
-            case CalibrationOperationStatus.DeviceNotFound:
-                await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
-                break;
-            default:
-                await WriteControlErrorAsync(stream, fallbackStatus, fallbackError, error ?? fallbackMessage, cancellationToken).ConfigureAwait(false);
-                break;
-        }
-    }
-
-    private async Task HandlePostCalibrationStartAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
-        CalibrationStartRequest? request;
-        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStartRequest); }
-        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
-        var mode = (request?.Mode?.Trim().ToLowerInvariant()) switch
-        {
-            "unknown" => KeyCalibrationMode.Unknown,
-            "all" => KeyCalibrationMode.All,
-            "check" or null or "" => KeyCalibrationMode.Check,
-            _ => (KeyCalibrationMode?)null,
-        };
-        if (mode == null)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_mode", "mode 仅支持 check / unknown / all", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        if (!_runtime.StartCalibration(request?.DeviceKey, mode.Value, out var snapshot, out var status, out string? error) || snapshot == null)
-        {
-            await WriteOperationErrorAsync(stream, status, error, 409, "calibration_unavailable", "无法启动校准", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var ev = ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request?.DeviceKey);
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task HandlePostCalibrationStepAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
-        CalibrationStepRequest? request;
-        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStepRequest); }
-        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
-        if (request == null || string.IsNullOrWhiteSpace(request.Action))
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_action", "缺少 action 字段", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        if (!_runtime.StepCalibration(request.DeviceKey, request.Action, request.Mode, request.Label, request.Index, out var snapshot, out var status, out string? error))
-        {
-            await WriteOperationErrorAsync(stream, status, error, 400, "calibration_step_failed", "校准操作失败", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var ev = ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request.DeviceKey);
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task HandlePostCalibrationExportAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
-        CalibrationExportRequest? request = null;
-        if (body != null && body.Length > 0)
-        {
-            try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationExportRequest); }
-            catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
-        }
-        if (!_runtime.TryExportCalibrationDetailed(request?.Note, request?.DeviceKey, out var result, out string? error) || result == null)
-        {
-            if (!string.IsNullOrEmpty(request?.DeviceKey) && !_runtime.IsKnownDeviceKey(request.DeviceKey))
-                await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
-            else
-                await WriteControlErrorAsync(stream, 409, "calibration_unavailable", error ?? "无法导出校准结果", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var resp = new CalibrationExportResponse(result.FileName, result.Markdown, result.Diff, result.LayoutPatchJson);
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationExportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task HandlePostCalibrationLayoutAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
-        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
-        CalibrationLayoutRequest? request;
-        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationLayoutRequest); }
-        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
-        if (request == null)
-        {
-            await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体不能为空", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        KeyboardLayout? layout = null;
-        if (!string.IsNullOrWhiteSpace(request.LayoutJson))
-        {
-            try { layout = KeyboardLayout.FromJson(request.LayoutJson); }
-            catch (InvalidDataException ex)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_layout", ex.Message, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-            catch (JsonException ex)
-            {
-                await WriteControlErrorAsync(stream, 400, "invalid_layout", "布局 JSON 字段格式错误：" + ex.Message, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-        }
-        else if (!string.IsNullOrWhiteSpace(request.LayoutId))
-        {
-            string id = request.LayoutId.Trim();
-            if (!LayoutLibrary.TryLoadBuiltIn(id, out layout))
-            {
-                var views = _runtime.GetDeviceViews();
-                foreach (var view in views)
-                {
-                    if (!string.Equals(id, view.Layout.Id, StringComparison.OrdinalIgnoreCase)) continue;
-                    layout = view.Layout;
-                    break;
-                }
-                if (layout == null && string.Equals(id, _runtime.CalibrationLayout?.Id, StringComparison.OrdinalIgnoreCase))
-                    layout = _runtime.CalibrationLayout;
-            }
-        }
-        if (layout == null)
-        {
-            await WriteControlErrorAsync(stream, 404, "layout_not_found", "未找到指定布局", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        if (!_runtime.SelectCalibrationLayout(request.DeviceKey, layout, out var snapshot, out var status, out string? error) || snapshot == null)
-        {
-            await WriteOperationErrorAsync(stream, status, error, 409, "layout_unavailable", "无法切换校准布局", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var resp = new CalibrationLayoutResponse(ToLayoutPayload(layout), ToCalibrationEventPayload(snapshot, _runtime.CalibrationDeviceKey ?? request.DeviceKey));
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationLayoutResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static LayoutPayload ToLayoutPayload(KeyboardLayout layout) =>
-        new(
-            layout.Id,
-            layout.Name,
-            layout.Width,
-            layout.Height,
-            layout.Zones.Select(z => new ZonePayload(z.Id, z.Name)).ToArray(),
-            layout.Leds.Select(l => new LedPayload(l.Index, l.Id, l.Label, l.X, l.Y, l.Width, l.Height, l.Zone)).ToArray());
-
-    private async Task HandlePostCalibrationStopAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
-    {
-        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
-        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxControlBodyBytes, cancellationToken).ConfigureAwait(false);
-        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
-        CalibrationStopRequest? request = null;
-        if (body != null && body.Length > 0)
-        {
-            try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationStopRequest); }
-            catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
-        }
-        string? eventKey = request?.DeviceKey ?? _runtime.CalibrationDeviceKey;
-        if (!_runtime.StopCalibration(request?.DeviceKey, out var snapshot, out var status, out string? error))
-        {
-            await WriteOperationErrorAsync(stream, status, error, 409, "calibration_unavailable", "停止校准失败", cancellationToken).ConfigureAwait(false);
-            return;
-        }
-        var ev = ToCalibrationEventPayload(snapshot, eventKey);
-        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(ev, HostJsonContext.Default.CalibrationEventPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
-    }
-
-    private static CalibrationEventPayload ToCalibrationEventPayload(CalibrationEventSnapshot snapshot, string? deviceKey) =>
-        new(
-            Type: "cal_event",
-            Phase: snapshot.Phase.ToString(),
-            Mode: snapshot.Mode.ToString().ToLowerInvariant(),
-            Index: snapshot.Index,
-            Total: snapshot.Total,
-            CurrentOffset: snapshot.CurrentOffset,
-            CapturePaused: snapshot.CapturePaused,
-            CapturedCount: snapshot.CapturedCount,
-            Recent: snapshot.Recent,
-            UnlitKeys: snapshot.UnlitKeys,
-            VerifyInput: snapshot.VerifyInput,
-            VerifyOffset: snapshot.VerifyOffset,
-            VerifyExpectedKeyId: snapshot.VerifyExpectedKeyId,
-            VerifyError: snapshot.VerifyError,
-            VerifyResults: snapshot.VerifyResults,
-            LayoutId: snapshot.LayoutId,
-            LayoutName: snapshot.LayoutName,
-            CurrentKeyId: snapshot.CurrentKeyId,
-            CurrentKeyLabel: snapshot.CurrentKeyLabel,
-            KeyOverrides: snapshot.KeyOverrides == null ? null : new Dictionary<string, int>(snapshot.KeyOverrides, StringComparer.OrdinalIgnoreCase),
-            Conflicts: snapshot.Conflicts,
-            UnlitLayoutKeys: snapshot.UnlitLayoutKeys,
-            LocalOverrides: snapshot.LocalOverrides == null ? null : new Dictionary<string, int>(snapshot.LocalOverrides, StringComparer.OrdinalIgnoreCase),
-            DeviceKey: deviceKey);
 
     private void OnRuntimeLog(string line)
     {

@@ -13,6 +13,12 @@
   let lastIdx = -1;
   let held = -1;
 
+  function hexRgb(hex: string): [number, number, number] | null {
+    const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
+    if (!m) return null;
+    return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)];
+  }
+
   function geomRect(k: KeyGeom) {
     return {
       x: k.x,
@@ -45,7 +51,7 @@
   function onPointerDown(e: PointerEvent) {
     if (!canvasEl) return;
     if (mode === 'avatar') return;
-    if (isSimplifiedCaps(store.active?.capabilities)) return;
+    if (!store.fwPaintActive && isSimplifiedCaps(store.active?.capabilities)) return;
     // Mouse: only primary / secondary buttons.
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
     const k = hitKey(e);
@@ -55,6 +61,13 @@
       /* ignore */
     }
     lastIdx = k ? k.idx : -1;
+    if (store.fwPaintActive) {
+      if (!k) return;
+      const erase = e.button === 2 || e.altKey || store.erase;
+      store.paintKey(k.idx, erase);
+      dragging = { kind: 'paint', erase };
+      return;
+    }
     const m = store.boardMode;
     if (m === 'trigger') {
       if (!k || e.button === 2) return;
@@ -147,6 +160,7 @@
       const layer = store.selectedLayer;
       const mask = modeNow === 'mask' && layer && layer.mask !== null ? layer.mask : null;
       const offBase: [number, number, number] = dark ? [30, 38, 52] : [224, 232, 237];
+      const fwPaint = store.fwPaintActive ? store.paintMap : null;
       // 四区 / 单区硬件只按分区出光，预览按分区平均色整片同步着色。
       const cap = store.active?.capabilities.primary ?? 'None';
       const zoneCount = cap === 'FourZone' ? 4 : cap === 'OneZone' ? 1 : 0;
@@ -172,7 +186,13 @@
         let g = 0;
         let b = 0;
         let lit = 1;
-        if (zoneCols) {
+        if (fwPaint) {
+          const [pr, pg, pb] = hexRgb(fwPaint.get(k.idx) || '') || offBase;
+          r = pr;
+          g = pg;
+          b = pb;
+          lit = fwPaint.has(k.idx) ? 0.14 + 0.86 * (Math.max(r, g, b) / 255) : 0.35;
+        } else if (zoneCols) {
           const z = zoneCount === 1 ? 0 : Math.max(0, Math.min(3, k.zone | 0));
           [r, g, b] = zoneCols[z];
           lit = 0.14 + 0.86 * (Math.max(r, g, b) / 255);
@@ -238,7 +258,7 @@
       const dark = store.isDark();
       const devIdx = store.devIdx;
       const frame = getFrame(devIdx);
-      const key = `${devIdx}|${getSeq(devIdx)}|${store.active?.deviceKey ?? ''}|${store.active?.capabilities.primary ?? ''}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}`;
+      const key = `${devIdx}|${getSeq(devIdx)}|${store.active?.deviceKey ?? ''}|${store.active?.capabilities.primary ?? ''}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}|${store.lifecycle}|${store.active?.controlSource ?? ''}|${store.fwPaintActive ? 1 : 0}`;
       if (key === lastKey) return;
       lastKey = key;
       if (mode === 'avatar') {
@@ -271,7 +291,7 @@
     bind:this={canvasEl}
     width={CANVAS_W}
     height={store.canvasH}
-    data-mode={store.boardMode}
+    data-mode={store.fwPaintActive ? 'fw-paint' : store.boardMode}
     data-cap={store.active?.capabilities.primary ?? 'None'}
     aria-label={store.t('canvasAria')}
     oncontextmenu={onContextMenu}

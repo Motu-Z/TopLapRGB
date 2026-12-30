@@ -5,7 +5,7 @@ const PRESET_RGB = PRESET_COLORS.map((hex) => ({
   rgb: [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)] as const,
 }));
 
-/** 原厂按最近预置色匹配，高亮也取最近色。 */
+/** 原生直控按最近预置色匹配，高亮也取最近色。 */
 export function nearestPresetColor(value: string): string {
   const m = /^#?([0-9a-f]{6})/i.exec((value || '').trim());
   if (!m) return '';

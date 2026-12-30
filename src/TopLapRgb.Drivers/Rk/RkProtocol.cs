@@ -3,7 +3,7 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Drivers.Rk;
 
 /// <summary>
-/// RK G5KB 私有协议（R98 RGB 2.0 / VID 258A PID 0143）：0x208 字节定长 Feature 报告，
+/// RK R98 私有协议（R98 RGB 2.0 / VID 258A PID 0143）：0x208 字节定长 Feature 报告，
 /// 首字节为设备描述符上报的 Report ID，后续为命令头 + 分块负载。
 /// </summary>
 internal static class RkProtocol

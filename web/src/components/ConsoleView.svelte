@@ -27,9 +27,10 @@
   const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const solo = $derived(auxActive);
-  // 四区 / 单区与无选区能力的键盘不提供触发测试、选区与蒙版工具条。
+  // 四区 / 单区与无选区能力的键盘不提供触发、选区与蒙版工具条。
   const perKey = $derived(
-    !solo && hasKeyboard && !!dev && dev.capabilities.formFactor === 'Keyboard' && !simplified && store.runMode === 'ActiveSoftware'
+    !solo && hasKeyboard && !!dev && dev.capabilities.formFactor === 'Keyboard' && !simplified
+      && store.lifecycle === 'Active' && dev.controlSource === 'Software'
   );
   const triggerForm = $derived((auxActive
     ? 'LightBar'
@@ -39,6 +40,7 @@
     : dev
       ? store.deviceLabel(dev)
       : store.t('boardTitle'));
+  const firmwareControlled = $derived(!!dev && dev.controlSource === 'Firmware');
 
   function dotClass(d: (typeof store.devices)[number]): string {
     if (!d.attached || !d.enabled) return 'is-off';
@@ -119,33 +121,31 @@
                     <span>{store.devices.length}{store.t('devCountSuffix')}</span>
                   </div>
                   <div class="dev-pop-scroll">
-                    {#if keyboards.length}
-                      <div class="dev-pop-group">{store.t('devGroupKeyboards')}</div>
-                      {#each keyboards as d (d.deviceKey)}
-                        {@const cur = !auxActive && d.deviceKey === dev?.deviceKey}
-                        {@const isPrim = d.deviceKey === store.primaryDeviceKey}
-                        <div class="dev-pop-row" class:is-current={cur} role="button" tabindex="0" onclick={() => pickDevice(d.deviceKey)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(d.deviceKey); } }}>
-                          <span class="dev-pop-icon">
-                            <DeviceIcon form={d.capabilities.formFactor} size={17} />
-                            <span class="dev-pop-dot {dotClass(d)}"></span>
-                          </span>
-                          <span class="dev-pop-meta">
-                            <span class="dev-pop-name">{store.deviceLabel(d)}</span>
-                            <span class="dev-pop-sub">{store.deviceStatusText(d)}</span>
-                          </span>
-                          {#if multi}
-                            {#if isPrim}
-                              <span class="dev-primary-badge">{store.t('devPrimary')}</span>
-                            {:else}
-                              <button type="button" class="dev-set-primary-btn" onclick={(e) => setPrimary(e, d.deviceKey)}>{store.t('devSetPrimary')}</button>
-                            {/if}
+                    {#each keyboards as d (d.deviceKey)}
+                      {@const cur = !auxActive && d.deviceKey === dev?.deviceKey}
+                      {@const isPrim = d.deviceKey === store.primaryDeviceKey}
+                      <div class="dev-pop-row" class:is-current={cur} role="button" tabindex="0" onclick={() => pickDevice(d.deviceKey)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(d.deviceKey); } }}>
+                        <span class="dev-pop-icon">
+                          <DeviceIcon form={d.capabilities.formFactor} size={17} />
+                          <span class="dev-pop-dot {dotClass(d)}"></span>
+                        </span>
+                        <span class="dev-pop-meta">
+                          <span class="dev-pop-name">{store.deviceLabel(d)}</span>
+                          <span class="dev-pop-sub">{store.deviceStatusText(d)}</span>
+                        </span>
+                        {#if multi}
+                          {#if isPrim}
+                            <span class="dev-primary-badge">{store.t('devPrimary')}</span>
+                          {:else}
+                            <span class="dev-pop-tag">{d.capabilities.isBuiltIn ? store.t('devTagBuiltIn') : store.t('devTagExternal')}</span>
+                            <button type="button" class="dev-set-primary-btn" onclick={(e) => setPrimary(e, d.deviceKey)}>{store.t('devSetPrimary')}</button>
                           {/if}
-                        </div>
-                      {/each}
-                    {/if}
+                        {/if}
+                      </div>
+                    {/each}
 
                     {#if auxDevices.length}
-                      <div class="dev-pop-group">{store.t('devGroupAux')}</div>
+                      <div class="dev-pop-sep" aria-hidden="true"></div>
                       <div class="dev-pop-row" class:is-current={auxActive} role="button" tabindex="0" onclick={() => pickDevice(AUX_VIEW_KEY)} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickDevice(AUX_VIEW_KEY); } }}>
                         <span class="dev-pop-icon">
                           <DeviceIcon form="LightBar" size={17} />
@@ -205,22 +205,16 @@
           {/if}
         </div>
 
-        {#if auxActive && store.runMode === 'ActiveSoftware'}
+        {#if auxActive && store.lifecycle === 'Active'}
           <AuxLightingView />
         {:else}
           <div class="card board-card">
-            <div class="board-well" class:is-paint-target={store.boardMode === 'paint'}>
-              {#if store.runMode === 'FirmwareNative'}
-                <div class="mode-state-card">
-                  <h3>{store.t('firmwareNativeMode')}</h3>
-                  <p>{store.t('firmwareNativeDesc')}</p>
-                  <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>{store.t('switchToSoftware')}</button>
-                </div>
-              {:else if store.runMode === 'Idle'}
+            <div class="board-well" class:is-paint-target={store.boardMode === 'paint' || store.fwPaintActive}>
+              {#if store.lifecycle === 'Idle'}
                 <div class="mode-state-card">
                   <h3>{store.t('idleModeTitle')}</h3>
-                  <p>{store.idleBehavior === 'HandBack' ? store.t('idleHandBackDesc') : store.t('idleBlackoutDesc')}</p>
-                  <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>{store.t('switchToSoftware')}</button>
+                  <p>{store.t('idlePausedDesc')}</p>
+                  <button type="button" class="set-btn primary" onclick={() => store.setLifecycle('Active')}>{store.t('resumeRunning')}</button>
                 </div>
               {:else if !hasKeyboard}
                 <div class="board-empty">
@@ -234,6 +228,15 @@
                 <div class="canvas-offline-note">{store.t('loading')}</div>
               {:else if !dev.enabled}
                 <div class="canvas-offline-note">{store.t('deviceDisabledNote')}</div>
+              {:else if firmwareControlled}
+                <div class="mode-state-card">
+                  <h3>{store.t('firmwareMode')}</h3>
+                  <p>{store.t('fwConsoleDesc')}</p>
+                  <div class="fw-actions">
+                    <button type="button" class="set-btn primary" onclick={() => store.setActiveControlSource('Software')}>{store.t('fwRestoreSoftware')}</button>
+                    <button type="button" class="set-btn" onclick={() => { store.settingsTab = 'firmware'; store.setView('settings'); }}>{store.t('fwOpenSettings')}</button>
+                  </div>
+                </div>
               {:else}
                 <KeyboardCanvas mode="board" />
               {/if}
@@ -242,9 +245,9 @@
         {/if}
       </section>
 
-      {#if !solo && hasKeyboard}
+      {#if !solo && hasKeyboard && !firmwareControlled}
         <EffectGallery />
-        {#if !simplified}<LayerStack />{/if}
+        {#if !simplified && store.lifecycle === 'Active' && dev?.controlSource === 'Software'}<LayerStack />{/if}
       {/if}
     </div>
 

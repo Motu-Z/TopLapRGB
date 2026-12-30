@@ -160,7 +160,7 @@ public sealed partial class TopLapRgbRuntime
             bool preFaulted = false;
             lock (slot.HwGate)
             {
-                if (_stopping || !_runtime._hardwareOutputEnabled || _runtime._hardwareSuspended || slot.Faulted
+                if (_stopping || !slot.SoftwareOutputDesired || _runtime._hardwareSuspended || slot.Faulted
                     || slot.Device == null || slot.Device is INativeEffectDevice || _runtime._calibration.IsActive)
                 {
                     action = 0;

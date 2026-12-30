@@ -1,8 +1,8 @@
-# ARCHITECTURE — 调用流、层次与数据所有权
+# 架构与调用流
 
-> 只描述当前真实运行链路与稳定边界。版本与具体变更见 [`CHANGELOG.md`](../CHANGELOG.md)，机型与协议细节见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)、[`DEVICE_ADAPTER_GUIDE.md`](./DEVICE_ADAPTER_GUIDE.md)，宿主接入契约见 [`HOST_INTEGRATION_GUIDE.md`](./HOST_INTEGRATION_GUIDE.md)。
+本文记录当前的分层、启动与退出流程、帧循环和数据归属。
 
-## 层次与依赖方向
+## 1. 分层
 
 ```mermaid
 flowchart TB
@@ -26,26 +26,60 @@ flowchart TB
   Diag -.可选探测挂件.-> Drivers
 ```
 
-- `TopLapRgb.Core`：纯渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`），不依赖硬件、平台或 HTTP。
-- `TopLapRgb.Platform.Windows`：平台信号源（RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知与 ACPI 热键监听）、厂商无关的 Win32 HID 共享层及标准 HID LampArray 接入；屏幕采样按能力探测在 DXGI 与 GDI 间选择并在失败时回退。
-- `TopLapRgb.Drivers.*`：各厂商 / 设备驱动项目，实现 `IDeviceDriverEntry` 与 `ILightingDevice`（逐帧渲染设备）或 `INativeEffectDevice`（原厂效果直控设备）；VID/PID、协议帧长、接口路径过滤、固件编解码与单写者租约均收敛在各自驱动内，不进入 `Core` / `Host`。
-- `TopLapRgb.Host`：只编排 `ILightingDevice` 与 `Platform` 信号源，不引用任何 `Drivers.*`。基于 `TcpListener` + `WebSocket.CreateFromStream` 提供轻量 HTTP/1.1 与 WebSocket 宿主（不依赖 ASP.NET Core），并嵌入 `wwwroot/` 静态资源。
-- `TopLapRgb.App`：独立托盘启动器，负责装配驱动条目与 `TopLapRgbServerOptions`；外部宿主按同一契约接入。产物为 NativeAOT 单文件可执行文件。
+- `TopLapRgb.Core`：灯效渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`FirmwareEffectParams`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`）。不依赖硬件、平台或 HTTP。
+- `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知、ACPI 热键监听；还有厂商无关的 Win32 HID 共享层与标准 HID LampArray 接入。屏幕采样先探测 DXGI，失败回退 GDI。
+- `TopLapRgb.Drivers.*`：各厂商驱动，实现 `IDeviceDriverEntry` 与 `ILightingDevice`（逐帧渲染）或 `INativeEffectDevice`（原厂效果直控）。VID/PID、帧长、接口过滤、固件编解码和单写者租约留在各自驱动内，不进入 `Core` 与 `Host`。
+- `TopLapRgb.Host`：只编排 `ILightingDevice` 与平台信号源，不引用 `Drivers.*`。`TopLapRgbRuntime` 持有帧循环、设备槽位与热插拔监听；`TopLapRgbServer` 是 HTTP/1.1 与 WebSocket 监听壳，可自建运行时（独立版）或挂载外部运行时按需启停，监听基于 `TcpListener` 和 `WebSocket.CreateFromStream`，不依赖 ASP.NET Core；前端资源从 `wwwroot/` 嵌入。
+- `TopLapRgb.App`：独立托盘启动器，装配驱动条目和 `TopLapRgbServerOptions`。外部宿主使用同一套契约。产物为 NativeAOT 单文件。
 
-## 启动、退出与帧循环
+## 2. 启动与退出
 
-- **启动链**：解析参数与布局（`--layout` 优先，其次按本机 DMI 标识从 `devices.json` 匹配，再回退驱动默认布局与通用回退布局）→ 创建电源 / 空闲 / RawInput 与按需启停的音频 / 屏幕信号源 → 遍历 `IDeviceDriverEntry.TryOpen()` 探测并追加全部设备（按灯寻址附属设备由 `KeyboardLayout.CreateLinearZones` 合成线性区域）→ 读取 v2 状态文档 → 组装 `TopLapRgbServerOptions` → 启动服务（按首选端口、上次端口、随机探测的顺序选端口并记录）→ 打开控制台与托盘（或 `--console`）。
-- **退出链**：先停服务与帧循环并由运行时交还固件 → 兜底交还未纳入运行时的设备 → 释放设备 / 租约 / 信号源，由锁保证幂等；交还先于停循环会被仍在运行的帧循环重新夺回。电源事件由系统原生通知监听：`Suspend` 暂停输出并交还固件，`Resume` 延迟恢复。
-- **帧循环**：单循环每帧共享一次音频 / 屏幕采样后按设备槽位分发渲染；每设备独立硬件门与故障退避，按目标帧率（默认 15 FPS）调度；脏检测跳过未变帧；状态落盘经单消费者通道异步合并，帧循环不碰磁盘。空闲超时后渐暗至全黑再进入空闲行为（`Blackout` 保持软件接管写黑帧，`HandBack` 交还固件），恢复时渐亮。`INativeEffectDevice` 设备不逐帧渲染：在状态应用、模式切换、接管、空闲与恢复时由运行时组合 `NativeEffectRequest` 经硬件门去重后下发一次，写入失败进入既有恢复链。HID 到达由监听线程置标志，按需启动恢复或发现任务；发现与恢复回调经同一设备访问门串行，新设备自动挂载并递增 `topologyEpoch` 广播拓扑变化。
-- **硬件安全**：驱动侧有界 HID 超时与未回收资源保护、永久放弃墓碑、进入软件流前的模式快照与按设备键哈希派生的跨进程单写者租约；启动只回读不写硬件，交还须校验已离开软件帧码，退出顺序不可反。
+**启动顺序**
 
-## 数据所有权与前端契约
+1. 解析参数和布局：`--layout` 优先，其次按本机 DMI 匹配 `devices.json`，再回退驱动默认布局和通用布局。
+2. 创建电源、空闲、RawInput 监视器；音频与屏幕信号源按需启停。
+3. 逐个调用 `IDeviceDriverEntry.TryOpen()` 探测并追加设备。按灯寻址的附属设备由 `KeyboardLayout.CreateLinearZones` 合成线性区域。
+4. 读取 v2 状态文档，组装 `TopLapRgbServerOptions`。
+5. 启动服务，端口按首选端口、上次端口、随机探测依次尝试，选定后记入状态。
+6. 打开控制台与托盘。传 `--console` 时保留控制台；`--autostart` 登录自启时只驻留托盘，不打开控制台和浏览器。
 
-- `LightingStateDocument` 为服务端权威状态文档（`global` + 按设备 `devices` 配置），原子落盘并支持从 v1 迁移；每个设备槽位持有 `LightingState` 作为引擎视图。设备亮度与全局主亮度合成，`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层；`enabled: false` 保持软件接管并提交全黑帧。`/api/state` 下发的设备能力经 `EffectSupport.Resolve` 填充默认画布区域与默认名称并按能力计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps` 与 `nativeEffects` 原样下发；默认名称优先取系统设备名，读不到时回落设备形态泛名。
-- 前端（`web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`）通过 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/version` 与 `/ws`（`0x01` 像素帧头含 `devIdx` + `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）交互；固件自定义槽位以 `FirmwarePreset.IsCustom` 能力标识，不写死协议预设 ID。
-- `tools/TopLapRgb.Diag` 输出厂商无关的设备枚举与候选驱动字段，具体厂商探测以可选挂件形式接入。
+**退出顺序**
 
-## 测试边界
+先停服务与帧循环，由运行时交还固件；再兜底交还不在运行时内的设备；最后释放设备、租约和信号源。顺序不能反：先交还的话，运行中的帧循环会重新夺回设备。重复调用安全。
 
-- 单元测试以假设备、假 HID 通道与假 EC 寄存器覆盖运行时生命周期、拓扑变化、原厂效果下发、失败隔离与驱动协议，不依赖真实硬件；真机用例通过环境变量单独启用。
-- 依赖隔离由 `.csproj` 引用图、编译器与 `ArchitectureGuardTests` 静态护栏共同保证。
+电源事件由系统原生通知监听：`Suspend` 直接熄灯（不交还固件），`Resume` 延迟恢复。
+
+## 3. 帧循环
+
+- 单循环每帧取一次音频与屏幕采样，再按设备槽位分发。每设备有独立硬件门和故障退避，按各自目标帧率调度（默认 15 FPS，受 `DeviceCapabilities.MaxFps` 可选上限约束）。
+- 状态模型分两层：全局 `AppLifecycle` 只有 `Active` / `Idle`；单设备 `ControlSource` 为 `Software`（逐帧渲染）、`Firmware`（固件原生预设，仅固件能力设备可设）或 `Native`（`INativeEffectDevice` 原生直控）。引擎运行门控由槽位 `ControlSource` 与全局 `Lifecycle` 组合得出：全局手动 `Idle` 时所有可控设备直接熄灯（软件槽位写黑帧、原生直控槽位下发 `Off`），忽略单设备超时覆写；固件槽位与其他设备互不影响；辅助灯即使主键盘切到 `Firmware` 仍按自身状态与原生效果工作（`linked` 时沿用主设备最近一次软件图层配色）。
+- 帧内容没变就跳过写入。状态落盘走单消费者通道异步合并，帧循环不碰磁盘。
+- 自动超时按各设备有效策略（单设备覆写优先，否则继承全局）分别判定：`timeoutSeconds <= 0` 为从不；熄灯与省电共用 `idleFadeSeconds` 熄灯渐暗与 `wakeFadeSeconds` 唤醒渐亮。熄灯渐暗至全黑后进入 `Blackout`（软件槽位保持软件接管写黑帧，原生直控槽位下发 `Off`）；省电（`eco`）不熄灯，按 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 FPS / 0.30 / 0.8）压低帧率、亮度与速度，唤醒后渐亮恢复。单设备覆写可单独指定超时、行为、熄灯渐暗 / 唤醒渐亮与省电三项上限（仅逐帧软件设备生效）。电池省电（`dcPolicy`）默认上限 8 FPS / 亮度 0.30 / 速度 0.8，可按 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale` 细调；`globalSpeedScale`（默认 1，0.1–2.0）与电池省电速度上限取较小值。
+- `INativeEffectDevice` 设备不逐帧渲染。状态应用、模式切换、接管、空闲和恢复时组合一次 `NativeEffectRequest`，经硬件门去重下发；写入失败进入既有恢复链。
+- HID 到达由运行时持有的监听线程置标志，不依赖 HTTP 服务，按需启动恢复或发现任务。发现与恢复回调经同一设备访问门串行；新设备自动挂载并递增 `topologyEpoch`，广播 `devices-changed`。
+
+## 4. 硬件安全
+
+- 驱动侧保留有界 HID 超时、未回收资源保护与永久放弃墓碑。
+- 逐键 HID 进入软件流前记录模式快照；跨进程单写者租约按 `DeviceKey` 哈希派生。
+- 启动只回读，不写硬件。交还后须校验已离开软件帧码。
+- 退出顺序见上一节，不可颠倒。
+- 原厂效果直控的辅助设备（EC Logo、EC 灯带、EC 单区键盘、ITE 辅助灯）交还或退出时只停止软件流，不恢复进入前的寄存器快照，保持最后下发的效果。
+
+## 5. 数据归属
+
+- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘。`global` 持久化 `lifecycle`（`Active` / `Idle`）与策略开关，包括自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`，不再保存 `runMode` 与 `targetFps`；保留 `globalSpeedScale`、`syncCanvasAspect` 与电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`；`targetFps` 与 `controlSource` 下放各设备条目。读取旧版 v2 文件时，若 `global` 缺少 `lifecycle` 视为旧格式：`runMode: "Idle"` 迁移为 `Idle`，`runMode: "FirmwareNative"` 按设备实际能力迁移为 `controlSource`（固件键盘 `Firmware` / 原生辅助灯 `Native` / 其余 `Software`），`global.targetFps` 迁移为各设备 `targetFps`，回写统一新格式；设备条目可选 `idleOverride` 覆写全局自动空闲策略（`{ timeoutSeconds, behavior: Blackout | Eco, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，缺省或 `null` 跟随全局，`timeoutSeconds: 0` 表示从不，渐暗 / 渐亮与省电上限缺省继承全局）；旧状态里 `behavior: "None"` 迁移为超时 0，`HandBack` 迁移为 `Blackout`，全局 `idleBehavior` 字段忽略；全局手动 `Idle` 仍忽略覆写统一熄灯。完全无法解析的旧文件或坏节点仍回退默认 / 跳过该节点。
+- 每个设备槽位另存一份 `LightingState` 供引擎使用，并维护独立的 `SoftwareOutputDesired`（是否由软件逐帧输出）。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
+- `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps`、`nativeEffects` 与可选 `maxFps` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
+
+## 6. 前端与诊断
+
+前端源码在 `web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`。接口包括 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/startup`、`/api/logs/open`、`/api/version`，以及 `/ws`（`0x01` 像素帧头含 `devIdx` 与 `topologyEpoch`，`0x02` 事件含 `devices-changed` 与 `device-state`）。固件自定义槽位用 `FirmwarePreset.IsCustom` 标识，不写死协议预设 ID。`FirmwarePreset` 下发颜色行为、可改色、速度与方向能力，`FirmwareState.CurrentParams` 给出当前生效参数；前端按所选预设能力动态显隐控件，`POST /api/firmware/preset` 在 `presetId` / `persist` 之外可选传 `brightness`、`speed`、`direction`、`colors`（最多 7 色）。`POST /api/firmware/save` 在 `persist` / `deviceKey` 之外可选传 `keyColors`（按布局 LED 顺序逐键颜色数组，元素为十六进制字符串或 `{r,g,b}` 对象，数量必须与设备 LED 数一致，否则返回 400 `invalid_request` 且不写硬件）；不传时沿用当前软件帧快照，兼容旧调用。固件配置集中在设置 → 固件与预设：顶部展示连接、回读与写闪存状态，下方以卡片网格列出固件预设（常规预设展示预设名、配色、亮度 / 4 档速度 / 方向等静态摘要与「由键盘固件直接渲染，请以实灯为准」提示，不模拟硬件动画）；选中自定义槽位时复用键盘画布逐键涂色，并可临时预览或写入固件。控制台保持纯软件工作台，键盘处于 `Firmware` 控制源时仅提示当前由固件直控，并提供恢复软件控制与前往固件设置的入口。
+
+`tools/TopLapRgb.Diag` 输出厂商无关的设备枚举与候选驱动字段；具体厂商探测以可选挂件形式接入。
+
+## 7. 测试边界
+
+单元测试用假设备、假 HID 通道和假 EC 寄存器覆盖运行时生命周期、拓扑变化、原厂效果下发、失败隔离与驱动协议，不依赖真实硬件。真机用例用环境变量单独启用。
+
+依赖隔离由 `.csproj` 引用图、编译器和 `ArchitectureGuardTests` 静态护栏保证。宿主接入方式见 [宿主接入约定](./HOST_INTEGRATION_GUIDE.md)。

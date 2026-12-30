@@ -3,7 +3,7 @@
   import ColorField from './ColorField.svelte';
   import CustomSelect from './CustomSelect.svelte';
   import ParamRow from './ParamRow.svelte';
-  import { colorName, EFFECT_NAME_EN, filterSchemaForCap, fmtNum, nativeDirectEffect, paramVisible, pctFill } from '../lib/meta';
+  import { colorName, EFFECT_NAME_EN, filterSchemaForCap, fmtNum, paramVisible, pctFill } from '../lib/meta';
   import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
   import { store } from '../lib/store.svelte';
   import type { LayerState, ParamDef } from '../lib/types';
@@ -12,6 +12,7 @@
 
   const auxDevices = $derived(store.auxDevices);
   const primary = $derived(store.primary);
+  const primaryFirmware = $derived(store.lifecycle === 'Active' && primary?.controlSource === 'Firmware');
 
   function layerOf(d: AuxDevice): LayerState | undefined {
     return store.mainLayerOf(d);
@@ -25,7 +26,7 @@
     return pal.find((s) => /^#[0-9a-f]{6}$/i.test(s)) || '#ffffff';
   }
 
-  /** 原厂直控设备优先使用后端实际下发色，保证色点与真灯一致。 */
+  /** 原生直控设备优先使用后端实际下发色，保证色点与真灯一致。 */
   function displayHex(d: AuxDevice): string {
     const nc = (d.nativeColor || '').trim();
     if (store.isNativeEffectDevice(d) && /^#[0-9a-f]{6}$/i.test(nc)) return nc;
@@ -51,24 +52,9 @@
     return fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : fxId;
   }
 
-  function supportsEffect(d: AuxDevice, fxId: string): boolean {
-    const supported = d.capabilities.supportedEffects || [];
-    if (!supported.length) return false;
-    if (store.isNativeEffectDevice(d)) {
-      const mapped = nativeDirectEffect(fxId);
-      return !!mapped && supported.includes(mapped);
-    }
-    return supported.includes(fxId);
-  }
-
   function statusText(d: AuxDevice): string {
     if (!d.attached) return store.t('devStatusOffline');
     if (!d.enabled) return store.t('devStatusDisabled');
-    if (store.isLinked(d) && primary) {
-      const fxId = store.mainLayerOf(primary)?.fxId || 'static';
-      if (supportsEffect(d, fxId)) return store.t('auxStatusSyncing');
-      return store.t('auxStatusColorFollow');
-    }
     const l = layerOf(d);
     const fxId = l?.fxId || 'static';
     const label = effectLabel(d, fxId);
@@ -127,7 +113,7 @@
 
 {#if auxDevices.length}
   <section class="aux-lights" aria-label={store.t('auxLightsTitle')}>
-    <div class="aux-cards">
+    <div class="aux-cards" class:is-single={auxDevices.length === 1}>
       {#each auxDevices as d (d.deviceKey)}
         {@const linked = store.isLinked(d)}
         {@const l = layerOf(d)}
@@ -145,7 +131,7 @@
               <span class="aux-card-name">{store.deviceLabel(d)}</span>
               <span class="aux-card-state">
                 <span class="aux-dot" aria-hidden="true"></span>
-                <span class="aux-state-text">{statusText(d)}</span>
+                <span class="aux-state-text">{linked && primary ? store.t('auxFollowing').replace('{name}', store.deviceLabel(primary)) : statusText(d)}</span>
               </span>
             </span>
             <button
@@ -198,18 +184,16 @@
             </div>
 
             {#if linked}
-              <p class="aux-linked-note">{statusText(d)}</p>
+              {#if primaryFirmware}
+                <p class="aux-linked-note">{store.t('auxPrimaryFirmwareHint')}</p>
+              {/if}
             {:else if l}
               {#if effectOpts.length > 0}
-                <div class="insp-row" class:stack={effectOpts.length <= 4}>
+                <div class="insp-row">
                   <span class="insp-label">{store.t('auxEffectLabel')}</span>
                   <div class="insp-control">
-                    {#if effectOpts.length <= 4}
-                      <div class="segmented" data-cols={effectOpts.length}>
-                        {#each effectOpts as opt (opt)}
-                          <button type="button" class="seg-pill" class:is-current={fxId === opt} onclick={() => setEffect(d, opt)}>{effectLabel(d, opt)}</button>
-                        {/each}
-                      </div>
+                    {#if effectOpts.length === 1}
+                      <span class="aux-effect-value">{effectLabel(d, effectOpts[0])}</span>
                     {:else}
                       <CustomSelect
                         compact

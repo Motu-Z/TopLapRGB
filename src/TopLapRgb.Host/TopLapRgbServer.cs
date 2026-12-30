@@ -12,7 +12,29 @@ using TopLapRgb.Platform.Windows;
 
 namespace TopLapRgb.Host;
 
-public sealed class TopLapRgbServerOptions
+/// <summary>控制台监听层选项；挂载外部 Runtime 时与 <see cref="TopLapRgbServer(TopLapRgbRuntime, TopLapRgbConsoleOptions)"/> 配合使用。</summary>
+public class TopLapRgbConsoleOptions
+{
+    /// <summary>已检测到但未被任何驱动适配的外接 HID 键盘（仅信息展示，不参与运行时设备槽）。</summary>
+    public Func<IReadOnlyList<UnadaptedHidDevice>>? UnadaptedDevices { get; init; }
+    public Action<LightingStateDocument>? StateChanged { get; init; }
+    public Action<HotkeyConfig>? HotkeysChanged { get; init; }
+    public Action<string>? Log { get; init; }
+    /// <summary>日志目录（“打开日志目录”宿主操作使用）；为空时接口返回明确失败。</summary>
+    public string? LogDirectory { get; init; }
+    /// <summary>打开目录的宿主操作注入点；未注入时调用 explorer.exe。</summary>
+    public Func<string, bool>? OpenDirectory { get; init; }
+    /// <summary>登录自启动状态查询（独立版注入）；与 SetStartup 任一为空时接口返回未支持。</summary>
+    public Func<bool>? StartupEnabled { get; init; }
+    /// <summary>登录自启动开关（独立版注入，返回是否设置成功）。</summary>
+    public Func<bool, bool>? SetStartup { get; init; }
+    public string? Token { get; init; }
+    public int PreferredPort { get; init; }
+    public bool ServeEmbeddedUi { get; init; } = true;
+}
+
+/// <summary>独立版选项：由 <see cref="TopLapRgbServer"/> 创建并持有 Runtime。</summary>
+public sealed class TopLapRgbServerOptions : TopLapRgbConsoleOptions
 {
     public required LightingStateDocument State { get; init; }
     public IReadOnlyList<RuntimeDeviceOptions> Devices { get; init; } = [];
@@ -26,19 +48,11 @@ public sealed class TopLapRgbServerOptions
     public IAcpiKeyEventSource? AcpiKeyEvents { get; init; }
     public IReadOnlyList<int>? AcpiKeys { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
-    public Action<HotkeyConfig>? HotkeysChanged { get; init; }
+    public Action<string>? LogLevelChanged { get; init; }
     public Func<ILightingDevice, HardwareRecoveryResult?>? HardwareRecoverer { get; init; }
     public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
     public Func<string, bool>? InterfacePathFilter { get; init; }
-    /// <summary>已检测到但未被任何驱动适配的外接 HID 键盘（仅信息展示，不参与运行时设备槽）。</summary>
-    public Func<IReadOnlyList<UnadaptedHidDevice>>? UnadaptedDevices { get; init; }
-    public Action<LightingStateDocument>? StateChanged { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
-    public Action<string>? Log { get; init; }
-    public Action<string>? LogLevelChanged { get; init; }
-    public string? Token { get; init; }
-    public int PreferredPort { get; init; }
-    public bool ServeEmbeddedUi { get; init; } = true;
 }
 
 /// <summary>未适配的外接 HID 键盘信息（VID/PID 为原始 USB 标识）。</summary>
@@ -70,11 +84,13 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     private static readonly byte[] HeaderTerminator = "\r\n\r\n"u8.ToArray();
 
     private readonly TopLapRgbRuntime _runtime;
-    private readonly TopLapRgbServerOptions _options;
+    private readonly TopLapRgbConsoleOptions _options;
+    private readonly bool _ownsRuntime;
     private readonly string _token;
     private readonly byte[] _tokenBytes;
     private readonly Action<string>? _log;
     private readonly bool _serveUi;
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly List<WsClient> _clients = new();
     private readonly ConcurrentDictionary<Task, byte> _connections = new();
     private readonly object _gate = new();
@@ -88,28 +104,53 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     private TcpListener? _listener;
     private CancellationTokenSource? _serverCts;
     private Task? _acceptTask;
-    private HidDeviceChangeMonitor? _deviceChanges;
+    private IDisposable? _frameDemandRegistration;
     private string _url = "";
     private int _port;
     private bool _portFallback;
     private int _clientCount;
+    private bool _running;
     private bool _stopping;
+    private bool _disposed;
+    private bool _runtimeStopped;
+    private bool _eventsSubscribed;
 
     public TopLapRgbServer(TopLapRgbServerOptions options)
+        : this(CreateOwnedRuntime(options), options, ownsRuntime: true)
     {
+    }
+
+    /// <summary>挂载到外部 Runtime 的监听壳：Server 不启动也不停止 Runtime，只管理 HTTP/WS 监听与事件订阅。</summary>
+    public TopLapRgbServer(TopLapRgbRuntime runtime, TopLapRgbConsoleOptions options)
+        : this(runtime, options, ownsRuntime: false)
+    {
+    }
+
+    private TopLapRgbServer(TopLapRgbRuntime runtime, TopLapRgbConsoleOptions options, bool ownsRuntime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(options);
+        _runtime = runtime;
         _options = options;
+        _ownsRuntime = ownsRuntime;
         _token = string.IsNullOrWhiteSpace(options.Token)
             ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16))
             : options.Token;
         _tokenBytes = Encoding.UTF8.GetBytes(_token);
         _log = options.Log;
         _serveUi = options.ServeEmbeddedUi;
-        _runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+    }
+
+    private static TopLapRgbRuntime CreateOwnedRuntime(TopLapRgbServerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
             State = options.State,
             Devices = options.Devices,
             Audio = options.Audio,
             Screen = options.Screen,
+            ScreenBackend = options.ScreenBackend,
             Telemetry = options.Telemetry,
             Power = options.Power,
             Idle = options.Idle,
@@ -117,27 +158,13 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             AcpiKeyEvents = options.AcpiKeyEvents,
             AcpiKeys = options.AcpiKeys,
             Hotkeys = options.Hotkeys,
-            Log = Report,
+            Log = options.Log,
             LogLevelChanged = options.LogLevelChanged,
-            FrameDemand = () => Volatile.Read(ref _clientCount) > 0,
             HardwareRecoverer = options.HardwareRecoverer,
             DeviceDiscoverer = options.DeviceDiscoverer,
+            InterfacePathFilter = options.InterfacePathFilter,
             StatePersistAsync = options.StatePersistAsync,
         });
-        _runtime.FrameRendered += OnFrameRendered;
-        _runtime.StateDirty += OnStateDirty;
-        _runtime.CalibrationChanged += OnCalibrationChanged;
-        _runtime.DevicesChanged += OnDevicesChanged;
-        _runtime.DeviceStateChanged += OnDeviceStateChanged;
-        _runtime.NativeRequestChanged += OnNativeRequestChanged;
-        _runtime.Log += OnRuntimeLog;
-        if (options.StateChanged != null) _runtime.StateChanged += options.StateChanged;
-        var views = _runtime.GetDeviceViews();
-        _topologyEpoch = _runtime.TopologyEpoch;
-        _deviceLedCounts = views.Select(v => v.Layout.Leds.Length).ToArray();
-        _latestFrames = new RgbColor[_deviceLedCounts.Length][];
-        _hasLatestFrames = new bool[_deviceLedCounts.Length];
-        for (int i = 0; i < _deviceLedCounts.Length; i++) _latestFrames[i] = new RgbColor[_deviceLedCounts[i]];
     }
 
     public string Url => _url;
@@ -150,53 +177,114 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
     public KeyboardLayout Layout => _runtime.Layout;
     public TopLapRgbRuntime Runtime => _runtime;
 
-    public Task StartAsync(CancellationToken cancellationToken = default)
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        TcpListener? listener = null;
-        _portFallback = false;
-        int preferredPort = _options.PreferredPort;
-        if (preferredPort != 0 && !IsValidPreferredPort(preferredPort))
+        await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            Report($"warning: invalid preferred port {preferredPort}, using automatic port", LogSeverity.Warn);
-            preferredPort = 0;
-        }
-        int lastUsedPort = _runtime.GetGlobalStateSnapshot().LastUsedPort;
-        if (!IsValidPreferredPort(lastUsedPort)) lastUsedPort = 0;
+            lock (_gate)
+            {
+                if (_disposed) throw new ObjectDisposedException(nameof(TopLapRgbServer));
+                if (_running) return;
+                if (_ownsRuntime && _runtimeStopped)
+                    throw new InvalidOperationException("自有运行时已停止，无法重新启动监听");
+            }
+            TcpListener? listener = null;
+            _portFallback = false;
+            int preferredPort = _options.PreferredPort;
+            if (preferredPort != 0 && !IsValidPreferredPort(preferredPort))
+            {
+                Report($"warning: invalid preferred port {preferredPort}, using automatic port", LogSeverity.Warn);
+                preferredPort = 0;
+            }
+            int lastUsedPort = _runtime.GetGlobalStateSnapshot().LastUsedPort;
+            if (!IsValidPreferredPort(lastUsedPort)) lastUsedPort = 0;
 
-        if (preferredPort > 0 && !TryBindLoopback(preferredPort, out listener))
-        {
-            Report($"warning: preferred port {preferredPort} unavailable, falling back", LogSeverity.Warn);
-            _portFallback = true;
+            if (preferredPort > 0 && !TryBindLoopback(preferredPort, out listener))
+            {
+                Report($"warning: preferred port {preferredPort} unavailable, falling back", LogSeverity.Warn);
+                _portFallback = true;
+            }
+            if (listener == null && lastUsedPort > 0 && lastUsedPort != preferredPort
+                && !TryBindLoopback(lastUsedPort, out listener))
+            {
+                Report($"warning: last used port {lastUsedPort} unavailable, picking a new port", LogSeverity.Warn);
+            }
+            if (listener == null)
+            {
+                for (int attempt = 0; attempt < AutoPortProbeAttempts && listener == null; attempt++)
+                    TryBindLoopback(Random.Shared.Next(AutoPortMin, AutoPortMax + 1), out listener);
+            }
+            if (listener == null)
+            {
+                listener = new TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+            }
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            string url = $"http://127.0.0.1:{port}";
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task? acceptTask = null;
+            try
+            {
+                SubscribeRuntimeEvents();
+                var demand = _runtime.RegisterFrameDemand(OnClientFrameDemand);
+                lock (_gate) _frameDemandRegistration = demand;
+                RefreshTopologyCache();
+                if (_ownsRuntime) _runtime.Start();
+                _runtime.RecordLastUsedPort(port);
+                lock (_gate)
+                {
+                    _port = port;
+                    _url = url;
+                    _listener = listener;
+                    _serverCts = cts;
+                    _stopping = false;
+                    _running = true;
+                    _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cts.Token), CancellationToken.None);
+                    acceptTask = _acceptTask;
+                }
+                var views = _runtime.GetDeviceViews();
+                Report($"console={url} layout={_runtime.Layout?.Id ?? ""} hardware={(views.Any(v => v.Attached) ? "user" : "none")}");
+            }
+            catch
+            {
+                UnsubscribeRuntimeEvents();
+                IDisposable? demand;
+                lock (_gate)
+                {
+                    demand = _frameDemandRegistration;
+                    _frameDemandRegistration = null;
+                }
+                demand?.Dispose();
+                if (acceptTask != null)
+                {
+                    try { cts.Cancel(); } catch { }
+                    try { listener.Stop(); } catch { }
+                    try { await acceptTask.ConfigureAwait(false); } catch { }
+                }
+                else
+                {
+                    try { listener.Stop(); } catch { }
+                }
+                lock (_gate)
+                {
+                    _listener = null;
+                    _serverCts = null;
+                    _acceptTask = null;
+                    _running = false;
+                }
+                cts.Dispose();
+                throw;
+            }
         }
-        if (listener == null && lastUsedPort > 0 && lastUsedPort != preferredPort
-            && !TryBindLoopback(lastUsedPort, out listener))
+        finally
         {
-            Report($"warning: last used port {lastUsedPort} unavailable, picking a new port", LogSeverity.Warn);
+            _lifecycleGate.Release();
         }
-        if (listener == null)
-        {
-            for (int attempt = 0; attempt < AutoPortProbeAttempts && listener == null; attempt++)
-                TryBindLoopback(Random.Shared.Next(AutoPortMin, AutoPortMax + 1), out listener);
-        }
-        if (listener == null)
-        {
-            listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-        }
-        _port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        _url = $"http://127.0.0.1:{_port}";
-        _listener = listener;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _serverCts = cts;
-        _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cts.Token), CancellationToken.None);
-        _runtime.Start();
-        _runtime.RecordLastUsedPort(_port);
-        StartDeviceChangeMonitor();
-        var views = _runtime.GetDeviceViews();
-        Report($"console={_url} layout={_runtime.Layout?.Id ?? ""} hardware={(views.Any(v => v.Attached) ? "user" : "none")}");
-        return Task.CompletedTask;
     }
+
+    private bool OnClientFrameDemand() => Volatile.Read(ref _clientCount) > 0;
 
     private static bool TryBindLoopback(int port, out TcpListener? listener)
     {
@@ -213,30 +301,6 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             candidate.Stop();
             return false;
         }
-    }
-
-    private void StartDeviceChangeMonitor()
-    {
-        if (_options.HardwareRecoverer == null && _options.DeviceDiscoverer == null) return;
-        var monitor = new HidDeviceChangeMonitor
-        {
-            InterfacePathFilter = _options.InterfacePathFilter,
-            Log = Report,
-        };
-        monitor.DeviceArrived += _runtime.NotifyHardwareChanged;
-        monitor.InterfaceArrived += _ =>
-        {
-            InvalidateUnadaptedDevices();
-            OnStateDirty("devices");
-        };
-        if (_options.DeviceDiscoverer != null) monitor.InterfaceArrived += path => _runtime.NotifyDeviceDiscovery(path);
-        if (monitor.Start())
-        {
-            _deviceChanges = monitor;
-            return;
-        }
-        Report("设备热插拔监听不可用：" + monitor.LastError, LogSeverity.Warn);
-        monitor.Dispose();
     }
 
     private UnadaptedDevicePayload[] GetUnadaptedDevices()
@@ -276,71 +340,133 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
 
     public async Task StopAsync()
     {
-        HidDeviceChangeMonitor? deviceChanges;
-        CancellationTokenSource? cts;
-        TcpListener? listener;
-        Task? acceptTask;
-        lock (_gate)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            if (_stopping) return;
-            _stopping = true;
-            deviceChanges = _deviceChanges;
-            _deviceChanges = null;
-            cts = _serverCts;
-            _serverCts = null;
-            listener = _listener;
-            _listener = null;
-            acceptTask = _acceptTask;
-            _acceptTask = null;
+            CancellationTokenSource? cts;
+            TcpListener? listener;
+            Task? acceptTask;
+            IDisposable? frameDemand;
+            bool wasRunning;
+            lock (_gate)
+            {
+                if (!_running && _listener == null && _serverCts == null)
+                {
+                    _stopping = false;
+                    return;
+                }
+                _stopping = true;
+                wasRunning = _running;
+                cts = _serverCts;
+                _serverCts = null;
+                listener = _listener;
+                _listener = null;
+                acceptTask = _acceptTask;
+                _acceptTask = null;
+                frameDemand = _frameDemandRegistration;
+                _frameDemandRegistration = null;
+            }
+            UnsubscribeRuntimeEvents();
+            frameDemand?.Dispose();
+            if (wasRunning)
+                EnqueueEventToClients(EncodeEvent(JsonSerializer.Serialize(new ShutdownEventPayload("shutdown"), HostJsonContext.Default.ShutdownEventPayload)));
+            await WaitConnectionDrainAsync(ShutdownGraceMs).ConfigureAwait(false);
+            if (cts != null)
+            {
+                try { cts.Cancel(); }
+                catch { }
+            }
+            if (listener != null)
+            {
+                try { listener.Stop(); }
+                catch { }
+            }
+            if (acceptTask != null)
+            {
+                try { await acceptTask.ConfigureAwait(false); }
+                catch { }
+            }
+            if (_ownsRuntime)
+            {
+                await _runtime.StopAsync().ConfigureAwait(false);
+                _runtimeStopped = true;
+            }
+            WsClient[] clients;
+            lock (_gate)
+            {
+                clients = _clients.ToArray();
+                _clients.Clear();
+                Interlocked.Exchange(ref _clientCount, 0);
+                _deviceLedCounts = [];
+                _latestFrames = [];
+                _hasLatestFrames = [];
+                _running = false;
+                _stopping = false;
+            }
+            foreach (var client in clients) client.Close();
+            cts?.Dispose();
+            await WaitConnectionDrainAsync(ConnectionDrainTimeoutMs).ConfigureAwait(false);
         }
-        UnsubscribeRuntimeEvents();
-        deviceChanges?.Dispose();
-        EnqueueEventToClients(EncodeEvent(JsonSerializer.Serialize(new ShutdownEventPayload("shutdown"), HostJsonContext.Default.ShutdownEventPayload)));
-        await WaitConnectionDrainAsync(ShutdownGraceMs).ConfigureAwait(false);
-        if (cts != null)
+        finally
         {
-            try { cts.Cancel(); }
-            catch { }
+            _lifecycleGate.Release();
         }
-        if (listener != null)
-        {
-            try { listener.Stop(); }
-            catch { }
-        }
-        if (acceptTask != null)
-        {
-            try { await acceptTask.ConfigureAwait(false); }
-            catch { }
-        }
-        await _runtime.StopAsync().ConfigureAwait(false);
-        WsClient[] clients;
-        lock (_gate)
-        {
-            clients = _clients.ToArray();
-            _clients.Clear();
-            Interlocked.Exchange(ref _clientCount, 0);
-        }
-        foreach (var client in clients) client.Close();
-        cts?.Dispose();
-        await WaitConnectionDrainAsync(ConnectionDrainTimeoutMs).ConfigureAwait(false);
+    }
+
+    private void SubscribeRuntimeEvents()
+    {
+        if (_eventsSubscribed) return;
+        _eventsSubscribed = true;
+        _runtime.FrameRendered += OnFrameRendered;
+        _runtime.StateDirty += OnStateDirty;
+        _runtime.CalibrationChanged += OnCalibrationChanged;
+        _runtime.DevicesChanged += OnDevicesChanged;
+        _runtime.DeviceStateChanged += OnDeviceStateChanged;
+        _runtime.NativeRequestChanged += OnNativeRequestChanged;
+        _runtime.HardwareInterfaceArrived += OnHardwareInterfaceArrived;
+        _runtime.Log += OnRuntimeLog;
+        if (_options.StateChanged != null) _runtime.StateChanged += _options.StateChanged;
     }
 
     private void UnsubscribeRuntimeEvents()
     {
+        if (!_eventsSubscribed) return;
+        _eventsSubscribed = false;
         _runtime.FrameRendered -= OnFrameRendered;
         _runtime.StateDirty -= OnStateDirty;
         _runtime.CalibrationChanged -= OnCalibrationChanged;
         _runtime.DevicesChanged -= OnDevicesChanged;
         _runtime.DeviceStateChanged -= OnDeviceStateChanged;
         _runtime.NativeRequestChanged -= OnNativeRequestChanged;
+        _runtime.HardwareInterfaceArrived -= OnHardwareInterfaceArrived;
         _runtime.Log -= OnRuntimeLog;
         if (_options.StateChanged != null) _runtime.StateChanged -= _options.StateChanged;
     }
 
+    private void RefreshTopologyCache()
+    {
+        var views = _runtime.GetDeviceViews();
+        int epoch = _runtime.TopologyEpoch;
+        int[] counts = views.Select(v => v.Layout.Leds.Length).ToArray();
+        lock (_gate) ApplyTopologyLocked(epoch, counts);
+    }
+
+    private void ApplyTopologyLocked(int epoch, int[] counts)
+    {
+        _topologyEpoch = epoch;
+        _deviceLedCounts = counts;
+        _latestFrames = new RgbColor[counts.Length][];
+        _hasLatestFrames = new bool[counts.Length];
+        for (int i = 0; i < counts.Length; i++) _latestFrames[i] = new RgbColor[counts[i]];
+    }
+
     public async ValueTask DisposeAsync()
     {
-        _runtime.StopCalibration();
+        if (_disposed) return;
+        _disposed = true;
+        if (_ownsRuntime) _runtime.StopCalibration();
         await StopAsync().ConfigureAwait(false);
+        if (_ownsRuntime) await _runtime.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>解析 /api/hotkeys 请求体；根对象未带 globalBindings 时沿用当前全局绑定，显式携带（含空数组）按请求原样应用。</summary>

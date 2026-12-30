@@ -5,9 +5,30 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Host;
 
 internal sealed class CamelCaseParamKindConverter() : JsonStringEnumConverter<ParamKind>(JsonNamingPolicy.CamelCase);
+
+/// <summary>超时行为仅保留熄灯/省电；旧状态里的 HandBack/None 一律按熄灯读取。</summary>
+internal sealed class DeviceIdleBehaviorConverter : JsonConverter<DeviceIdleBehavior>
+{
+    public override DeviceIdleBehavior Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+            return string.Equals(reader.GetString(), nameof(DeviceIdleBehavior.Eco), StringComparison.OrdinalIgnoreCase)
+                ? DeviceIdleBehavior.Eco
+                : DeviceIdleBehavior.Blackout;
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int value) && value == (int)DeviceIdleBehavior.Eco)
+            return DeviceIdleBehavior.Eco;
+        throw new JsonException("Invalid DeviceIdleBehavior value.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, DeviceIdleBehavior value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value == DeviceIdleBehavior.Eco ? nameof(DeviceIdleBehavior.Eco) : nameof(DeviceIdleBehavior.Blackout));
+}
 internal sealed class CamelCaseHotkeyActionConverter() : JsonStringEnumConverter<HotkeyAction>(JsonNamingPolicy.CamelCase);
 
 internal sealed record VersionPayload(string Version);
+internal sealed record LogDirectoryPayload(bool Ok, string Directory);
+internal sealed record StartupPayload(bool Supported, bool Enabled);
+internal sealed record StartupRequest(bool Enabled);
 internal sealed record ZonePayload(int Id, string Name);
 internal sealed record LedPayload(int Index, string Id, string Label, float X, float Y, float Width, float Height, int Zone);
 internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
@@ -23,7 +44,6 @@ internal sealed record DeviceStateResponsePayload(
     string LeaseWarning,
     DeviceCapabilities Capabilities,
     FirmwareState Firmware,
-    FirmwareTuning FirmwareTuning,
     LayoutPayload Layout,
     DeviceLightingState State,
     string? NativeColor,
@@ -38,7 +58,7 @@ internal sealed record StateResponsePayload(
     EffectPayload[] Effects,
     DeviceStateResponsePayload[] Devices,
     UnadaptedDevicePayload[] UnadaptedDevices);
-internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
+internal sealed record FirmwarePresetPayload(string PresetId, bool Persist, FirmwareEffectParams? Params = null);
 internal sealed record FirmwareSavePayload(bool Persist);
 internal sealed record ControlErrorPayload(string Error, string Message);
 internal sealed record StateDirtyEventPayload(string Type, string Reason);
@@ -81,23 +101,29 @@ internal sealed record CalibrationEventPayload(
     Dictionary<string, int>? LocalOverrides = null,
     string? DeviceKey = null);
 
-/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、5 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
+/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写，枚举以字符串输出，兼容 NativeAOT。</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     Converters =
     [
         typeof(JsonStringEnumConverter<HwCapability>),
+        typeof(JsonStringEnumConverter<AppLifecycle>),
+        typeof(JsonStringEnumConverter<DeviceControlSource>),
         typeof(JsonStringEnumConverter<RunMode>),
-        typeof(JsonStringEnumConverter<IdleBehavior>),
+        typeof(DeviceIdleBehaviorConverter),
         typeof(JsonStringEnumConverter<PowerEnv>),
         typeof(JsonStringEnumConverter<DcPolicy>),
+        typeof(JsonStringEnumConverter<FirmwareColorBehavior>),
+        typeof(JsonStringEnumConverter<FirmwareDirectionKind>),
         typeof(CamelCaseParamKindConverter),
         typeof(CamelCaseHotkeyActionConverter),
     ])]
 [JsonSerializable(typeof(LightingState))]
 [JsonSerializable(typeof(GlobalLightingState))]
 [JsonSerializable(typeof(DeviceLightingState))]
+[JsonSerializable(typeof(DeviceIdleOverride))]
+[JsonSerializable(typeof(DeviceIdleBehavior))]
 [JsonSerializable(typeof(LightingStateDocument))]
 [JsonSerializable(typeof(Dictionary<string, DeviceLightingState>))]
 [JsonSerializable(typeof(CoordRect))]
@@ -124,13 +150,20 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(HotkeyConfigJson.ScreenStateDocument))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(FirmwareState))]
-[JsonSerializable(typeof(FirmwareTuning))]
 [JsonSerializable(typeof(FirmwarePreset))]
 [JsonSerializable(typeof(IReadOnlyList<FirmwarePreset>))]
+[JsonSerializable(typeof(FirmwareEffectParams))]
+[JsonSerializable(typeof(RgbColor))]
+[JsonSerializable(typeof(IReadOnlyList<RgbColor>))]
+[JsonSerializable(typeof(List<RgbColor>))]
+[JsonSerializable(typeof(RgbColor[]))]
 [JsonSerializable(typeof(ParamDef))]
 [JsonSerializable(typeof(IReadOnlyList<ParamDef>))]
 [JsonSerializable(typeof(ParamVisibleWhen))]
 [JsonSerializable(typeof(VersionPayload))]
+[JsonSerializable(typeof(LogDirectoryPayload))]
+[JsonSerializable(typeof(StartupPayload))]
+[JsonSerializable(typeof(StartupRequest))]
 [JsonSerializable(typeof(DeviceStateResponsePayload))]
 [JsonSerializable(typeof(DeviceStateResponsePayload[]))]
 [JsonSerializable(typeof(StateResponsePayload))]

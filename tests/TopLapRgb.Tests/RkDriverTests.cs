@@ -63,7 +63,7 @@ public sealed class RkDriverTests
     }
 
     [Fact]
-    public void Firmware_PresetIdsMatchOfficialBuiltInOrder()
+    public void Firmware_PresetIdsMatchBuiltInOrder()
     {
         var presets = RkBuiltInEffects.Presets;
         Assert.Equal(17, presets.Count);
@@ -109,83 +109,80 @@ public sealed class RkDriverTests
     }
 
     [Fact]
-    public void Firmware_Tuning_ReadsAndWritesBrightnessAndSpeed()
+    public void Firmware_Params_ReadsAndWritesBrightnessAndSpeed()
     {
         var channel = new FakeRkChannel();
         using var device = CreateDevice(channel, Layout());
-        var firmware = (IFirmwareTuning)device.Firmware!;
+        var firmware = device.Firmware!;
+        Assert.True(firmware.SwitchPreset("rk-3", false));
 
-        Assert.True(firmware.Tuning.BrightnessSupported);
-        Assert.True(device.Firmware!.SwitchPreset("rk-3", false));
+        var current = Assert.IsType<FirmwareEffectParams>(firmware.State.CurrentParams);
+        Assert.Equal(100, current.Brightness);
+        Assert.Equal(10, current.Speed);
+        Assert.Null(current.Colors);
 
-        var tuning = firmware.Tuning;
-        Assert.True(tuning.BrightnessSupported);
-        Assert.Equal(4, tuning.Brightness);
-        Assert.Equal(4, tuning.BrightnessMax);
-        Assert.True(tuning.SpeedSupported);
-        Assert.Equal(3, tuning.Speed);
-        Assert.Equal(3, tuning.SpeedMax);
-
-        Assert.True(firmware.SetBrightness(1));
+        Assert.True(firmware.ApplyPreset("rk-3", new FirmwareEffectParams(Brightness: 25), false));
         Assert.Equal(0x04, channel.SetFeatures[^1][1]);
         byte[] brightnessProfile = channel.SetFeatures[^1].AsSpan(HeaderSize, RkProtocol.LedProfileSize).ToArray();
         Assert.Equal(1, brightnessProfile[RkProtocol.ModeBrightnessOffset(3)]);
         Assert.Equal(0x24, brightnessProfile[0x0B]);
-        Assert.Equal(1, firmware.Tuning.Brightness);
+        Assert.Equal(25, firmware.State.CurrentParams!.Brightness);
 
-        Assert.True(firmware.SetSpeed(2));
+        Assert.True(firmware.ApplyPreset("rk-3", new FirmwareEffectParams(Speed: 8), false));
         byte[] speedProfile = channel.SetFeatures[^1].AsSpan(HeaderSize, RkProtocol.LedProfileSize).ToArray();
         int speedOffset = RkProtocol.ModeSpeedOffset(3);
         Assert.Equal(3, speedProfile[speedOffset] >> 4);
         Assert.Equal(7, speedProfile[speedOffset] & 0x0F);
-        Assert.Equal(2, firmware.Tuning.Speed);
+        Assert.Equal(8, firmware.State.CurrentParams!.Speed);
     }
 
     [Fact]
-    public void Firmware_Tuning_RespectsPerModeCapabilities()
+    public void Firmware_Params_RespectsPerModeCapabilities()
     {
         var channel = new FakeRkChannel();
         using var device = CreateDevice(channel, Layout());
-        var firmware = (IFirmwareTuning)device.Firmware!;
+        var firmware = device.Firmware!;
 
-        Assert.True(device.Firmware!.SwitchPreset("rk-1", false));
-        Assert.True(firmware.Tuning.BrightnessSupported);
-        Assert.False(firmware.Tuning.SpeedSupported);
-        Assert.False(firmware.SetSpeed(0));
+        Assert.True(firmware.SwitchPreset("rk-1", false));
+        var alwaysOn = Assert.IsType<FirmwareEffectParams>(firmware.State.CurrentParams);
+        Assert.NotNull(alwaysOn.Brightness);
+        Assert.Null(alwaysOn.Speed);
+        Assert.NotNull(alwaysOn.Colors);
+        Assert.False(alwaysOn.Mix);
 
-        Assert.True(device.Firmware.SwitchPreset("rk-3", false));
-        Assert.False(firmware.Tuning.ColorSupported);
-        Assert.False(firmware.Tuning.MixSupported);
-        Assert.False(firmware.SetColor("#ffffff"));
-        Assert.False(firmware.SetMix(true));
+        Assert.True(firmware.SwitchPreset("rk-3", false));
+        var rainbow = Assert.IsType<FirmwareEffectParams>(firmware.State.CurrentParams);
+        Assert.Null(rainbow.Colors);
+        Assert.Null(rainbow.Mix);
+        int tableWrites = channel.SetFeatures.Count(r => r[1] == RkProtocol.CmdSetLedRgbTab);
+        Assert.True(firmware.ApplyPreset("rk-3", new FirmwareEffectParams(Colors: [new RgbColor(255, 255, 255)], Mix: true), false));
+        Assert.Equal(tableWrites, channel.SetFeatures.Count(r => r[1] == RkProtocol.CmdSetLedRgbTab));
 
-        Assert.True(device.Firmware.SwitchPreset("rk-18", false));
-        Assert.False(firmware.Tuning.BrightnessSupported);
-        Assert.False(firmware.Tuning.SpeedSupported);
-        Assert.False(firmware.SetBrightness(0));
+        Assert.True(firmware.SwitchPreset("rk-18", false));
+        Assert.Null(firmware.State.CurrentParams);
     }
 
     [Fact]
-    public void Firmware_Tuning_WritesColorTableAndMixFlag()
+    public void Firmware_Params_WritesColorTableAndMixFlag()
     {
         var channel = new FakeRkChannel();
         using var device = CreateDevice(channel, Layout());
-        var firmware = (IFirmwareTuning)device.Firmware!;
-        Assert.True(device.Firmware!.SwitchPreset("rk-5", false));
+        var firmware = device.Firmware!;
+        Assert.True(firmware.SwitchPreset("rk-5", false));
 
-        var tuning = firmware.Tuning;
-        Assert.True(tuning.ColorSupported);
-        Assert.Equal("#ff0000", tuning.Color);
-        Assert.True(tuning.MixSupported);
-        Assert.False(tuning.Mix);
+        var current = Assert.IsType<FirmwareEffectParams>(firmware.State.CurrentParams);
+        Assert.NotNull(current.Colors);
+        Assert.Equal(7, current.Colors!.Count);
+        Assert.Equal(new RgbColor(255, 0, 0), current.Colors[0]);
+        Assert.False(current.Mix);
 
-        Assert.True(firmware.SetMix(true));
+        Assert.True(firmware.ApplyPreset("rk-5", new FirmwareEffectParams(Mix: true), false));
         byte[] mixProfile = channel.SetFeatures[^1].AsSpan(HeaderSize, RkProtocol.LedProfileSize).ToArray();
         Assert.Equal(7, mixProfile[RkProtocol.ModeSpeedOffset(5)] & 0x0F);
-        Assert.True(firmware.Tuning.Mix);
+        Assert.True(firmware.State.CurrentParams!.Mix);
 
-        Assert.True(firmware.SetColor("#00ff00"));
-        Assert.False(firmware.Tuning.Mix);
+        Assert.True(firmware.ApplyPreset("rk-5", new FirmwareEffectParams(Colors: [new RgbColor(0, 255, 0)]), false));
+        Assert.False(firmware.State.CurrentParams!.Mix);
         byte[] colorProfile = channel.SetFeatures.Last(r => r[1] == RkProtocol.CmdSetLedProfile)
             .AsSpan(HeaderSize, RkProtocol.LedProfileSize).ToArray();
         Assert.Equal(0, colorProfile[RkProtocol.ModeSpeedOffset(5)] & 0x0F);
@@ -380,7 +377,7 @@ public sealed class RkDriverTests
     }
 
     [Fact]
-    public void WirelessProtocol_BuildsRequestAndDataFramesMatchingDongleCapture()
+    public void WirelessProtocol_BuildsRequestAndDataFrames()
     {
         byte[] frame = new byte[RkWirelessProtocol.PacketSize];
         RkWirelessProtocol.FillRequest(frame, RkWirelessProtocol.CmdGetPsd, RkWirelessProtocol.PsdRequestLength);

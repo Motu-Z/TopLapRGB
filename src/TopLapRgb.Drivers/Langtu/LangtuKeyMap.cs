@@ -25,13 +25,15 @@ public static class LangtuKeyMap
         ("Right", 101), ("Num0", 102), ("NumDot", 103),
     ];
 
+    public const int SlotStride = 3;
+
     private static readonly Dictionary<string, int> ById = Build();
 
     public static IReadOnlyList<string> KeyIds { get; } = Entries.Select(e => e.Id).ToArray();
 
     private static Dictionary<string, int> Build()
     {
-        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<string, int>(Entries.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var (id, index) in Entries) map[id] = index;
         return map;
     }
@@ -43,12 +45,65 @@ public static class LangtuKeyMap
         return ById.TryGetValue(keyId.Trim(), out keyIndex);
     }
 
-    /// <summary>按布局 LED 顺序返回各自对应的 key_index；未映射为 -1。</summary>
-    public static int[] ForLayout(KeyboardLayout layout)
+    /// <summary>键位在原始 RGB 表中的字节偏移（key_index * 3）。</summary>
+    public static bool TryGetSlotOffset(string? keyId, out int offset)
+    {
+        if (TryGetKeyIndex(keyId, out int keyIndex))
+        {
+            offset = keyIndex * SlotStride;
+            return true;
+        }
+        offset = -1;
+        return false;
+    }
+
+    /// <summary>参考键表：布局键 id → 原始槽位字节偏移。</summary>
+    public static IReadOnlyDictionary<string, int> BuildReferenceSlotMap()
+    {
+        var map = new Dictionary<string, int>(Entries.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, keyIndex) in Entries) map[id] = keyIndex * SlotStride;
+        return map;
+    }
+
+    /// <summary>按布局 LED 顺序返回各自对应的 key_index；本机覆盖优先，未映射为 -1。</summary>
+    public static int[] ForLayout(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
         var map = new int[layout.Leds.Length];
         for (int i = 0; i < map.Length; i++)
-            map[i] = TryGetKeyIndex(layout.Leds[i].Id, out int index) ? index : -1;
+        {
+            string id = layout.Leds[i].Id;
+            if (TryGetOverrideKeyIndex(keyOverrides, id, out int overridden))
+            {
+                map[i] = overridden;
+                continue;
+            }
+            map[i] = TryGetKeyIndex(id, out int index) ? index : -1;
+        }
         return map;
+    }
+
+    /// <summary>按布局生成参考键表（含本机覆盖），值为字节偏移。</summary>
+    public static IReadOnlyDictionary<string, int> BuildKeyMap(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var led in layout.Leds)
+        {
+            if (TryGetOverrideKeyIndex(keyOverrides, led.Id, out int overridden))
+                map[led.Id] = overridden * SlotStride;
+            else if (TryGetSlotOffset(led.Id, out int offset))
+                map[led.Id] = offset;
+        }
+        return map;
+    }
+
+    private static bool TryGetOverrideKeyIndex(IReadOnlyDictionary<string, int>? keyOverrides, string keyId, out int keyIndex)
+    {
+        keyIndex = -1;
+        if (keyOverrides == null || !keyOverrides.TryGetValue(keyId, out int offset)) return false;
+        if (offset < 0 || offset % SlotStride != 0) return false;
+        int index = offset / SlotStride;
+        if (index >= LangtuProtocol.KeySlotCount) return false;
+        keyIndex = index;
+        return true;
     }
 }

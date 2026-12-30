@@ -959,7 +959,7 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
-    overflow: hidden;
+    overflow: visible;
   }
   .cal-head {
     flex-shrink: 0;

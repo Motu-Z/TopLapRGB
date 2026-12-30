@@ -5,22 +5,20 @@ namespace TopLapRgb.Core;
 /// <summary>全局参数（与单设备状态分离）；powerEnv 由运行时单独持有。</summary>
 public sealed class GlobalLightingState
 {
-    public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
-    public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
-    public int TargetFps { get; set; } = 15;
+    public AppLifecycle Lifecycle { get; set; } = AppLifecycle.Active;
     public double GlobalSpeedScale { get; set; } = 1;
     public bool UseGlobalInput { get; set; } = true;
     public int IdleTimeoutSeconds { get; set; }
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
-    public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-    public int IdleEcoMaxFps { get; set; } = 12;
-    public double IdleEcoBrightnessCap { get; set; } = 0.35;
-    public double IdleEcoSpeedScale { get; set; } = 0.5;
-    public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-    public int DcMaxFps { get; set; } = 12;
-    public double DcBrightnessCap { get; set; } = 0.5;
-    public double DcSpeedScale { get; set; } = 0.7;
+    public string IdleAction { get; set; } = LightingOptions.IdleActionEco;
+    public int IdleEcoMaxFps { get; set; } = 8;
+    public double IdleEcoBrightnessCap { get; set; } = 0.30;
+    public double IdleEcoSpeedScale { get; set; } = 0.8;
+    public DcPolicy DcPolicy { get; set; } = DcPolicy.PowerSave;
+    public int DcMaxFps { get; set; } = 8;
+    public double DcBrightnessCap { get; set; } = 0.30;
+    public double DcSpeedScale { get; set; } = 0.8;
     public bool OpenInAppWindow { get; set; } = true;
     public int PreferredPort { get; set; }
     public int LastUsedPort { get; set; }
@@ -85,16 +83,40 @@ public sealed class ScreenSettings
     public JsonElement? Roi { get; set; }
 }
 
+/// <summary>超时行为：熄灯或省电。</summary>
+public enum DeviceIdleBehavior
+{
+    Blackout,
+    Eco,
+}
+
+/// <summary>单设备自动超时覆写；null 跟随全局。TimeoutSeconds 为 0 表示从不超时。</summary>
+public sealed class DeviceIdleOverride
+{
+    public int TimeoutSeconds { get; set; }
+    public DeviceIdleBehavior Behavior { get; set; } = DeviceIdleBehavior.Blackout;
+    public int? IdleFadeSeconds { get; set; }
+    public int? WakeFadeSeconds { get; set; }
+    public int? IdleEcoMaxFps { get; set; }
+    public double? IdleEcoBrightnessCap { get; set; }
+    public double? IdleEcoSpeedScale { get; set; }
+}
+
 /// <summary>单设备灯光状态（devices[key]）。</summary>
 public sealed class DeviceLightingState
 {
     public string? Alias { get; set; }
     public bool Enabled { get; set; } = true;
     public string LayoutId { get; set; } = "";
+    /// <summary>联动方式与画布矩形为 0.4.0 多设备画布预留，当前仅持久化透传。</summary>
     public string SyncMode { get; set; } = "independent";
     public CoordRect CoordRect { get; set; } = new();
     public int ZIndex { get; set; }
     public double Brightness { get; set; } = 1;
+    public DeviceControlSource ControlSource { get; set; } = DeviceControlSource.Software;
+    public int TargetFps { get; set; } = 15;
+    /// <summary>自动空闲覆写；null 跟随全局。</summary>
+    public DeviceIdleOverride? IdleOverride { get; set; }
     public List<LayerState> Layers { get; set; } = new();
 }
 
@@ -109,7 +131,6 @@ public sealed class LightingState
 {
     public HwCapability HwCap { get; set; } = HwCapability.PerKey;
     public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
-    public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
     public PowerEnv PowerEnv { get; set; } = PowerEnv.AC;
     public double Brightness { get; set; } = 1;
     public int TargetFps { get; set; } = 15;
@@ -118,14 +139,14 @@ public sealed class LightingState
     public int IdleTimeoutSeconds { get; set; }
     public int IdleFadeSeconds { get; set; } = 2;
     public int WakeFadeSeconds { get; set; } = 2;
-    public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-    public int IdleEcoMaxFps { get; set; } = 12;
-    public double IdleEcoBrightnessCap { get; set; } = 0.35;
-    public double IdleEcoSpeedScale { get; set; } = 0.5;
-    public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-    public int DcMaxFps { get; set; } = 12;
-    public double DcBrightnessCap { get; set; } = 0.5;
-    public double DcSpeedScale { get; set; } = 0.7;
+    public string IdleAction { get; set; } = LightingOptions.IdleActionEco;
+    public int IdleEcoMaxFps { get; set; } = 8;
+    public double IdleEcoBrightnessCap { get; set; } = 0.30;
+    public double IdleEcoSpeedScale { get; set; } = 0.8;
+    public DcPolicy DcPolicy { get; set; } = DcPolicy.PowerSave;
+    public int DcMaxFps { get; set; } = 8;
+    public double DcBrightnessCap { get; set; } = 0.30;
+    public double DcSpeedScale { get; set; } = 0.8;
     public bool OpenInAppWindow { get; set; } = true;
     public int PreferredPort { get; set; }
     public int LastUsedPort { get; set; }

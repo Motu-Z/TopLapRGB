@@ -6,6 +6,7 @@ publish/
 TestResults/
 coverage/
 node_modules/
+web/node_modules/
 *.coverage
 
 # 本地工作文件

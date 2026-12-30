@@ -88,6 +88,14 @@ public sealed class HotkeyConfig
     }
 }
 
+/// <summary>旧状态迁移时按设备真实能力决定默认控制源。</summary>
+public enum LegacyDeviceKind
+{
+    Software,
+    Firmware,
+    Native,
+}
+
 public static class HotkeyConfigJson
 {
     public const int CurrentVersion = 2;
@@ -122,8 +130,9 @@ public static class HotkeyConfigJson
         }
     }
 
-    /// <summary>读取整份状态文档（v2 global + 全部 devices，或 v1 迁移）；单项损坏回退默认，不抛异常。</summary>
-    public static LightingStateDocument ReadStateDocument(string path, Action<string>? log = null, IReadOnlyList<string>? attachedDeviceKeys = null)
+    /// <summary>读取整份状态文档（v2 global + 全部 devices）；旧版本状态回退默认，单项损坏回退默认，不抛异常。</summary>
+    public static LightingStateDocument ReadStateDocument(string path, Action<string>? log = null, IReadOnlyList<string>? attachedDeviceKeys = null,
+        IReadOnlyDictionary<string, LegacyDeviceKind>? deviceKinds = null)
     {
         var fallback = CreateDefaultDocument(attachedDeviceKeys);
         try
@@ -146,9 +155,12 @@ public static class HotkeyConfigJson
                 && versionEl.TryGetInt32(out int parsedVersion)
                     ? parsedVersion
                     : 1;
-            return version >= CurrentVersion
-                ? ReadV2Document(root, log, attachedDeviceKeys)
-                : ReadV1Document(root, log, attachedDeviceKeys);
+            if (version < CurrentVersion)
+            {
+                log?.Invoke($"状态配置版本 {version} 过旧，使用默认值");
+                return fallback;
+            }
+            return ReadV2Document(root, log, attachedDeviceKeys, deviceKinds);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException or ArgumentException)
         {
@@ -177,11 +189,24 @@ public static class HotkeyConfigJson
         Layers = CloneLayers(DefaultState.Create().Layers),
     };
 
-    private static LightingStateDocument ReadV2Document(JsonElement root, Action<string>? log, IReadOnlyList<string>? attachedDeviceKeys)
+    private static LightingStateDocument ReadV2Document(JsonElement root, Action<string>? log, IReadOnlyList<string>? attachedDeviceKeys,
+        IReadOnlyDictionary<string, LegacyDeviceKind>? deviceKinds)
     {
         var doc = new LightingStateDocument();
+        bool legacyFormat = false;
+        string? legacyRunMode = null;
+        int? legacyTargetFps = null;
         if (root.TryGetProperty("global", out var global) && global.ValueKind == JsonValueKind.Object)
         {
+            legacyFormat = !global.TryGetProperty("lifecycle", out _);
+            if (legacyFormat)
+            {
+                if (global.TryGetProperty("runMode", out var runModeEl) && runModeEl.ValueKind == JsonValueKind.String)
+                    legacyRunMode = runModeEl.GetString();
+                if (global.TryGetProperty("targetFps", out var fpsEl) && fpsEl.ValueKind == JsonValueKind.Number
+                    && fpsEl.TryGetInt32(out int legacyFps))
+                    legacyTargetFps = Math.Clamp(legacyFps <= 0 ? 15 : legacyFps, 1, 60);
+            }
             try
             {
                 var g = global.Deserialize(HostJsonContext.Default.GlobalStateDocument);
@@ -207,13 +232,15 @@ public static class HotkeyConfigJson
                 {
                     var state = prop.Value.Deserialize(HostJsonContext.Default.DeviceLightingState);
                     if (state == null) continue;
-                    state.Layers ??= new List<LayerState>();
-                    state.Layers.RemoveAll(l => l == null);
-                    state.CoordRect ??= new CoordRect();
-                    state.SyncMode = NormalizeSyncMode(state.SyncMode);
-                    state.Alias = string.IsNullOrWhiteSpace(state.Alias) ? null : state.Alias.Trim();
-                    state.Brightness = Math.Clamp(state.Brightness, 0, 1);
-                    state.LayoutId ??= "";
+                    // 旧状态用 None 表示“不随空闲熄灯”，等价于新模型的超时=从不。
+                    if (state.IdleOverride is { } legacyOverride
+                        && prop.Value.TryGetProperty("idleOverride", out var overrideEl)
+                        && overrideEl.ValueKind == JsonValueKind.Object
+                        && overrideEl.TryGetProperty("behavior", out var legacyBehaviorEl)
+                        && legacyBehaviorEl.ValueKind == JsonValueKind.String
+                        && string.Equals(legacyBehaviorEl.GetString(), "None", StringComparison.OrdinalIgnoreCase))
+                        legacyOverride.TimeoutSeconds = 0;
+                    LightingStateNormalizer.NormalizeDevice(state);
                     doc.Devices[prop.Name] = state;
                 }
                 catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
@@ -228,49 +255,25 @@ public static class HotkeyConfigJson
         }
 
         ClaimDefaultDevice(doc, attachedDeviceKeys, log);
-        return doc;
-    }
-
-    private static LightingStateDocument ReadV1Document(JsonElement root, Action<string>? log, IReadOnlyList<string>? attachedDeviceKeys)
-    {
-        var doc = new LightingStateDocument();
-        LightingState? legacy = null;
-        if (root.TryGetProperty("state", out var stateNode) && stateNode.ValueKind == JsonValueKind.Object)
+        if (legacyFormat)
         {
-            try
+            if (string.Equals(legacyRunMode, "Idle", StringComparison.Ordinal))
+                doc.Global.Lifecycle = AppLifecycle.Idle;
+            foreach (var (key, state) in doc.Devices)
             {
-                legacy = stateNode.Deserialize(HostJsonContext.Default.LightingState);
-                if (legacy == null) log?.Invoke("灯效状态无效，使用默认值");
+                if (string.Equals(legacyRunMode, "FirmwareNative", StringComparison.Ordinal))
+                {
+                    state.ControlSource = deviceKinds != null && deviceKinds.TryGetValue(key, out var kind)
+                        ? kind switch
+                        {
+                            LegacyDeviceKind.Native => DeviceControlSource.Native,
+                            LegacyDeviceKind.Firmware => DeviceControlSource.Firmware,
+                            _ => DeviceControlSource.Software,
+                        }
+                        : DeviceControlSource.Software;
+                }
+                if (legacyTargetFps is { } fps) state.TargetFps = fps;
             }
-            catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
-            {
-                log?.Invoke("灯效状态无效，使用默认值：" + ex.Message);
-            }
-        }
-        else
-        {
-            log?.Invoke("灯效状态缺失，使用默认值");
-        }
-        legacy ??= DefaultState.Create();
-        doc.Global = FromLegacy(legacy);
-
-        string? layoutId = null;
-        if (root.TryGetProperty("layoutId", out var layoutEl) && layoutEl.ValueKind == JsonValueKind.String)
-            layoutId = layoutEl.GetString();
-
-        string key = attachedDeviceKeys is { Count: > 0 } ? attachedDeviceKeys[0] : DefaultDeviceKey;
-        doc.Devices[key] = new DeviceLightingState
-        {
-            LayoutId = layoutId ?? "",
-            SyncMode = "independent",
-            CoordRect = new CoordRect(),
-            Brightness = Math.Clamp(legacy.Brightness, 0, 1),
-            Layers = CloneLayers(legacy.Layers),
-        };
-        if (attachedDeviceKeys is { Count: > 1 })
-        {
-            for (int i = 1; i < attachedDeviceKeys.Count; i++)
-                doc.Devices.TryAdd(attachedDeviceKeys[i], CreateDefaultDevice());
         }
         return doc;
     }
@@ -299,25 +302,6 @@ public static class HotkeyConfigJson
             if (string.IsNullOrWhiteSpace(key)) doc.Devices.TryAdd(key, CreateDefaultDevice());
         }
     }
-
-    private static GlobalLightingState FromLegacy(LightingState s) => new()
-    {
-        RunMode = s.RunMode,
-        IdleBehavior = s.IdleBehavior,
-        TargetFps = s.TargetFps,
-        GlobalSpeedScale = s.GlobalSpeedScale,
-        UseGlobalInput = s.UseGlobalInput,
-        IdleTimeoutSeconds = s.IdleTimeoutSeconds,
-        IdleFadeSeconds = s.IdleFadeSeconds,
-        WakeFadeSeconds = s.WakeFadeSeconds,
-        DcPolicy = s.DcPolicy,
-        DcMaxFps = s.DcMaxFps,
-        DcBrightnessCap = s.DcBrightnessCap,
-        DcSpeedScale = s.DcSpeedScale,
-        OpenInAppWindow = s.OpenInAppWindow,
-        PreferredPort = s.PreferredPort,
-        LastUsedPort = s.LastUsedPort,
-    };
 
     public static HotkeyConfig ReadHotkeysFromElement(JsonElement root, Action<string>? log = null)
     {
@@ -361,10 +345,11 @@ public static class HotkeyConfigJson
             if (string.IsNullOrWhiteSpace(key) || state == null) continue;
             devices[key] = CloneDevice(state);
         }
+        var global = GlobalStateDocument.From(document.Global, hotkeys ?? HotkeyConfig.CreateDefault());
         var v2 = new StateDocumentV2
         {
             Version = CurrentVersion,
-            Global = GlobalStateDocument.From(document.Global, hotkeys ?? HotkeyConfig.CreateDefault()),
+            Global = global,
             Devices = devices,
         };
         return JsonSerializer.Serialize(v2, HostJsonContext.Default.StateDocumentV2);
@@ -449,15 +434,24 @@ public static class HotkeyConfigJson
         CoordRect = s.CoordRect is { } r ? new CoordRect(r.X, r.Y, r.W, r.H) : new CoordRect(),
         ZIndex = s.ZIndex,
         Brightness = Math.Clamp(s.Brightness, 0, 1),
+        ControlSource = s.ControlSource,
+        TargetFps = s.TargetFps,
+        IdleOverride = s.IdleOverride is { } idle ? new DeviceIdleOverride
+        {
+            TimeoutSeconds = idle.TimeoutSeconds,
+            Behavior = idle.Behavior,
+            IdleFadeSeconds = idle.IdleFadeSeconds,
+            WakeFadeSeconds = idle.WakeFadeSeconds,
+            IdleEcoMaxFps = idle.IdleEcoMaxFps,
+            IdleEcoBrightnessCap = idle.IdleEcoBrightnessCap,
+            IdleEcoSpeedScale = idle.IdleEcoSpeedScale,
+        } : null,
         Layers = CloneLayers(s.Layers),
     };
 
     internal static GlobalLightingState CloneGlobal(GlobalLightingState g) => new()
     {
-        RunMode = g.RunMode,
-        IdleBehavior = g.IdleBehavior,
-        TargetFps = g.TargetFps,
-        GlobalSpeedScale = g.GlobalSpeedScale,
+        Lifecycle = g.Lifecycle,
         UseGlobalInput = g.UseGlobalInput,
         IdleTimeoutSeconds = g.IdleTimeoutSeconds,
         IdleFadeSeconds = g.IdleFadeSeconds,
@@ -513,22 +507,20 @@ public static class HotkeyConfigJson
 
     internal sealed class GlobalStateDocument
     {
-        public RunMode RunMode { get; set; } = RunMode.ActiveSoftware;
-        public IdleBehavior IdleBehavior { get; set; } = IdleBehavior.Blackout;
-        public int TargetFps { get; set; } = 15;
+        public AppLifecycle Lifecycle { get; set; } = AppLifecycle.Active;
         public double GlobalSpeedScale { get; set; } = 1;
         public bool UseGlobalInput { get; set; } = true;
         public int IdleTimeoutSeconds { get; set; }
         public int IdleFadeSeconds { get; set; } = 2;
         public int WakeFadeSeconds { get; set; } = 2;
-        public string IdleAction { get; set; } = LightingOptions.IdleActionOff;
-        public int IdleEcoMaxFps { get; set; } = 12;
-        public double IdleEcoBrightnessCap { get; set; } = 0.35;
-        public double IdleEcoSpeedScale { get; set; } = 0.5;
-        public DcPolicy DcPolicy { get; set; } = DcPolicy.Normal;
-        public int DcMaxFps { get; set; } = 12;
-        public double DcBrightnessCap { get; set; } = 0.5;
-        public double DcSpeedScale { get; set; } = 0.7;
+        public string IdleAction { get; set; } = LightingOptions.IdleActionEco;
+        public int IdleEcoMaxFps { get; set; } = 8;
+        public double IdleEcoBrightnessCap { get; set; } = 0.30;
+        public double IdleEcoSpeedScale { get; set; } = 0.8;
+        public DcPolicy DcPolicy { get; set; } = DcPolicy.PowerSave;
+        public int DcMaxFps { get; set; } = 8;
+        public double DcBrightnessCap { get; set; } = 0.30;
+        public double DcSpeedScale { get; set; } = 0.8;
         public bool OpenInAppWindow { get; set; } = true;
         public int PreferredPort { get; set; }
         public int LastUsedPort { get; set; }
@@ -543,9 +535,7 @@ public static class HotkeyConfigJson
 
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
         {
-            RunMode = g.RunMode,
-            IdleBehavior = g.IdleBehavior,
-            TargetFps = g.TargetFps,
+            Lifecycle = g.Lifecycle,
             GlobalSpeedScale = g.GlobalSpeedScale,
             UseGlobalInput = g.UseGlobalInput,
             IdleTimeoutSeconds = g.IdleTimeoutSeconds,
@@ -574,9 +564,7 @@ public static class HotkeyConfigJson
 
         public GlobalLightingState ToState() => new()
         {
-            RunMode = RunMode,
-            IdleBehavior = IdleBehavior,
-            TargetFps = TargetFps,
+            Lifecycle = Lifecycle,
             GlobalSpeedScale = GlobalSpeedScale,
             UseGlobalInput = UseGlobalInput,
             IdleTimeoutSeconds = IdleTimeoutSeconds,

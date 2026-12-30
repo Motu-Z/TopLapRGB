@@ -367,7 +367,7 @@ public class WindowsPlatformTests
         factory.Pending.Enqueue(replacement);
         using var source = new WasapiLoopbackAudioSource(factory, capture, 0);
         source.StartRecording();
-        Assert.True(source.IsRecording);
+        WaitUntil(() => source.IsRecording && capture.StartCalls == 1);
         Assert.Equal(1, capture.StartCalls);
 
         capture.RaiseData();
@@ -387,8 +387,7 @@ public class WindowsPlatformTests
         Assert.All(bands, b => Assert.Equal(0f, b));
 
         source.StartRecording();
-        Assert.True(source.IsRecording);
-        Assert.Equal(1, replacement.StartCalls);
+        WaitUntil(() => source.IsRecording && replacement.StartCalls == 1);
         Assert.Equal(1, capture.StartCalls);
     }
 
@@ -463,15 +462,15 @@ public class WindowsPlatformTests
         factory.Pending.Enqueue(newCapture);
         var source = new WasapiLoopbackAudioSource(factory, oldCapture, 0);
         source.StartRecording();
-        Assert.Equal(1, oldCapture.StartCalls);
+        WaitUntil(() => source.IsRecording && oldCapture.StartCalls == 1);
 
         factory.CurrentDeviceId = "device-b";
         var bands = new float[source.BandCount];
         source.ReadSpectrum(bands);
 
+        WaitUntil(() => newCapture.StartCalls == 1 && source.IsRecording);
         Assert.Equal(1, oldCapture.StopCalls);
         Assert.Equal(1, oldCapture.DisposeCalls);
-        Assert.Equal(1, newCapture.StartCalls);
         Assert.True(source.IsRecording);
         Assert.Equal(0, factory.DisposeCalls);
 
@@ -481,7 +480,7 @@ public class WindowsPlatformTests
 
         source.Dispose();
         Assert.Equal(1, newCapture.DisposeCalls);
-        Assert.Equal(1, factory.DisposeCalls);
+        WaitUntil(() => factory.DisposeCalls == 1);
     }
 
     [Fact]
@@ -491,16 +490,66 @@ public class WindowsPlatformTests
         var factory = new FakeLoopbackCaptureFactory("device-a");
         var source = new WasapiLoopbackAudioSource(factory, capture, 0);
         source.StartRecording();
+        WaitUntil(() => source.IsRecording && capture.StartCalls == 1);
 
         source.Dispose();
         source.Dispose();
 
         Assert.Equal(1, capture.StopCalls);
         Assert.Equal(1, capture.DisposeCalls);
-        Assert.Equal(1, factory.DisposeCalls);
+        WaitUntil(() => factory.DisposeCalls == 1);
         source.StartRecording();
         Assert.False(source.IsRecording);
         Assert.Equal(1, capture.StartCalls);
+    }
+
+    [Fact]
+    public void WasapiAudioSource_StartRecording_IsNonBlockingAndStopDiscardsPendingCapture()
+    {
+        var capture = new FakeLoopbackCapture("device-a");
+        using var startGate = new ManualResetEventSlim(false);
+        capture.StartGate = startGate;
+        var factory = new FakeLoopbackCaptureFactory("device-a");
+        factory.Pending.Enqueue(capture);
+        using var source = new WasapiLoopbackAudioSource(factory, null, 0);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        source.StartRecording();
+        Assert.True(sw.ElapsedMilliseconds < 500, $"StartRecording blocked {sw.ElapsedMilliseconds} ms");
+
+        WaitUntil(() => capture.StartCalls == 1);
+        Assert.False(source.IsRecording);
+
+        sw.Restart();
+        source.StopRecording();
+        Assert.True(sw.ElapsedMilliseconds < 500, $"StopRecording blocked {sw.ElapsedMilliseconds} ms");
+        startGate.Set();
+
+        WaitUntil(() => capture.DisposeCalls == 1);
+        Assert.Equal(1, capture.StopCalls);
+        Assert.False(source.IsRecording);
+        Assert.Equal(0, factory.DisposeCalls);
+    }
+
+    [Fact]
+    public void WasapiAudioSource_DisposeDuringPendingStart_ReleasesCandidateBeforeFactory()
+    {
+        var capture = new FakeLoopbackCapture("device-a");
+        var factory = new FakeLoopbackCaptureFactory("device-a");
+        using var createGate = new ManualResetEventSlim(false);
+        factory.CreateGate = createGate;
+        factory.Pending.Enqueue(capture);
+        var source = new WasapiLoopbackAudioSource(factory, null, 0);
+
+        source.StartRecording();
+        Thread.Sleep(50);
+        source.Dispose();
+        Assert.Equal(0, factory.DisposeCalls);
+
+        createGate.Set();
+        WaitUntil(() => capture.DisposeCalls == 1 && factory.DisposeCalls == 1);
+        Assert.Equal(1, capture.StopCalls);
+        Assert.False(source.IsRecording);
     }
 
     [Fact]
@@ -571,9 +620,20 @@ public class WindowsPlatformTests
         }
     }
 
+    private static void WaitUntil(Func<bool> condition, int timeoutMs = 3000)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && sw.ElapsedMilliseconds < timeoutMs)
+            Thread.Sleep(5);
+        Assert.True(condition(), $"条件在 {timeoutMs} ms 内未满足");
+    }
+
     private sealed class FakeLoopbackCapture : ILoopbackCaptureDevice
     {
         private readonly byte[] _sampleBytes;
+        private int _startCalls;
+        private int _stopCalls;
+        private int _disposeCalls;
 
         public FakeLoopbackCapture(string deviceId)
         {
@@ -584,13 +644,19 @@ public class WindowsPlatformTests
         public string DeviceId { get; }
         public LoopbackAudioFormat Format { get; } = new(48000, 2, 32, true);
         public event EventHandler<LoopbackAudioDataEventArgs>? DataAvailable;
-        public int StartCalls { get; private set; }
-        public int StopCalls { get; private set; }
-        public int DisposeCalls { get; private set; }
+        public ManualResetEventSlim? StartGate { get; set; }
+        public int StartCalls => Volatile.Read(ref _startCalls);
+        public int StopCalls => Volatile.Read(ref _stopCalls);
+        public int DisposeCalls => Volatile.Read(ref _disposeCalls);
 
-        public void StartRecording() => StartCalls++;
-        public void StopRecording() => StopCalls++;
-        public void Dispose() => DisposeCalls++;
+        public void StartRecording()
+        {
+            Interlocked.Increment(ref _startCalls);
+            StartGate?.Wait();
+        }
+
+        public void StopRecording() => Interlocked.Increment(ref _stopCalls);
+        public void Dispose() => Interlocked.Increment(ref _disposeCalls);
 
         public void RaiseData(int frames = 512)
         {
@@ -601,19 +667,36 @@ public class WindowsPlatformTests
         }
     }
 
+    [Fact]
+    public void UserStartupRegistration_QuotesExecutablePathAndArguments()
+    {
+        var withArgs = new UserStartupRegistration(@"C:\Program Files\TopLapRgb\TopLapRGB.exe", "--autostart");
+        Assert.Equal("\"C:\\Program Files\\TopLapRgb\\TopLapRGB.exe\" --autostart", withArgs.Command);
+        var withoutArgs = new UserStartupRegistration(@"C:\TopLapRgb\TopLapRGB.exe");
+        Assert.Equal("\"C:\\TopLapRgb\\TopLapRGB.exe\"", withoutArgs.Command);
+    }
+
     private sealed class FakeLoopbackCaptureFactory : ILoopbackCaptureFactory
     {
+        private int _disposeCalls;
+
         public FakeLoopbackCaptureFactory(string deviceId) => CurrentDeviceId = deviceId;
 
         public string CurrentDeviceId { get; set; }
         public Queue<FakeLoopbackCapture> Pending { get; } = new();
-        public int DisposeCalls { get; private set; }
+        public ManualResetEventSlim? CreateGate { get; set; }
+        public int DisposeCalls => Volatile.Read(ref _disposeCalls);
 
         public string GetDefaultDeviceId() => CurrentDeviceId;
 
-        public ILoopbackCaptureDevice CreateDefault() =>
-            Pending.Count > 0 ? Pending.Dequeue() : throw new InvalidOperationException("没有待创建的捕获实例");
+        public LoopbackAudioFormat ReadDefaultFormat() => new(48000, 2, 32, true);
 
-        public void Dispose() => DisposeCalls++;
+        public ILoopbackCaptureDevice CreateDefault()
+        {
+            CreateGate?.Wait();
+            return Pending.Count > 0 ? Pending.Dequeue() : throw new InvalidOperationException("没有待创建的捕获实例");
+        }
+
+        public void Dispose() => Interlocked.Increment(ref _disposeCalls);
     }
 }
