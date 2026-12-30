@@ -2,9 +2,13 @@
 
 # TopLapRGB
 
-<a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB"></a>
-<a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
-<img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-0078d4">
+一个灯效控制台。
+
+<br>
+
+<a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB?style=flat-square"></a>
+<a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache_2.0-blue?style=flat-square"></a>
+<img alt="Platform" src="https://img.shields.io/badge/platform-Windows_x64-0078d4?style=flat-square">
 <a href="https://github.com/delip/declauded"><img alt="Declauded" src="https://raw.githubusercontent.com/delip/declauded/main/declauded.svg"></a>
 
 <br>
@@ -12,6 +16,10 @@
 **中文** | [English](README.en.md)
 
 </div>
+
+<p align="center">
+  <img src="docs/assets/console-zh.jpg" alt="TopLapRGB 控制台预览" width="860">
+</p>
 
 “轻量”与“美观”，这样的词太廉价了，不如请你亲自来看看。
 
@@ -23,28 +31,34 @@
 
 ## 开始
 
-目前仅支持 Windows x64，仍处于早期阶段。已接入同方系部分笔记本键盘、标准 HID LampArray、Logo / 灯带等其他灯光、LANGTU T98 与 RK R98 RGB 2.0 外接键盘；其中同方逐键 HID 键盘、`0x1A` EC Logo 与 `048D:7001` ITE 灯带 / Logo 已真机确认可用，其余设备为实验性支持，具体标识、DMI 匹配与验证范围详见[兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
+当前仅支持 **Windows x64**，且处于早期阶段。从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载：
 
-从 [Releases](https://github.com/Motu-Z/TopLapRGB/releases) 下载所需内容：
+- `TopLapRGB-vX.Y.Z-win-x64.zip` — 主程序（NativeAOT 单文件，无需安装 .NET 运行时）
+- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip` — 只读诊断工具（仅在有变更的版本随附）
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`：灯效控制程序本体（NativeAOT 单文件，无需预装 .NET 运行时）。
-- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`：只读诊断工具（仅在有变更的版本随附）。
+## 支持
+
+| 状态       | 设备                                                                 |
+| ---------- | -------------------------------------------------------------------- |
+| **已验证** | 同方系部分逐键 HID 键盘、`0x1A` EC Logo、`048D:7001` ITE 灯带 / Logo |
+| **实验性** | 标准 HID LampArray、LANGTU T98、RK R98 RGB 2.0（有线 / 2.4G）        |
+
+具体标识、DMI 匹配规则与已知限制见 [兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
 
 ## 文档
 
-- 支持与兼容状态：[`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- 适配新设备：[`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
-- 键盘布局规范：[`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
-- 集成到其他宿主：[`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
-- 架构说明：[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- 第三方声明：[`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- 参与贡献：[`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
-- 更新日志：[`CHANGELOG.md`](CHANGELOG.md)
+| 主题       | 链接                                                                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 兼容与状态 | [兼容矩阵](docs/COMPATIBILITY_MATRIX.md)                                                                                                                    |
+| 开发与扩展 | [架构说明](docs/ARCHITECTURE.md) · [设备适配](docs/DEVICE_ADAPTER_GUIDE.md) · [布局规范](docs/LAYOUT_GUIDE.md) · [宿主集成](docs/HOST_INTEGRATION_GUIDE.md) |
+| 项目信息   | [更新日志](CHANGELOG.md) · [参与贡献](.github/CONTRIBUTING.md) · [外部声明](docs/THIRD_PARTY_NOTICES.md)                                                    |
 
 ## 反馈
 
-- 交流提问：[Discussions](https://github.com/Motu-Z/TopLapRGB/discussions)；问题反馈：[Issues](https://github.com/Motu-Z/TopLapRGB/issues)；安全问题：[私密漏洞通道](https://github.com/Motu-Z/TopLapRGB/security/advisories/new)。
-- 需要适配未支持的笔记本或外接键盘，可单独下载 `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`，运行 `TopLapRgb.Diag --json` 后按「新设备适配」模板提交 Issue。
+- 提问与交流：[Discussions](https://github.com/Motu-Z/TopLapRGB/discussions)
+- 问题与建议：[Issues](https://github.com/Motu-Z/TopLapRGB/issues)
+- 安全与漏洞：[Private advisories](https://github.com/Motu-Z/TopLapRGB/security/advisories/new)
+- **申请适配新设备**：运行 `TopLapRgb.Diag --json`，以「新设备适配」模板提交输出报告
 
 ## 构建
 
@@ -55,4 +69,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 ## 许可
 
-本项目以 [`Apache-2.0`](LICENSE) 许可证发布，对其他项目的引用详见 [`NOTICE`](NOTICE)；[社区承诺](docs/COMMITMENT.md)仅表达社区立场，不修改、不限制上述授权条款。
+本项目基于 [Apache-2.0](LICENSE) 开源，引用的声明详见 [NOTICE](NOTICE)。[社区承诺](docs/COMMITMENT.md)仅表达立场，不修改或限制上述许可条款。

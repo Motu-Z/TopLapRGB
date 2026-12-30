@@ -2,9 +2,13 @@
 
 # TopLapRGB
 
-<a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB"></a>
-<a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg"></a>
-<img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-0078d4">
+A lighting console.
+
+<br>
+
+<a href="https://github.com/Motu-Z/TopLapRGB/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Motu-Z/TopLapRGB?style=flat-square"></a>
+<a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-Apache_2.0-blue?style=flat-square"></a>
+<img alt="Platform" src="https://img.shields.io/badge/platform-Windows_x64-0078d4?style=flat-square">
 <a href="https://github.com/delip/declauded"><img alt="Declauded" src="https://raw.githubusercontent.com/delip/declauded/main/declauded.svg"></a>
 
 <br>
@@ -13,40 +17,50 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/assets/console-en.jpg" alt="TopLapRGB console preview" width="860">
+</p>
+
 See it for yourself.
 
 TopLapRGB controls lighting for laptop keyboards and other RGB devices. Customize effects, change the frontend, or integrate it into your own project.
 
-The project is still in development. Thank you for your patience and support. If your device is not supported yet, open an issue using our template or submit a PR with an adapter.
+It's still actively being built, so thanks for sticking with it. If your hardware isn't supported yet, feel free to send a device report or open a PR with an adapter.
 
-If it works for you, a Star is welcome.
+If it's useful to you—or you just like what it's doing—a star is always appreciated.
 
-## Getting Started
+## Setup
 
-TopLapRGB currently supports **Windows x64** only and is still in an early stage. Connected devices include select Tongfang-based laptop keyboards, standard HID LampArray devices, other lighting devices (Logo / light bar), the LANGTU T98 external keyboard, and the RK R98 RGB 2.0 external keyboard; Tongfang per-key HID keyboards, `0x1A` EC Logo, and `048D:7001` ITE light bar / Logo are confirmed on real hardware, while the rest remain experimental. See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for identifiers, DMI matching, and verification status.
+Windows x64 only for now. Grab what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
 
-Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
+- `TopLapRGB-vX.Y.Z-win-x64.zip` — main app (single-file NativeAOT build, no .NET runtime needed)
+- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip` — read-only diagnostic tool (included only in releases where it changes)
 
-- `TopLapRGB-vX.Y.Z-win-x64.zip`: Lighting control app, the main program (NativeAOT single-file, no .NET runtime required).
-- `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`: Read-only diagnostic tool (bundled only in releases where it changed).
+## Support
 
-## Documentation
+| Status           | Devices                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| **Verified**     | Select Tongfang-based per-key HID keyboards, `0x1A` EC Logo, `048D:7001` ITE light bar / Logo |
+| **Experimental** | Standard HID LampArray, LANGTU T98, RK R98 RGB 2.0 (wired / 2.4G)                             |
 
-- Compatibility matrix: [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- Device adapter guide: [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
-- Keyboard layout guide: [`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
-- Host integration guide: [`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)
-- Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- Third-party notices: [`docs/THIRD_PARTY_NOTICES.md`](docs/THIRD_PARTY_NOTICES.md)
-- Contributing: [`CONTRIBUTING.md`](.github/CONTRIBUTING.md)
-- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
+See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for hardware IDs, DMI matching rules, and known limits.
+
+## Docs
+
+| Topic       | Links                                                                                                                                                                         |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status      | [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md)                                                                                                                          |
+| Development | [Architecture](docs/ARCHITECTURE.md) · [Device adapters](docs/DEVICE_ADAPTER_GUIDE.md) · [Layouts](docs/LAYOUT_GUIDE.md) · [Host integration](docs/HOST_INTEGRATION_GUIDE.md) |
+| Project     | [Changelog](CHANGELOG.md) · [Contributing](.github/CONTRIBUTING.md) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)                                                      |
 
 ## Feedback
 
-- For questions and feature discussions, visit [Discussions](https://github.com/Motu-Z/TopLapRGB/discussions). For bug reports or feature requests, open an issue in [Issues](https://github.com/Motu-Z/TopLapRGB/issues) using the appropriate template. For security vulnerabilities, please use [private security advisories](https://github.com/Motu-Z/TopLapRGB/security/advisories/new).
-- To request support for an unsupported laptop or external keyboard, download `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`, run `TopLapRgb.Diag --json`, and submit a "New Device Adapter" issue.
+- Questions and ideas: [Discussions](https://github.com/Motu-Z/TopLapRGB/discussions)
+- Bugs and feature requests: [Issues](https://github.com/Motu-Z/TopLapRGB/issues)
+- Security reports: [Private advisories](https://github.com/Motu-Z/TopLapRGB/security/advisories/new)
+- **Request a new device:** run `TopLapRgb.Diag --json` and attach the output using the New Device Adapter issue template
 
-## Building
+## Build
 
 ```bash
 cd web && corepack pnpm install --frozen-lockfile && corepack pnpm check && corepack pnpm build
@@ -55,6 +69,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 ## License
 
-This project is released under the [`Apache-2.0`](LICENSE) license. Attribution for adapted third-party code is listed in [`NOTICE`](NOTICE).
-
-Our voluntary stance is documented separately in the non-binding [Community Commitment](docs/COMMITMENT.md), which does not modify or restrict the Apache License 2.0.
+Released under [Apache-2.0](LICENSE). Third-party attributions are in [NOTICE](NOTICE). Our [Community Commitment](docs/COMMITMENT.md) is a separate, non-binding statement and does not modify or restrict the license.
