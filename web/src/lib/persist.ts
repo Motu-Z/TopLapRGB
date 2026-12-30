@@ -152,8 +152,8 @@ export function readCustomZones(): CustomZone[] {
   }
 }
 
-export function persistCustomZones(zones: CustomZone[]): void {
-  try { localStorage.setItem(CUSTOM_ZONES_KEY, JSON.stringify(zones)); } catch { /* ignore */ }
+export function clearStoredCustomZones(): void {
+  try { localStorage.removeItem(CUSTOM_ZONES_KEY); } catch { /* ignore */ }
 }
 
 export function readHiddenBuiltinZones(): number[] {

@@ -30,6 +30,8 @@ public sealed class GlobalLightingState
     public ScreenSettings Screen { get; set; } = new();
     /// <summary>独立控制台窗口位置（物理像素），由 App 维护；null 表示沿用默认。</summary>
     public WindowPlacementState? Window { get; set; }
+    /// <summary>自定义键组（全局，按语义按键 id 存储，跨布局复用）。</summary>
+    public List<KeyGroup> KeyGroups { get; set; } = new();
 }
 
 /// <summary>控制台窗口位置与尺寸（物理像素）；Maximized 为 true 时 X/Y/Width/Height 为还原后的正常矩形。</summary>
@@ -150,6 +152,8 @@ public sealed class LightingState
     public bool OpenInAppWindow { get; set; } = true;
     public int PreferredPort { get; set; }
     public int LastUsedPort { get; set; }
+    /// <summary>当前全局自定义键组（运行期由 Host 注入，供特效按键组渲染/触发）。</summary>
+    public List<KeyGroup>? KeyGroups { get; set; }
     public List<LayerState> Layers { get; set; } = new();
 }
 

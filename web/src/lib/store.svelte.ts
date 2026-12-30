@@ -1,5 +1,5 @@
 import {
-  CAP_RANK, CUSTOM_PAINT_ID, CUSTOM_ZONE_MAX, FPS_PRESETS, NATIVE_EFFECT_NAME_EN, declaredParamKeys,
+  CAP_RANK, CUSTOM_PAINT_ID, FPS_PRESETS, KEY_GROUP_MAX, NATIVE_EFFECT_NAME_EN, declaredParamKeys,
   defaultParams, defaultParamsForCap, filterSchemaForCap, isCustomPaintLayer,
   isSimplifiedCaps, localizeTerm, normalizeEffects, normalizeParamValue,
 } from './meta';
@@ -9,18 +9,30 @@ import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, po
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import {
-  BLEND_FROM_WIRE, BLEND_TO_WIRE, DEFAULT_GLOBAL_BINDINGS, persistCustomPresets, persistCustomZones, persistGlobalBindings,
+  BLEND_FROM_WIRE, BLEND_TO_WIRE, DEFAULT_GLOBAL_BINDINGS, clearStoredCustomZones, persistCustomPresets, persistGlobalBindings,
   persistHiddenBuiltinZones, persistPaintPresets, readCustomZones, readGlobalBindings, readHiddenBuiltinZones, readPaintPresets,
   readStoredPresets,
 } from './persist';
 import type { CustomPreset, CustomZone, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
-export type { CustomPreset, CustomZone, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
+export type { CustomPreset, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
 import type {
   AppLifecycle, BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo,
   DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState,
-  GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv,
+  GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, KeyGroup, Lang, LayerState, Layout, LightingState, PowerEnv,
   PowerSource, ScreenSettings, SystemCapabilities, SyncMode, ThemePref, UnadaptedDevice, ViewId,
   WireLayerState, QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
+
+export interface ResolvedKeyGroup {
+  id: string;
+  name: string;
+  keyIds: string[];
+  indices: number[];
+  builtIn: boolean;
+  zone: number | null;
+}
+
+const BUILTIN_ZONE_IDS: Record<number, string> = { 0: 'main', 1: 'function', 2: 'arrows', 3: 'numpad' };
+const BUILTIN_GROUP_IDS = new Set(Object.values(BUILTIN_ZONE_IDS));
 
 const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'lifecycle', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'idleAction', 'battery', 'batteryLimits'];
 const QUICK_MENU_PRESETS: Record<'compact' | 'detailed', Record<QuickMenuItemId, boolean>> = {
@@ -136,7 +148,7 @@ class AppStore {
     } catch { /* ignore */ }
     return QUICK_MENU_ALL.filter((k) => QUICK_MENU_PRESETS.compact[k]);
   })());
-  customZones = $state<CustomZone[]>([]);
+  keyGroups = $state<KeyGroup[]>([]);
   hiddenBuiltinZones = $state<number[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
@@ -639,6 +651,7 @@ class AppStore {
       primaryDeviceKey: this.primaryDeviceKey,
       syncCanvasAspect: this.syncCanvasAspect > 0 ? this.syncCanvasAspect : 16 / 9,
       screen: { displayId: this.screen.displayId ?? null, roi: this.screen.roi ?? null },
+      keyGroups: this.keyGroups.map((g) => ({ id: g.id, name: g.name, keyIds: [...g.keyIds] })),
     };
   }
 
@@ -746,6 +759,7 @@ class AppStore {
     this.screen = sc && typeof sc === 'object'
       ? { displayId: sc.displayId ?? null, roi: sc.roi ?? null }
       : { displayId: null, roi: null };
+    if (Array.isArray(g.keyGroups)) this.applyKeyGroupsWire(g.keyGroups);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
     this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
     this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
@@ -1058,7 +1072,7 @@ class AppStore {
     }
     this.customPresets = readStoredPresets();
     this.paintPresets = readPaintPresets();
-    this.customZones = readCustomZones();
+    const legacyZones = readCustomZones();
     this.hiddenBuiltinZones = readHiddenBuiltinZones();
     this.globalBindings = readGlobalBindings();
     const qv = q.get('view');
@@ -1073,10 +1087,13 @@ class AppStore {
 
     try {
       const b = await fetchBootstrap();
+      const hadServerGroups = Array.isArray(b.global?.keyGroups) && b.global.keyGroups.length > 0;
       this.applyBootstrapResponse(b, true);
+      const migrated = !hadServerGroups && legacyZones.length > 0 && this.migrateLegacyCustomZones(legacyZones);
       this.ready = true;
       this.suppressSave = true;
       this.startTracking();
+      if (migrated) this.scheduleSave();
       this.connectSocket();
       void this.refreshHotkeys();
       void this.refreshVersion();
@@ -1371,6 +1388,10 @@ class AppStore {
       this.logLevel, this.primaryDeviceKey, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
       this.masterBrightness, this.syncCanvasAspect, this.screen.displayId, this.screen.roi,
     ];
+    for (const g of this.keyGroups) {
+      void [g.id, g.name];
+      for (const keyId of g.keyIds) void keyId;
+    }
     for (const d of this.devices) {
       void [d.alias, d.enabled, d.brightness, d.syncMode, d.controlSource, d.targetFps, d.idleOverride?.timeoutSeconds, d.idleOverride?.behavior, d.idleOverride?.idleFadeSeconds, d.idleOverride?.wakeFadeSeconds, d.idleOverride?.idleEcoMaxFps, d.idleOverride?.idleEcoBrightnessCap, d.idleOverride?.idleEcoSpeedScale, d.coordRect.x, d.coordRect.y, d.coordRect.w, d.coordRect.h, d.zIndex, d.selectedId];
     }
@@ -1695,32 +1716,6 @@ class AppStore {
     this.paintVersion++;
   }
 
-  toggleZoneMask(zone: number): void {
-    this.toggleZonePresetMask(this.keys.filter((k) => k.zone === zone).map((k) => k.idx));
-  }
-
-  toggleZonePresetMask(keys: number[]): void {
-    const l = this.selectedLayer;
-    if (!l || !this.canMask()) return;
-    const valid = keys.filter((i) => this.keys.some((k) => k.idx === i));
-    if (!valid.length) return;
-    const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
-    const allOn = valid.every((i) => next.has(i));
-    for (const i of valid) {
-      if (allOn) next.delete(i);
-      else next.add(i);
-    }
-    l.mask = next.size === this.keys.length ? null : next;
-    this.paintVersion++;
-  }
-
-  zoneOn(zone: number): boolean {
-    const l = this.selectedLayer;
-    if (!l) return false;
-    if (l.mask === null) return true;
-    return this.keys.some((k) => k.zone === zone && l.mask!.has(k.idx));
-  }
-
   /* ---------- paint ---------- */
   paintKey(idx: number, erase: boolean): void {
     if (this.fwPaintActive) {
@@ -1886,7 +1881,153 @@ class AppStore {
     return true;
   }
 
-  /* ---------- custom zones (local frontend storage) ---------- */
+  /* ---------- key groups (global persisted) ---------- */
+  private resolveKeyIdsToIndices(keyIds: string[]): number[] {
+    const byId = new Map<string, number>();
+    for (const k of this.keys) {
+      if (!k.id) continue;
+      const low = k.id.toLowerCase();
+      if (!byId.has(low)) byId.set(low, k.idx);
+    }
+    const out: number[] = [];
+    const seen = new Set<number>();
+    for (const raw of keyIds) {
+      const idx = byId.get(String(raw).trim().toLowerCase());
+      if (idx === undefined || seen.has(idx)) continue;
+      seen.add(idx);
+      out.push(idx);
+    }
+    out.sort((a, b) => a - b);
+    return out;
+  }
+
+  get resolvedKeyGroups(): ResolvedKeyGroup[] {
+    const list: ResolvedKeyGroup[] = [];
+    const zones = this.layout?.zones ?? [];
+    for (const z of zones) {
+      const canonical = BUILTIN_ZONE_IDS[z.id];
+      if (!canonical) continue;
+      const members = this.keys.filter((k) => k.zone === z.id && !!k.id);
+      if (!members.length) continue;
+      list.push({
+        id: canonical,
+        name: this.tt(canonical),
+        keyIds: members.map((k) => k.id),
+        indices: members.map((k) => k.idx),
+        builtIn: true,
+        zone: z.id,
+      });
+    }
+    for (const g of this.keyGroups) {
+      list.push({
+        id: g.id,
+        name: g.name,
+        keyIds: [...g.keyIds],
+        indices: this.resolveKeyIdsToIndices(g.keyIds),
+        builtIn: false,
+        zone: null,
+      });
+    }
+    return list;
+  }
+
+  findKeyGroup(id: string): ResolvedKeyGroup | undefined {
+    return this.resolvedKeyGroups.find((g) => g.id === id);
+  }
+
+  private keyGroupNameTaken(name: string, ignoreId?: string): boolean {
+    const low = name.trim().toLowerCase();
+    if (!low) return false;
+    return this.keyGroups.some((g) => g.id !== ignoreId && g.name.trim().toLowerCase() === low);
+  }
+
+  private uniqueGroupName(base: string): string {
+    if (!this.keyGroupNameTaken(base)) return base;
+    for (let n = 2; ; n++) {
+      const candidate = `${base} (${n})`;
+      if (!this.keyGroupNameTaken(candidate)) return candidate;
+    }
+  }
+
+  private newKeyGroupId(): string {
+    for (;;) {
+      const id = 'kg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      if (!this.keyGroups.some((g) => g.id === id)) return id;
+    }
+  }
+
+  private selectionKeyIds(): string[] {
+    const l = this.selectedLayer;
+    if (!l) return [];
+    const indices = l.mask === null ? this.keys.map((k) => k.idx) : [...l.mask];
+    const byIdx = new Map<number, string>();
+    for (const k of this.keys) if (k.id) byIdx.set(k.idx, k.id);
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const idx of indices.sort((a, b) => a - b)) {
+      const id = byIdx.get(idx);
+      if (!id) continue;
+      const low = id.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      out.push(id);
+    }
+    return out;
+  }
+
+  private applyKeyGroupsWire(list: unknown): void {
+    if (!Array.isArray(list)) return;
+    const out: KeyGroup[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const g = item as Partial<KeyGroup>;
+      if (typeof g.id !== 'string' || !g.id.trim() || typeof g.name !== 'string' || !g.name.trim() || !Array.isArray(g.keyIds)) continue;
+      const keyIds: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of g.keyIds) {
+        if (typeof raw !== 'string') continue;
+        const id = raw.trim();
+        if (!id || seen.has(id.toLowerCase())) continue;
+        seen.add(id.toLowerCase());
+        keyIds.push(id);
+      }
+      if (!keyIds.length) continue;
+      out.push({ id: g.id.trim(), name: g.name.trim(), keyIds });
+    }
+    this.keyGroups = out;
+  }
+
+  private migrateLegacyCustomZones(zones: CustomZone[]): boolean {
+    const dev = this.devices.find((d) => d.deviceKey === this.primaryDeviceKey && d.capabilities.formFactor === 'Keyboard')
+      ?? this.keyboards[0] ?? this.active;
+    const byIndex = new Map<number, string>();
+    for (const led of dev?.layout?.leds ?? []) if (led.id) byIndex.set(led.index, led.id);
+    let added = false;
+    for (const z of zones) {
+      const name = z.name.trim();
+      if (!name || !z.keys.length || this.keyGroups.length >= KEY_GROUP_MAX) continue;
+      const keyIds: string[] = [];
+      const seen = new Set<string>();
+      for (const idx of z.keys) {
+        const id = byIndex.get(idx);
+        if (!id) continue;
+        const low = id.toLowerCase();
+        if (seen.has(low)) continue;
+        seen.add(low);
+        keyIds.push(id);
+      }
+      if (!keyIds.length) continue;
+      const rawId = z.id.trim();
+      const id = rawId && /^[A-Za-z0-9_-]{1,64}$/.test(rawId) && !BUILTIN_GROUP_IDS.has(rawId.toLowerCase())
+        && !this.keyGroups.some((g) => g.id.toLowerCase() === rawId.toLowerCase())
+        ? rawId : this.newKeyGroupId();
+      this.keyGroups.push({ id, name: this.uniqueGroupName(name), keyIds });
+      added = true;
+    }
+    clearStoredCustomZones();
+    return added;
+  }
+
   hideBuiltinZonePreset(zone: number): void {
     if (this.hiddenBuiltinZones.includes(zone)) return;
     this.hiddenBuiltinZones.push(zone);
@@ -1899,58 +2040,96 @@ class AppStore {
     persistHiddenBuiltinZones(this.hiddenBuiltinZones);
   }
 
-  createCustomZone(name: string, keys: number[] = []): CustomZone | null {
-    const clean = name.trim();
-    if (!clean) return null;
-    if (this.customZones.length >= CUSTOM_ZONE_MAX) {
-      this.toast(this.t('zoneLimitReached'));
+  saveSelectionAsKeyGroup(name: string): KeyGroup | null {
+    const keyIds = this.selectionKeyIds();
+    if (!keyIds.length) {
+      this.toast(this.t('kgEmpty'));
       return null;
     }
-    const z: CustomZone = {
-      id: 'cz-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
-      name: clean,
-      keys: [...new Set(keys)].sort((a, b) => a - b),
-    };
-    this.customZones.push(z);
-    persistCustomZones(this.customZones);
-    return z;
+    if (this.keyGroups.length >= KEY_GROUP_MAX) {
+      this.toast(this.t('kgLimitReached'));
+      return null;
+    }
+    const clean = name.trim() || `${this.t('kgDefaultPrefix')}${this.keyGroups.length + 1}`;
+    if (this.keyGroupNameTaken(clean)) {
+      this.toast(this.t('kgNameExists'));
+      return null;
+    }
+    const group: KeyGroup = { id: this.newKeyGroupId(), name: clean, keyIds };
+    this.keyGroups.push(group);
+    this.scheduleSave();
+    return group;
   }
 
-  importSelectionAsZone(name: string): CustomZone | null {
-    const l = this.selectedLayer;
-    if (!l) return null;
-    const keys = l.mask === null ? this.keys.map((k) => k.idx) : [...l.mask];
-    return this.createCustomZone(name || `${this.t('zoneDefaultPrefix')}${this.customZones.length + 1}`, keys);
+  renameKeyGroup(id: string, name: string): boolean {
+    const group = this.keyGroups.find((g) => g.id === id);
+    if (!group) return false;
+    const clean = name.trim();
+    if (!clean) {
+      this.toast(this.t('kgNameEmpty'));
+      return false;
+    }
+    if (clean === group.name) return true;
+    if (this.keyGroupNameTaken(clean, id)) {
+      this.toast(this.t('kgNameExists'));
+      return false;
+    }
+    group.name = clean;
+    this.scheduleSave();
+    return true;
   }
 
-  deleteCustomZone(id: string): void {
-    const idx = this.customZones.findIndex((z) => z.id === id);
+  updateKeyGroupFromSelection(id: string): boolean {
+    const group = this.keyGroups.find((g) => g.id === id);
+    if (!group) return false;
+    const keyIds = this.selectionKeyIds();
+    if (!keyIds.length) {
+      this.toast(this.t('kgEmpty'));
+      return false;
+    }
+    group.keyIds = keyIds;
+    this.scheduleSave();
+    return true;
+  }
+
+  deleteKeyGroup(id: string): void {
+    const idx = this.keyGroups.findIndex((g) => g.id === id);
     if (idx < 0) return;
-    this.customZones.splice(idx, 1);
-    persistCustomZones(this.customZones);
+    this.keyGroups.splice(idx, 1);
+    this.scheduleSave();
   }
 
-  applyCustomZoneMask(id: string): void {
-    const z = this.customZones.find((x) => x.id === id);
+  applyKeyGroupMask(groupId: string, op: 'replace' | 'add' | 'remove'): void {
+    const group = this.findKeyGroup(groupId);
     const l = this.selectedLayer;
-    if (!z || !l || !this.canMask()) return;
-    l.mask = new Set(z.keys);
+    if (!group || !l || !this.canMask() || !group.indices.length) return;
+    const total = this.keys.length;
+    if (op === 'replace') {
+      l.mask = group.indices.length >= total ? null : new Set(group.indices);
+    } else {
+      const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
+      for (const idx of group.indices) {
+        if (op === 'add') next.add(idx);
+        else next.delete(idx);
+      }
+      l.mask = next.size >= total ? null : next;
+    }
     this.paintVersion++;
   }
 
-  fillCustomZone(id: string): void {
-    const z = this.customZones.find((x) => x.id === id);
-    if (!z) return;
+  fillKeyGroup(id: string): void {
+    const group = this.findKeyGroup(id);
+    if (!group || !group.indices.length) return;
     if (this.fwPaintActive) {
       const a = this.active;
       if (!a || !this.canPaint()) return;
-      for (const k of z.keys) a.fwPaint[String(k)] = this.brush;
+      for (const k of group.indices) a.fwPaint[String(k)] = this.brush;
       this.paintVersion++;
       return;
     }
     const l = this.selectedLayer;
     if (!l || !this.canPaint()) return;
-    for (const k of z.keys) l.keyColors[String(k)] = this.brush;
+    for (const k of group.indices) l.keyColors[String(k)] = this.brush;
     this.paintVersion++;
   }
 

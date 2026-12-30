@@ -664,6 +664,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             OpenInAppWindow = g.OpenInAppWindow,
             PreferredPort = g.PreferredPort,
             LastUsedPort = g.LastUsedPort,
+            KeyGroups = g.KeyGroups,
             Layers = ResolveLayersLocked(slot),
         };
     }
@@ -764,6 +765,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             OpenInAppWindow = g.OpenInAppWindow,
             PreferredPort = g.PreferredPort,
             LastUsedPort = g.LastUsedPort,
+            KeyGroups = g.KeyGroups,
             Layers = new List<LayerState>(),
         };
     }

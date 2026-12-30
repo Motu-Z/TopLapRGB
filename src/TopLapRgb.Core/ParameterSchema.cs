@@ -10,6 +10,7 @@ public enum ParamKind
     Enum,
     Bool,
     Palette,
+    GroupColors,
 }
 
 public sealed record ParamVisibleWhen(string Key, string[] Values);

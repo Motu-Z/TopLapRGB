@@ -46,6 +46,7 @@ internal static class LightingStateNormalizer
         g.Screen ??= new ScreenSettings();
         if (g.Window is { } w && (w.Width <= 0 || w.Height <= 0 || w.X <= -30000 || w.Y <= -30000))
             g.Window = null;
+        g.KeyGroups = KeyGroupRules.Normalize(g.KeyGroups);
         return g;
     }
 

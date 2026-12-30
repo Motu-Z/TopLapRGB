@@ -20,6 +20,7 @@ export function buildKeys(layout: Layout | null | undefined): { keys: KeyGeom[];
     const cy = padY + l.y * innerH;
     keys.push({
       idx: l.index,
+      id: l.id || '',
       label: l.label || l.id || '',
       zone: l.zone,
       nx: l.x,

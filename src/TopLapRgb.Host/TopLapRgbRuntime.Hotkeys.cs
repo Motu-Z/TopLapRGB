@@ -502,6 +502,7 @@ public sealed partial class TopLapRgbRuntime
         OpenInAppWindow = s.OpenInAppWindow,
         PreferredPort = s.PreferredPort,
         LastUsedPort = s.LastUsedPort,
+        KeyGroups = KeyGroupRules.Clone(s.KeyGroups),
         Layers = s.Layers.Select(l => new LayerState
         {
             Id = l.Id,

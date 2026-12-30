@@ -478,6 +478,7 @@ public static class HotkeyConfigJson
             Roi = g.Screen?.Roi is { } roi ? roi.Clone() : null,
         },
         Window = CloneWindowPlacement(g.Window),
+        KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
     };
 
     internal static WindowPlacementState? CloneWindowPlacement(WindowPlacementState? p) => p == null ? null : new WindowPlacementState
@@ -531,6 +532,7 @@ public static class HotkeyConfigJson
         public string LogLevel { get; set; } = LightingOptions.LogLevelInfo;
         public ScreenStateDocument Screen { get; set; } = new();
         public WindowPlacementState? Window { get; set; }
+        public List<KeyGroup> KeyGroups { get; set; } = new();
         public HotkeyConfig? Hotkeys { get; set; }
 
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
@@ -559,6 +561,7 @@ public static class HotkeyConfigJson
             LogLevel = g.LogLevel,
             Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
             Window = CloneWindowPlacement(g.Window),
+            KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
             Hotkeys = hotkeys,
         };
 
@@ -588,6 +591,7 @@ public static class HotkeyConfigJson
             LogLevel = LogLevel,
             Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
             Window = CloneWindowPlacement(Window),
+            KeyGroups = KeyGroupRules.Clone(KeyGroups),
         };
     }
 

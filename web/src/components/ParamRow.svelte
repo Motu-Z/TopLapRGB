@@ -4,7 +4,7 @@
   import { effectDefaultsPalette, parsePalette } from '../lib/effects';
   import { formatSliderValue, PALETTE_FALLBACK, PALETTE_MAX, PALETTE_MIN, pctFill } from '../lib/meta';
   import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
-  import { store } from '../lib/store.svelte';
+  import { store, type ResolvedKeyGroup } from '../lib/store.svelte';
   import type { EffectDef, EffectParamSupport, LayerState, ParamDef } from '../lib/types';
 
   let {
@@ -26,9 +26,49 @@
   const label = $derived(store.tt(def.label));
   const val = $derived(String(layer.params[def.key] ?? def.default ?? ''));
   const palette = $derived(def.kind === 'palette' ? parsePalette(val, effectDefaultsPalette(fx)) : []);
+  const paletteColors = $derived(parsePalette(String(layer.params['palette'] ?? ''), effectDefaultsPalette(fx)));
+  const groupColorEntries = $derived.by(() => {
+    const map = new Map<string, string>();
+    if (def.kind !== 'groupColors') return map;
+    for (const token of val.split(/[;,\n\r]+/)) {
+      const eq = token.indexOf('=');
+      if (eq <= 0) continue;
+      const id = token.slice(0, eq).trim();
+      const hex = token.slice(eq + 1).trim();
+      if (!id || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(hex)) continue;
+      map.set(id, hex);
+    }
+    return map;
+  });
+  const groupColorGroups = $derived(store.resolvedKeyGroups.filter((g) => g.indices.length > 0));
 
   function setPalette(next: string[]) {
     onchange(def.key, next.join(','));
+  }
+
+  function serializeGroupColors(map: Map<string, string>): string {
+    return [...map.entries()].map(([id, color]) => `${id}=${color}`).join(';');
+  }
+
+  function setGroupColor(id: string, hex: string) {
+    const next = new Map(groupColorEntries);
+    next.set(id, hex);
+    onchange(def.key, serializeGroupColors(next));
+  }
+
+  function clearGroupColor(id: string) {
+    const next = new Map(groupColorEntries);
+    next.delete(id);
+    onchange(def.key, serializeGroupColors(next));
+  }
+
+  function groupFallbackColor(g: ResolvedKeyGroup): string {
+    const pal = paletteColors;
+    if (!pal.length) return '#ff7a1a';
+    if (g.builtIn && g.zone !== null) return pal[g.zone % pal.length];
+    const first = store.keys.find((k) => k.idx === g.indices[0]);
+    const z = first?.zone ?? -1;
+    return z >= 0 ? pal[z % pal.length] : pal[0];
   }
 
   function updatePaletteColor(idx: number, hex: string) {
@@ -131,6 +171,32 @@
         </button>
       {/if}
     </div>
+  </div>
+{:else if def.kind === 'groupColors'}
+  <div class="insp-row stack">
+    <span class="insp-label">{label}</span>
+    {#if groupColorGroups.length}
+      <div class="kg-color-list">
+        {#each groupColorGroups as g (g.id)}
+          {@const hasOverride = groupColorEntries.has(g.id)}
+          <div class="insp-row">
+            <span class="insp-label">{g.name}</span>
+            <div class="insp-control">
+              <ColorField
+                value={groupColorEntries.get(g.id) ?? groupFallbackColor(g)}
+                label={g.name}
+                onchange={(hex) => setGroupColor(g.id, hex)}
+              />
+              {#if hasOverride}
+                <button type="button" class="btn-text" onclick={() => clearGroupColor(g.id)}>{store.t('kgColorClear')}</button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <span class="zone-empty-hint">{store.t('kgEmptyHint')}</span>
+    {/if}
   </div>
 {:else}
   {@const numV = parseFloat(val) || 0}

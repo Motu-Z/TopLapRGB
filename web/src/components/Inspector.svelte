@@ -4,10 +4,9 @@
   import ParamRow from './ParamRow.svelte';
   import {
     BLEND_MODES,
-    CUSTOM_ZONE_MAX,
     EFFECT_NAME_EN,
+    KEY_GROUP_MAX,
     RK_FIRMWARE_DRIVER_ID,
-    canonicalZoneLabel,
     filterSchemaForCap,
     fmtNum,
     fwPresetLabel,
@@ -16,16 +15,17 @@
     isSimplifiedCaps,
     paramVisible,
     pctFill,
-    visibleZonesOf,
   } from '../lib/meta';
   import { nearestPresetColor, PRESET_COLORS, rgbHex } from '../lib/color';
   import type { FirmwarePresetOptions } from '../lib/api';
-  import { store } from '../lib/store.svelte';
+  import { store, type ResolvedKeyGroup } from '../lib/store.svelte';
   import type { ParamDef } from '../lib/types';
 
-  let newZoneName = $state('');
-  let selectionOpen = $state(false);
-  let saveZoneOpen = $state(false);
+  let newGroupName = $state('');
+  let saveGroupOpen = $state(false);
+  let renameGroupId = $state<string | null>(null);
+  let renameName = $state('');
+  let foldOpen = $state(false);
 
   const dev = $derived(store.active);
   const caps = $derived(dev?.capabilities ?? null);
@@ -79,7 +79,12 @@
   const showPaintTools = $derived(store.canEditActive && !!dev && dev.capabilities.formFactor === 'Keyboard' && isCustomPaintLayer(layer));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
-  const visibleZones = $derived(visibleZonesOf(store.layout?.zones, store.keys));
+  const selecting = $derived(store.boardMode === 'mask' && store.canMask());
+  const allKeyGroups = $derived(store.resolvedKeyGroups);
+  const keyGroups = $derived(allKeyGroups.filter((g) => !g.builtIn || g.zone === null || !store.hiddenBuiltinZones.includes(g.zone)));
+  const hasHiddenBuiltin = $derived(allKeyGroups.some((g) => g.builtIn && g.zone !== null && store.hiddenBuiltinZones.includes(g.zone)));
+  const showRestoreZonePresets = $derived(hasHiddenBuiltin || (keyGroups.length === 0 && allKeyGroups.length > 0));
+  const renameTarget = $derived(renameGroupId ? (store.keyGroups.find((g) => g.id === renameGroupId) ?? null) : null);
   const selectedCount = $derived(
     !layer ? 0 : layer.mask === null ? totalKeys : layer.mask.size
   );
@@ -90,56 +95,11 @@
         : store.t('roleOverlay')
   );
 
-  interface ZonePresetChip {
-    key: string;
-    name: string;
-    keys: number[];
-    builtinId: number | null;
-    customId: string | null;
-  }
-
-  const zonePresets = $derived.by(() => {
-    const list: ZonePresetChip[] = [];
-    for (const z of visibleZones) {
-      if (store.hiddenBuiltinZones.includes(z.id)) continue;
-      const keys = store.keys.filter((k) => k.zone === z.id).map((k) => k.idx);
-      if (!keys.length) continue;
-      list.push({
-        key: `builtin-${z.id}`,
-        name: canonicalZoneLabel(z.name, z.id, store.lang),
-        keys,
-        builtinId: z.id,
-        customId: null,
-      });
-    }
-    for (const cz of store.customZones) {
-      list.push({
-        key: cz.id,
-        name: cz.name,
-        keys: cz.keys,
-        builtinId: null,
-        customId: cz.id,
-      });
-    }
-    return list;
-  });
-  const defaultBuiltinZones = $derived(
-    visibleZones.filter((z) => store.keys.some((k) => k.zone === z.id))
-  );
-  const showRestoreZonePresets = $derived(
-    defaultBuiltinZones.some((z) => store.hiddenBuiltinZones.includes(z.id))
-      || (zonePresets.length === 0 && defaultBuiltinZones.length > 0)
-  );
-
-  function zonePresetActive(keys: number[]): boolean {
-    if (!layer) return false;
-    if (layer.mask === null) return true;
-    return keys.some((i) => layer.mask!.has(i));
-  }
-
-  function removeZonePreset(p: ZonePresetChip) {
-    if (p.builtinId !== null) store.hideBuiltinZonePreset(p.builtinId);
-    else if (p.customId) store.deleteCustomZone(p.customId);
+  function groupActive(g: ResolvedKeyGroup): boolean {
+    if (!layer || g.indices.length === 0) return false;
+    if (layer.mask === null) return g.indices.length >= totalKeys;
+    if (layer.mask.size !== g.indices.length) return false;
+    return g.indices.every((i) => layer.mask!.has(i));
   }
 
   function setBlend(id: string) {
@@ -183,35 +143,70 @@
 
   function enterSelectionEdit() {
     if (!store.canMask()) return;
-    selectionOpen = true;
-    saveZoneOpen = false;
+    saveGroupOpen = false;
+    renameGroupId = null;
+    foldOpen = true;
     store.setBoardMode('mask');
   }
 
   function finishSelectionEdit() {
-    selectionOpen = false;
-    saveZoneOpen = false;
+    saveGroupOpen = false;
+    renameGroupId = null;
     if (store.boardMode === 'mask') store.setBoardMode('trigger');
   }
 
-  function toggleSaveZone() {
-    if (store.customZones.length >= CUSTOM_ZONE_MAX) return;
-    saveZoneOpen = !saveZoneOpen;
+  function toggleSaveGroup() {
+    if (store.keyGroups.length >= KEY_GROUP_MAX) return;
+    saveGroupOpen = !saveGroupOpen;
+    renameGroupId = null;
   }
 
-  function addZoneFromSelection() {
-    const z = store.importSelectionAsZone(newZoneName);
-    if (z) {
-      newZoneName = '';
-      saveZoneOpen = false;
-      store.showToast(`${store.t('zoneSavedPrefix')}${z.name}${store.t('zoneSavedSuffix')}`);
+  function addGroupFromSelection() {
+    const group = store.saveSelectionAsKeyGroup(newGroupName);
+    if (group) {
+      newGroupName = '';
+      saveGroupOpen = false;
+      store.showToast(`${store.t('kgSavedPrefix')}${group.name}${store.t('kgSavedSuffix')}`);
     }
   }
 
+  function startRenameGroup(g: ResolvedKeyGroup) {
+    renameGroupId = g.id;
+    renameName = g.name;
+    saveGroupOpen = false;
+  }
+
+  function cancelRenameGroup() {
+    renameGroupId = null;
+    renameName = '';
+  }
+
+  function commitRenameGroup() {
+    if (!renameGroupId) return;
+    if (!store.renameKeyGroup(renameGroupId, renameName)) return;
+    cancelRenameGroup();
+  }
+
+  function updateGroupFromSelection(id: string) {
+    if (!store.updateKeyGroupFromSelection(id)) return;
+    store.showToast(store.t('kgUpdatedToast'));
+    cancelRenameGroup();
+  }
+
+  function removeGroupChip(g: ResolvedKeyGroup) {
+    if (g.builtIn) {
+      if (g.zone !== null) store.hideBuiltinZonePreset(g.zone);
+      return;
+    }
+    if (renameGroupId === g.id) cancelRenameGroup();
+    store.deleteKeyGroup(g.id);
+  }
+
   $effect(() => {
-    if (selectionOpen && (!store.canMask() || store.boardMode !== 'mask')) {
-      selectionOpen = false;
-      saveZoneOpen = false;
+    if (selecting) foldOpen = true;
+    else {
+      saveGroupOpen = false;
+      renameGroupId = null;
     }
   });
 </script>
@@ -435,18 +430,11 @@
               </div>
             </div>
             <div class="zone-quick-bar">
-              {#each visibleZones as z (z.id)}
-                <button type="button" onclick={() => store.fillZone(z.id)}>{canonicalZoneLabel(z.name, z.id, store.lang)}</button>
+              {#each store.resolvedKeyGroups as g (g.id)}
+                <button type="button" onclick={() => store.fillKeyGroup(g.id)}>{g.name}</button>
               {/each}
               <button type="button" onclick={() => store.fillZone('all')}>{store.t('allBtn')}</button>
             </div>
-            {#if store.customZones.length}
-              <div class="zone-quick-bar" style="margin-top:6px">
-                {#each store.customZones as cz (cz.id)}
-                  <button type="button" onclick={() => store.fillCustomZone(cz.id)}>{cz.name}</button>
-                {/each}
-              </div>
-            {/if}
             <div class="insp-row" style="margin-top:6px">
               <span class="insp-label">{(() => { void store.paintVersion; const n = store.paintMap.size; return `${store.t('paintedPrefix')}${n}${store.t('paintedSuffix')}`; })()}</span>
               <div class="insp-control">
@@ -461,7 +449,7 @@
     {/if}
 
     {#if !showFirmwareCard && !isNative && !isSimplifiedCaps(caps) && (dev.capabilities.supportsLayers || dev.capabilities.supportsMask)}
-      <details class="insp-fold">
+      <details class="insp-fold" bind:open={foldOpen}>
         <summary>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5zM3.5 12.5 12 17l8.5-4.5M3.5 16.5 12 21l8.5-4.5"/></svg>
           <span>{store.t('foldBlendMask')}</span>
@@ -470,7 +458,7 @@
         <div class="insp-fold-body insp-fold-grid">
           {#if dev.capabilities.supportsMask}
             <div class="insp-fold-col" class:insp-readonly={!store.canMask()}>
-              {#if !selectionOpen}
+              {#if !selecting}
                 <div class="selection-summary">
                   <span class="insp-fold-title">{store.t('selection')}</span>
                   <span class="selection-summary-right">
@@ -492,41 +480,63 @@
                   <button
                     type="button"
                     class="btn-text"
-                    disabled={!store.canMask() || store.customZones.length >= CUSTOM_ZONE_MAX}
-                    title={store.customZones.length >= CUSTOM_ZONE_MAX ? store.t('zoneLimitReached') : undefined}
-                    aria-expanded={saveZoneOpen}
-                    onclick={toggleSaveZone}
-                  >{store.t('zoneAddFrequent')}</button>
+                    disabled={!store.canMask() || store.keyGroups.length >= KEY_GROUP_MAX}
+                    title={store.keyGroups.length >= KEY_GROUP_MAX ? store.t('kgLimitReached') : undefined}
+                    aria-expanded={saveGroupOpen}
+                    onclick={toggleSaveGroup}
+                  >{store.t('kgAddNew')}</button>
                 </div>
-                {#if saveZoneOpen}
+                {#if saveGroupOpen}
                   <div class="cz-add">
                     <input
                       type="text"
                       class="preset-input"
-                      placeholder={store.t('saveMaskAsPlaceholder')}
-                      aria-label={store.t('zoneNameAria')}
-                      bind:value={newZoneName}
-                      onkeydown={(e) => { if (e.key === 'Enter') addZoneFromSelection(); }}
+                      placeholder={store.t('kgSavePlaceholder')}
+                      aria-label={store.t('kgNameAria')}
+                      bind:value={newGroupName}
+                      onkeydown={(e) => { if (e.key === 'Enter') addGroupFromSelection(); }}
                     />
-                    <button type="button" class="btn-text" disabled={store.customZones.length >= CUSTOM_ZONE_MAX} title={store.t('zoneLimitReached')} onclick={addZoneFromSelection}>{store.t('importZoneBtn')}</button>
+                    <button type="button" class="btn-text" disabled={store.keyGroups.length >= KEY_GROUP_MAX} title={store.keyGroups.length >= KEY_GROUP_MAX ? store.t('kgLimitReached') : undefined} onclick={addGroupFromSelection}>{store.t('importZoneBtn')}</button>
+                  </div>
+                {/if}
+                {#if renameTarget}
+                  <div class="cz-add">
+                    <input
+                      type="text"
+                      class="preset-input"
+                      placeholder={store.t('kgNamePlaceholder')}
+                      aria-label={store.t('kgNameAria')}
+                      bind:value={renameName}
+                      onkeydown={(e) => { if (e.key === 'Enter') commitRenameGroup(); else if (e.key === 'Escape') cancelRenameGroup(); }}
+                    />
+                    <button type="button" class="btn-text" onclick={commitRenameGroup}>{store.t('save')}</button>
+                    <button type="button" class="btn-text" onclick={() => updateGroupFromSelection(renameTarget.id)}>{store.t('kgUpdateFromSelection')}</button>
+                    <button type="button" class="btn-text" onclick={cancelRenameGroup}>{store.t('cancel')}</button>
                   </div>
                 {/if}
                 <div class="zone-preset-head">
-                  <span class="insp-label">{store.t('zonePresets')}</span>
+                  <span class="insp-label">{store.t('kgTitle')}</span>
                   {#if showRestoreZonePresets}
                     <button type="button" class="btn-text zone-restore-btn" onclick={() => store.restoreBuiltinZonePresets()}>{store.t('zoneRestoreDefaults')}</button>
                   {/if}
                 </div>
-                <div class="zone-chips" role="group" aria-label={store.t('zones')}>
-                  {#if zonePresets.length}
-                    {#each zonePresets as p (p.key)}
-                      <div class="zone-chip" class:is-current={zonePresetActive(p.keys)}>
-                        <button type="button" class="zone-chip-apply" aria-pressed={zonePresetActive(p.keys)} onclick={() => store.toggleZonePresetMask(p.keys)}>{p.name}</button>
-                        <button type="button" class="zone-chip-del" aria-label={store.t('del')} onclick={() => removeZonePreset(p)}>×</button>
+                <div class="zone-chips" role="group" aria-label={store.t('kgTitle')}>
+                  {#if keyGroups.length}
+                    {#each keyGroups as g (g.id)}
+                      <div class="zone-chip" class:is-current={groupActive(g)}>
+                        <button type="button" class="zone-chip-apply" aria-pressed={groupActive(g)} title={store.t('kgApply')} aria-label={`${store.t('kgApply')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'replace')}>{g.name}</button>
+                        <button type="button" class="zone-chip-op" title={store.t('kgAdd')} aria-label={`${store.t('kgAdd')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'add')}>+</button>
+                        <button type="button" class="zone-chip-op" title={store.t('kgRemove')} aria-label={`${store.t('kgRemove')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'remove')}>−</button>
+                        {#if !g.builtIn}
+                          <button type="button" class="zone-chip-op" title={store.t('kgRename')} aria-label={`${store.t('kgRename')} ${g.name}`} onclick={() => startRenameGroup(g)}>
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l3 3"/></svg>
+                          </button>
+                        {/if}
+                        <button type="button" class="zone-chip-del" aria-label={`${store.t('del')} ${g.name}`} onclick={() => removeGroupChip(g)}>×</button>
                       </div>
                     {/each}
                   {:else}
-                    <span class="zone-empty-hint">{store.t('zonePresetsEmpty')}</span>
+                    <span class="zone-empty-hint">{store.t('kgEmptyHint')}</span>
                   {/if}
                 </div>
               {/if}

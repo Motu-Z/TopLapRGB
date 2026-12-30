@@ -27,6 +27,7 @@ public sealed class LightingEngine
     private readonly IScreenSampleSource? _screen;
     private readonly ITelemetryProvider? _telemetry;
     private List<CompiledLayer> _layers = new();
+    private KeyGroupSet _keyGroups = KeyGroupSet.Empty;
 
     private const int DcPowerSaveDefaultMaxFps = 8;
     private const float DcPowerSaveDefaultBrightnessCap = 0.3f;
@@ -77,6 +78,7 @@ public sealed class LightingEngine
 
     public KeyboardLayout Layout => _layout;
     public int LedCount => _count;
+    public KeyGroupSet KeyGroups => _keyGroups;
     public double WorldTime => _worldTime;
     public bool AudioConsumersActive { get; private set; }
     public bool ScreenConsumersActive { get; private set; }
@@ -136,6 +138,7 @@ public sealed class LightingEngine
 
         var existing = new Dictionary<string, CompiledLayer>(_layers.Count);
         foreach (var layer in _layers) existing[layer.Id] = layer;
+        _keyGroups = KeyGroupSet.Resolve(_layout, state.KeyGroups);
 
         var next = new List<CompiledLayer>(state.Layers.Count);
         foreach (var ls in state.Layers)
@@ -159,6 +162,7 @@ public sealed class LightingEngine
                 cl.LayoutAttached = true;
             }
             if (cl.Effect.SupportsKeyColors) cl.Effect.SetKeyColors(ls.KeyColors);
+            cl.Effect.AttachKeyGroups(_keyGroups);
             next.Add(cl);
         }
         _layers = next;

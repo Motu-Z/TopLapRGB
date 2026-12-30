@@ -64,7 +64,7 @@ export const RK_FIRMWARE_DRIVER_ID = 'rk-r98-ansi';
 export const FW_SPEED_LEVELS = [2, 5, 8, 10] as const;
 export const PALETTE_MAX = 7;
 export const PALETTE_MIN = 3;
-export const CUSTOM_ZONE_MAX = 9;
+export const KEY_GROUP_MAX = 32;
 export const FPS_PRESETS = [15, 24, 30];
 export const PALETTE_FALLBACK = [
   '#FF0000', '#FFA500', '#FFFF00', '#00FF00', '#00FFFF', '#0000FF', '#8800FF',
@@ -244,7 +244,7 @@ export const EFFECT_PALETTE: Record<string, string[]> = {
 export const EFFECT_DESC: Record<string, { zh: string; en: string }> = {
   'static-solid': { zh: '整盘单色常亮', en: 'Solid single color' },
   'static-gradient': { zh: '静态双色或多色渐变', en: 'Static multi-color gradient' },
-  'static-zone': { zh: '按内置分区调色盘着色', en: 'Zone-based palette fill' },
+  'static-zone': { zh: '按键组或分区调色盘着色', en: 'Color by key groups or zones' },
   breathing: { zh: '亮度平缓起伏，像呼吸一样', en: 'Brightness swells gently' },
   rainbow: { zh: '高饱和光谱循环流动', en: 'Vivid spectrum cycling' },
   flow: { zh: '缓慢流动的有机云雾色带', en: 'Organic drifting color clouds' },
@@ -293,7 +293,7 @@ export function effectGradient(fx: EffectDef | null | undefined): string {
 
 const TERM_EN: Record<string, string> = {
   样式: 'Style', 模式: 'Mode', 主色: 'Color', 次色: 'Color 2', 辅色: 'Color 2', 基色: 'Base Color',
-  调色盘: 'Palette', 分区调色盘: 'Zone Palette', 色彩模式: 'Color Mode',
+  调色盘: 'Palette', 分区调色盘: 'Zone Palette', 键组配色: 'Group Colors', 色彩模式: 'Color Mode',
   方向: 'Direction', 反向: 'Reverse', 速度: 'Speed', 速率: 'Speed', 扩散速度: 'Spread Speed', 消退速度: 'Fade Speed',
   启用底色: 'Background', 底色: 'Background Color', 亮度: 'Brightness', 饱和度: 'Saturation', 扩散范围: 'Spread', 渐变跨度: 'Span',
   '中心 X': 'Center X', '中心 Y': 'Center Y', 水波干涉: 'Wave Interference', 纹理密度: 'Scale', 扭曲度: 'Twist',

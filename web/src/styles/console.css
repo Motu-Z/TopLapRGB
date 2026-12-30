@@ -698,6 +698,27 @@
 }
 .zone-chip.is-current .zone-chip-apply { font-weight: 600; }
 .zone-chip-apply:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.zone-chip-op {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  border: 0;
+  background: transparent;
+  padding: 4px 3px;
+  font: inherit;
+  font-size: var(--text-meta);
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+}
+.zone-chip-op:hover { color: var(--ink); }
+.zone-chip.is-current .zone-chip-op { color: color-mix(in srgb, var(--on-accent-container) 75%, transparent); }
+.zone-chip.is-current .zone-chip-op:hover { color: var(--on-accent-container); }
+.kg-color-list {
+  display: grid;
+  gap: 4px;
+}
 .zone-chip-del {
   border: 0;
   background: transparent;
@@ -717,6 +738,7 @@
 .zone-empty-hint { font-size: var(--text-meta); color: var(--muted); }
 .cz-add {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
   margin: 2px 0 8px;

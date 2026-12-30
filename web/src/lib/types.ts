@@ -62,7 +62,7 @@ export interface ParamVisibleWhen {
 export interface ParamDef {
   key: string;
   label: string;
-  kind: 'color' | 'slider' | 'enum' | 'bool' | 'palette';
+  kind: 'color' | 'slider' | 'enum' | 'bool' | 'palette' | 'groupColors';
   group: string;
   default: string;
   min?: number;
@@ -179,6 +179,12 @@ export type IdleAction = 'off' | 'eco';
 export type ScreenBackendPref = 'Auto' | 'DXGI' | 'GDI';
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
+export interface KeyGroup {
+  id: string;
+  name: string;
+  keyIds: string[];
+}
+
 export interface GlobalLightingState {
   lifecycle: AppLifecycle;
   globalSpeedScale: number;
@@ -203,6 +209,7 @@ export interface GlobalLightingState {
   primaryDeviceKey: string | null;
   syncCanvasAspect: number;
   screen?: ScreenSettings | null;
+  keyGroups?: KeyGroup[] | null;
 }
 
 export interface DeviceLightingState {
@@ -494,6 +501,7 @@ export interface DetectedInfo {
 
 export interface KeyGeom {
   idx: number;
+  id: string;
   label: string;
   zone: number;
   nx: number;

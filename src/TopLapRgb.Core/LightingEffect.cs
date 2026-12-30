@@ -47,6 +47,9 @@ public abstract class LightEffect
 
     public virtual void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey) => Attach(leds.Length);
 
+    /// <summary>附加当前布局解析后的键组，供特效按命名键组渲染或触发。</summary>
+    public virtual void AttachKeyGroups(KeyGroupSet? groups) { }
+
     public virtual void SetKeyColors(IReadOnlyDictionary<int, string>? keyColors) { }
 
     public abstract void Render(Span<RgbColor> frame, EffectContext ctx);
