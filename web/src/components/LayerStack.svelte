@@ -8,14 +8,11 @@
   let presetName = $state('');
   let presetWrapEl = $state<HTMLDivElement>();
 
-  const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const dev = $derived(store.active);
   const isNative = $derived(store.isNativeEffectDevice(dev));
   const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const layerTitle = $derived(
-    isFirmwareMode ? store.t('firmwareMode')
-      : dev && !dev.capabilities.supportsLayers ? store.t('singleEffectTitle')
-      : store.t('layersTitle')
+    dev && !dev.capabilities.supportsLayers ? store.t('singleEffectTitle') : store.t('layersTitle')
   );
 
   function onDocClick(e: MouseEvent) {
@@ -49,7 +46,7 @@
 
 <svelte:document onclick={onDocClick} onkeydown={onKeydown} />
 
-<section class="console-block" class:is-collapsed={collapsed} aria-label={isFirmwareMode ? store.t('firmwareMode') : layerTitle}>
+<section class="console-block" class:is-collapsed={collapsed} aria-label={layerTitle}>
   <div class="console-head layer-head">
     <div class="sec-heading-btn">
       <h2 class="sec-heading">{layerTitle}</h2>
@@ -58,7 +55,7 @@
       </button>
     </div>
 
-    {#if !isFirmwareMode && !isNative}
+    {#if !isNative}
       <div class="preset-menu-wrap" bind:this={presetWrapEl}>
         <button
           type="button"
@@ -112,19 +109,6 @@
   </div>
 
   {#if !simplified}
-  {#if isFirmwareMode}
-    <div class="card fw-mode-card">
-      <div class="fw-mode-head">
-        <div>
-          <h3 class="fw-mode-title">{store.t('fwModeTitle')}</h3>
-          <p class="fw-mode-sub">{store.t('firmwareNativeDesc')}</p>
-        </div>
-        <button type="button" class="set-btn primary" onclick={() => store.global.outputMode = 'software'}>
-          {store.t('switchToSoftware')}
-        </button>
-      </div>
-    </div>
-  {:else}
     <div class="layer-list" class:insp-readonly={store.activeLinked}>
       {#each store.layers as layer, idx (layer.id)}
         {@const fx = store.effectOf(layer.fxId)}
@@ -168,6 +152,5 @@
         </div>
       {/each}
     </div>
-  {/if}
   {/if}
 </section>

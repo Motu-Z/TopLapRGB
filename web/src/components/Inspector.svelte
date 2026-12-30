@@ -13,6 +13,7 @@
     isSimplifiedCaps,
     paramVisible,
     pctFill,
+    visibleZonesOf,
   } from '../lib/meta';
   import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
   import { store } from '../lib/store.svelte';
@@ -28,6 +29,7 @@
   const primary = $derived(store.primary);
   const layer = $derived(store.selectedLayer);
   const isNative = $derived(store.isNativeEffectDevice(dev));
+  const isFirmware = $derived(!!dev && dev.controlSource === 'Firmware' && store.lifecycle === 'Active');
   const activeFxSupport = $derived(layer ? caps?.effectParams?.[layer.fxId] : undefined);
   const nativeColor = $derived(String(layer?.params?.['color'] ?? '#ffffff'));
   const nativeSpeed = $derived.by(() => {
@@ -50,14 +52,7 @@
   const showPaintTools = $derived(store.canEditActive && !!dev && dev.capabilities.formFactor === 'Keyboard' && isCustomPaintLayer(layer));
   const styleText = $derived(layer && layer.params.style ? store.tt(layer.params.style, layer.fxId, 'style') : '');
   const totalKeys = $derived(store.keys.length);
-  const visibleZones = $derived(
-    (store.layout?.zones || []).filter((z) => {
-      if (z.id === 3 || z.name === 'numpad' || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad') {
-        return store.keys.some((k) => k.zone === z.id);
-      }
-      return true;
-    })
-  );
+  const visibleZones = $derived(visibleZonesOf(store.layout?.zones, store.keys));
   const selectedCount = $derived(
     !layer ? 0 : layer.mask === null ? totalKeys : layer.mask.size
   );
@@ -168,6 +163,16 @@
 
 <div class="card inspector">
   {#if dev}
+    {#if store.lifecycle === 'Idle'}
+      <div class="insp-empty">{store.t('idleModeTitle')}</div>
+    {:else if isFirmware}
+      <div class="insp-body">
+        <div class="insp-head">
+          <h3 class="insp-title">{store.t('firmwareMode')}</h3>
+        </div>
+        <p class="set-note">{store.t('fwInspectorHint')}</p>
+      </div>
+    {:else}
     {#if linked && primary}
       <div class="insp-follow-note">
         <span class="insp-follow-text">{store.t('inspFollowHint')}</span>
@@ -413,6 +418,7 @@
           </div>
         </div>
       </details>
+    {/if}
     {/if}
   {:else}
     <div class="insp-empty">{store.t('loading')}</div>

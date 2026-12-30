@@ -1,44 +1,25 @@
 <script lang="ts">
-  import ColorField from './ColorField.svelte';
   import CustomSelect from './CustomSelect.svelte';
   import DeviceIcon from './DeviceIcon.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
-  import ReferenceProjects from './ReferenceProjects.svelte';
-  import { fetchCalibrationLayouts, fetchStartupState, openLogDirectory, setStartupEnabled, type FirmwarePresetOptions } from '../lib/api';
-  import { FPS_PRESETS, fwPresetLabel } from '../lib/meta';
+  import { fetchCalibrationLayouts, fetchStartupState, setStartupEnabled } from '../lib/api';
+  import { FPS_PRESETS, pctFill } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
+  import AboutSettingsTab from './AboutSettingsTab.svelte';
+  import DiagnosticsCard from './DiagnosticsCard.svelte';
+  import FirmwareSettingsTab from './FirmwareSettingsTab.svelte';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
-  import type { CalibrationLayoutSummary, HotkeyBinding, HotkeyConfig, QuickMenuItemId, RgbColor, ThemePref } from '../lib/types';
-  import avatarUrl from '../assets/ZMotu.png';
+  import type { CalibrationLayoutSummary, DeviceIdleBehavior, DeviceIdleOverride, HotkeyBinding, HotkeyConfig, QuickMenuItemId, ThemePref } from '../lib/types';
 
   type DeviceUi = (typeof store.devices)[number];
 
-  const DEFAULT_FW_PALETTE = ['#ff0000', '#ff8000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
-
-  function rgbHex(c: RgbColor): string {
-    const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-    return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
-  }
-
   let fileInput = $state<HTMLInputElement>();
   let resetConfirm = $state(false);
-  let presetMsg = $state('');
-  let presetBusy = $state(false);
-  let saveMsg = $state('');
-  let saveBusy = $state(false);
-  let savePersist = $state(false);
-  let fwBrightness = $state(100);
-  let fwSpeed = $state(5);
-  let fwDirection = $state(0);
-  let fwColors = $state<string[]>(['#ff0000']);
-  let fwDraftKey = '';
   let hotkeyMsg = $state('');
   let hotkeyBusy = $state(false);
   let globalHotkeyMsg = $state('');
   let recordingIdx = $state<number | null>(null);
   let stepDraft = $state<number | null>(null);
-  let diagOpen = $state(false);
-  let logDirBusy = $state(false);
   let calOpen = $state(false);
   let layoutList = $state<CalibrationLayoutSummary[]>([]);
   let layoutBusy = $state(false);
@@ -66,37 +47,17 @@
 
   const QUICK_ITEM_DEFS: { key: QuickMenuItemId; labelKey: string }[] = [
     { key: 'device', labelKey: 'qmDevice' },
-    { key: 'runMode', labelKey: 'qmRunMode' },
+    { key: 'lifecycle', labelKey: 'qmLifecycle' },
     { key: 'brightness', labelKey: 'gMasterBrightness' },
     { key: 'speed', labelKey: 'qmSpeed' },
     { key: 'fps', labelKey: 'qmFps' },
     { key: 'idle', labelKey: 'qmIdle' },
     { key: 'idleFade', labelKey: 'qmIdleFade' },
     { key: 'wakeFade', labelKey: 'qmWakeFade' },
-    { key: 'idleAction', labelKey: 'gIdleAction' },
+    { key: 'idleAction', labelKey: 'gIdleBehavior' },
     { key: 'battery', labelKey: 'qmBattery' },
     { key: 'batteryLimits', labelKey: 'qmBatLimits' },
   ];
-
-  const deviceOptions = $derived((store.keyboards.length ? store.keyboards : store.devices).map((d) => ({
-    value: d.deviceKey,
-    label: d.attached ? store.deviceLabel(d) : `${store.deviceLabel(d)} · ${store.t('deviceVirtual')}`,
-  })));
-  const capLabel = $derived(
-    store.detected.cap === 'perkey' ? store.t('capPerKey')
-      : store.detected.cap === '4zone' ? store.t('cap4Zone')
-      : store.detected.cap === 'none' ? store.t('capNone')
-      : store.t('cap1Zone')
-  );
-  const powerLabel = $derived(
-    store.detected.hasBattery && store.detected.power === 'dc' ? store.t('powerDC') : store.t('powerAC')
-  );
-  const modeText = $derived(
-    store.global.outputMode === 'firmware' ? store.t('modeFirmware')
-      : store.global.outputMode === 'idle' ? store.t('modeOff')
-      : store.t('modeSoftware')
-  );
-  const fw = $derived(store.firmware);
 
   $effect(() => {
     if (store.settingsTab === 'devices') void store.refreshState();
@@ -107,49 +68,6 @@
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
   const missingSources = $derived(!caps.audioAvailable || !caps.screenAvailable || !caps.telemetryAvailable);
-  const fwPresets = $derived(fw?.presets ?? []);
-  const presetAvailable = $derived(!!fw?.supported && fwPresets.length > 0);
-  const activePresetLabel = $derived.by(() => {
-    if (!fw?.supported) return '—';
-    if (!fw.activePreset) return store.t('fwPresetNone');
-    const active = fw.presets.find((p) => p.id === fw.activePreset);
-    if (active?.isCustom) return store.t('fwPresetCustom');
-    return active ? fwPresetLabel(active, store.lang) : fw.activePreset;
-  });
-  const activeFwPreset = $derived(fwPresets.find((p) => p.id === fw?.activePreset) ?? null);
-  const fwNativePreset = $derived(activeFwPreset && !activeFwPreset.isCustom ? activeFwPreset : null);
-  const fwDirectionOptions = $derived.by(() => {
-    const kind = fwNativePreset?.directionKind ?? 'None';
-    if (kind === 'Binary') return [{ value: 0, label: store.t('fwDirRandom') }, { value: 1, label: store.t('fwDirKey') }];
-    if (kind === 'Wave4') return [
-      { value: 1, label: store.t('fwDirRight') }, { value: 2, label: store.t('fwDirLeft') },
-      { value: 3, label: store.t('fwDirUp') }, { value: 4, label: store.t('fwDirDown') },
-    ];
-    return [];
-  });
-
-  $effect(() => {
-    const preset = fwNativePreset;
-    const activeId = fw?.activePreset ?? '';
-    const params = fw?.currentParams ?? null;
-    if (!preset) {
-      fwDraftKey = '';
-      return;
-    }
-    const key = `${activeId}|${JSON.stringify(params)}`;
-    if (key === fwDraftKey) return;
-    fwDraftKey = key;
-    fwBrightness = Math.max(0, Math.min(100, Math.round(params?.brightness ?? 100)));
-    fwSpeed = Math.max(1, Math.min(10, Math.round(params?.speed ?? 5)));
-    fwDirection = params?.direction ?? (preset.directionKind === 'Wave4' ? 1 : 0);
-    const palette = (params?.colors ?? []).map(rgbHex);
-    if (preset.colorBehavior === 'Single') fwColors = [palette[0] ?? '#ff0000'];
-    else if (preset.colorBehavior === 'Palette7') fwColors = palette.length ? palette.slice(0, 7) : [...DEFAULT_FW_PALETTE];
-  });
-
-  const brightnessSteps = $derived(Math.max(0, Math.round(store.active?.capabilities.brightnessSteps ?? 0)));
-  const brightnessStepIndex = $derived(brightnessSteps > 0 ? Math.round(store.brightness * brightnessSteps) : 0);
-  const diagJson = $derived(store.diagSnapshot());
   const actualBackend = $derived.by(() => {
     const b = store.capabilities.screenBackend;
     if (b && b !== 'None') return b;
@@ -159,6 +77,11 @@
   const showActualBackend = $derived(
     !!actualBackend && (store.screenBackendPref === 'Auto' || store.screenBackendPref !== actualBackend),
   );
+  const primaryCandidates = $derived(store.primaryCandidates);
+  function customFpsFor(d: DeviceUi): number {
+    const max = store.maxFpsOf(d);
+    return [20, 12, 10].find((v) => v <= max && !FPS_PRESETS.includes(v)) ?? Math.max(1, max - 1);
+  }
   const layoutOptions = $derived.by(() => {
     const curId = store.layout?.id ?? '';
     const list = layoutList.map((l) => ({
@@ -194,15 +117,10 @@
     store.settingsTab = tab;
     recordingIdx = null;
     resetConfirm = false;
-    diagOpen = false;
-  }
-
-  function pctStyle(val: number, min: number, max: number) {
-    return `--p:${max === min ? 0 : ((val - min) / (max - min)) * 100}%`;
   }
 
   function isPrimary(d: DeviceUi): boolean {
-    return store.devices.length > 1 && store.primary?.deviceKey === d.deviceKey;
+    return store.primaryCandidates.length > 1 && store.primary?.deviceKey === d.deviceKey;
   }
 
   function deviceBriStep(d: DeviceUi): number {
@@ -210,58 +128,45 @@
     return steps && steps > 0 ? Math.round(100 / steps) : 1;
   }
 
+  function patchIdleOverride(d: DeviceUi, patch: Partial<DeviceIdleOverride>): void {
+    if (!d.idleOverride) return;
+    store.setDeviceIdleOverride(d.deviceKey, { ...d.idleOverride, ...patch });
+  }
+
+  function enableCustomIdle(d: DeviceUi): void {
+    if (d.idleOverride) return;
+    store.setDeviceIdleOverride(d.deviceKey, {
+      timeoutSeconds: store.idleTimeoutSeconds > 0 ? store.idleTimeoutSeconds : 10,
+      behavior: store.idleTimeoutBehavior === 'eco' ? 'Eco' : 'Blackout',
+      idleFadeSeconds: null,
+      wakeFadeSeconds: null,
+    });
+  }
+
+  function setIdleTimeout(d: DeviceUi, timeoutSeconds: number): void {
+    patchIdleOverride(d, { timeoutSeconds });
+  }
+
+  function setIdleBehavior(d: DeviceUi, behavior: DeviceIdleBehavior): void {
+    patchIdleOverride(d, { behavior });
+  }
+
+  function idleFadeOf(d: DeviceUi, kind: 'idle' | 'wake'): number {
+    const ov = d.idleOverride;
+    if (!ov) return 0;
+    return (kind === 'idle' ? ov.idleFadeSeconds : ov.wakeFadeSeconds) ?? (kind === 'idle' ? store.idleFadeSeconds : store.wakeFadeSeconds);
+  }
+
+  function idleEcoOf(d: DeviceUi, kind: 'fps' | 'brightness' | 'speed'): number {
+    const ov = d.idleOverride;
+    if (kind === 'fps') return Math.min(ov?.idleEcoMaxFps ?? store.idleEcoMaxFps, Math.min(30, store.maxFpsOf(d)));
+    if (kind === 'brightness') return ov?.idleEcoBrightnessCap ?? store.idleEcoBrightnessCap;
+    return ov?.idleEcoSpeedScale ?? store.idleEcoSpeedScale;
+  }
+
   function normalizeStep(raw: number): number {
     const v = Number.isFinite(raw) ? Math.round(raw / 5) * 5 : 25;
     return Math.max(5, Math.min(25, v || 25));
-  }
-
-  async function applyPreset(presetId: string) {
-    if (!presetId || presetId === store.firmware?.activePreset || presetBusy) return;
-    presetBusy = true;
-    presetMsg = '';
-    const err = await store.switchFirmwarePreset(presetId, false);
-    presetBusy = false;
-    presetMsg = err ? store.t('fwPresetFailed') + err : store.t('fwPreviewApplied');
-  }
-
-  async function applyFirmwareParams(persist: boolean) {
-    const preset = fwNativePreset;
-    if (!preset || presetBusy) return;
-    presetBusy = true;
-    presetMsg = '';
-    const options: FirmwarePresetOptions = { brightness: fwBrightness };
-    if (preset.hasSpeed) options.speed = fwSpeed;
-    if (preset.directionKind !== 'None') options.direction = fwDirection;
-    if (preset.editableColor) options.colors = preset.colorBehavior === 'Single' ? fwColors.slice(0, 1) : fwColors.slice(0, 7);
-    const write = persist && !!fw?.canWritePersist;
-    const err = await store.switchFirmwarePreset(preset.id, write, options);
-    presetBusy = false;
-    if (err) {
-      presetMsg = (write ? store.t('fwWriteFailed') : store.t('fwPresetFailed')) + err;
-      return;
-    }
-    presetMsg = write ? store.t('fwWriteDone') : store.t('fwPreviewApplied');
-  }
-
-  function setFwColor(index: number, hex: string) {
-    fwColors = fwColors.map((c, i) => (i === index ? hex : c));
-  }
-
-  function addFwColor() {
-    if (fwColors.length < 7) fwColors = [...fwColors, '#ffffff'];
-  }
-
-  function removeFwColor(index: number) {
-    if (fwColors.length > 1) fwColors = fwColors.filter((_, i) => i !== index);
-  }
-
-  async function saveFirmware() {
-    if (saveBusy) return;
-    saveBusy = true;
-    saveMsg = '';
-    const err = await store.saveFirmwareFrame(savePersist && !!fw?.canWritePersist);
-    saveBusy = false;
-    saveMsg = err ? store.t('fwSaveFailed') + err : store.t('fwSaveDone');
   }
 
   async function pickLayout(layoutId: string) {
@@ -342,29 +247,6 @@
     inp.value = '';
   }
 
-  async function copyDiag() {
-    try {
-      await navigator.clipboard.writeText(diagJson);
-      store.showToast(store.t('setDiagCopied'));
-    } catch {
-      store.showToast(store.t('setDiagCopyFailed'));
-    }
-  }
-
-  async function openLogs() {
-    if (logDirBusy) return;
-    logDirBusy = true;
-    try {
-      await openLogDirectory();
-      store.showToast(store.t('setOpenLogDirDone'));
-    } catch (e) {
-      const detail = e instanceof Error ? e.message.trim() : '';
-      store.showToast(detail || store.t('setOpenLogDirFailed'));
-    } finally {
-      logDirBusy = false;
-    }
-  }
-
   async function loadAutoStart() {
     try {
       const state = await fetchStartupState();
@@ -402,10 +284,6 @@
 
 <svelte:window onkeydown={onGlobalKeydown} />
 
-{#snippet extIcon()}
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8" /></svg>
-{/snippet}
-
 <section class="settings-stage">
   <div class="settings-inner">
     <h1 class="settings-page-title">{store.t('settingsTitle')}</h1>
@@ -433,7 +311,7 @@
               <div class="set-row">
                 <span class="set-label">{store.t('themeLabel')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="3" style="width:210px">
+                  <div class="segmented" data-cols="3">
                     {#each (['auto', 'light', 'dark'] as ThemePref[]) as pref}
                       <button type="button" class="seg-pill" class:is-current={store.themePref === pref} onclick={() => store.setThemePref(pref)}>
                         {pref === 'auto' ? store.t('themeAuto') : pref === 'light' ? store.t('themeLight') : store.t('themeDark')}
@@ -445,7 +323,7 @@
               <div class="set-row">
                 <span class="set-label">{store.t('langLabel')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="2" style="width:180px">
+                  <div class="segmented" data-cols="2">
                     <button type="button" class="seg-pill" class:is-current={store.lang === 'zh'} onclick={() => store.setLang('zh')}>简体中文</button>
                     <button type="button" class="seg-pill" class:is-current={store.lang === 'en'} onclick={() => store.setLang('en')}>English</button>
                   </div>
@@ -480,8 +358,7 @@
                 <div class="set-control">
                   <input
                     type="number"
-                    class="set-input"
-                    style="width:110px"
+                    class="set-input port-input"
                     min="0"
                     max="65535"
                     step="1"
@@ -515,7 +392,7 @@
               <div class="set-row">
                 <span class="set-label">{store.t('quickMenuMode')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="3" style="width:236px">
+                  <div class="segmented" data-cols="3">
                     <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'compact'} onclick={() => store.setQuickMenuMode('compact')}>{store.t('quickModeCompact')}</button>
                     <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'detailed'} onclick={() => store.setQuickMenuMode('detailed')}>{store.t('quickModeDetailed')}</button>
                     <button type="button" class="seg-pill" class:is-current={store.quickMenuMode === 'custom'} onclick={() => store.setQuickMenuMode('custom')}>{store.t('quickModeCustom')}</button>
@@ -547,60 +424,27 @@
               <div class="set-row">
                 <span class="set-label">{store.t('gMasterBrightness')}</span>
                 <div class="set-control">
-                  <div class="slider-wrap" style="width:220px">
-                    <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.masterBrightness} style={pctStyle(store.masterBrightness, 0, 100)} />
+                  <div class="slider-wrap">
+                    <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.masterBrightness} style={pctFill(store.masterBrightness, 0, 100)} />
                     <span class="slider-val">{store.masterBrightness}%</span>
                   </div>
                 </div>
               </div>
               <div class="set-row">
-                <span class="set-label">{store.t('gOutputMode')}</span>
+                <span class="set-label">{store.t('gLifecycle')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="3" style="width:220px">
-                    {#each ([['ActiveSoftware', 'modeSoftware'], ['FirmwareNative', 'modeFirmware'], ['Idle', 'modeOff']] as const) as [m, key]}
-                      <button type="button" class="seg-pill" class:is-current={store.runMode === m} onclick={() => (store.runMode = m)}>{store.t(key)}</button>
-                    {/each}
+                  <div class="segmented" data-cols="2">
+                    <button type="button" class="seg-pill" class:is-current={store.lifecycle === 'Active'} onclick={() => store.setLifecycle('Active')}>{store.t('lifecycleActive')}</button>
+                    <button type="button" class="seg-pill" class:is-current={store.lifecycle === 'Idle'} onclick={() => store.setLifecycle('Idle')}>{store.t('lifecyclePaused')}</button>
                   </div>
                 </div>
               </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gIdleBehavior')}</span>
-                <div class="set-control">
-                  <div class="segmented" data-cols="2" style="width:210px">
-                    {#each ([['Blackout', 'idleBlackout'], ['HandBack', 'idleHandBack']] as const) as [v, key]}
-                      <button type="button" class="seg-pill" class:is-current={store.idleBehavior === v} onclick={() => (store.idleBehavior = v)}>{store.t(key)}</button>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gTargetFps')}</span>
-                <div class="set-control">
-                  <div class="segmented" data-cols="4" style="width:264px">
-                    {#each FPS_PRESETS as f}
-                      <button type="button" class="seg-pill" class:is-current={!store.global.fpsCustom && store.global.fps === f} onclick={() => { store.global.fpsCustom = false; store.global.fps = f; }}>{f}</button>
-                    {/each}
-                    <button type="button" class="seg-pill" class:is-current={store.global.fpsCustom} onclick={() => (store.global.fpsCustom = true)}>{store.t('custom')}</button>
-                  </div>
-                </div>
-              </div>
-              {#if store.global.fpsCustom}
-                <div class="set-row">
-                  <span class="set-label">{store.t('gCustomFps')}</span>
-                  <div class="set-control">
-                    <div class="slider-wrap" style="width:220px">
-                      <input type="range" class="md-slider" min="1" max="60" step="1" bind:value={store.global.fps} style={pctStyle(store.global.fps, 1, 60)} />
-                      <span class="slider-val">{store.global.fps} FPS</span>
-                    </div>
-                  </div>
-                </div>
-              {/if}
               <div class="set-row">
                 <span class="set-label">{store.t('gSpeed')}</span>
                 <div class="set-control">
-                  <div class="slider-wrap" style="width:220px">
-                    <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.global.speed} style={pctStyle(store.global.speed, 0.25, 2)} />
-                    <span class="slider-val">{store.global.speed.toFixed(2)}x</span>
+                  <div class="slider-wrap">
+                    <input type="range" class="md-slider" min="0.25" max="2" step="0.05" bind:value={store.globalSpeedScale} style={pctFill(store.globalSpeedScale, 0.25, 2)} aria-label={store.t('gSpeed')} />
+                    <span class="slider-val">{store.globalSpeedScale.toFixed(2)}x</span>
                   </div>
                 </div>
               </div>
@@ -609,9 +453,9 @@
             <div class="card set-card">
               <h2>{store.t('secIdle')}</h2>
               <div class="set-row">
-                <span class="set-label">{store.t('idleShort')}</span>
+                <span class="set-label">{store.t('gIdle')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="4" style="width:264px">
+                  <div class="segmented" data-cols="4">
                     <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 0} onclick={() => { store.global.idleCustom = false; store.global.idle = 0; }}>{store.t('idleOff')}</button>
                     <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 10} onclick={() => { store.global.idleCustom = false; store.global.idle = 10; }}>10s</button>
                     <button type="button" class="seg-pill" class:is-current={!store.global.idleCustom && store.global.idle === 180} onclick={() => { store.global.idleCustom = false; store.global.idle = 180; }}>3m</button>
@@ -623,7 +467,7 @@
                 <div class="set-row">
                   <span class="set-label">{store.t('gCustomIdle')}</span>
                   <div class="set-control">
-                    <div class="slider-wrap" style="width:220px">
+                    <div class="slider-wrap">
                       <input
                         type="range"
                         class="md-slider"
@@ -631,7 +475,7 @@
                         max={IDLE_SLIDER_MAX}
                         step="1"
                         value={idleSecToSlider(store.idleTimeoutSeconds)}
-                        style={pctStyle(idleSecToSlider(store.idleTimeoutSeconds), 0, IDLE_SLIDER_MAX)}
+                        style={pctFill(idleSecToSlider(store.idleTimeoutSeconds), 0, IDLE_SLIDER_MAX)}
                         aria-label={store.t('gCustomIdle')}
                         oninput={(e) => (store.global.idleCustomSec = idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))}
                       />
@@ -642,39 +486,20 @@
               {/if}
               {#if store.idleTimeoutSeconds > 0}
                 <div class="set-row">
-                  <span class="set-label">{store.t('gIdleFade')}</span>
+                  <span class="set-label">{store.t('gIdleBehavior')}</span>
                   <div class="set-control">
-                    <div class="slider-wrap" style="width:220px">
-                      <input type="range" class="md-slider" min="0" max="10" step="1" value={store.idleFadeSeconds} style={pctStyle(store.idleFadeSeconds, 0, 10)} oninput={(e) => (store.global.idleFade = num(e))} />
-                      <span class="slider-val">{store.idleFadeSeconds}s</span>
+                    <div class="segmented" data-cols="2">
+                      <button type="button" class="seg-pill" class:is-current={store.idleTimeoutBehavior === 'eco'} onclick={() => (store.idleTimeoutBehavior = 'eco')}>{store.t('idleActionEco')}</button>
+                      <button type="button" class="seg-pill" class:is-current={store.idleTimeoutBehavior === 'blackout'} onclick={() => (store.idleTimeoutBehavior = 'blackout')}>{store.t('idleActionOff')}</button>
                     </div>
                   </div>
                 </div>
-                <div class="set-row">
-                  <span class="set-label">{store.t('gWakeFade')}</span>
-                  <div class="set-control">
-                    <div class="slider-wrap" style="width:220px">
-                      <input type="range" class="md-slider" min="0" max="10" step="1" value={store.wakeFadeSeconds} style={pctStyle(store.wakeFadeSeconds, 0, 10)} oninput={(e) => (store.global.wakeFade = num(e))} />
-                      <span class="slider-val">{store.wakeFadeSeconds}s</span>
-                    </div>
-                  </div>
-                </div>
-                <div class="set-row">
-                  <span class="set-label">{store.t('gIdleAction')}</span>
-                  <div class="set-control">
-                    <div class="segmented" data-cols="2" style="width:190px">
-                      {#each ([['eco', 'idleActionEco'], ['off', 'idleActionOff']] as const) as [v, key]}
-                        <button type="button" class="seg-pill" class:is-current={store.idleAction === v} onclick={() => (store.idleAction = v)}>{store.t(key)}</button>
-                      {/each}
-                    </div>
-                  </div>
-                </div>
-                {#if store.idleAction === 'eco'}
+                {#if store.idleTimeoutBehavior === 'eco'}
                   <div class="set-row">
                     <span class="set-label">{store.t('gEcoMaxFps')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="1" max="30" step="1" value={store.idleEcoMaxFps} style={pctStyle(store.idleEcoMaxFps, 1, 30)} oninput={(e) => (store.idleEcoMaxFps = num(e))} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="1" max="30" step="1" value={store.idleEcoMaxFps} style={pctFill(store.idleEcoMaxFps, 1, 30)} aria-label={store.t('gEcoMaxFps')} oninput={(e) => (store.idleEcoMaxFps = num(e))} />
                         <span class="slider-val">{store.idleEcoMaxFps} FPS</span>
                       </div>
                     </div>
@@ -682,8 +507,8 @@
                   <div class="set-row">
                     <span class="set-label">{store.t('gEcoBrightnessCap')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="5" max="100" step="5" value={Math.round(store.idleEcoBrightnessCap * 100)} style={pctStyle(Math.round(store.idleEcoBrightnessCap * 100), 5, 100)} oninput={(e) => (store.idleEcoBrightnessCap = num(e) / 100)} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="5" max="100" step="5" value={Math.round(store.idleEcoBrightnessCap * 100)} style={pctFill(Math.round(store.idleEcoBrightnessCap * 100), 5, 100)} aria-label={store.t('gEcoBrightnessCap')} oninput={(e) => (store.idleEcoBrightnessCap = num(e) / 100)} />
                         <span class="slider-val">{Math.round(store.idleEcoBrightnessCap * 100)}%</span>
                       </div>
                     </div>
@@ -691,13 +516,31 @@
                   <div class="set-row">
                     <span class="set-label">{store.t('gEcoSpeedScale')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="0.2" max="1.5" step="0.05" value={store.idleEcoSpeedScale} style={pctStyle(store.idleEcoSpeedScale, 0.2, 1.5)} oninput={(e) => (store.idleEcoSpeedScale = num(e))} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="0.2" max="1.5" step="0.05" value={store.idleEcoSpeedScale} style={pctFill(store.idleEcoSpeedScale, 0.2, 1.5)} aria-label={store.t('gEcoSpeedScale')} oninput={(e) => (store.idleEcoSpeedScale = num(e))} />
                         <span class="slider-val">{store.idleEcoSpeedScale.toFixed(2)}x</span>
                       </div>
                     </div>
                   </div>
                 {/if}
+                <div class="set-row">
+                  <span class="set-label">{store.t('gIdleFade')}</span>
+                  <div class="set-control">
+                    <div class="slider-wrap">
+                      <input type="range" class="md-slider" min="0" max="10" step="1" value={store.idleFadeSeconds} style={pctFill(store.idleFadeSeconds, 0, 10)} aria-label={store.t('gIdleFade')} oninput={(e) => (store.global.idleFade = num(e))} />
+                      <span class="slider-val">{store.idleFadeSeconds}s</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="set-row">
+                  <span class="set-label">{store.t('gWakeFade')}</span>
+                  <div class="set-control">
+                    <div class="slider-wrap">
+                      <input type="range" class="md-slider" min="0" max="10" step="1" value={store.wakeFadeSeconds} style={pctFill(store.wakeFadeSeconds, 0, 10)} aria-label={store.t('gWakeFade')} oninput={(e) => (store.global.wakeFade = num(e))} />
+                      <span class="slider-val">{store.wakeFadeSeconds}s</span>
+                    </div>
+                  </div>
+                </div>
               {/if}
             </div>
 
@@ -707,7 +550,7 @@
                 <div class="set-row">
                   <span class="set-label">{store.t('gOnBattery')}</span>
                   <div class="set-control">
-                    <div class="segmented" data-cols="3" style="width:210px">
+                    <div class="segmented" data-cols="3">
                       {#each ([['Normal', 'batNormal'], ['PowerSave', 'batEco'], ['Off', 'batOff']] as const) as [v, key]}
                         <button type="button" class="seg-pill" class:is-current={store.dcPolicy === v} onclick={() => (store.dcPolicy = v)}>{store.t(key)}</button>
                       {/each}
@@ -716,28 +559,28 @@
                 </div>
                 {#if store.dcPolicy === 'PowerSave'}
                   <div class="set-row">
-                    <span class="set-label">{store.t('gEcoMaxFps')}</span>
+                    <span class="set-label">{store.t('gBatFps')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="1" max="30" step="1" value={store.dcMaxFps} style={pctStyle(store.dcMaxFps, 1, 30)} oninput={(e) => (store.dcMaxFps = num(e))} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="1" max="30" step="1" bind:value={store.dcMaxFps} style={pctFill(store.dcMaxFps, 1, 30)} aria-label={store.t('gBatFps')} />
                         <span class="slider-val">{store.dcMaxFps} FPS</span>
                       </div>
                     </div>
                   </div>
                   <div class="set-row">
-                    <span class="set-label">{store.t('gEcoBrightnessCap')}</span>
+                    <span class="set-label">{store.t('gBatBri')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="5" max="100" step="5" value={Math.round(store.dcBrightnessCap * 100)} style={pctStyle(Math.round(store.dcBrightnessCap * 100), 5, 100)} oninput={(e) => (store.dcBrightnessCap = num(e) / 100)} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="5" max="100" step="5" value={Math.round(store.dcBrightnessCap * 100)} style={pctFill(Math.round(store.dcBrightnessCap * 100), 5, 100)} aria-label={store.t('gBatBri')} oninput={(e) => (store.dcBrightnessCap = num(e) / 100)} />
                         <span class="slider-val">{Math.round(store.dcBrightnessCap * 100)}%</span>
                       </div>
                     </div>
                   </div>
                   <div class="set-row">
-                    <span class="set-label">{store.t('gEcoSpeedScale')}</span>
+                    <span class="set-label">{store.t('gBatSpeed')}</span>
                     <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="0.2" max="1.5" step="0.05" value={store.dcSpeedScale} style={pctStyle(store.dcSpeedScale, 0.2, 1.5)} oninput={(e) => (store.dcSpeedScale = num(e))} />
+                      <div class="slider-wrap">
+                        <input type="range" class="md-slider" min="0.2" max="1.5" step="0.05" bind:value={store.dcSpeedScale} style={pctFill(store.dcSpeedScale, 0.2, 1.5)} aria-label={store.t('gBatSpeed')} />
                         <span class="slider-val">{store.dcSpeedScale.toFixed(2)}x</span>
                       </div>
                     </div>
@@ -749,19 +592,24 @@
           {:else if store.settingsTab === 'devices'}
             <div class="card set-card">
               <h2>{store.t('secDevices')}</h2>
-              {#if store.devices.length > 1}
+              {#if primaryCandidates.length > 1}
                 <div class="set-row">
                   <span class="set-label">{store.t('gPrimaryDevice')}</span>
                   <div class="set-control">
                     <div class="segmented wrap">
-                      {#each store.devices as d (d.deviceKey)}
+                      {#each primaryCandidates as d (d.deviceKey)}
                         <button type="button" class="seg-pill" class:is-current={isPrimary(d)} onclick={() => store.setPrimaryDevice(d.deviceKey)}>{store.deviceLabel(d)}</button>
                       {/each}
                     </div>
                   </div>
                 </div>
+              {:else if primaryCandidates.length === 1}
+                <div class="set-row">
+                  <span class="set-label">{store.t('gPrimaryDevice')}</span>
+                  <div class="set-control"><span class="set-sub">{store.deviceLabel(primaryCandidates[0])}</span></div>
+                </div>
               {/if}
-              <div style="margin-top:12px">
+              <div class="set-dev-list">
                 {#each store.devices as d (d.deviceKey)}
                   <div class="set-dev-card">
                     <div class="set-dev-head">
@@ -795,11 +643,9 @@
                       </div>
                     </div>
                     <div class="set-row">
-                      <span class="set-label">
-                        {store.t('deviceBrightness')}{#if d.capabilities.brightnessSteps && d.capabilities.brightnessSteps > 0} ({d.capabilities.brightnessSteps}{store.t('stepUnit')}){/if}
-                      </span>
+                      <span class="set-label">{store.t('deviceBrightness')}</span>
                       <div class="set-control">
-                        <div class="slider-wrap" style="width:200px">
+                        <div class="slider-wrap">
                           <input
                             type="range"
                             class="md-slider"
@@ -807,7 +653,7 @@
                             max="100"
                             step={deviceBriStep(d)}
                             value={Math.round(d.brightness * 100)}
-                            style={pctStyle(Math.round(d.brightness * 100), 0, 100)}
+                            style={pctFill(Math.round(d.brightness * 100), 0, 100)}
                             aria-label={`${store.deviceLabel(d)} · ${store.t('deviceBrightness')}`}
                             oninput={(e) => store.setDeviceBrightnessPercent(d.deviceKey, num(e))}
                           />
@@ -815,11 +661,221 @@
                         </div>
                       </div>
                     </div>
-                    {#if store.devices.length > 1 && !isPrimary(d)}
+                    {#if store.supportsFrameRate(d) && d.controlSource === 'Software'}
+                      <div class="set-row">
+                        <span class="set-label">{store.t('gDeviceFps')}</span>
+                        <div class="set-control">
+                          <div class="segmented" data-cols="4">
+                            {#each FPS_PRESETS as f}
+                              <button type="button" class="seg-pill" class:is-current={d.targetFps === f} onclick={() => store.setDeviceTargetFps(d.deviceKey, f)}>{f}</button>
+                            {/each}
+                            <button type="button" class="seg-pill" class:is-current={!FPS_PRESETS.includes(d.targetFps)} onclick={() => store.setDeviceTargetFps(d.deviceKey, customFpsFor(d))}>{store.t('custom')}</button>
+                          </div>
+                        </div>
+                      </div>
+                      {#if !FPS_PRESETS.includes(d.targetFps)}
+                        <div class="set-row">
+                          <span class="set-label">{store.t('gCustomFps')}</span>
+                          <div class="set-control">
+                            <div class="slider-wrap">
+                              <input
+                                type="range"
+                                class="md-slider"
+                                min="1"
+                                max={store.maxFpsOf(d)}
+                                step="1"
+                                value={d.targetFps}
+                                style={pctFill(d.targetFps, 1, store.maxFpsOf(d))}
+                                aria-label={`${store.deviceLabel(d)} · ${store.t('gCustomFps')}`}
+                                oninput={(e) => store.setDeviceTargetFps(d.deviceKey, num(e))}
+                              />
+                              <span class="slider-val">{d.targetFps}</span>
+                            </div>
+                          </div>
+                        </div>
+                      {/if}
+                    {/if}
+                    {#if d.controlSource === 'Firmware'}
+                      <div class="set-row">
+                        <span class="set-label">{store.t('devIdlePolicy')}</span>
+                        <div class="set-control">
+                          <span class="set-note">{store.t('devIdleFirmwareHint')}</span>
+                        </div>
+                      </div>
+                    {:else}
+                      <div class="set-row">
+                        <span class="set-label">{store.t('devIdlePolicy')}</span>
+                        <div class="set-control">
+                          <div class="segmented" data-cols="2">
+                            <button type="button" class="seg-pill" class:is-current={!d.idleOverride} onclick={() => store.setDeviceIdleOverride(d.deviceKey, null)}>{store.t('devIdleFollowGlobal')}</button>
+                            <button type="button" class="seg-pill" class:is-current={!!d.idleOverride} onclick={() => enableCustomIdle(d)}>{store.t('custom')}</button>
+                          </div>
+                        </div>
+                      </div>
+                      {#if !d.idleOverride && store.idleTimeoutSeconds <= 0}
+                        <p class="set-note">{store.t('devIdleGlobalOffHint')}</p>
+                      {/if}
+                      {#if d.idleOverride}
+                        <div class="set-subgroup">
+                          <div class="set-row">
+                            <span class="set-label">{store.t('devIdleTimeout')}</span>
+                            <div class="set-control">
+                              <div class="segmented" data-cols="4">
+                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 0} onclick={() => setIdleTimeout(d, 0)}>{store.t('idleOff')}</button>
+                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 10} onclick={() => setIdleTimeout(d, 10)}>10s</button>
+                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 180} onclick={() => setIdleTimeout(d, 180)}>3m</button>
+                                <button
+                                  type="button"
+                                  class="seg-pill"
+                                  class:is-current={d.idleOverride.timeoutSeconds !== 0 && d.idleOverride.timeoutSeconds !== 10 && d.idleOverride.timeoutSeconds !== 180}
+                                  onclick={() => {
+                                    if (!d.idleOverride) return;
+                                    const t = d.idleOverride.timeoutSeconds;
+                                    if (t === 0 || t === 10 || t === 180) setIdleTimeout(d, 60);
+                                  }}
+                                >{store.t('custom')}</button>
+                              </div>
+                            </div>
+                          </div>
+                          {#if d.idleOverride.timeoutSeconds !== 0 && d.idleOverride.timeoutSeconds !== 10 && d.idleOverride.timeoutSeconds !== 180}
+                            <div class="set-row">
+                              <span class="set-label">{store.t('gCustomIdle')}</span>
+                              <div class="set-control">
+                                <div class="slider-wrap">
+                                  <input
+                                    type="range"
+                                    class="md-slider"
+                                    min="0"
+                                    max={IDLE_SLIDER_MAX}
+                                    step="1"
+                                    value={idleSecToSlider(d.idleOverride.timeoutSeconds)}
+                                    style={pctFill(idleSecToSlider(d.idleOverride.timeoutSeconds), 0, IDLE_SLIDER_MAX)}
+                                    aria-label={`${store.deviceLabel(d)} · ${store.t('devIdleTimeout')}`}
+                                    oninput={(e) => setIdleTimeout(d, idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))}
+                                  />
+                                  <span class="slider-val">{formatIdleSec(d.idleOverride.timeoutSeconds)}</span>
+                                </div>
+                              </div>
+                            </div>
+                          {/if}
+                          {#if d.idleOverride.timeoutSeconds > 0}
+                            <div class="set-row">
+                              <span class="set-label">{store.t('gIdleBehavior')}</span>
+                              <div class="set-control">
+                                <div class="segmented" data-cols="2">
+                                  <button type="button" class="seg-pill" class:is-current={d.idleOverride.behavior === 'Eco'} onclick={() => setIdleBehavior(d, 'Eco')}>{store.t('idleActionEco')}</button>
+                                  <button type="button" class="seg-pill" class:is-current={d.idleOverride.behavior === 'Blackout'} onclick={() => setIdleBehavior(d, 'Blackout')}>{store.t('idleActionOff')}</button>
+                                </div>
+                              </div>
+                            </div>
+                            {#if d.idleOverride.behavior === 'Eco' && d.controlSource === 'Software'}
+                              <div class="set-row">
+                                <span class="set-label">{store.t('gEcoMaxFps')}</span>
+                                <div class="set-control">
+                                  <div class="slider-wrap">
+                                    <input
+                                      type="range"
+                                      class="md-slider"
+                                      min="1"
+                                      max={Math.min(30, store.maxFpsOf(d))}
+                                      step="1"
+                                      value={idleEcoOf(d, 'fps')}
+                                      style={pctFill(idleEcoOf(d, 'fps'), 1, Math.min(30, store.maxFpsOf(d)))}
+                                      aria-label={`${store.deviceLabel(d)} · ${store.t('gEcoMaxFps')}`}
+                                      oninput={(e) => patchIdleOverride(d, { idleEcoMaxFps: num(e) })}
+                                    />
+                                    <span class="slider-val">{idleEcoOf(d, 'fps')} FPS</span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div class="set-row">
+                                <span class="set-label">{store.t('gEcoBrightnessCap')}</span>
+                                <div class="set-control">
+                                  <div class="slider-wrap">
+                                    <input
+                                      type="range"
+                                      class="md-slider"
+                                      min="5"
+                                      max="100"
+                                      step="5"
+                                      value={Math.round(idleEcoOf(d, 'brightness') * 100)}
+                                      style={pctFill(Math.round(idleEcoOf(d, 'brightness') * 100), 5, 100)}
+                                      aria-label={`${store.deviceLabel(d)} · ${store.t('gEcoBrightnessCap')}`}
+                                      oninput={(e) => patchIdleOverride(d, { idleEcoBrightnessCap: num(e) / 100 })}
+                                    />
+                                    <span class="slider-val">{Math.round(idleEcoOf(d, 'brightness') * 100)}%</span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div class="set-row">
+                                <span class="set-label">{store.t('gEcoSpeedScale')}</span>
+                                <div class="set-control">
+                                  <div class="slider-wrap">
+                                    <input
+                                      type="range"
+                                      class="md-slider"
+                                      min="0.2"
+                                      max="1.5"
+                                      step="0.05"
+                                      value={idleEcoOf(d, 'speed')}
+                                      style={pctFill(idleEcoOf(d, 'speed'), 0.2, 1.5)}
+                                      aria-label={`${store.deviceLabel(d)} · ${store.t('gEcoSpeedScale')}`}
+                                      oninput={(e) => patchIdleOverride(d, { idleEcoSpeedScale: num(e) })}
+                                    />
+                                    <span class="slider-val">{idleEcoOf(d, 'speed').toFixed(2)}x</span>
+                                  </div>
+                                </div>
+                              </div>
+                            {/if}
+                            {#if d.controlSource === 'Software'}
+                              <div class="set-row">
+                                <span class="set-label">{store.t('gIdleFade')}</span>
+                                <div class="set-control">
+                                  <div class="slider-wrap">
+                                    <input
+                                      type="range"
+                                      class="md-slider"
+                                      min="0"
+                                      max="10"
+                                      step="1"
+                                      value={idleFadeOf(d, 'idle')}
+                                      style={pctFill(idleFadeOf(d, 'idle'), 0, 10)}
+                                      aria-label={`${store.deviceLabel(d)} · ${store.t('gIdleFade')}`}
+                                      oninput={(e) => patchIdleOverride(d, { idleFadeSeconds: num(e) })}
+                                    />
+                                    <span class="slider-val">{idleFadeOf(d, 'idle')}s</span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div class="set-row">
+                                <span class="set-label">{store.t('gWakeFade')}</span>
+                                <div class="set-control">
+                                  <div class="slider-wrap">
+                                    <input
+                                      type="range"
+                                      class="md-slider"
+                                      min="0"
+                                      max="10"
+                                      step="1"
+                                      value={idleFadeOf(d, 'wake')}
+                                      style={pctFill(idleFadeOf(d, 'wake'), 0, 10)}
+                                      aria-label={`${store.deviceLabel(d)} · ${store.t('gWakeFade')}`}
+                                      oninput={(e) => patchIdleOverride(d, { wakeFadeSeconds: num(e) })}
+                                    />
+                                    <span class="slider-val">{idleFadeOf(d, 'wake')}s</span>
+                                  </div>
+                                </div>
+                              </div>
+                            {/if}
+                          {/if}
+                        </div>
+                      {/if}
+                    {/if}
+                    {#if store.devices.length > 1 && d.deviceKey !== store.primaryDeviceKey && !isPrimary(d)}
                       <div class="set-row">
                         <span class="set-label">{store.t('gSyncMode')}</span>
                         <div class="set-control">
-                          <div class="segmented" data-cols="2" style="width:190px">
+                          <div class="segmented" data-cols="2">
                             <button type="button" class="seg-pill" class:is-current={d.syncMode === 'linked'} onclick={() => store.setDeviceSync(d.deviceKey, 'linked')}>{store.t('syncLinked')}</button>
                             <button type="button" class="seg-pill" class:is-current={d.syncMode !== 'linked'} onclick={() => store.setDeviceSync(d.deviceKey, 'independent')}>{store.t('syncIndependent')}</button>
                           </div>
@@ -875,7 +931,7 @@
                 <div class="set-row">
                   <span class="set-label">{store.t('setHotkeyStep')}</span>
                   <div class="set-control">
-                    <div class="slider-wrap" style="width:200px">
+                    <div class="slider-wrap">
                       <input
                         type="range"
                         class="md-slider"
@@ -883,7 +939,7 @@
                         max="25"
                         step="5"
                         value={stepValue}
-                        style={pctStyle(stepValue, 5, 25)}
+                        style={pctFill(stepValue, 5, 25)}
                         aria-label={store.t('setHotkeyStep')}
                         disabled={hotkeyBusy}
                         oninput={(e) => (stepDraft = num(e))}
@@ -897,7 +953,7 @@
                   {#each hotkeyBindings as b, i (b.code)}
                     <div class="set-row">
                       <span class="set-label">{store.t('gAcpiHotkeyPrefix')}{i + 1}（{b.code}）</span>
-                      <div class="set-control" style="width:170px">
+                      <div class="set-control">
                         <CustomSelect
                           compact
                           value={b.action}
@@ -937,30 +993,32 @@
               </div>
               {#each store.globalBindings as gb, idx (`${idx}-${gb.action}`)}
                 <div class="set-row">
-                  <div class="set-control" style="width:200px;margin-left:0">
-                    <CustomSelect
-                      compact
-                      value={gb.action}
-                      ariaLabel={store.t('setShortcutActionAria')}
-                      options={(Object.keys(ACTION_META) as GlobalHotkeyAction[]).map((k) => ({
-                        value: k,
-                        label: store.t(ACTION_META[k]),
-                      }))}
-                      onchange={(val) => {
-                        const err = store.setGlobalBinding(idx, { action: val as GlobalHotkeyAction });
-                        if (err) globalHotkeyMsg = err;
-                      }}
-                    />
+                  <div class="set-control shortcut-row">
+                    <div class="shortcut-action">
+                      <CustomSelect
+                        compact
+                        value={gb.action}
+                        ariaLabel={store.t('setShortcutActionAria')}
+                        options={(Object.keys(ACTION_META) as GlobalHotkeyAction[]).map((k) => ({
+                          value: k,
+                          label: store.t(ACTION_META[k]),
+                        }))}
+                        onchange={(val) => {
+                          const err = store.setGlobalBinding(idx, { action: val as GlobalHotkeyAction });
+                          if (err) globalHotkeyMsg = err;
+                        }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      class="set-btn key-cap-btn"
+                      class:is-recording={recordingIdx === idx}
+                      disabled={recordingIdx !== null && recordingIdx !== idx}
+                      onclick={() => (recordingIdx = recordingIdx === idx ? null : idx)}
+                    >
+                      {recordingIdx === idx ? store.t('setPressKeys') : gb.combo}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    class="set-btn key-cap-btn"
-                    class:is-recording={recordingIdx === idx}
-                    disabled={recordingIdx !== null && recordingIdx !== idx}
-                    onclick={() => (recordingIdx = recordingIdx === idx ? null : idx)}
-                  >
-                    {recordingIdx === idx ? store.t('setPressKeys') : gb.combo}
-                  </button>
                 </div>
               {/each}
               {#if globalHotkeyMsg}<p class="settings-inline-status">{globalHotkeyMsg}</p>{/if}
@@ -1002,7 +1060,7 @@
               <div class="set-row">
                 <span class="set-label">{store.t('screenCaptureBackend')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="3" style="width:210px">
+                  <div class="segmented" data-cols="3">
                     {#each ([['Auto', store.t('screenPrefAuto')], ['DXGI', 'DXGI'], ['GDI', 'GDI']] as const) as [v, label]}
                       <button type="button" class="seg-pill" class:is-current={store.screenBackendPref === v} onclick={() => (store.screenBackendPref = v)}>{label}</button>
                     {/each}
@@ -1021,196 +1079,7 @@
             </div>
 
           {:else if store.settingsTab === 'firmware'}
-            <div class="card set-card">
-              <h2>{store.t('setDeviceTitle')}</h2>
-              {#if store.devices.length > 0}
-                <div class="set-row">
-                  <span class="set-label">{store.t('gDevice')}</span>
-                  <div class="set-control" style="width:220px">
-                    <CustomSelect
-                      compact
-                      value={store.activeDeviceKey}
-                      ariaLabel={store.t('gDevice')}
-                      options={deviceOptions}
-                      onchange={(v) => store.selectDevice(v)}
-                    />
-                  </div>
-                </div>
-              {/if}
-              {#if store.active}
-                <div class="set-row">
-                  <span class="set-label">{store.t('deviceEnabled')}</span>
-                  <div class="set-control">
-                    <button type="button" class="md-switch" role="switch" aria-checked={store.activeEnabled} aria-label={store.t('deviceEnabled')} onclick={() => (store.activeEnabled = !store.activeEnabled)}></button>
-                  </div>
-                </div>
-                <div class="set-row">
-                  <span class="set-label">{store.t('deviceBrightness')}</span>
-                  <div class="set-control">
-                    {#if brightnessSteps > 0}
-                      <div class="segmented" data-cols={brightnessSteps + 1} style={`width:${brightnessSteps > 2 ? 280 : 210}px`}>
-                        {#each Array.from({ length: brightnessSteps + 1 }, (_, i) => i) as step}
-                          <button
-                            type="button"
-                            class="seg-pill"
-                            class:is-current={brightnessStepIndex === step}
-                            onclick={() => (store.brightness = step / brightnessSteps)}
-                          >{Math.round((step / brightnessSteps) * 100)}%</button>
-                        {/each}
-                      </div>
-                    {:else}
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={store.deviceBrightnessPercent} style={pctStyle(store.deviceBrightnessPercent, 0, 100)} />
-                        <span class="slider-val">{store.deviceBrightnessPercent}%</span>
-                      </div>
-                    {/if}
-                  </div>
-                </div>
-              {/if}
-              <div class="set-row">
-                <span class="set-label">{store.t('gCap')}</span>
-                <div class="set-control"><span class="set-sub">{capLabel}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gPower')}</span>
-                <div class="set-control"><span class="set-sub">{powerLabel}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('setRunMode')}</span>
-                <div class="set-control"><span class="set-sub">{modeText}</span></div>
-              </div>
-            </div>
-
-            <div class="card set-card">
-              <h2>{store.t('setFwTitle')}</h2>
-              <div class="set-row">
-                <span class="set-label">{store.t('gFwSupported')}</span>
-                <div class="set-control"><span class="set-sub">{fw?.supported ? store.t('setFwConnected') : store.t('setFwNotAttached')}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gFwRead')}</span>
-                <div class="set-control"><span class="set-sub">{fw?.canRead ? '✓' : '—'}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gFwPersist')}</span>
-                <div class="set-control"><span class="set-sub">{fw?.canWritePersist ? '✓' : '—'}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gFwPreset')}</span>
-                {#if presetAvailable}
-                  <div class="set-control" style="width:220px">
-                    <CustomSelect
-                      compact
-                      value={fw?.activePreset ?? ''}
-                      disabled={presetBusy}
-                      placeholder={store.t('fwPresetNone')}
-                      ariaLabel={store.t('gFwPreset')}
-                      options={fwPresets.map((p) => ({
-                        value: p.id,
-                        label: p.isCustom ? store.t('fwPresetCustom') : fwPresetLabel(p, store.lang),
-                      }))}
-                      onchange={applyPreset}
-                    />
-                  </div>
-                {:else}
-                  <div class="set-control"><span class="set-sub">{activePresetLabel}</span></div>
-                {/if}
-              </div>
-              {#if fwNativePreset}
-                <div class="set-row">
-                  <span class="set-label">{store.t('fwBrightness')}</span>
-                  <div class="set-control">
-                    <div class="slider-wrap" style="width:220px">
-                      <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={fwBrightness} style={pctStyle(fwBrightness, 0, 100)} aria-label={store.t('fwBrightness')} />
-                      <span class="slider-val">{fwBrightness}%</span>
-                    </div>
-                  </div>
-                </div>
-                {#if fwNativePreset.hasSpeed}
-                  <div class="set-row">
-                    <span class="set-label">{store.t('fwSpeed')}</span>
-                    <div class="set-control">
-                      <div class="slider-wrap" style="width:220px">
-                        <input type="range" class="md-slider" min="1" max="10" step="1" bind:value={fwSpeed} style={pctStyle(fwSpeed, 1, 10)} aria-label={store.t('fwSpeed')} />
-                        <span class="slider-val">{fwSpeed}</span>
-                      </div>
-                    </div>
-                  </div>
-                {/if}
-                {#if fwDirectionOptions.length}
-                  <div class="set-row">
-                    <span class="set-label">{store.t('fwDirection')}</span>
-                    <div class="set-control">
-                      <div class="segmented" data-cols={fwDirectionOptions.length} style={`width:${fwDirectionOptions.length > 2 ? 280 : 210}px`} role="group" aria-label={store.t('fwDirection')}>
-                        {#each fwDirectionOptions as opt (opt.value)}
-                          <button type="button" class="seg-pill" class:is-current={fwDirection === opt.value} onclick={() => (fwDirection = opt.value)}>{opt.label}</button>
-                        {/each}
-                      </div>
-                    </div>
-                  </div>
-                {/if}
-                {#if fwNativePreset.editableColor}
-                  <div class="set-row">
-                    <span class="set-label">{store.t('fwColors')}</span>
-                    <div class="set-control">
-                      <div class="palette-row">
-                        {#each fwColors as c, i (i)}
-                          <span class="swatch-chip">
-                            <ColorField value={c} compact label={`${store.t('fwColors')} ${i + 1}`} onchange={(hex) => setFwColor(i, hex)} />
-                            {#if fwColors.length > 1}
-                              <button type="button" class="swatch-remove" aria-label={store.t('removeColor')} onclick={() => removeFwColor(i)}>×</button>
-                            {/if}
-                          </span>
-                        {/each}
-                        {#if fwNativePreset.colorBehavior === 'Palette7' && fwColors.length < 7}
-                          <button type="button" class="icon-btn" title={store.t('addColor')} aria-label={store.t('addColor')} onclick={addFwColor}>
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-                          </button>
-                        {/if}
-                      </div>
-                    </div>
-                  </div>
-                {/if}
-                <div class="set-row">
-                  <span class="set-label">{store.t('fwPreviewAction')}</span>
-                  <div class="set-control">
-                    <span class="set-sub">{store.t('fwPreviewHint')}</span>
-                    <button type="button" class="set-btn" disabled={presetBusy} onclick={() => applyFirmwareParams(false)}>{store.t('fwPreviewAction')}</button>
-                  </div>
-                </div>
-                {#if fw?.canWritePersist}
-                  <div class="set-row">
-                    <span class="set-label">{store.t('fwWriteAction')}</span>
-                    <div class="set-control">
-                      <span class="set-sub">{store.t('fwWriteHint')}</span>
-                      <button type="button" class="set-btn primary" disabled={presetBusy} onclick={() => applyFirmwareParams(true)}>{store.t('fwWriteAction')}</button>
-                    </div>
-                  </div>
-                {/if}
-              {/if}
-              <div class="set-row">
-                <span class="set-label">{store.t('fwSavePersist')}</span>
-                <div class="set-control">
-                  <button
-                    type="button"
-                    class="md-switch"
-                    role="switch"
-                    aria-checked={savePersist && !!fw?.canWritePersist}
-                    aria-label={store.t('fwSavePersist')}
-                    disabled={saveBusy || !fw?.canWritePersist}
-                    onclick={() => (savePersist = !savePersist)}
-                  ></button>
-                </div>
-              </div>
-              <div class="set-row">
-                <div class="set-control">
-                  <button type="button" class="set-btn primary" disabled={saveBusy || !fw?.supported} onclick={saveFirmware}>{store.t('fwSaveAction')}</button>
-                </div>
-              </div>
-              {#if presetMsg}<p class="settings-inline-status">{presetMsg}</p>{/if}
-              {#if saveMsg}<p class="settings-inline-status">{saveMsg}</p>{/if}
-            </div>
-
+            <FirmwareSettingsTab />
           {:else if store.settingsTab === 'config'}
             <div class="card set-card">
               <h2>{store.t('setSecBackup')}</h2>
@@ -1228,7 +1097,7 @@
               <h2>{store.t('secLayoutCal')}</h2>
               <div class="set-row">
                 <span class="set-label">{store.t('gCurrentLayout')}</span>
-                <div class="set-control" style="width:280px">
+                <div class="set-control">
                   <CustomSelect
                     compact
                     value={store.layout?.id ?? ''}
@@ -1252,45 +1121,7 @@
               </div>
             </div>
 
-            <div class="card set-card">
-              <h2>{store.t('secDiagFeedback')}</h2>
-              <div class="set-row">
-                <span class="set-label">{store.t('gLogLevel')}</span>
-                <div class="set-control">
-                  <div class="segmented" data-cols="4" style="width:260px">
-                    {#each (['debug', 'info', 'warn', 'error'] as const) as level}
-                      <button type="button" class="seg-pill" class:is-current={store.logLevel === level} onclick={() => (store.logLevel = level)}>{level}</button>
-                    {/each}
-                  </div>
-                </div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('setLogDirectory')}</span>
-                <div class="set-control">
-                  <button type="button" class="set-btn" disabled={logDirBusy} onclick={openLogs}>{store.t('setOpenLogDir')}</button>
-                </div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('gDiagSnapshot')}</span>
-                <div class="set-control">
-                  <button type="button" class="set-btn" aria-expanded={diagOpen} onclick={() => (diagOpen = !diagOpen)}>{diagOpen ? store.t('diagHide') : store.t('diagView')}</button>
-                  <button type="button" class="set-btn" onclick={copyDiag}>{store.t('setDiagCopy')}</button>
-                  <a
-                    class="set-btn"
-                    href="https://github.com/Motu-Z/TopLapRGB/issues/new?template=app_report.yml"
-                    target="_blank"
-                    rel="noreferrer"
-                    onclick={() => void copyDiag()}
-                  >
-                    <span>{store.t('setDiagReport')}</span>
-                    {@render extIcon()}
-                  </a>
-                </div>
-              </div>
-              {#if diagOpen}
-                <pre class="diag-pre">{diagJson}</pre>
-              {/if}
-            </div>
+            <DiagnosticsCard />
 
             <div class="card set-card">
               <h2>{store.t('resetAllCfg')}</h2>
@@ -1308,45 +1139,7 @@
             </div>
 
           {:else if store.settingsTab === 'about'}
-            <div class="card set-card">
-              <h2>{store.t('setSecProject')}</h2>
-              <div class="set-row">
-                <span class="set-label">{store.t('appProjectName')}</span>
-                <div class="set-control"><span class="set-sub">TopLapRGB</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('appVersionLabel')}</span>
-                <div class="set-control"><span class="set-sub">{store.appVersion || '—'}</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('appLicense')}</span>
-                <div class="set-control"><span class="set-sub">Apache-2.0</span></div>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('appLinks')}</span>
-                <div class="set-control">
-                  <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer"><span>GitHub</span>{@render extIcon()}</a>
-                  <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/releases" target="_blank" rel="noreferrer"><span>{store.t('aboutViewReleases')}</span>{@render extIcon()}</a>
-                  <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB/blob/main/docs/COMPATIBILITY_MATRIX.md" target="_blank" rel="noreferrer"><span>{store.t('aboutCompatMatrix')}</span>{@render extIcon()}</a>
-                </div>
-              </div>
-            </div>
-
-            <div class="card set-card">
-              <h2>{store.t('aboutDevSection')}</h2>
-              <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
-                <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
-                <div class="wa-author-meta">
-                  <div class="wa-author-name">ZMotu</div>
-                  <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
-                </div>
-              </a>
-            </div>
-
-            <div class="card set-card">
-              <h2>{store.t('aboutCreditsTitle')}</h2>
-              <ReferenceProjects />
-            </div>
+            <AboutSettingsTab />
           {/if}
         </div>
       {/key}

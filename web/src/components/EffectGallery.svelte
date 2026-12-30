@@ -1,15 +1,12 @@
 <script lang="ts">
   import { FX_ICONS } from '../lib/fx-icons';
-  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetLabel, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
+  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
   import { store, type PaintPreset } from '../lib/store.svelte';
-  import type { EffectDef, FirmwarePreset } from '../lib/types';
+  import type { EffectDef } from '../lib/types';
 
   let collapsed = $state(false);
-  let fwBusy = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
-  const FACTORY_GROUP = { id: 'factory', zh: '原厂', en: 'Factory' };
-  const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const isNative = $derived(store.isNativeEffectDevice());
   const simplified = $derived(isSimplifiedCaps(store.active?.capabilities));
   const nativeList = $derived.by(() => {
@@ -20,32 +17,15 @@
       .filter(([id]) => supported.size === 0 || supported.has(id))
       .map(([id, label]) => ({ id, label, name: nativeEffectName(label, store.lang) }));
   });
-  const fwPresets = $derived(store.firmware?.presets ?? []);
   const supported = $derived(store.effects.filter((fx) => store.isEffectSupported(fx)));
   const softwareGroups = $derived(GROUPS.filter((g) =>
     g.id === 'all' || (g.id === 'custom' && !simplified && !isNative) || supported.some((f) => groupOf(f) === g.id)
   ));
-  const visibleGroups = $derived(
-    isNative ? [] : isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
-  );
-  const showFactory = $derived(isFirmwareMode || store.group === 'factory');
-  const showCustom = $derived(!isFirmwareMode && !isNative && !simplified && store.group === 'custom');
-  const list = $derived((store.group === 'all' ? supported : supported.filter((f) => groupOf(f) === store.group)).filter((f) => f.id !== CUSTOM_PAINT_ID));
+  const activeGroup = $derived(softwareGroups.some((g) => g.id === store.group) ? store.group : 'all');
+  const showCustom = $derived(!isNative && !simplified && activeGroup === 'custom');
+  const list = $derived((activeGroup === 'all' ? supported : supported.filter((f) => groupOf(f) === activeGroup)).filter((f) => f.id !== CUSTOM_PAINT_ID));
 
   const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
-  const presetTag = (fp: FirmwarePreset) =>
-    fp.isCustom
-      ? store.t('fwCustomFrame')
-      : store.t('fwBuiltInLabel');
-
-  async function applyFwPreset(presetId: string) {
-    if (fwBusy || store.activeLinked) return;
-    fwBusy = true;
-    const err = await store.switchFirmwarePreset(presetId, false);
-    if (!err && store.runMode !== 'FirmwareNative') store.runMode = 'FirmwareNative';
-    fwBusy = false;
-    if (!err) store.showToast(store.t('fwPresetApplied'));
-  }
 
   function exportPaintPreset(p: PaintPreset) {
     const json = JSON.stringify({ format: 'toplaprgb-paint', version: 1, name: p.name, keyColors: p.keyColors }, null, 2);
@@ -77,11 +57,11 @@
     </div>
     {#if !isNative}
       <div class="segmented wrap" role="group" aria-label={store.t('galleryCategories')}>
-        {#each visibleGroups as g (g.id)}
+        {#each softwareGroups as g (g.id)}
           <button
             type="button"
             class="seg-pill"
-            class:is-current={isFirmwareMode ? g.id === 'factory' : store.group === g.id}
+            class:is-current={activeGroup === g.id}
             onclick={() => store.group = g.id}
           >
             {store.lang === 'en' ? g.en : g.zh}
@@ -117,37 +97,6 @@
         </div>
       {/each}
     </div>
-  {:else if showFactory}
-    {#if fwPresets.length}
-      <div class="fx-grid" class:insp-readonly={store.activeLinked}>
-        {#each fwPresets as fp (fp.id)}
-          {@const active = isFirmwareMode && store.firmware?.activePreset === fp.id}
-          <div
-            class="card entry-card"
-            class:is-selected={active}
-            role="button"
-            tabindex="0"
-            title={fwPresetLabel(fp, store.lang)}
-            aria-busy={fwBusy}
-            onclick={() => applyFwPreset(fp.id)}
-            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
-          >
-            <span class="entry-swatch" style="background-image:linear-gradient(135deg, #9bc0c9, #588a97)" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
-                <path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21" />
-              </svg>
-            </span>
-            <div class="entry-copy">
-              <h3 class="entry-title">{fwPresetLabel(fp, store.lang)}</h3>
-              <p class="entry-meta">{presetTag(fp)}</p>
-            </div>
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <p class="pp-empty">{store.t('fwPresetUnavailable')}</p>
-    {/if}
   {:else if showCustom}
     <div class="cp-panel">
       {#if !store.layers.some((l) => l.fxId === CUSTOM_PAINT_ID)}

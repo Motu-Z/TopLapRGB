@@ -1,4 +1,4 @@
-import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef } from './types';
+import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef, Zone } from './types';
 import { gradCss } from './effects';
 
 export const BLEND_MODES: { id: BlendMode; zh: string; en: string }[] = [
@@ -116,6 +116,14 @@ export function canonicalZoneLabel(name: string, id?: number, lang: 'zh' | 'en' 
       : id === 3 || n === 'numpad' || n === '小键盘' || n === '数字键盘' || n === 'Numpad' ? 'numpad'
       : '';
   return localizeTerm(key || n, lang);
+}
+
+/** 无对应按键的小键盘分区不展示，避免分区快捷操作出现空按钮。 */
+export function visibleZonesOf(zones: Zone[] | undefined, keys: { zone: number }[]): Zone[] {
+  return (zones || []).filter((z) => {
+    const isNumpad = z.id === 3 || z.name === 'numpad' || z.name === '小键盘' || z.name === '数字键盘' || z.name === 'Numpad';
+    return !isNumpad || keys.some((k) => k.zone === z.id);
+  });
 }
 
 // 透传后端 schema（visibleWhen / 标签 / 默认值 / 枚举项均以后端为准）。
@@ -432,7 +440,7 @@ export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {
   七彩跑马: 'Color Marquee',
 };
 
-// 与后端 MapDirectNativeEffect 保持一致：只有这些效果可原样直通原厂直控设备。
+// 与后端 MapDirectNativeEffect 保持一致：只有这些效果可原样直通原生直控设备。
 export const NATIVE_DIRECT_MAP: Record<string, string> = {
   'static': 'static',
   'static-solid': 'static',
@@ -442,12 +450,12 @@ export const NATIVE_DIRECT_MAP: Record<string, string> = {
   'color-cycle': 'color-cycle',
 };
 
-/** 原厂效果 id 映射到设备硬件能力里的简化效果 id；无法直通返回 null。 */
+/** 原生直控效果 id 映射到设备硬件能力里的简化效果 id；无法直通返回 null。 */
 export function nativeDirectEffect(fxId: string): string | null {
   return NATIVE_DIRECT_MAP[fxId] ?? null;
 }
 
-/** 按 RGB 粗略命名颜色，用于附属灯状态文案（如「呼吸 · 冰蓝」）。 */
+/** 按 RGB 粗略命名颜色，用于辅助灯光状态文案（如「呼吸 · 冰蓝」）。 */
 export function colorName(hex: string | null | undefined, lang: 'zh' | 'en'): string {
   const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
   if (!m) return lang === 'en' ? 'White' : '白色';

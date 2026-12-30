@@ -100,11 +100,11 @@ export async function postFirmwarePreset(presetId: string, persist: boolean, dev
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
-export async function postFirmwareSave(persist: boolean, deviceKey?: string): Promise<void> {
+export async function postFirmwareSave(persist: boolean, deviceKey?: string, keyColors?: string[]): Promise<void> {
   const res = await fetch('/api/firmware/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ persist, deviceKey }),
+    body: JSON.stringify(keyColors ? { persist, deviceKey, keyColors } : { persist, deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }

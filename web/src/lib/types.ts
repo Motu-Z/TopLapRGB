@@ -5,7 +5,6 @@ export type BoardMode = 'trigger' | 'paint' | 'mask';
 
 export type HardwareCap = 'perkey' | '4zone' | '1zone' | 'none';
 export type PowerSource = 'ac' | 'dc';
-export type UIRunMode = 'software' | 'firmware' | 'idle';
 export type BatteryMode = 'normal' | 'powersave' | 'off';
 export type BlendMode = 'normal' | 'add' | 'screen' | 'multiply';
 
@@ -15,7 +14,18 @@ export type HwCap = 'PerKey' | 'FourZone' | 'OneZone' | 'None';
 export type DeviceFormFactor = 'Keyboard' | 'LightBar' | 'Logo' | 'LampArray' | 'Other';
 export type SyncMode = 'independent' | 'linked' | 'canvas';
 export type RunMode = 'ActiveSoftware' | 'FirmwareNative' | 'Idle';
-export type IdleBehavior = 'Blackout' | 'HandBack';
+export type AppLifecycle = 'Active' | 'Idle';
+export type DeviceControlSource = 'Software' | 'Firmware' | 'Native';
+export type DeviceIdleBehavior = 'Blackout' | 'Eco';
+export interface DeviceIdleOverride {
+  timeoutSeconds: number;
+  behavior: DeviceIdleBehavior;
+  idleFadeSeconds?: number | null;
+  wakeFadeSeconds?: number | null;
+  idleEcoMaxFps?: number | null;
+  idleEcoBrightnessCap?: number | null;
+  idleEcoSpeedScale?: number | null;
+}
 export type PowerEnv = 'AC' | 'DC' | 'None';
 export type DcPolicy = 'Normal' | 'PowerSave' | 'Off';
 
@@ -138,6 +148,7 @@ export interface DeviceCapabilities {
   effectParams?: Record<string, EffectParamSupport>;
   brightnessSteps?: number | null;
   nativeEffects?: Record<string, string> | null;
+  maxFps?: number | null;
 }
 
 export interface Capabilities {
@@ -168,9 +179,7 @@ export type ScreenBackendPref = 'Auto' | 'DXGI' | 'GDI';
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface GlobalLightingState {
-  runMode: RunMode;
-  idleBehavior: IdleBehavior;
-  targetFps: number;
+  lifecycle: AppLifecycle;
   globalSpeedScale: number;
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
@@ -203,6 +212,9 @@ export interface DeviceLightingState {
   coordRect: CoordRect;
   zIndex: number;
   brightness: number;
+  controlSource: DeviceControlSource;
+  targetFps: number;
+  idleOverride?: DeviceIdleOverride | null;
   layers: WireLayerState[];
 }
 
@@ -402,11 +414,10 @@ export interface WireLayerState {
 export interface LightingState {
   hwCap: HwCap;
   runMode: RunMode;
-  idleBehavior: IdleBehavior;
   powerEnv: PowerEnv;
   brightness: number;
   targetFps: number;
-  globalSpeedScale: number;
+  globalSpeedScale?: number;
   useGlobalInput: boolean;
   idleTimeoutSeconds: number;
   idleFadeSeconds: number;
@@ -418,9 +429,9 @@ export interface LightingState {
   screenBackendPref?: ScreenBackendPref;
   logLevel?: LogLevel;
   dcPolicy: DcPolicy;
-  dcMaxFps: number;
-  dcBrightnessCap: number;
-  dcSpeedScale: number;
+  dcMaxFps?: number;
+  dcBrightnessCap?: number;
+  dcSpeedScale?: number;
   openInAppWindow?: boolean;
   preferredPort?: number;
   lastUsedPort?: number;
@@ -459,10 +470,6 @@ export interface LayerState {
 }
 
 export interface GlobalState {
-  outputMode: UIRunMode;
-  idleBehavior: IdleBehavior;
-  fps: number;
-  fpsCustom: boolean;
   speed: number;
   keyHook: boolean;
   idle: number;
@@ -504,7 +511,7 @@ export interface KeyGeom {
 export type QuickMenuMode = 'compact' | 'detailed' | 'custom';
 export type QuickMenuItemId =
   | 'device'
-  | 'runMode'
+  | 'lifecycle'
   | 'brightness'
   | 'speed'
   | 'fps'

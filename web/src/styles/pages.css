@@ -278,18 +278,32 @@
 }
 .set-sub { font-size: var(--text-meta); color: var(--muted); margin-top: 2px; }
 .set-control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+/* 设置行右侧控件统一宽度，避免同页分段、滑块、下拉与输入框胖瘦不一。 */
+.set-control > .segmented:not(.wrap) { width: 240px; max-width: 100%; }
+.set-control > .segmented[data-cols="4"] { width: 288px; max-width: 100%; }
+.set-control > .slider-wrap,
+.set-control > .csel { width: 240px; max-width: 100%; }
+.set-control > .set-input { width: 200px; max-width: 100%; }
+.set-control > .palette-row { width: 304px; max-width: 100%; }
 .set-input {
   height: 36px; padding: 0 12px; border-radius: var(--radius-control); border: 1px solid var(--line);
   background: var(--surface-subtle); color: var(--ink); font: inherit; font-size: var(--text-body);
 }
 .set-input:focus { outline: none; border-color: var(--accent); }
+.set-input.port-input { width: 100px; text-align: center; font-variant-numeric: tabular-nums; }
+.set-control.shortcut-row { width: 100%; margin-left: 0; flex-wrap: nowrap; justify-content: space-between; }
+.shortcut-row .shortcut-action { width: 240px; max-width: 100%; flex: 0 1 240px; }
+.shortcut-row .key-cap-btn { margin-left: auto; min-width: 140px; }
 .set-warn {
   margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-control); font-size: var(--text-meta);
   background: color-mix(in srgb, #e5a93c 14%, transparent); color: var(--ink);
   border: 1px solid color-mix(in srgb, #e5a93c 35%, transparent);
 }
-.set-dev-card { padding: 16px 18px; border-radius: var(--radius-card-sm); background: var(--surface-subtle); border: 1px solid var(--line); }
-.set-dev-card + .set-dev-card { margin-top: 12px; }
+.set-dev-list { margin-top: 12px; display: grid; gap: 12px; }
+.set-card .entry-title { white-space: normal; }
+.set-card .entry-meta { white-space: normal; overflow: visible; line-height: 1.45; }
+.set-dev-card { padding: 16px 18px; border-radius: var(--radius-card-sm); background: var(--surface); border: 1px solid var(--line); }
+.set-subgroup { margin-top: 4px; padding: 2px 14px; border-radius: var(--radius-control); background: var(--surface-card); }
 .set-dev-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .set-dev-title { display: flex; align-items: center; gap: 9px; font-size: var(--text-subtitle); font-weight: 600; }
 .set-unadapted > summary {

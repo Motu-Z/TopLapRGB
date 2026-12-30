@@ -178,6 +178,9 @@
 .console-gsec {
   padding: 0;
 }
+.quick-panel { display: flex; flex-direction: column; gap: 12px; }
+.quick-panel > .csel { flex: none; }
+.quick-panel .console-gsec { display: flex; flex-direction: column; gap: 10px; }
 .console-gsec:first-child { padding-top: 2px; }
 .console-gsec:last-child { padding-bottom: 2px; }
 .console-gsec h4 {
@@ -250,6 +253,7 @@ dialog#site-drawer::backdrop {
   align-items: center;
   justify-content: space-between;
 }
+.drawer-heading .brand { padding-left: 0; }
 .drawer-nav {
   display: flex;
   flex-direction: column;

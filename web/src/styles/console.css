@@ -240,6 +240,12 @@
 }
 .insp-row.stack .insp-control { justify-content: stretch; }
 .insp-control .segmented { width: 100%; }
+.fw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
 
 /* 38px 与分段控件底槽同高（seg-pill 32px + padding 3px×2）。 */
 .palette-row {
@@ -922,3 +928,10 @@
 .aux-note { margin: 8px 0 0; font-size: var(--text-meta); line-height: 1.5; color: var(--muted); padding: 9px 12px; border-radius: var(--radius-control); background: var(--surface-subtle); border: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }
 .step-bri-seg { width: 100%; display: grid; }
 .step-bri-seg .seg-pill { font-size: var(--text-meta); font-variant-numeric: tabular-nums; padding: 0 4px; }
+
+.insp-empty {
+  padding: 12px 0;
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  color: var(--muted);
+}
