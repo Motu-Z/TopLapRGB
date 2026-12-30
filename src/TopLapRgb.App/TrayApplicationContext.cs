@@ -278,20 +278,31 @@ internal sealed class TrayApplicationContext : IDisposable
             bool darkTaskbar = !IsTaskbarLight();
             var global = _server.Runtime.GetGlobalStateSnapshot();
             int activeTier = NearestBrightnessTier(global.MasterBrightness / 100.0);
-            int command = NativeTrayMenu.Show(hwnd, darkTaskbar, activeTier, global.RunMode);
+            var views = _server.Runtime.GetDeviceViews();
+            var primary = views.FirstOrDefault(v => string.Equals(v.DeviceKey, global.PrimaryDeviceKey, StringComparison.Ordinal) && v.Capabilities.FormFactor == DeviceFormFactor.Keyboard)
+                ?? views.FirstOrDefault(v => v.Capabilities.FormFactor == DeviceFormFactor.Keyboard);
+            bool paused = global.Lifecycle == AppLifecycle.Idle;
+            bool firmwareCapable = primary != null
+                && primary.Capabilities.FormFactor == DeviceFormFactor.Keyboard
+                && primary.Capabilities.NativeEffects is not { Count: > 0 }
+                && (primary.Firmware.State.Supported || primary.Capabilities.SupportsFirmwareRead);
+            int command = NativeTrayMenu.Show(hwnd, darkTaskbar, activeTier, paused, primary?.State.ControlSource, firmwareCapable);
             switch (command)
             {
                 case NativeTrayMenu.CommandOpenConsole:
                     RunUi(OpenConsole);
                     break;
                 case NativeTrayMenu.CommandModeSoftware:
-                    RunUi(() => SetRunMode(RunMode.ActiveSoftware));
+                    RunUi(() => SetPrimaryControlSource(DeviceControlSource.Software));
                     break;
                 case NativeTrayMenu.CommandModeFirmware:
-                    RunUi(() => SetRunMode(RunMode.FirmwareNative));
+                    RunUi(() => SetPrimaryControlSource(DeviceControlSource.Firmware));
                     break;
-                case NativeTrayMenu.CommandModeIdle:
-                    RunUi(() => SetRunMode(RunMode.Idle));
+                case NativeTrayMenu.CommandLifecycleActive:
+                    RunUi(() => SetLifecycle(AppLifecycle.Active));
+                    break;
+                case NativeTrayMenu.CommandLifecyclePaused:
+                    RunUi(() => SetLifecycle(AppLifecycle.Idle));
                     break;
                 case NativeTrayMenu.CommandExit:
                     _ = OnExitClick();
@@ -440,12 +451,35 @@ internal sealed class TrayApplicationContext : IDisposable
         RefreshStatus();
     }
 
-    private void SetRunMode(RunMode mode)
+    private void SetLifecycle(AppLifecycle lifecycle)
     {
         var global = _server.Runtime.GetGlobalStateSnapshot();
-        if (global.RunMode == mode) return;
-        global.RunMode = mode;
+        if (global.Lifecycle == lifecycle) return;
+        global.Lifecycle = lifecycle;
         _server.Runtime.ApplyGlobalState(global);
+        RefreshStatus();
+    }
+
+    private void SetPrimaryControlSource(DeviceControlSource source)
+    {
+        var global = _server.Runtime.GetGlobalStateSnapshot();
+        var views = _server.Runtime.GetDeviceViews();
+        var target = views.FirstOrDefault(v => string.Equals(v.DeviceKey, global.PrimaryDeviceKey, StringComparison.Ordinal) && v.Capabilities.FormFactor == DeviceFormFactor.Keyboard)
+            ?? views.FirstOrDefault(v => v.Capabilities.FormFactor == DeviceFormFactor.Keyboard);
+        if (target == null) return;
+        bool firmwareCapable = target.Capabilities.NativeEffects is not { Count: > 0 }
+            && (target.Firmware.State.Supported || target.Capabilities.SupportsFirmwareRead);
+        if (source == DeviceControlSource.Firmware && !firmwareCapable) return;
+        if (global.Lifecycle != AppLifecycle.Active)
+        {
+            global = _server.Runtime.GetGlobalStateSnapshot();
+            global.Lifecycle = AppLifecycle.Active;
+            _server.Runtime.ApplyGlobalState(global);
+        }
+        var state = _server.Runtime.GetDeviceState(target.DeviceKey);
+        if (state == null || state.ControlSource == source) { RefreshStatus(); return; }
+        state.ControlSource = source;
+        _server.Runtime.ApplyDeviceState(target.DeviceKey, state);
         RefreshStatus();
     }
 

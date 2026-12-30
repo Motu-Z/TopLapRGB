@@ -248,6 +248,7 @@ public sealed partial class TopLapRgbRuntime
                     }
                     if (!ReferenceEquals(replaced, result.Device)) replaced?.Dispose();
                     int? epoch = null;
+                    bool desired = false;
                     lock (_gate)
                     {
                         if (keyChanged && _slots.Contains(slot))
@@ -266,16 +267,16 @@ public sealed partial class TopLapRgbRuntime
                             slot.State.LayoutId = slot.Layout.Id;
                             epoch = BumpTopologyLocked();
                         }
+                        NormalizeSlotStateLocked(slot, slot.State);
                         ApplyEngineToSlotLocked(slot);
+                        desired = slot.SoftwareOutputDesired;
                     }
                     if (epoch is { } newEpoch) DevicesChanged?.Invoke(newEpoch);
                     QueueDeviceStateChange(slot, "recovered", attached: true, faulted: false);
                     DrainDeviceStateEvents();
                     _rawInput?.ClearPressed();
                     Report("硬件已恢复");
-                    bool activeSoftware;
-                    lock (_gate) activeSoftware = _document.Global.RunMode == RunMode.ActiveSoftware;
-                    if (activeSoftware) RequestFrameNow();
+                    if (desired) RequestFrameNow();
                     else RequestWake();
                     SyncNativeDevices();
                     return;
@@ -299,24 +300,29 @@ public sealed partial class TopLapRgbRuntime
         return custom != null ? custom(delay, token) : Task.Delay(delay, token);
     }
 
-    private bool ApplyHardwareMode(RunMode mode)
+    private bool ApplyHardwareModes()
     {
-        bool keepSoftware;
-        lock (_gate) keepSoftware = HardwareOutputEnabled(mode, _document.Global.IdleBehavior);
         List<string>? reports = null;
         bool frameNow = false;
         bool ok = true;
         foreach (var slot in SnapshotSlots())
         {
+            bool keep;
+            DeviceControlSource source;
+            lock (_gate)
+            {
+                keep = SlotKeepsAppControlLocked(slot);
+                source = slot.State.ControlSource;
+            }
             lock (slot.HwGate)
             {
                 slot.Faulted = false;
                 slot.StartFailLogged = false;
                 if (slot.Device != null)
                 {
-                    if (keepSoftware)
+                    if (keep)
                     {
-                        if (!_hardwareSuspended) frameNow = true;
+                        if (!_hardwareSuspended && source == DeviceControlSource.Software) frameNow = true;
                     }
                     else
                     {
@@ -328,6 +334,40 @@ public sealed partial class TopLapRgbRuntime
         FlushReports(reports);
         SyncNativeDevices();
         if (frameNow) RequestFrameNow();
+        return ok;
+    }
+
+    private bool ApplySlotHardwareMode(DeviceSlot slot, bool handBack)
+    {
+        bool keep;
+        DeviceControlSource source;
+        lock (_gate)
+        {
+            keep = SlotKeepsAppControlLocked(slot);
+            source = slot.State.ControlSource;
+        }
+        List<string>? reports = null;
+        bool ok = true;
+        bool frameNow = false;
+        lock (slot.HwGate)
+        {
+            slot.Faulted = false;
+            slot.StartFailLogged = false;
+            if (slot.Device != null)
+            {
+                if (keep)
+                {
+                    if (!_hardwareSuspended && source == DeviceControlSource.Software) frameNow = true;
+                }
+                else
+                {
+                    ok = StopHardwareLocked(slot, handBack, ref reports);
+                }
+            }
+        }
+        FlushReports(reports);
+        if (frameNow) RequestFrameNow();
+        else RequestWake();
         return ok;
     }
 

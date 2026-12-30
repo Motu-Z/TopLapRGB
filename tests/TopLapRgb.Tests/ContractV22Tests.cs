@@ -1,3 +1,4 @@
+using System.Text.Json;
 using TopLapRgb.Core;
 using TopLapRgb.Core.Effects;
 using TopLapRgb.Host;
@@ -111,14 +112,19 @@ public class ContractV22Tests
             {
                 Global = new GlobalLightingState
                 {
+                    Lifecycle = AppLifecycle.Idle,
                     MasterBrightness = 35,
                     PrimaryDeviceKey = "hid:FAKE:1",
-                    SyncCanvasAspect = 2.0,
                     WakeFadeSeconds = 7,
                     IdleAction = "eco",
-                    IdleEcoMaxFps = 12,
-                    IdleEcoBrightnessCap = 0.4,
-                    IdleEcoSpeedScale = 0.6,
+                    IdleEcoMaxFps = 22,
+                    IdleEcoBrightnessCap = 0.55,
+                    IdleEcoSpeedScale = 0.8,
+                    GlobalSpeedScale = 0.6,
+                    DcMaxFps = 20,
+                    DcBrightnessCap = 0.4,
+                    DcSpeedScale = 0.6,
+                    SyncCanvasAspect = 2.0,
                     ScreenBackendPref = "GDI",
                     LogLevel = "warn",
                 },
@@ -130,17 +136,34 @@ public class ContractV22Tests
                 LayoutId = "generic-ansi-104",
                 SyncMode = "canvas",
                 ZIndex = 3,
+                ControlSource = DeviceControlSource.Firmware,
+                TargetFps = 30,
+                IdleOverride = new DeviceIdleOverride
+                {
+                    TimeoutSeconds = 60,
+                    Behavior = DeviceIdleBehavior.Eco,
+                    IdleFadeSeconds = 1,
+                    WakeFadeSeconds = 3,
+                    IdleEcoMaxFps = 12,
+                    IdleEcoBrightnessCap = 0.4,
+                    IdleEcoSpeedScale = 0.6,
+                },
             };
             HotkeyConfigJson.WriteStateFile(path, doc, HotkeyConfig.CreateDefault());
             var loaded = HotkeyConfigJson.ReadStateDocument(path);
+            Assert.Equal(AppLifecycle.Idle, loaded.Global.Lifecycle);
             Assert.Equal(35, loaded.Global.MasterBrightness);
             Assert.Equal("hid:FAKE:1", loaded.Global.PrimaryDeviceKey);
-            Assert.Equal(2.0, loaded.Global.SyncCanvasAspect, 6);
             Assert.Equal(7, loaded.Global.WakeFadeSeconds);
             Assert.Equal("eco", loaded.Global.IdleAction);
-            Assert.Equal(12, loaded.Global.IdleEcoMaxFps);
-            Assert.Equal(0.4, loaded.Global.IdleEcoBrightnessCap, 6);
-            Assert.Equal(0.6, loaded.Global.IdleEcoSpeedScale, 6);
+            Assert.Equal(22, loaded.Global.IdleEcoMaxFps);
+            Assert.Equal(0.55, loaded.Global.IdleEcoBrightnessCap, 6);
+            Assert.Equal(0.8, loaded.Global.IdleEcoSpeedScale, 6);
+            Assert.Equal(0.6, loaded.Global.GlobalSpeedScale, 6);
+            Assert.Equal(20, loaded.Global.DcMaxFps);
+            Assert.Equal(0.4, loaded.Global.DcBrightnessCap, 6);
+            Assert.Equal(0.6, loaded.Global.DcSpeedScale, 6);
+            Assert.Equal(2.0, loaded.Global.SyncCanvasAspect, 6);
             Assert.Equal("GDI", loaded.Global.ScreenBackendPref);
             Assert.Equal("warn", loaded.Global.LogLevel);
             var device = loaded.Devices["hid:FAKE:1"];
@@ -148,26 +171,142 @@ public class ContractV22Tests
             Assert.False(device.Enabled);
             Assert.Equal("canvas", device.SyncMode);
             Assert.Equal(3, device.ZIndex);
+            Assert.Equal(DeviceControlSource.Firmware, device.ControlSource);
+            Assert.Equal(30, device.TargetFps);
+            Assert.Equal(DeviceIdleBehavior.Eco, device.IdleOverride!.Behavior);
+            Assert.Equal(12, device.IdleOverride.IdleEcoMaxFps);
+            Assert.Equal(0.4, device.IdleOverride.IdleEcoBrightnessCap!.Value, 6);
+            Assert.Equal(0.6, device.IdleOverride.IdleEcoSpeedScale!.Value, 6);
 
             string legacy = Path.Combine(dir, "legacy.json");
-            File.WriteAllText(legacy, "{\"version\":2,\"global\":{\"targetFps\":30},\"devices\":{\"k\":{\"layoutId\":\"generic-ansi-104\"}}}");
+            File.WriteAllText(legacy, "{\"version\":2,\"global\":{\"targetFps\":30,\"syncCanvasAspect\":2.0},\"devices\":{\"k\":{\"layoutId\":\"generic-ansi-104\"}}}");
             var old = HotkeyConfigJson.ReadStateDocument(legacy);
+            Assert.Equal(AppLifecycle.Active, old.Global.Lifecycle);
             Assert.Equal(100, old.Global.MasterBrightness);
             Assert.Equal(2, old.Global.IdleFadeSeconds);
             Assert.Equal("off", old.Global.IdleAction);
-            Assert.Equal(12, old.Global.IdleEcoMaxFps);
-            Assert.Equal(0.35, old.Global.IdleEcoBrightnessCap, 6);
-            Assert.Equal(0.5, old.Global.IdleEcoSpeedScale, 6);
             Assert.Equal("Auto", old.Global.ScreenBackendPref);
             Assert.Equal("info", old.Global.LogLevel);
             Assert.Equal(2, old.Global.WakeFadeSeconds);
-            Assert.Equal(16.0 / 9.0, old.Global.SyncCanvasAspect, 6);
+            Assert.Equal(12, old.Global.IdleEcoMaxFps);
+            Assert.Equal(0.35, old.Global.IdleEcoBrightnessCap, 6);
+            Assert.Equal(0.5, old.Global.IdleEcoSpeedScale, 6);
+            Assert.Equal(1.0, old.Global.GlobalSpeedScale, 6);
+            Assert.Equal(12, old.Global.DcMaxFps);
+            Assert.Equal(0.5, old.Global.DcBrightnessCap, 6);
+            Assert.Equal(0.7, old.Global.DcSpeedScale, 6);
+            Assert.Equal(2.0, old.Global.SyncCanvasAspect, 6);
             Assert.Null(old.Global.PrimaryDeviceKey);
             var oldDevice = old.Devices["k"];
             Assert.Null(oldDevice.Alias);
             Assert.True(oldDevice.Enabled);
             Assert.Equal(0, oldDevice.ZIndex);
             Assert.Equal("independent", oldDevice.SyncMode);
+            Assert.Equal(DeviceControlSource.Software, oldDevice.ControlSource);
+            Assert.Equal(30, oldDevice.TargetFps);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocument_LegacyRunModeMigratesToLifecycleAndDeviceControlSource()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v22-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string firmwarePath = Path.Combine(dir, "firmware.json");
+            File.WriteAllText(firmwarePath,
+                "{\"version\":2,\"global\":{\"runMode\":\"FirmwareNative\",\"targetFps\":24},\"devices\":{\"k\":{\"layoutId\":\"generic-ansi-104\"}}}");
+            var firmware = HotkeyConfigJson.ReadStateDocument(firmwarePath, deviceKinds: new Dictionary<string, LegacyDeviceKind> { ["k"] = LegacyDeviceKind.Firmware });
+            Assert.Equal(AppLifecycle.Active, firmware.Global.Lifecycle);
+            Assert.Equal(DeviceControlSource.Firmware, firmware.Devices["k"].ControlSource);
+            Assert.Equal(24, firmware.Devices["k"].TargetFps);
+
+            string idlePath = Path.Combine(dir, "idle.json");
+            File.WriteAllText(idlePath,
+                "{\"version\":2,\"global\":{\"runMode\":\"Idle\"},\"devices\":{\"k\":{\"layoutId\":\"generic-ansi-104\"}}}");
+            var idle = HotkeyConfigJson.ReadStateDocument(idlePath);
+            Assert.Equal(AppLifecycle.Idle, idle.Global.Lifecycle);
+            Assert.Equal(DeviceControlSource.Software, idle.Devices["k"].ControlSource);
+            Assert.Equal(15, idle.Devices["k"].TargetFps);
+
+            string rewritten = HotkeyConfigJson.SerializeStateDocument(firmware, HotkeyConfig.CreateDefault());
+            using var parsed = JsonDocument.Parse(rewritten);
+            var global = parsed.RootElement.GetProperty("global");
+            Assert.Equal("Active", global.GetProperty("lifecycle").GetString());
+            Assert.False(global.TryGetProperty("runMode", out _));
+            var device = parsed.RootElement.GetProperty("devices").GetProperty("k");
+            Assert.Equal("Firmware", device.GetProperty("controlSource").GetString());
+            Assert.Equal(24, device.GetProperty("targetFps").GetInt32());
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocument_LegacyFirmwareNative_MigratesMixedDevicesByKind()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v22-mixed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "mixed.json");
+            File.WriteAllText(path,
+                "{\"version\":2,\"global\":{\"runMode\":\"FirmwareNative\"},\"devices\":{\"fw\":{\"layoutId\":\"a\"},\"aux\":{\"layoutId\":\"b\"},\"sw\":{\"layoutId\":\"c\"}}}");
+            var kinds = new Dictionary<string, LegacyDeviceKind>
+            {
+                ["fw"] = LegacyDeviceKind.Firmware,
+                ["aux"] = LegacyDeviceKind.Native,
+                ["sw"] = LegacyDeviceKind.Software,
+            };
+            var doc = HotkeyConfigJson.ReadStateDocument(path, deviceKinds: kinds);
+            Assert.Equal(AppLifecycle.Active, doc.Global.Lifecycle);
+            Assert.Equal(DeviceControlSource.Firmware, doc.Devices["fw"].ControlSource);
+            Assert.Equal(DeviceControlSource.Native, doc.Devices["aux"].ControlSource);
+            Assert.Equal(DeviceControlSource.Software, doc.Devices["sw"].ControlSource);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void StateDocument_LegacyIdleBehaviorMigratesToNeverOrBlackout()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-v22-idle-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string path = Path.Combine(dir, "idle-legacy.json");
+            File.WriteAllText(path,
+                "{\"version\":2,\"global\":{\"lifecycle\":\"Active\",\"idleBehavior\":\"HandBack\"},"
+                + "\"devices\":{"
+                + "\"a\":{\"layoutId\":\"generic-ansi-104\",\"idleOverride\":{\"timeoutSeconds\":30,\"behavior\":\"None\"}},"
+                + "\"b\":{\"layoutId\":\"generic-ansi-104\",\"idleOverride\":{\"timeoutSeconds\":45,\"behavior\":\"HandBack\",\"idleFadeSeconds\":1,\"wakeFadeSeconds\":3}},"
+                + "\"c\":{\"layoutId\":\"generic-ansi-104\",\"idleOverride\":{\"timeoutSeconds\":20,\"behavior\":\"Eco\"}}}}");
+            var doc = HotkeyConfigJson.ReadStateDocument(path);
+            var a = doc.Devices["a"].IdleOverride!;
+            Assert.Equal(0, a.TimeoutSeconds);
+            Assert.Equal(DeviceIdleBehavior.Blackout, a.Behavior);
+            var b = doc.Devices["b"].IdleOverride!;
+            Assert.Equal(45, b.TimeoutSeconds);
+            Assert.Equal(DeviceIdleBehavior.Blackout, b.Behavior);
+            Assert.Equal(1, b.IdleFadeSeconds);
+            Assert.Equal(3, b.WakeFadeSeconds);
+            var c = doc.Devices["c"].IdleOverride!;
+            Assert.Equal(20, c.TimeoutSeconds);
+            Assert.Equal(DeviceIdleBehavior.Eco, c.Behavior);
+
+            string json = HotkeyConfigJson.SerializeStateDocument(doc, HotkeyConfig.CreateDefault());
+            using var parsed = JsonDocument.Parse(json);
+            Assert.False(parsed.RootElement.GetProperty("global").TryGetProperty("idleBehavior", out _));
         }
         finally
         {
@@ -184,7 +323,7 @@ public class ContractV22Tests
         var b = new FakeLightingDevice(key: "hid:FAKE:1002:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, PrimaryDeviceKey = a.Key.Value, WakeFadeSeconds = 0 },
+            Global = new GlobalLightingState { PrimaryDeviceKey = a.Key.Value, WakeFadeSeconds = 0 },
         };
         doc.Devices[a.Key.Value] = DeviceState(layoutA, StaticLayer("#ff0000", mask: [0], keyColors: new Dictionary<int, string> { [0] = "#00ff00" }));
         doc.Devices[b.Key.Value] = DeviceState(layoutB, StaticLayer("#0000ff"));
@@ -228,7 +367,7 @@ public class ContractV22Tests
         var dev = new FakeLightingDevice(key: "hid:FAKE:2001:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, MasterBrightness = 50, WakeFadeSeconds = 0 },
+            Global = new GlobalLightingState { MasterBrightness = 50, WakeFadeSeconds = 0 },
         };
         doc.Devices[dev.Key.Value] = DeviceState(layout, StaticLayer("#ff0000"));
 

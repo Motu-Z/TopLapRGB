@@ -37,9 +37,9 @@ public class IdleEcoTests
             IdleFadeSeconds = 2,
             WakeFadeSeconds = 2,
             IdleAction = "eco",
-            IdleEcoMaxFps = 10,
-            IdleEcoBrightnessCap = 0.35,
-            IdleEcoSpeedScale = 0.5,
+            IdleEcoMaxFps = 20,
+            IdleEcoBrightnessCap = 0.6,
+            IdleEcoSpeedScale = 0.25,
             Layers = [StaticLayer("#ff0000")],
         };
         var harness = RenderHarness.Create(state);
@@ -49,20 +49,20 @@ public class IdleEcoTests
 
         Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2), 6);
         harness.FrameAt(0.5);
-        Assert.Equal(10, harness.Engine.EffectiveFpsAt(1.5));
+        Assert.Equal(20, harness.Engine.EffectiveFpsAt(1.5));
         Assert.Equal(0.5, harness.Engine.WorldTime, 6);
-        int midDim = new LinearRgba(0.8375f, 0f, 0f, 1f).ToOpaqueSrgb().R;
+        int midDim = new LinearRgba(0.9f, 0f, 0f, 1f).ToOpaqueSrgb().R;
         Assert.Equal(midDim, harness.FrameAt(1.5)[0].R);
-        Assert.Equal(10, harness.Engine.EffectiveFpsAt(3.0));
+        Assert.Equal(20, harness.Engine.EffectiveFpsAt(3.0));
         var dim = harness.FrameAt(3.0)[0];
-        Assert.Equal(new LinearRgba(0.35f, 0f, 0f, 1f).ToOpaqueSrgb().R, dim.R);
+        Assert.Equal(new LinearRgba(0.6f, 0f, 0f, 1f).ToOpaqueSrgb().R, dim.R);
         Assert.True(dim.R > 0 && dim.R < midDim);
-        Assert.Equal(1.75, harness.Engine.WorldTime, 6);
+        Assert.Equal(1.125, harness.Engine.WorldTime, 6);
 
         harness.Engine.NotifyUserActivity(3.1);
         Assert.Equal(60, harness.Engine.EffectiveFpsAt(3.2));
         Assert.Equal(dim.R, harness.FrameAt(3.1)[0].R);
-        int mid = new LinearRgba(0.5125f, 0f, 0f, 1f).ToOpaqueSrgb().R;
+        int mid = new LinearRgba(0.7f, 0f, 0f, 1f).ToOpaqueSrgb().R;
         Assert.Equal(mid, harness.FrameAt(3.6)[0].R);
         Assert.True(mid > dim.R && mid < 255);
     }
@@ -76,7 +76,6 @@ public class IdleEcoTests
             IdleTimeoutSeconds = 1,
             IdleFadeSeconds = 0,
             IdleAction = "eco",
-            IdleEcoBrightnessCap = 0.35,
             WakeFadeSeconds = 0,
             Layers = [StaticLayer("#ff0000")],
         };
@@ -96,13 +95,9 @@ public class IdleEcoTests
         {
             Global = new GlobalLightingState
             {
-                TargetFps = 60,
                 IdleTimeoutSeconds = 1,
                 IdleFadeSeconds = 0,
                 IdleAction = "eco",
-                IdleEcoMaxFps = 10,
-                IdleEcoBrightnessCap = 0.35,
-                IdleEcoSpeedScale = 0.5,
                 WakeFadeSeconds = 0,
             },
         };
@@ -113,6 +108,7 @@ public class IdleEcoTests
             CoordRect = new CoordRect(),
             Brightness = 1,
             Enabled = true,
+            TargetFps = 60,
             Layers = [StaticLayer("#ff0000")],
         };
 

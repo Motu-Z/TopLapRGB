@@ -78,13 +78,13 @@ public class WakeFadeTests
         {
             Global = new GlobalLightingState
             {
-                TargetFps = 60,
                 IdleTimeoutSeconds = 1,
                 IdleFadeSeconds = 0,
                 WakeFadeSeconds = 1,
             },
         };
         doc.Devices[dev.Key.Value] = DeviceState(layout, StaticLayer("#ff0000"));
+        doc.Devices[dev.Key.Value].TargetFps = 60;
 
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
@@ -119,9 +119,10 @@ public class WakeFadeTests
         var dev = new FakeLightingDevice(key: "hid:FAKE:9002:0:0");
         var doc = new LightingStateDocument
         {
-            Global = new GlobalLightingState { TargetFps = 60, WakeFadeSeconds = 1 },
+            Global = new GlobalLightingState { WakeFadeSeconds = 1 },
         };
         doc.Devices[dev.Key.Value] = DeviceState(layout, StaticLayer("#00ff00"));
+        doc.Devices[dev.Key.Value].TargetFps = 60;
 
         await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
         {
@@ -133,12 +134,12 @@ public class WakeFadeTests
         Assert.True(await WaitUntil(() => dev.LastSubmittedFrame is { Length: 1 } f && f[0].G > 0.95f));
 
         var global = runtime.GetGlobalStateSnapshot();
-        global.RunMode = RunMode.Idle;
+        global.Lifecycle = AppLifecycle.Idle;
         runtime.ApplyGlobalState(global);
         Assert.True(await WaitUntil(() => dev.LastSubmittedFrame is { Length: 1 } f && f[0].G == 0f));
 
         global = runtime.GetGlobalStateSnapshot();
-        global.RunMode = RunMode.ActiveSoftware;
+        global.Lifecycle = AppLifecycle.Active;
         runtime.ApplyGlobalState(global);
         Assert.True(await WaitUntil(() => dev.LastSubmittedFrame is { Length: 1 } f && f[0].G > 0.03f && f[0].G < 0.95f, 1500), "mode switch should ramp in");
         Assert.True(await WaitUntil(() => dev.LastSubmittedFrame is { Length: 1 } f && f[0].G > 0.95f));

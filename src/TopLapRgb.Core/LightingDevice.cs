@@ -53,7 +53,8 @@ public sealed record DeviceCapabilities(
     string[]? SupportedEffects = null,
     Dictionary<string, EffectParamSupport>? EffectParams = null,
     int? BrightnessSteps = null,
-    Dictionary<string, string>? NativeEffects = null)
+    Dictionary<string, string>? NativeEffects = null,
+    int? MaxFps = null)
 {
     public static DeviceCapabilities PerKey { get; } = new(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsMask: true);
     public static DeviceCapabilities FourZone { get; } = new(HwCapability.FourZone, 4, DeviceFormFactor.Keyboard, SupportsMask: true);

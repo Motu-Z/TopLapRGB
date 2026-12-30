@@ -221,7 +221,17 @@ internal static class Program
             .Select(o => o.Device.Key.Value)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => AppLog.Info("[状态] " + msg), deviceKeys);
+        var deviceKinds = new Dictionary<string, LegacyDeviceKind>(StringComparer.Ordinal);
+        foreach (var o in opened)
+        {
+            var dev = o.Device;
+            bool native = dev is INativeEffectDevice || dev.Capabilities.NativeEffects is { Count: > 0 };
+            bool firmware = !native && dev.Firmware is { } fw && fw.State.Supported;
+            deviceKinds[dev.Key.Value] = native ? LegacyDeviceKind.Native
+                : firmware ? LegacyDeviceKind.Firmware
+                : LegacyDeviceKind.Software;
+        }
+        var document = HotkeyConfigJson.ReadStateDocument(statePath, msg => AppLog.Info("[状态] " + msg), deviceKeys, deviceKinds);
         var hotkeys = HotkeyConfigJson.ReadFromStateFile(statePath, msg => AppLog.Info("[热键] " + msg));
         AppLog.SetLevel(document.Global.LogLevel);
 

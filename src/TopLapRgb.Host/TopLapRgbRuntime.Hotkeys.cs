@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using TopLapRgb.Core;
 using TopLapRgb.Platform.Windows;
 
@@ -6,66 +5,7 @@ namespace TopLapRgb.Host;
 
 public sealed partial class TopLapRgbRuntime
 {
-    private void EnqueueStatePersist(LightingStateDocument state)
-    {
-        var channel = _statePersist;
-        if (channel != null) channel.Writer.TryWrite(state);
-    }
-
-    private async Task PersistStateLoopAsync(ChannelReader<LightingStateDocument> reader,
-        Func<LightingStateDocument, CancellationToken, Task> persist, CancellationToken token)
-    {
-        try
-        {
-            while (await reader.WaitToReadAsync(token).ConfigureAwait(false))
-            {
-                if (!reader.TryRead(out var state)) continue;
-                while (reader.TryRead(out var newer)) state = newer;
-                try
-                {
-                    await persist(state, token).ConfigureAwait(false);
-                    Report(LogSeverity.Debug, "状态已落盘");
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    Report("状态落盘失败：" + ex.GetType().Name + " " + ex.Message);
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            Report("状态落盘任务异常：" + ex.GetType().Name + " " + ex.Message);
-        }
-    }
-
-    private async Task DrainStatePersistAsync()
-    {
-        var task = _statePersistTask;
-        if (task == null) return;
-        _statePersist!.Writer.TryComplete();
-        try
-        {
-            await task.WaitAsync(TimeSpan.FromMilliseconds(StatePersistShutdownTimeoutMs)).ConfigureAwait(false);
-        }
-        catch (TimeoutException)
-        {
-            _persistCts?.Cancel();
-            Report("状态落盘关闭超时，已取消等待");
-            return;
-        }
-        catch (Exception ex)
-        {
-            Report("状态落盘任务异常：" + ex.GetType().Name + " " + ex.Message);
-        }
-        if (task.IsCompleted) _persistCts?.Dispose();
-    }
+    private void EnqueueStatePersist(LightingStateDocument state) => _statePersist?.Enqueue(state);
 
     private void StartHotkeys()
     {
@@ -243,7 +183,7 @@ public sealed partial class TopLapRgbRuntime
         }
         int currentPercent = 0;
         int nextPercent = 0;
-        (LightingStateDocument Changed, bool ModeChanged, RunMode Mode)? result = null;
+        (LightingStateDocument Changed, bool HardwareChanged, AppLifecycle Lifecycle)? result = null;
         lock (_gate)
         {
             if (_stopping) return;
@@ -259,16 +199,17 @@ public sealed partial class TopLapRgbRuntime
     private void HandleAcpiRestoreKey(int code, HotkeyAction action)
     {
         string message = "";
-        (LightingStateDocument Changed, bool ModeChanged, RunMode Mode)? result = null;
+        (LightingStateDocument Changed, bool HardwareChanged, AppLifecycle Lifecycle)? result = null;
         lock (_gate)
         {
             if (_stopping) return;
-            var previous = _document.Global.RunMode;
+            var previous = _document.Global.Lifecycle;
             string from = "";
             string to = "";
             result = ApplyHotkeyDocumentLocked(doc =>
             {
-                doc.Global.RunMode = RunMode.ActiveSoftware;
+                doc.Global.Lifecycle = AppLifecycle.Active;
+                RestoreFirmwareSourcesToSoftware(doc);
                 if (action == HotkeyAction.RestoreAndNextEffect)
                 {
                     var first = FirstVisibleLayer(doc);
@@ -283,12 +224,12 @@ public sealed partial class TopLapRgbRuntime
             if (action == HotkeyAction.RestoreAndNextEffect)
             {
                 message = from.Length > 0
-                    ? $"ACPI 热键 {code}：restoreAndNextEffect {previous}→ActiveSoftware，灯效 {from}→{to}"
-                    : $"ACPI 热键 {code}：restoreAndNextEffect {previous}→ActiveSoftware，无可见图层跳过灯效切换";
+                    ? $"ACPI 热键 {code}：restoreAndNextEffect {previous}→Active，灯效 {from}→{to}"
+                    : $"ACPI 热键 {code}：restoreAndNextEffect {previous}→Active，无可见图层跳过灯效切换";
             }
             else
             {
-                message = $"ACPI 热键 {code}：restoreSoftware {previous}→ActiveSoftware";
+                message = $"ACPI 热键 {code}：restoreSoftware {previous}→Active";
             }
         }
         if (result == null)
@@ -300,6 +241,13 @@ public sealed partial class TopLapRgbRuntime
         CompleteAcpiHotkey(message);
     }
 
+    private static void RestoreFirmwareSourcesToSoftware(LightingStateDocument doc)
+    {
+        foreach (var state in doc.Devices.Values)
+            if (state.ControlSource == DeviceControlSource.Firmware)
+                state.ControlSource = DeviceControlSource.Software;
+    }
+
     private void CompleteAcpiHotkey(string message)
     {
         List<string>? reports = null;
@@ -308,7 +256,7 @@ public sealed partial class TopLapRgbRuntime
         {
             lock (slot.HwGate)
             {
-                if (_hardwareOutputEnabled && slot.Device != null && slot.Device.SoftwareStreaming
+                if (slot.SoftwareOutputDesired && slot.Device != null && slot.Device.SoftwareStreaming
                     && !_hardwareSuspended && !slot.Faulted)
                 {
                     BumpOutputEpochLocked(slot);
@@ -351,11 +299,11 @@ public sealed partial class TopLapRgbRuntime
                 return;
         }
         string message = "";
-        (LightingStateDocument Changed, bool ModeChanged, RunMode Mode)? result = null;
+        (LightingStateDocument Changed, bool HardwareChanged, AppLifecycle Lifecycle)? result = null;
         lock (_gate)
         {
             if (_stopping) return;
-            var previousMode = _document.Global.RunMode;
+            var previousLifecycle = _document.Global.Lifecycle;
             if (action == HotkeyAction.NextEffect)
             {
                 bool any = _slots.Any(s => s.State.Layers.Any(l => l.Visible));
@@ -381,16 +329,17 @@ public sealed partial class TopLapRgbRuntime
             }
             else if (action == HotkeyAction.ToggleLighting)
             {
-                var target = previousMode == RunMode.ActiveSoftware ? RunMode.Idle : RunMode.ActiveSoftware;
-                result = ApplyHotkeyDocumentLocked(doc => doc.Global.RunMode = target);
-                message = $"全局热键：灯效开关 {previousMode}→{target}";
+                var target = previousLifecycle == AppLifecycle.Active ? AppLifecycle.Idle : AppLifecycle.Active;
+                result = ApplyHotkeyDocumentLocked(doc => doc.Global.Lifecycle = target);
+                message = $"全局热键：灯效开关 {previousLifecycle}→{target}";
             }
             else
             {
                 string from = "", to = "";
                 result = ApplyHotkeyDocumentLocked(doc =>
                 {
-                    doc.Global.RunMode = RunMode.ActiveSoftware;
+                    doc.Global.Lifecycle = AppLifecycle.Active;
+                    RestoreFirmwareSourcesToSoftware(doc);
                     if (action == HotkeyAction.RestoreAndNextEffect)
                     {
                         var first = FirstVisibleLayer(doc);
@@ -405,12 +354,12 @@ public sealed partial class TopLapRgbRuntime
                 if (action == HotkeyAction.RestoreAndNextEffect)
                 {
                     message = from.Length > 0
-                        ? $"全局热键：restoreAndNextEffect {previousMode}→ActiveSoftware，灯效 {from}→{to}"
-                        : $"全局热键：restoreAndNextEffect {previousMode}→ActiveSoftware，无可见图层跳过灯效切换";
+                        ? $"全局热键：restoreAndNextEffect {previousLifecycle}→Active，灯效 {from}→{to}"
+                        : $"全局热键：restoreAndNextEffect {previousLifecycle}→Active，无可见图层跳过灯效切换";
                 }
                 else
                 {
-                    message = $"全局热键：restoreSoftware {previousMode}→ActiveSoftware";
+                    message = $"全局热键：restoreSoftware {previousLifecycle}→Active";
                 }
             }
         }
@@ -462,34 +411,41 @@ public sealed partial class TopLapRgbRuntime
         return effects[(index + 1) % effects.Count].Id;
     }
 
-    private (LightingStateDocument Changed, bool ModeChanged, RunMode Mode)? ApplyHotkeyDocumentLocked(Action<LightingStateDocument> mutate)
+    private (LightingStateDocument Changed, bool HardwareChanged, AppLifecycle Lifecycle)? ApplyHotkeyDocumentLocked(Action<LightingStateDocument> mutate)
     {
         if (_stopping) return null;
         var next = CloneDocumentLocked();
         mutate(next);
         NormalizeDocumentInPlace(next);
         next.Global.LastUsedPort = _document.Global.LastUsedPort;
-        bool modeChanged = next.Global.RunMode != _document.Global.RunMode;
-        bool enteringSoftware = _document.Global.RunMode != RunMode.ActiveSoftware && next.Global.RunMode == RunMode.ActiveSoftware;
-        bool wasIdle = _idleActive;
+        bool lifecycleChanged = next.Global.Lifecycle != _document.Global.Lifecycle;
+        bool sourceChanged = false;
+        foreach (var slot in _slots)
+        {
+            if (next.Devices.TryGetValue(slot.Key, out var state) && state != null && state.ControlSource != slot.State.ControlSource)
+            {
+                sourceChanged = true;
+                break;
+            }
+        }
+        bool enteringActive = _document.Global.Lifecycle != AppLifecycle.Active && next.Global.Lifecycle == AppLifecycle.Active;
+        bool wasIdle = _slots.Any(s => s.IdleActive);
         bool inputDisabled = _document.Global.UseGlobalInput && !next.Global.UseGlobalInput;
         _document = next;
-        _runModeSnapshot = next.Global.RunMode == RunMode.ActiveSoftware;
-        _hardwareOutputEnabled = HardwareOutputEnabled(next.Global.RunMode, next.Global.IdleBehavior);
+        _runModeSnapshot = next.Global.Lifecycle == AppLifecycle.Active;
         _useGlobalInputSnapshot = next.Global.UseGlobalInput;
-        _idleActive = false;
-        _idleSettled = false;
+        ResetAutoIdleLocked();
         RebindAndApplyEnginesLocked();
         if (inputDisabled)
             foreach (var s in _slots) s.Engine.ReleaseAll();
         foreach (var s in _slots) s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
-        BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware);
-        return (CloneDocumentLocked(), modeChanged, next.Global.RunMode);
+        BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringActive);
+        return (CloneDocumentLocked(), lifecycleChanged || sourceChanged, next.Global.Lifecycle);
     }
 
-    private void FinishHotkeyChange((LightingStateDocument Changed, bool ModeChanged, RunMode Mode) result, string dirtyReason)
+    private void FinishHotkeyChange((LightingStateDocument Changed, bool HardwareChanged, AppLifecycle Lifecycle) result, string dirtyReason)
     {
-        if (result.ModeChanged) ApplyHardwareMode(result.Mode);
+        if (result.HardwareChanged) ApplyHardwareModes();
         SyncNativeDevices();
         SyncSignalSources();
         RequestFrameNow();
@@ -513,10 +469,10 @@ public sealed partial class TopLapRgbRuntime
 
     private static void NormalizeDocumentInPlace(LightingStateDocument doc)
     {
-        NormalizeGlobal(doc.Global ??= new GlobalLightingState());
+        LightingStateNormalizer.NormalizeGlobal(doc.Global ??= new GlobalLightingState());
         if (doc.Devices == null) doc.Devices = new Dictionary<string, DeviceLightingState>(StringComparer.Ordinal);
         foreach (var state in doc.Devices.Values)
-            if (state != null) NormalizeDevice(state);
+            if (state != null) LightingStateNormalizer.NormalizeDevice(state);
     }
 
     private static GlobalLightingState CloneGlobal(GlobalLightingState g) => HotkeyConfigJson.CloneGlobal(g);
@@ -527,7 +483,6 @@ public sealed partial class TopLapRgbRuntime
     {
         HwCap = s.HwCap,
         RunMode = s.RunMode,
-        IdleBehavior = s.IdleBehavior,
         PowerEnv = s.PowerEnv,
         Brightness = s.Brightness,
         TargetFps = s.TargetFps,
@@ -563,7 +518,6 @@ public sealed partial class TopLapRgbRuntime
 
     private static void NormalizeState(LightingState state)
     {
-        state.IdleBehavior = state.IdleBehavior is IdleBehavior.Blackout or IdleBehavior.HandBack ? state.IdleBehavior : IdleBehavior.Blackout;
         state.Brightness = Math.Clamp(state.Brightness, 0, 1);
         state.TargetFps = Math.Clamp(state.TargetFps <= 0 ? 15 : state.TargetFps, 1, 60);
         state.GlobalSpeedScale = Math.Clamp(state.GlobalSpeedScale, 0.1, 2.0);
@@ -571,14 +525,14 @@ public sealed partial class TopLapRgbRuntime
         state.IdleFadeSeconds = Math.Clamp(state.IdleFadeSeconds, 0, 60);
         state.WakeFadeSeconds = Math.Clamp(state.WakeFadeSeconds, 0, 60);
         state.IdleAction = LightingOptions.NormalizeIdleAction(state.IdleAction);
-        state.IdleEcoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 12 : state.IdleEcoMaxFps, 1, 30);
-        state.IdleEcoBrightnessCap = Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0);
-        state.IdleEcoSpeedScale = Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5);
-        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 12 : state.DcMaxFps, 1, 30);
-        state.DcBrightnessCap = Math.Clamp(state.DcBrightnessCap, 0, 1);
-        state.DcSpeedScale = Math.Clamp(state.DcSpeedScale, 0.1, 2.0);
-        state.PreferredPort = IsValidPort(state.PreferredPort) ? state.PreferredPort : 0;
-        state.LastUsedPort = IsValidPort(state.LastUsedPort) ? state.LastUsedPort : 0;
+        state.IdleEcoMaxFps = Math.Clamp(state.IdleEcoMaxFps <= 0 ? 8 : state.IdleEcoMaxFps, 1, 30);
+        state.IdleEcoBrightnessCap = double.IsFinite(state.IdleEcoBrightnessCap) ? Math.Clamp(state.IdleEcoBrightnessCap, 0.05, 1.0) : 0.30;
+        state.IdleEcoSpeedScale = double.IsFinite(state.IdleEcoSpeedScale) ? Math.Clamp(state.IdleEcoSpeedScale, 0.2, 1.5) : 0.8;
+        state.DcMaxFps = Math.Clamp(state.DcMaxFps <= 0 ? 8 : state.DcMaxFps, 1, 30);
+        state.DcBrightnessCap = double.IsFinite(state.DcBrightnessCap) ? Math.Clamp(state.DcBrightnessCap, 0, 1) : 0.30;
+        state.DcSpeedScale = double.IsFinite(state.DcSpeedScale) ? Math.Clamp(state.DcSpeedScale, 0.1, 2.0) : 0.8;
+        state.PreferredPort = LightingStateNormalizer.IsValidPort(state.PreferredPort) ? state.PreferredPort : 0;
+        state.LastUsedPort = LightingStateNormalizer.IsValidPort(state.LastUsedPort) ? state.LastUsedPort : 0;
         state.Layers ??= new List<LayerState>();
         state.Layers.RemoveAll(l => l == null);
     }

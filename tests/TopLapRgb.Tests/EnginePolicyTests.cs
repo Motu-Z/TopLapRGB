@@ -147,13 +147,16 @@ public class EnginePolicyTests
         harness.FrameAt(1.0);
         Assert.Equal(1.0, harness.Engine.WorldTime, 6);
 
-        state.GlobalSpeedScale = 0.5;
+        state.PowerEnv = PowerEnv.DC;
+        state.DcPolicy = DcPolicy.PowerSave;
         harness.Engine.ApplyState(state);
         harness.FrameAt(1.1);
-        Assert.Equal(1.05, harness.Engine.WorldTime, 6);
+        Assert.Equal(1.07, harness.Engine.WorldTime, 6);
 
-        var reference = RenderHarness.Create(State(WaveEffect.EffectId, ("speed", "0.45"))).FrameAt(1.05);
-        Assert.Equal(reference, harness.FrameAt(1.1));
+        state.PowerEnv = PowerEnv.AC;
+        harness.Engine.ApplyState(state);
+        harness.FrameAt(1.2);
+        Assert.Equal(1.17, harness.Engine.WorldTime, 6);
     }
 
     [Fact]

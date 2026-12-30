@@ -5,6 +5,24 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Host;
 
 internal sealed class CamelCaseParamKindConverter() : JsonStringEnumConverter<ParamKind>(JsonNamingPolicy.CamelCase);
+
+/// <summary>超时行为仅保留熄灯/省电；旧状态里的 HandBack/None 一律按熄灯读取。</summary>
+internal sealed class DeviceIdleBehaviorConverter : JsonConverter<DeviceIdleBehavior>
+{
+    public override DeviceIdleBehavior Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+            return string.Equals(reader.GetString(), nameof(DeviceIdleBehavior.Eco), StringComparison.OrdinalIgnoreCase)
+                ? DeviceIdleBehavior.Eco
+                : DeviceIdleBehavior.Blackout;
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int value) && value == (int)DeviceIdleBehavior.Eco)
+            return DeviceIdleBehavior.Eco;
+        throw new JsonException("Invalid DeviceIdleBehavior value.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, DeviceIdleBehavior value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value == DeviceIdleBehavior.Eco ? nameof(DeviceIdleBehavior.Eco) : nameof(DeviceIdleBehavior.Blackout));
+}
 internal sealed class CamelCaseHotkeyActionConverter() : JsonStringEnumConverter<HotkeyAction>(JsonNamingPolicy.CamelCase);
 
 internal sealed record VersionPayload(string Version);
@@ -90,8 +108,10 @@ internal sealed record CalibrationEventPayload(
     Converters =
     [
         typeof(JsonStringEnumConverter<HwCapability>),
+        typeof(JsonStringEnumConverter<AppLifecycle>),
+        typeof(JsonStringEnumConverter<DeviceControlSource>),
         typeof(JsonStringEnumConverter<RunMode>),
-        typeof(JsonStringEnumConverter<IdleBehavior>),
+        typeof(DeviceIdleBehaviorConverter),
         typeof(JsonStringEnumConverter<PowerEnv>),
         typeof(JsonStringEnumConverter<DcPolicy>),
         typeof(JsonStringEnumConverter<FirmwareColorBehavior>),
@@ -102,6 +122,8 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(LightingState))]
 [JsonSerializable(typeof(GlobalLightingState))]
 [JsonSerializable(typeof(DeviceLightingState))]
+[JsonSerializable(typeof(DeviceIdleOverride))]
+[JsonSerializable(typeof(DeviceIdleBehavior))]
 [JsonSerializable(typeof(LightingStateDocument))]
 [JsonSerializable(typeof(Dictionary<string, DeviceLightingState>))]
 [JsonSerializable(typeof(CoordRect))]

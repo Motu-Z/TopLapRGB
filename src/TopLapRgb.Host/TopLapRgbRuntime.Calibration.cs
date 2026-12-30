@@ -701,21 +701,20 @@ public sealed partial class TopLapRgbRuntime
         DeviceSlot? slot;
         lock (_gate) slot = _calibrationSlot;
         if (slot != null) lock (slot.HwGate) InvalidateSubmittedFrameLocked(slot);
-        RunMode mode;
+        AppLifecycle lifecycle;
         lock (_gate)
         {
-            _idleActive = false;
-            _idleSettled = false;
+            ResetAutoIdleLocked();
             foreach (var s in _slots) s.Engine.NotifyUserActivity(_clock.Elapsed.TotalSeconds);
             _nextFrame = 0;
             _forceFrameAll = true;
             foreach (var s in _slots) s.HasLastFrame = false;
-            mode = _document.Global.RunMode;
-            if (mode == RunMode.ActiveSoftware) BeginWakeFadeAllLocked();
+            lifecycle = _document.Global.Lifecycle;
+            if (lifecycle == AppLifecycle.Active) BeginWakeFadeAllLocked();
         }
         // 校准可能从固件/待机模式启动并直接打开软件流；退出时必须按原运行模式交还或恢复。
-        ApplyHardwareMode(mode);
-        if (mode == RunMode.ActiveSoftware)
+        ApplyHardwareModes();
+        if (lifecycle == AppLifecycle.Active)
             foreach (var s in _slots) WakeDeviceFromIdle(s);
         SyncSignalSources();
         RequestWake();
@@ -765,5 +764,4 @@ public sealed partial class TopLapRgbRuntime
         return LogSeverity.Info;
     }
 
-    private static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
 }

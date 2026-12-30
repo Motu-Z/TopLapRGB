@@ -94,26 +94,76 @@ public sealed class NativeEffectRuntimeTests
         Assert.True(device.SoftwareStreaming);
 
         var global = runtime.GetGlobalStateSnapshot();
-        global.RunMode = RunMode.Idle;
-        global.IdleBehavior = IdleBehavior.Blackout;
+        global.Lifecycle = AppLifecycle.Idle;
         runtime.ApplyGlobalState(global);
         Assert.Equal(2, device.Applied.Count);
         Assert.Equal(NativeEffectRequest.Off, device.Applied[^1]);
+        Assert.Equal(0, device.HandBackCalls);
 
         global = runtime.GetGlobalStateSnapshot();
-        global.RunMode = RunMode.FirmwareNative;
-        runtime.ApplyGlobalState(global);
-        Assert.Equal(2, device.Applied.Count); // FirmwareNative 不下发
-        Assert.Equal(1, device.HandBackCalls);
-        Assert.False(device.SoftwareStreaming);
-
-        global = runtime.GetGlobalStateSnapshot();
-        global.RunMode = RunMode.ActiveSoftware;
+        global.Lifecycle = AppLifecycle.Active;
         runtime.ApplyGlobalState(global);
         Assert.Equal(3, device.Applied.Count);
         Assert.Equal(new NativeEffectRequest("static", "#FFFFFF", 0.5f, 1f, true), device.Applied[^1]);
-        Assert.Equal(2, device.BeginCalls);
+        Assert.Equal(1, device.BeginCalls);
+        Assert.Equal(0, device.HandBackCalls);
 
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_FirmwareKeyboard_KeepsNativeAuxControlled()
+    {
+        var firmware = new FakeFirmwareController
+        {
+            State = new FirmwareState(true, true, true, "fw-3",
+            [
+                new FirmwarePreset("fw-3", "常亮", false, FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4, "Wave"),
+            ]),
+        };
+        var keyboard = new FakeLightingDevice(firmware, key: "hid:FAKE:7001:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard,
+                SupportsFirmwareRead: true, SupportsFirmwarePersist: true, SupportsIdleControl: true),
+        };
+        var logo = new FakeNativeDevice();
+        var keyboardLayout = TestLayouts.WithLeds(4);
+        var doc = new LightingStateDocument
+        {
+            Global = new GlobalLightingState { WakeFadeSeconds = 0, PrimaryDeviceKey = keyboard.Key.Value },
+        };
+        doc.Devices[keyboard.Key.Value] = State(1.0, [Layer("static", "#FF0000", 0.5)]);
+        var linked = State(1.0, [Layer("static", "#FFFFFF", 0.5)]);
+        linked.SyncMode = "linked";
+        doc.Devices[logo.Key.Value] = linked;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = doc,
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = keyboard, Layout = keyboardLayout },
+                new RuntimeDeviceOptions { Device = logo, Layout = LogoLayout() },
+            ],
+        });
+
+        runtime.Start();
+        await WaitUntilAsync(() => keyboard.SoftwareStreaming);
+        Assert.Equal(new NativeEffectRequest("static", "#FF0000", 0.5f, 1f, true), Assert.Single(logo.Applied));
+        Assert.Equal(DeviceControlSource.Native, runtime.GetDeviceState(logo.Key.Value)!.ControlSource);
+
+        var next = runtime.GetDeviceState(keyboard.Key.Value)!;
+        next.ControlSource = DeviceControlSource.Firmware;
+        Assert.True(runtime.ApplyDeviceState(keyboard.Key.Value, next));
+        Assert.False(keyboard.SoftwareStreaming);
+        Assert.Equal(DeviceControlSource.Firmware, runtime.GetDeviceState(keyboard.Key.Value)!.ControlSource);
+        Assert.Equal(DeviceControlSource.Native, runtime.GetDeviceState(logo.Key.Value)!.ControlSource);
+        Assert.True(logo.SoftwareStreaming);
+        Assert.Single(logo.Applied);
+
+        var global = runtime.GetGlobalStateSnapshot();
+        global.MasterBrightness = 40;
+        runtime.ApplyGlobalState(global);
+        Assert.Equal(new NativeEffectRequest("static", "#FF0000", 0.5f, 0.4f, true), logo.Applied[^1]);
         await runtime.StopAsync();
     }
 
