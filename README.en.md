@@ -33,7 +33,6 @@ Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/relea
 ## Documentation
 
 - Compatibility matrix: [`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- Known limitations & roadmap: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)
 - Device adapter guide: [`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
 - Keyboard layout guide: [`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
 - Host integration guide: [`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)

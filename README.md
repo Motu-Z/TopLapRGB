@@ -33,7 +33,6 @@
 ## 文档
 
 - 支持与兼容状态：[`docs/COMPATIBILITY_MATRIX.md`](docs/COMPATIBILITY_MATRIX.md)
-- 已知限制与后续规划：[`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md)
 - 适配新设备：[`docs/DEVICE_ADAPTER_GUIDE.md`](docs/DEVICE_ADAPTER_GUIDE.md)
 - 键盘布局规范：[`docs/LAYOUT_GUIDE.md`](docs/LAYOUT_GUIDE.md)
 - 集成到其他宿主：[`docs/HOST_INTEGRATION_GUIDE.md`](docs/HOST_INTEGRATION_GUIDE.md)

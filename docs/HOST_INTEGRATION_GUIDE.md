@@ -79,7 +79,7 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 宿主需自行持有旧灯效门控，并通过 `server.Runtime.SoftwareOutputChanged`（`Action<bool>`）联动：
 
 - `true`：软件接管生效，停止旧灯效渲染（键盘与附属灯）；
-- `false`：软件交还固件，恢复旧灯效渲染（键盘与附属灯）。
+- `false`：软件交还固件，恢复旧灯效渲染（键盘与辅助灯光）。
 
 该回调在硬件锁内、当前帧提交前同步触发，订阅者只做轻量赋值，不要阻塞或回调服务器。探测握手前应先停掉旧帧流并等待在途写入结束（建议约 150ms）。
 
@@ -94,7 +94,11 @@ var acquired = leases.TryAcquire(new DeviceKey("hid:<VID>:<PID>:<UsagePage>:<Int
 
 ## 6. 稳定接口
 
-当前 `0.x` 阶段保持稳定的是：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；`POST /api/firmware/preset` 在既有 `presetId` / `persist` 之外可选追加 `brightness`（0–100）、`speed`（1–10）、`direction`（0–4）、`colors`（RGB 对象或十六进制字符串，最多 7 项），`FirmwarePreset` 追加的能力字段带默认值、`FirmwareState` 追加 `currentParams`，均向后兼容；接口变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
+当前 `0.x` 阶段保持稳定的是：`TopLapRgbServer` 公开签名与 `TopLapRgbServerOptions` 既有属性、`/api/state`（`GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`）、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/logs/open`（`POST`，返回 `{ ok, directory }` 或控制错误）、`/ws`（含 `?token=` 与同源校验；`0x01` 帧头携带 `devIdx` / `topologyEpoch`，`0x02` 事件含 `devices-changed` / `device-state`）以及 `web/src/lib/types.ts`。
+
+状态契约：`GlobalLightingState` 使用 `lifecycle`（`Active` / `Idle`）表达全局生命周期，保留自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 / 0.30 / 0.8）与 `globalSpeedScale`、`syncCanvasAspect`、电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`（默认 8 / 0.30 / 0.8），移除 `runMode` 与 `targetFps`；`DeviceLightingState` 使用 `controlSource`（`Software` / `Firmware` / `Native`，`Native` 由 `INativeEffectDevice` 决定）与 `targetFps`（1–60，受设备能力 `maxFps` 可选上限钳制）。`DeviceLightingState` 另可带可选 `idleOverride`（`{ timeoutSeconds, behavior, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，`behavior` 为 `Blackout` / `Eco`，`timeoutSeconds: 0` 表示从不，缺省或 `null` 表示跟随全局自动空闲策略，上限 86400；其余字段缺省继承全局）：渐暗 / 唤醒渐亮对省电与熄灯通用；自动空闲按各设备有效策略（覆写优先，否则继承全局）分别判定；全局手动切到 `Idle` 忽略单设备覆写统一熄灯。系统挂起 / 休眠直接熄灯、不交还固件；退出软件时交还键盘固件。旧状态里的 `idleOverride.behavior` 为 `None` 时迁移为超时 0，为 `HandBack` 时迁移为 `Blackout`，全局 `idleBehavior` 字段忽略。旧 v2 文档若 `global` 不含 `lifecycle` 即按旧格式迁移并回写新格式：`runMode == "Idle"` → `lifecycle: "Idle"`，`runMode == "FirmwareNative"` → 按设备实际能力迁移（支持固件的键盘 `Firmware`、原生辅助灯 `Native`、其余 `Software`），`global.targetFps` → 各设备 `targetFps`。`DeviceCapabilities` 末尾追加可选 `maxFps`（默认 `null`，表示上限 60）。
+
+设备能力中的 `effectParams`（`color` 取 `rgb` / `preset` / `none`，及 `speed` / `brightness` / `direction` 支持）与 `brightnessSteps`（亮度档位数，`null` 为连续 0..1）随 Minor 版本加入；可选字段 `nativeEffects`（`INativeEffectDevice` 原厂直控设备的效果 ID → 厂商显示名，非空时前端走独立效果列表与精简参数面板）亦按可选字段追加，既有字段与默认值不变；`POST /api/firmware/preset` 在既有 `presetId` / `persist` 之外可选追加 `brightness`（0–100）、`speed`（1–10）、`direction`（0–4）、`colors`（RGB 对象或十六进制字符串，最多 7 项），`FirmwarePreset` 追加的能力字段带默认值、`FirmwareState` 追加 `currentParams`，均向后兼容。`POST /api/firmware/save` 在既有 `persist` / `deviceKey` 之外可选追加 `keyColors`（按布局 LED 顺序逐键颜色数组，元素为十六进制字符串或 `{r,g,b}` 对象，数量须与设备 LED 数一致），用于把控制台自定义涂色直接写入固件静态帧；省略时沿用当前软件帧快照。接口变更会随 Minor 版本递增，并在 `CHANGELOG.md` 标明。
 
 宿主集成时须在自身依赖清单中登记 TopLapRGB 程序集及其 NuGet 依赖。`TopLapRgb.Host` 基于 `TcpListener` + `WebSocket.CreateFromStream` 实现 HTTP/WebSocket 服务，不再需要声明 `Microsoft.AspNetCore.App` 框架引用。
 

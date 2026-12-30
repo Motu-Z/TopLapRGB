@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 TopLapRGB。开始前可以先看一眼 [`docs/COMPATIBILITY_MATRIX.md`](../docs/COMPATIBILITY_MATRIX.md) 和 [`docs/KNOWN_LIMITATIONS.md`](../docs/KNOWN_LIMITATIONS.md)。
+感谢你参与 TopLapRGB。开始前可以先看一眼 [`docs/COMPATIBILITY_MATRIX.md`](../docs/COMPATIBILITY_MATRIX.md)。
 
 ## 提交与 PR 规范
 

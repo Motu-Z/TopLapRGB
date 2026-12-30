@@ -47,13 +47,14 @@ flowchart TB
 
 先停服务与帧循环，由运行时交还固件；再兜底交还不在运行时内的设备；最后释放设备、租约和信号源。顺序不能反：先交还的话，运行中的帧循环会重新夺回设备。重复调用安全。
 
-电源事件由系统原生通知监听：`Suspend` 暂停输出并交还固件，`Resume` 延迟恢复。
+电源事件由系统原生通知监听：`Suspend` 直接熄灯（不交还固件），`Resume` 延迟恢复。
 
 ## 3. 帧循环
 
-- 单循环每帧取一次音频与屏幕采样，再按设备槽位分发。每设备有独立硬件门和故障退避，按目标帧率调度（默认 15 FPS）。
+- 单循环每帧取一次音频与屏幕采样，再按设备槽位分发。每设备有独立硬件门和故障退避，按各自目标帧率调度（默认 15 FPS，受 `DeviceCapabilities.MaxFps` 可选上限约束）。
+- 状态模型分两层：全局 `AppLifecycle` 只有 `Active` / `Idle`；单设备 `ControlSource` 为 `Software`（逐帧渲染）、`Firmware`（固件原生预设，仅固件能力设备可设）或 `Native`（`INativeEffectDevice` 原生直控）。引擎运行门控由槽位 `ControlSource` 与全局 `Lifecycle` 组合得出：全局手动 `Idle` 时所有可控设备直接熄灯（软件槽位写黑帧、原生直控槽位下发 `Off`），忽略单设备超时覆写；固件槽位与其他设备互不影响；辅助灯即使主键盘切到 `Firmware` 仍按自身状态与原生效果工作（`linked` 时沿用主设备最近一次软件图层配色）。
 - 帧内容没变就跳过写入。状态落盘走单消费者通道异步合并，帧循环不碰磁盘。
-- 空闲超时后渐暗至全黑，再进入空闲行为：`Blackout` 保持软件接管写黑帧，`HandBack` 交还固件；唤醒渐亮。
+- 自动超时按各设备有效策略（单设备覆写优先，否则继承全局）分别判定：`timeoutSeconds <= 0` 为从不；熄灯与省电共用 `idleFadeSeconds` 熄灯渐暗与 `wakeFadeSeconds` 唤醒渐亮。熄灯渐暗至全黑后进入 `Blackout`（软件槽位保持软件接管写黑帧，原生直控槽位下发 `Off`）；省电（`eco`）不熄灯，按 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 FPS / 0.30 / 0.8）压低帧率、亮度与速度，唤醒后渐亮恢复。单设备覆写可单独指定超时、行为、熄灯渐暗 / 唤醒渐亮与省电三项上限（仅逐帧软件设备生效）。电池省电（`dcPolicy`）默认上限 8 FPS / 亮度 0.30 / 速度 0.8，可按 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale` 细调；`globalSpeedScale`（默认 1，0.1–2.0）与电池省电速度上限取较小值。
 - `INativeEffectDevice` 设备不逐帧渲染。状态应用、模式切换、接管、空闲和恢复时组合一次 `NativeEffectRequest`，经硬件门去重下发；写入失败进入既有恢复链。
 - HID 到达由运行时持有的监听线程置标志，不依赖 HTTP 服务，按需启动恢复或发现任务。发现与恢复回调经同一设备访问门串行；新设备自动挂载并递增 `topologyEpoch`，广播 `devices-changed`。
 
@@ -67,13 +68,13 @@ flowchart TB
 
 ## 5. 数据归属
 
-- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘；旧版本状态文件回退默认。
-- 每个设备槽位另存一份 `LightingState` 供引擎使用。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
-- `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps` 与 `nativeEffects` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
+- `LightingStateDocument` 由服务端保存，包含 `global` 与按设备的 `devices` 配置，原子落盘。`global` 持久化 `lifecycle`（`Active` / `Idle`）与策略开关，包括自动超时省电的 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`，不再保存 `runMode` 与 `targetFps`；保留 `globalSpeedScale`、`syncCanvasAspect` 与电池省电细调 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale`；`targetFps` 与 `controlSource` 下放各设备条目。读取旧版 v2 文件时，若 `global` 缺少 `lifecycle` 视为旧格式：`runMode: "Idle"` 迁移为 `Idle`，`runMode: "FirmwareNative"` 按设备实际能力迁移为 `controlSource`（固件键盘 `Firmware` / 原生辅助灯 `Native` / 其余 `Software`），`global.targetFps` 迁移为各设备 `targetFps`，回写统一新格式；设备条目可选 `idleOverride` 覆写全局自动空闲策略（`{ timeoutSeconds, behavior: Blackout | Eco, idleFadeSeconds?, wakeFadeSeconds?, idleEcoMaxFps?, idleEcoBrightnessCap?, idleEcoSpeedScale? }`，缺省或 `null` 跟随全局，`timeoutSeconds: 0` 表示从不，渐暗 / 渐亮与省电上限缺省继承全局）；旧状态里 `behavior: "None"` 迁移为超时 0，`HandBack` 迁移为 `Blackout`，全局 `idleBehavior` 字段忽略；全局手动 `Idle` 仍忽略覆写统一熄灯。完全无法解析的旧文件或坏节点仍回退默认 / 跳过该节点。
+- 每个设备槽位另存一份 `LightingState` 供引擎使用，并维护独立的 `SoftwareOutputDesired`（是否由软件逐帧输出）。设备亮度与全局主亮度合成；`syncMode: linked` 的从设备共享主设备图层（不含蒙版与亮度键颜色），主设备离线时回落自身图层。`enabled: false` 保持软件接管并提交全黑帧。
+- `/api/state` 下发设备能力时，`EffectSupport.Resolve` 填充默认画布区域与默认名称，计算 `supportedEffects`，`effectParams` 只保留支持项，`brightnessSteps`、`nativeEffects` 与可选 `maxFps` 原样下发。默认名称优先取系统设备名，读不到时用设备形态泛名。
 
 ## 6. 前端与诊断
 
-前端源码在 `web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`。接口包括 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/startup`、`/api/logs/open`、`/api/version`，以及 `/ws`（`0x01` 像素帧头含 `devIdx` 与 `topologyEpoch`，`0x02` 事件含 `devices-changed` 与 `device-state`）。固件自定义槽位用 `FirmwarePreset.IsCustom` 标识，不写死协议预设 ID。`FirmwarePreset` 下发颜色行为、可改色、速度与方向能力，`FirmwareState.CurrentParams` 给出当前生效参数；前端按所选预设能力动态显隐控件，`POST /api/firmware/preset` 在 `presetId` / `persist` 之外可选传 `brightness`、`speed`、`direction`、`colors`（最多 7 色）。
+前端源码在 `web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`。接口包括 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/startup`、`/api/logs/open`、`/api/version`，以及 `/ws`（`0x01` 像素帧头含 `devIdx` 与 `topologyEpoch`，`0x02` 事件含 `devices-changed` 与 `device-state`）。固件自定义槽位用 `FirmwarePreset.IsCustom` 标识，不写死协议预设 ID。`FirmwarePreset` 下发颜色行为、可改色、速度与方向能力，`FirmwareState.CurrentParams` 给出当前生效参数；前端按所选预设能力动态显隐控件，`POST /api/firmware/preset` 在 `presetId` / `persist` 之外可选传 `brightness`、`speed`、`direction`、`colors`（最多 7 色）。`POST /api/firmware/save` 在 `persist` / `deviceKey` 之外可选传 `keyColors`（按布局 LED 顺序逐键颜色数组，元素为十六进制字符串或 `{r,g,b}` 对象，数量必须与设备 LED 数一致，否则返回 400 `invalid_request` 且不写硬件）；不传时沿用当前软件帧快照，兼容旧调用。固件配置集中在设置 → 固件与预设：顶部展示连接、回读与写闪存状态，下方以卡片网格列出固件预设（常规预设展示预设名、配色、亮度 / 4 档速度 / 方向等静态摘要与「由键盘固件直接渲染，请以实灯为准」提示，不模拟硬件动画）；选中自定义槽位时复用键盘画布逐键涂色，并可临时预览或写入固件。控制台保持纯软件工作台，键盘处于 `Firmware` 控制源时仅提示当前由固件直控，并提供恢复软件控制与前往固件设置的入口。
 
 `tools/TopLapRgb.Diag` 输出厂商无关的设备枚举与候选驱动字段；具体厂商探测以可选挂件形式接入。
 
