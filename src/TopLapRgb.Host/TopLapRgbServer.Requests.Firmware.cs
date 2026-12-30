@@ -161,8 +161,18 @@ public sealed partial class TopLapRgbServer
                     return;
                 }
             }
-            if (brightness != null || speed != null || direction != null || colors != null)
-                options = new FirmwareEffectParams(brightness, speed, direction, colors);
+            bool? mix = null;
+            if (root.TryGetProperty("mix", out var mixEl))
+            {
+                if (mixEl.ValueKind != JsonValueKind.True && mixEl.ValueKind != JsonValueKind.False)
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "mix 必须是布尔值", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                mix = mixEl.ValueKind == JsonValueKind.True;
+            }
+            if (brightness != null || speed != null || direction != null || colors != null || mix != null)
+                options = new FirmwareEffectParams(brightness, speed, direction, colors, mix);
         }
         catch (JsonException)
         {

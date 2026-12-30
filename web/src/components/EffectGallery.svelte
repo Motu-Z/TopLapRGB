@@ -1,12 +1,58 @@
 <script lang="ts">
   import { FX_ICONS } from '../lib/fx-icons';
-  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
+  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetLabel, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
   import { store, type PaintPreset } from '../lib/store.svelte';
   import type { EffectDef } from '../lib/types';
 
   let collapsed = $state(false);
+  let fwBusy = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
+  const FACTORY_GROUP = { id: 'factory', zh: '内置', en: 'Built-in' };
+  const FW_ICON: Record<string, string> = {
+    'rk-1': 'static-solid',
+    'rk-2': 'breathing',
+    'rk-3': 'rainbow',
+    'rk-4': 'reactive-key',
+    'rk-5': 'rain',
+    'rk-6': 'color-cycle',
+    'rk-7': 'ripple',
+    'rk-8': 'sparkle',
+    'rk-9': 'scan',
+    'rk-10': 'flow',
+    'rk-11': 'wave',
+    'rk-12': 'beam',
+    'rk-13': 'audio-viz',
+    'rk-14': 'vortex',
+    'rk-15': 'meteor',
+    'rk-16': 'aurora',
+    'rk-18': 'power',
+  };
+  // 与软件效果同名的预设直接复用其渐变底色；其余用对应软件灯效的调色板。
+  const FW_SOFT_FX: Record<string, string> = {
+    'rk-1': 'static-solid',
+    'rk-2': 'breathing',
+    'rk-3': 'rainbow',
+    'rk-4': 'reactive-key',
+    'rk-5': 'rain',
+    'rk-6': 'rainbow',
+    'rk-7': 'ripple',
+    'rk-8': 'sparkle',
+    'rk-9': 'scan',
+    'rk-10': 'flow',
+    'rk-11': 'wave',
+    'rk-12': 'beam',
+    'rk-13': 'audio-viz',
+    'rk-14': 'vortex',
+    'rk-15': 'rainbow',
+    'rk-16': 'fire',
+  };
+  const FW_GRADIENT: Record<string, string> = {
+    'rk-18': 'linear-gradient(135deg,#9aa4ad,#5c6670)',
+  };
+  const fwGradient = (presetId: string): string =>
+    FW_GRADIENT[presetId] ?? effectGradient(store.effectOf(FW_SOFT_FX[presetId] ?? 'static-solid'));
+  const isFirmwareMode = $derived(store.lifecycle === 'Active' && store.active?.controlSource === 'Firmware');
   const isNative = $derived(store.isNativeEffectDevice());
   const simplified = $derived(isSimplifiedCaps(store.active?.capabilities));
   const nativeList = $derived.by(() => {
@@ -21,11 +67,26 @@
   const softwareGroups = $derived(GROUPS.filter((g) =>
     g.id === 'all' || (g.id === 'custom' && !simplified && !isNative) || supported.some((f) => groupOf(f) === g.id)
   ));
-  const activeGroup = $derived(softwareGroups.some((g) => g.id === store.group) ? store.group : 'all');
-  const showCustom = $derived(!isNative && !simplified && activeGroup === 'custom');
+  const fwPresets = $derived(store.firmware?.presets ?? []);
+  const visibleGroups = $derived(
+    isNative ? [] : isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
+  );
+  const activeGroup = $derived(visibleGroups.some((g) => g.id === store.group) ? store.group : (isFirmwareMode ? 'factory' : 'all'));
+  const showFactory = $derived(activeGroup === 'factory');
+  const showCustom = $derived(!isFirmwareMode && !isNative && !simplified && activeGroup === 'custom');
   const list = $derived((activeGroup === 'all' ? supported : supported.filter((f) => groupOf(f) === activeGroup)).filter((f) => f.id !== CUSTOM_PAINT_ID));
 
   const fxName = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
+  const presetTag = (fp: { id: string; isCustom?: boolean }) =>
+    fp.isCustom ? store.t('fwCustomFrame') : `${store.t('fwBuiltInPrefix')}${fp.id}`;
+
+  async function applyFwPreset(presetId: string) {
+    if (fwBusy || store.activeLinked) return;
+    fwBusy = true;
+    const err = await store.switchFirmwarePreset(presetId, false);
+    fwBusy = false;
+    if (!err) store.showToast(store.t('fwPresetApplied'));
+  }
 
   function exportPaintPreset(p: PaintPreset) {
     const json = JSON.stringify({ format: 'toplaprgb-paint', version: 1, name: p.name, keyColors: p.keyColors }, null, 2);
@@ -57,7 +118,7 @@
     </div>
     {#if !isNative}
       <div class="segmented wrap" role="group" aria-label={store.t('galleryCategories')}>
-        {#each softwareGroups as g (g.id)}
+        {#each visibleGroups as g (g.id)}
           <button
             type="button"
             class="seg-pill"
@@ -97,6 +158,37 @@
         </div>
       {/each}
     </div>
+  {:else if showFactory}
+    {#if fwPresets.length}
+      <div class="fx-grid" class:insp-readonly={store.activeLinked}>
+        {#each fwPresets as fp (fp.id)}
+          {@const active = isFirmwareMode && store.firmware?.activePreset === fp.id}
+          {@const icon = FX_ICONS[FW_ICON[fp.id] ?? 'static']}
+          <div
+            class="card entry-card"
+            class:is-selected={active}
+            role="button"
+            tabindex="0"
+            title={fwPresetLabel(fp, store.lang)}
+            aria-busy={fwBusy}
+            onclick={() => applyFwPreset(fp.id)}
+            onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
+          >
+            <span class="entry-swatch" style="background-image:{fwGradient(fp.id)}" aria-hidden="true">
+              {#if icon}
+                <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
+              {/if}
+            </span>
+            <div class="entry-copy">
+              <h3 class="entry-title">{fwPresetLabel(fp, store.lang)}</h3>
+              <p class="entry-meta">{presetTag(fp)}</p>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <p class="pp-empty">{store.t('fwPresetUnavailable')}</p>
+    {/if}
   {:else if showCustom}
     <div class="cp-panel">
       {#if !store.layers.some((l) => l.fxId === CUSTOM_PAINT_ID)}

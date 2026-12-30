@@ -439,7 +439,8 @@ internal sealed class FakeFirmwareController : IFirmwareController
                     options.Brightness ?? prev?.Brightness,
                     options.Speed ?? prev?.Speed,
                     options.Direction ?? prev?.Direction,
-                    options.Colors ?? prev?.Colors),
+                    options.Colors ?? prev?.Colors,
+                    options.Mix ?? prev?.Mix),
             };
         }
         return true;

@@ -71,6 +71,8 @@ internal sealed class FakeHidChannel : IHidChannel, IHidChannelHealth
         return true;
     }
 
+    public bool Read(byte[] report) => false;
+
     public void Dispose() => IsOpen = false;
 }
 

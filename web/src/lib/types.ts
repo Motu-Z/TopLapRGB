@@ -94,6 +94,7 @@ export interface FirmwareEffectParams {
   speed: number | null;
   direction: number | null;
   colors: RgbColor[] | null;
+  mix?: boolean | null;
 }
 
 export interface FirmwarePreset {

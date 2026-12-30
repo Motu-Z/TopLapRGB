@@ -99,12 +99,24 @@
         <TrLogo variant="full" size={24} class="site-mark" />
         <span>TopLapRGB</span>
       </button>
-      <span class="brand-status" title={statusTitle}>
+      <button
+        type="button"
+        class="brand-status"
+        class:is-reconnecting={store.reconnecting}
+        title={`${statusTitle} · ${store.t('reconnectHint')}`}
+        aria-label={store.t('reconnectHardware')}
+        disabled={store.reconnecting}
+        onclick={() => void store.reconnectHardware()}
+      >
         <span class="status-dot {dotClass}" aria-hidden="true"></span>
         <span>
-          {connLabel}{#if !writeFailed && !store.hardwareFaulted && !linkLost && !virtualPreview && store.lifecycle === 'Active' && !!store.active && store.active.controlSource === 'Software' && store.supportsFrameRate(store.active)}<span class="status-extra"> · {store.effectiveFps} FPS</span>{/if}
+          {#if store.reconnecting}
+            {store.t('reconnecting')}
+          {:else}
+            {connLabel}{#if !writeFailed && !store.hardwareFaulted && !linkLost && !virtualPreview && store.lifecycle === 'Active' && !!store.active && store.active.controlSource === 'Software' && store.supportsFrameRate(store.active)}<span class="status-extra"> · {store.effectiveFps} FPS</span>{/if}
+          {/if}
         </span>
-      </span>
+      </button>
     </div>
   {/if}
 

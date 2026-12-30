@@ -187,6 +187,9 @@ public sealed partial class TopLapRgbServer
             case "/api/firmware/save":
                 await HandlePostFirmwareSaveAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
+            case "/api/hardware/reconnect":
+                await HandlePostHardwareReconnectAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
             case "/api/hotkeys":
                 await HandlePostHotkeysAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;

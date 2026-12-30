@@ -89,6 +89,7 @@ export interface FirmwarePresetOptions {
   speed?: number;
   direction?: number;
   colors?: string[];
+  mix?: boolean;
 }
 
 export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string, options?: FirmwarePresetOptions): Promise<void> {
@@ -105,6 +106,15 @@ export async function postFirmwareSave(persist: boolean, deviceKey?: string, key
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
     body: JSON.stringify(keyColors ? { persist, deviceKey, keyColors } : { persist, deviceKey }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
+export async function postHardwareReconnect(deviceKey?: string): Promise<void> {
+  const res = await fetch('/api/hardware/reconnect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ deviceKey }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }

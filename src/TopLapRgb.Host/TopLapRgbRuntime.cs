@@ -877,6 +877,36 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     public void NotifyHardwareChanged() => NotifyHardwareChanged(null);
 
+    /// <summary>手动触发硬件重连：重新探测并替换当前设备实例。</summary>
+    public FirmwareOperationStatus RequestHardwareReconnect(string? deviceKey)
+    {
+        if (_hardwareRecoverer == null) return FirmwareOperationStatus.Unavailable;
+        var slots = SnapshotSlots();
+        bool matched = false;
+        bool requested = false;
+        foreach (var slot in slots)
+        {
+            if (!string.IsNullOrEmpty(deviceKey) && !string.Equals(slot.Key, deviceKey, StringComparison.Ordinal)) continue;
+            matched = true;
+            lock (slot.HwGate)
+            {
+                if (_stopping || _hardwareSuspended || slot.Device == null) continue;
+                if (slot.RecoveryRunning)
+                {
+                    requested = true;
+                    continue;
+                }
+                slot.RecoveryNeeded = true;
+                slot.RecoveryImmediate = true;
+                requested = true;
+            }
+        }
+        if (!matched) return deviceKey == null ? FirmwareOperationStatus.Unavailable : FirmwareOperationStatus.DeviceNotFound;
+        if (!requested) return FirmwareOperationStatus.Failed;
+        RequestWake();
+        return FirmwareOperationStatus.Ok;
+    }
+
     public void NotifyHardwareChanged(string? deviceKey)
     {
         if (_hardwareRecoverer == null) return;

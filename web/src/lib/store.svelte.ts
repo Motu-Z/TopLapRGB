@@ -5,7 +5,7 @@ import {
 } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHardwareReconnect, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import {
@@ -198,6 +198,7 @@ class AppStore {
   paintPresets = $state<PaintPreset[]>([]);
   toastVal = $state({ show: false, message: '' });
   paintVersion = $state(0);
+  reconnecting = $state(false);
 
   lifecycle = $state<AppLifecycle>('Active');
   _masterBrightness = $state(100);
@@ -1301,6 +1302,24 @@ class AppStore {
       const msg = e instanceof Error ? e.message : String(e);
       this.toast(msg);
       return msg;
+    }
+  }
+
+  async reconnectHardware(): Promise<string | null> {
+    if (this.reconnecting) return null;
+    this.reconnecting = true;
+    try {
+      await postHardwareReconnect(this.activeDeviceKey || undefined);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await this.pullState();
+      this.showToast(this.t('reconnected'));
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    } finally {
+      this.reconnecting = false;
     }
   }
 

@@ -26,7 +26,8 @@ public sealed record FirmwareEffectParams(
     int? Brightness = null,
     int? Speed = null,
     int? Direction = null,
-    IReadOnlyList<RgbColor>? Colors = null);
+    IReadOnlyList<RgbColor>? Colors = null,
+    bool? Mix = null);
 
 public sealed record FirmwarePreset(
     string Id,

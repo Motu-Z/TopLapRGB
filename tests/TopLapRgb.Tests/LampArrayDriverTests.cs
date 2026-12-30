@@ -281,6 +281,8 @@ public sealed class LampArrayDriverTests
 
         public bool Write(byte[] report) => true;
 
+        public bool Read(byte[] report) => false;
+
         public void Dispose() => Disposed = true;
     }
 }
