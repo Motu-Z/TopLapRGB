@@ -34,6 +34,7 @@ public interface IHidChannel : IDisposable
     bool SetFeature(byte[] report);
     bool GetFeature(byte[] report);
     bool Write(byte[] report);
+    bool Read(byte[] report);
 }
 
 public sealed class HidChannel : IHidChannel, IHidChannelHealth
@@ -60,6 +61,8 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
     private bool _abandoned;
     private IntPtr _outBuffer;
     private int _outBufferCapacity;
+    private IntPtr _inBuffer;
+    private int _inBufferCapacity;
     private IntPtr _featInBuffer;
     private int _featInBufferCapacity;
     private IntPtr _featOutBuffer;
@@ -189,6 +192,67 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
         }
     }
 
+    public bool Read(byte[] report)
+    {
+        lock (_io)
+        {
+            var handle = _handle;
+            if (handle == null || _abandoned) return false;
+            int length = report.Length;
+            if (!EnsureBuffer(ref _inBuffer, ref _inBufferCapacity, length) || !EnsureEventAndOverlapped())
+            {
+                LastError = _native.GetLastWin32Error();
+                return false;
+            }
+            IntPtr buffer = _inBuffer;
+            IntPtr evt = _evt;
+            IntPtr ov = _ov;
+            IoResult outcome = IoResult.Unreclaimed;
+            try
+            {
+                _native.ResetEvent(evt);
+                _native.ResetOverlapped(ov);
+                _native.SetOverlappedEvent(ov, evt);
+                bool ok = _native.ReadFile(handle, buffer, (uint)length, out uint read, ov);
+                if (!ok)
+                {
+                    int err = _native.GetLastWin32Error();
+                    if (err != ErrorIoPending)
+                    {
+                        LastError = err;
+                        outcome = IoResult.CompletedFailed;
+                        return false;
+                    }
+                    outcome = WaitForCompletion(handle, evt, ov, out read);
+                    if (outcome != IoResult.CompletedOk) return false;
+                }
+                else if (!_native.GetOverlappedResult(handle, ov, out read, false))
+                {
+                    LastError = _native.GetLastWin32Error();
+                    outcome = IoResult.CompletedFailed;
+                    return false;
+                }
+                else
+                {
+                    outcome = IoResult.CompletedOk;
+                }
+                if (read != length)
+                {
+                    LastError = 0;
+                    outcome = IoResult.CompletedFailed;
+                    return false;
+                }
+                _native.CopyFromBuffer(buffer, report, (int)read);
+                outcome = IoResult.CompletedOk;
+                return true;
+            }
+            finally
+            {
+                if (outcome == IoResult.Unreclaimed) AbandonReusedLocked();
+            }
+        }
+    }
+
     private bool FeatureIo(uint code, byte[]? input, byte[]? output)
     {
         lock (_io)
@@ -216,6 +280,8 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
                 if (outBuffer != IntPtr.Zero)
                 {
                     if (_zeroBuffer == null || _zeroBuffer.Length < outLength) _zeroBuffer = new byte[outLength];
+                    // GET_FEATURE 走 METHOD_OUT_DIRECT，需由输出缓冲首字节携带 Report ID（多集合设备如 RK R98 必须），其余字节清零。
+                    _zeroBuffer[0] = output![0];
                     _native.CopyToBuffer(_zeroBuffer, outBuffer, outLength);
                 }
                 _native.ResetEvent(evt);
@@ -290,6 +356,8 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
         _abandoned = true;
         _outBuffer = IntPtr.Zero;
         _outBufferCapacity = 0;
+        _inBuffer = IntPtr.Zero;
+        _inBufferCapacity = 0;
         _featInBuffer = IntPtr.Zero;
         _featInBufferCapacity = 0;
         _featOutBuffer = IntPtr.Zero;
@@ -350,6 +418,12 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             _outBuffer = IntPtr.Zero;
             _outBufferCapacity = 0;
         }
+        if (_inBuffer != IntPtr.Zero)
+        {
+            _native.FreeBuffer(_inBuffer);
+            _inBuffer = IntPtr.Zero;
+            _inBufferCapacity = 0;
+        }
         if (_featInBuffer != IntPtr.Zero)
         {
             _native.FreeBuffer(_featInBuffer);
@@ -384,6 +458,7 @@ internal interface IHidNative
     bool CancelIoEx(SafeFileHandle file, IntPtr overlapped);
     bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait);
     bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint written, IntPtr overlapped);
+    bool ReadFile(SafeFileHandle file, IntPtr buffer, uint bytesToRead, out uint read, IntPtr overlapped);
     bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped);
     IntPtr AllocBuffer(int size);
     void FreeBuffer(IntPtr buffer);
@@ -407,6 +482,7 @@ internal sealed class NativeHid : IHidNative
     public bool CancelIoEx(SafeFileHandle file, IntPtr overlapped) => Native.CancelIoEx(file, overlapped);
     public bool GetOverlappedResult(SafeFileHandle file, IntPtr overlapped, out uint transferred, bool wait) => Native.GetOverlappedResult(file, overlapped, out transferred, wait);
     public bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint written, IntPtr overlapped) => Native.WriteFile(file, buffer, bytesToWrite, out written, overlapped);
+    public bool ReadFile(SafeFileHandle file, IntPtr buffer, uint bytesToRead, out uint read, IntPtr overlapped) => Native.ReadFile(file, buffer, bytesToRead, out read, overlapped);
     public bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped) => Native.DeviceIoControl(file, code, inBuffer, inSize, outBuffer, outSize, out returned, overlapped);
     public IntPtr AllocBuffer(int size) => Marshal.AllocHGlobal(size);
     public void FreeBuffer(IntPtr buffer) => Marshal.FreeHGlobal(buffer);
@@ -748,6 +824,9 @@ internal static class Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool WriteFile(SafeFileHandle file, IntPtr buffer, uint bytesToWrite, out uint bytesWritten, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool ReadFile(SafeFileHandle file, IntPtr buffer, uint bytesToRead, out uint bytesRead, IntPtr overlapped);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern bool DeviceIoControl(SafeFileHandle device, uint ioControlCode, IntPtr inBuffer, uint inBufferSize,

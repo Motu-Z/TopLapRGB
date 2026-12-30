@@ -11,6 +11,7 @@
 | [DEVICE_ADAPTER_GUIDE.md](./DEVICE_ADAPTER_GUIDE.md) | 新机型与驱动适配指南 |
 | [HOST_INTEGRATION_GUIDE.md](./HOST_INTEGRATION_GUIDE.md) | 外部宿主接入约定与状态契约说明 |
 | [LAYOUT_GUIDE.md](./LAYOUT_GUIDE.md) | 键盘布局文件命名、结构、坐标约束与提交流程 |
+| [RK_R98_PROTOCOL.md](./RK_R98_PROTOCOL.md) | RK R98 RGB 2.0（G5KB）有线 Feature Report 与 2.4G 无线报告协议、键位映射与逐键写入说明 |
 | [KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md) | 面向用户与贡献者的已知限制与规划 |
 | [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) | 第三方依赖与参考实现许可证说明 |
 

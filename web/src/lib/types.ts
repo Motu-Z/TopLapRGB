@@ -83,6 +83,19 @@ export interface FirmwareState {
   presets: FirmwarePreset[];
 }
 
+export interface FirmwareTuning {
+  brightnessSupported: boolean;
+  brightness: number;
+  brightnessMax: number;
+  speedSupported: boolean;
+  speed: number;
+  speedMax: number;
+  colorSupported?: boolean;
+  color?: string | null;
+  mixSupported?: boolean;
+  mix?: boolean;
+}
+
 export interface SystemCapabilities {
   audioAvailable: boolean;
   screenAvailable: boolean;
@@ -192,6 +205,7 @@ export interface DeviceStateResponse {
   leaseWarning: string;
   capabilities: DeviceCapabilities;
   firmware: FirmwareState;
+  firmwareTuning?: FirmwareTuning;
   layout: Layout;
   state: DeviceLightingState;
   nativeColor?: string | null;

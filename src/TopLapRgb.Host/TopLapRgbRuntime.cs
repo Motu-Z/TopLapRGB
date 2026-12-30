@@ -14,6 +14,7 @@ public enum FirmwareOperationStatus
     PersistUnavailable,
     Failed,
     DeviceNotFound,
+    InvalidArgument,
 }
 
 /// <summary>单个设备的运行参数；布局与初始灯光状态由调用方提供。Device 为 null 表示虚拟画布槽。</summary>
@@ -61,6 +62,7 @@ public sealed record RuntimeDeviceView(
     DeviceCapabilities Capabilities,
     KeyboardLayout Layout,
     IFirmwareController Firmware,
+    FirmwareTuning Tuning,
     DeviceLightingState State,
     string? NativeColor,
     string? NativeEffect);
@@ -403,6 +405,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             string driverId;
             string? nativeColor = null;
             string? nativeEffect = null;
+            FirmwareTuning tuning;
             lock (s.Slot.HwGate)
             {
                 attached = s.Slot.Device != null;
@@ -415,6 +418,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     nativeEffect = native.Effect;
                 }
             }
+            tuning = s.Firmware is IFirmwareTuning tuningController ? tuningController.Tuning : FirmwareTuning.Unsupported;
             views.Add(new RuntimeDeviceView(
                 s.Index,
                 s.Key,
@@ -425,6 +429,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 capabilities,
                 s.Layout,
                 s.Firmware,
+                tuning,
                 s.State,
                 nativeColor,
                 nativeEffect));
@@ -785,6 +790,59 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     public FirmwareOperationStatus SaveFirmwareFrame(bool persist) => SaveFirmwareFrame(null, persist);
 
+    public FirmwareOperationStatus SetFirmwareTuning(string? deviceKey, int? brightness, int? speed, string? color = null, bool? mix = null)
+    {
+        if (!brightness.HasValue && !speed.HasValue && string.IsNullOrWhiteSpace(color) && !mix.HasValue)
+            return FirmwareOperationStatus.InvalidArgument;
+        if (color != null && !IsValidHexColor(color)) return FirmwareOperationStatus.InvalidArgument;
+        var slot = ResolveDeviceSlot(deviceKey);
+        if (slot == null) return deviceKey == null ? FirmwareOperationStatus.Unavailable : FirmwareOperationStatus.DeviceNotFound;
+        var firmware = slot.Firmware;
+        lock (_firmwareGate)
+        {
+            if (firmware is not IFirmwareTuning tuning) return FirmwareOperationStatus.Unavailable;
+            var state = tuning.Tuning;
+            if (brightness.HasValue)
+            {
+                if (!state.BrightnessSupported) return FirmwareOperationStatus.Unavailable;
+                if (brightness.Value < 0 || brightness.Value > state.BrightnessMax) return FirmwareOperationStatus.InvalidArgument;
+            }
+            if (speed.HasValue)
+            {
+                if (!state.SpeedSupported) return FirmwareOperationStatus.Unavailable;
+                if (speed.Value < 0 || speed.Value > state.SpeedMax) return FirmwareOperationStatus.InvalidArgument;
+            }
+            if (color != null)
+            {
+                if (!state.ColorSupported) return FirmwareOperationStatus.Unavailable;
+            }
+            if (mix.HasValue)
+            {
+                if (!state.MixSupported) return FirmwareOperationStatus.Unavailable;
+            }
+            return ExecuteFirmwareWrite(slot, () =>
+            {
+                if (brightness.HasValue && !tuning.SetBrightness(brightness.Value)) return false;
+                if (speed.HasValue && !tuning.SetSpeed(speed.Value)) return false;
+                if (color != null && !tuning.SetColor(color)) return false;
+                if (mix.HasValue && !tuning.SetMix(mix.Value)) return false;
+                return true;
+            }, "tuning");
+        }
+    }
+
+    private static bool IsValidHexColor(string value)
+    {
+        string s = value.Trim();
+        if (s.StartsWith('#')) s = s[1..];
+        if (s.Length != 6) return false;
+        foreach (char c in s)
+        {
+            if (!Uri.IsHexDigit(c)) return false;
+        }
+        return true;
+    }
+
     public FirmwareOperationStatus SaveFirmwareFrame(string? deviceKey, bool persist)
     {
         var slot = ResolveDeviceSlot(deviceKey);
@@ -815,6 +873,36 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     }
 
     public void NotifyHardwareChanged() => NotifyHardwareChanged(null);
+
+    /// <summary>手动触发硬件重连：重新探测并替换当前设备实例。</summary>
+    public FirmwareOperationStatus RequestHardwareReconnect(string? deviceKey)
+    {
+        if (_hardwareRecoverer == null) return FirmwareOperationStatus.Unavailable;
+        var slots = SnapshotSlots();
+        bool matched = false;
+        bool requested = false;
+        foreach (var slot in slots)
+        {
+            if (!string.IsNullOrEmpty(deviceKey) && !string.Equals(slot.Key, deviceKey, StringComparison.Ordinal)) continue;
+            matched = true;
+            lock (slot.HwGate)
+            {
+                if (_stopping || _hardwareSuspended || slot.Device == null) continue;
+                if (slot.RecoveryRunning)
+                {
+                    requested = true;
+                    continue;
+                }
+                slot.RecoveryNeeded = true;
+                slot.RecoveryImmediate = true;
+                requested = true;
+            }
+        }
+        if (!matched) return deviceKey == null ? FirmwareOperationStatus.Unavailable : FirmwareOperationStatus.DeviceNotFound;
+        if (!requested) return FirmwareOperationStatus.Failed;
+        RequestWake();
+        return FirmwareOperationStatus.Ok;
+    }
 
     public void NotifyHardwareChanged(string? deviceKey)
     {

@@ -8,7 +8,50 @@
   let fwBusy = $state(false);
   let fileInput = $state<HTMLInputElement>();
 
-  const FACTORY_GROUP = { id: 'factory', zh: '原厂', en: 'Factory' };
+  const FACTORY_GROUP = { id: 'factory', zh: '内置', en: 'Built-in' };
+  const FW_ICON: Record<string, string> = {
+    'rk-1': 'static-solid',
+    'rk-2': 'breathing',
+    'rk-3': 'rainbow',
+    'rk-4': 'reactive-key',
+    'rk-5': 'rain',
+    'rk-6': 'color-cycle',
+    'rk-7': 'ripple',
+    'rk-8': 'sparkle',
+    'rk-9': 'scan',
+    'rk-10': 'flow',
+    'rk-11': 'wave',
+    'rk-12': 'beam',
+    'rk-13': 'audio-viz',
+    'rk-14': 'vortex',
+    'rk-15': 'meteor',
+    'rk-16': 'aurora',
+    'rk-18': 'power',
+  };
+  // 与软件效果同名的预设直接复用其渐变底色；其余用对应软件灯效的调色板。
+  const FW_SOFT_FX: Record<string, string> = {
+    'rk-1': 'static-solid',
+    'rk-2': 'breathing',
+    'rk-3': 'rainbow',
+    'rk-4': 'reactive-key',
+    'rk-5': 'rain',
+    'rk-6': 'rainbow',
+    'rk-7': 'ripple',
+    'rk-8': 'sparkle',
+    'rk-9': 'scan',
+    'rk-10': 'flow',
+    'rk-11': 'wave',
+    'rk-12': 'beam',
+    'rk-13': 'audio-viz',
+    'rk-14': 'vortex',
+    'rk-15': 'rainbow',
+    'rk-16': 'fire',
+  };
+  const FW_GRADIENT: Record<string, string> = {
+    'rk-18': 'linear-gradient(135deg,#9aa4ad,#5c6670)',
+  };
+  const fwGradient = (presetId: string): string =>
+    FW_GRADIENT[presetId] ?? effectGradient(store.effectOf(FW_SOFT_FX[presetId] ?? 'static-solid'));
   const isFirmwareMode = $derived(store.global.outputMode === 'firmware');
   const isNative = $derived(store.isNativeEffectDevice());
   const simplified = $derived(isSimplifiedCaps(store.active?.capabilities));
@@ -122,6 +165,7 @@
       <div class="fx-grid" class:insp-readonly={store.activeLinked}>
         {#each fwPresets as fp (fp.id)}
           {@const active = isFirmwareMode && store.firmware?.activePreset === fp.id}
+          {@const icon = FX_ICONS[FW_ICON[fp.id] ?? 'static']}
           <div
             class="card entry-card"
             class:is-selected={active}
@@ -132,11 +176,10 @@
             onclick={() => applyFwPreset(fp.id)}
             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
           >
-            <span class="entry-swatch" style="background-image:linear-gradient(135deg, #9bc0c9, #588a97)" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
-                <path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21" />
-              </svg>
+            <span class="entry-swatch" style="background-image:{fwGradient(fp.id)}" aria-hidden="true">
+              {#if icon}
+                <svg width="22" height="22" viewBox={`0 0 ${icon.width} ${icon.height}`} aria-hidden="true">{@html icon.body}</svg>
+              {/if}
             </span>
             <div class="entry-copy">
               <h3 class="entry-title">{fwPresetName(fp, store.lang)}</h3>

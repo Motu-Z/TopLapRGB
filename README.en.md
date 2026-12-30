@@ -23,7 +23,7 @@ If it helps you or you simply like it, a free Star is always appreciated!
 
 ## Getting Started
 
-TopLapRGB currently supports **Windows x64** only and is still in an early stage. Support is experimental across all connected devices, including select Tongfang-based laptop keyboards, standard HID LampArray devices, auxiliary lights (Logo / light bar), and the LANGTU T98 external keyboard—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for identifiers, DMI matching, and verification status.
+TopLapRGB currently supports **Windows x64** only and is still in an early stage. Support is experimental across all connected devices, including select Tongfang-based laptop keyboards, standard HID LampArray devices, auxiliary lights (Logo / light bar), the LANGTU T98 external keyboard, and the RK R98 RGB 2.0 external keyboard—see the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for identifiers, DMI matching, and verification status.
 
 Download what you need from [Releases](https://github.com/Motu-Z/TopLapRGB/releases):
 

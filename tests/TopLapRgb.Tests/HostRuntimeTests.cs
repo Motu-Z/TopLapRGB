@@ -3643,6 +3643,138 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Server_FirmwareTuning_UpdatesBrightnessAndSpeedAndReportsState()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var firmware = new FakeTuningFirmwareController(new FirmwareState(true, false, false, "fw-2",
+        [
+            new FirmwarePreset("fw-2", "呼吸"),
+            new FirmwarePreset("fw-3", "常亮"),
+        ]));
+        var keyboard = new FakeLightingDevice(firmware);
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string tuningUrl = server.Url + "/api/firmware/tuning";
+
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, tuningUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+
+        using (var denied = await PostAsync(null, "{\"brightness\":2}"))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        using (var ok = await PostAsync("test-token", "{\"brightness\":2,\"speed\":3}"))
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        Assert.Equal(1, firmware.BrightnessCalls);
+        Assert.Equal(1, firmware.SpeedCalls);
+        Assert.Equal(2, firmware.Tuning.Brightness);
+        Assert.Equal(3, firmware.Tuning.Speed);
+
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            var tuning = doc.RootElement.GetProperty("devices")[0].GetProperty("firmwareTuning");
+            Assert.True(tuning.GetProperty("brightnessSupported").GetBoolean());
+            Assert.Equal(2, tuning.GetProperty("brightness").GetInt32());
+            Assert.Equal(4, tuning.GetProperty("brightnessMax").GetInt32());
+            Assert.True(tuning.GetProperty("speedSupported").GetBoolean());
+            Assert.Equal(3, tuning.GetProperty("speed").GetInt32());
+            Assert.Equal(4, tuning.GetProperty("speedMax").GetInt32());
+            Assert.True(tuning.GetProperty("colorSupported").GetBoolean());
+            Assert.Equal("#ff0000", tuning.GetProperty("color").GetString());
+            Assert.True(tuning.GetProperty("mixSupported").GetBoolean());
+            Assert.False(tuning.GetProperty("mix").GetBoolean());
+        }
+
+        using (var colorOk = await PostAsync("test-token", "{\"color\":\"#00ff00\"}"))
+            Assert.Equal(HttpStatusCode.OK, colorOk.StatusCode);
+        Assert.Equal(1, firmware.ColorCalls);
+        Assert.Equal("#00ff00", firmware.Tuning.Color);
+        Assert.False(firmware.Tuning.Mix);
+        using (var mixOk = await PostAsync("test-token", "{\"mix\":true}"))
+            Assert.Equal(HttpStatusCode.OK, mixOk.StatusCode);
+        Assert.Equal(1, firmware.MixCalls);
+        Assert.True(firmware.Tuning.Mix);
+        using (var badColor = await PostAsync("test-token", "{\"color\":\"red\"}"))
+            Assert.Equal(HttpStatusCode.BadRequest, badColor.StatusCode);
+        using (var badMix = await PostAsync("test-token", "{\"mix\":\"yes\"}"))
+            Assert.Equal(HttpStatusCode.BadRequest, badMix.StatusCode);
+
+        using (var outOfRange = await PostAsync("test-token", "{\"brightness\":9}"))
+            Assert.Equal(HttpStatusCode.BadRequest, outOfRange.StatusCode);
+        using (var missing = await PostAsync("test-token", "{}"))
+            Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        using (var badType = await PostAsync("test-token", "{\"speed\":\"fast\"}"))
+            Assert.Equal(HttpStatusCode.BadRequest, badType.StatusCode);
+
+        firmware.FailWrites = true;
+        using (var failed = await PostAsync("test-token", "{\"speed\":1}"))
+            Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        Assert.Equal(3, firmware.Tuning.Speed);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_HardwareReconnect_TriggersRecoveryAndValidates()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var keyboard = new FakeLightingDevice();
+        int recoverCalls = 0;
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+            HardwareRecoverer = _ =>
+            {
+                Interlocked.Increment(ref recoverCalls);
+                return null;
+            },
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string url = server.Url + "/api/hardware/reconnect";
+
+        async Task<HttpResponseMessage> PostAsync(string? token, string body)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            if (token != null) req.Headers.Add("X-Token", token);
+            return await http.SendAsync(req);
+        }
+
+        using (var denied = await PostAsync(null, "{}"))
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using (var missing = await PostAsync("test-token", "{\"deviceKey\":\"hid:NOPE\"}"))
+            Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using (var badJson = await PostAsync("test-token", "{nope"))
+            Assert.Equal(HttpStatusCode.BadRequest, badJson.StatusCode);
+        using (var ok = await PostAsync("test-token", $"{{\"deviceKey\":\"{keyboard.Key.Value}\"}}"))
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+
+        Assert.True(await WaitUntil(() => Volatile.Read(ref recoverCalls) > 0, 3000));
+        await server.StopAsync();
+    }
+
+    [Fact]
     public async Task Server_FirmwarePreset_SwitchFailure_RollsBackToSoftwareMode()
     {
         using var marker = new TempMarkerScope();

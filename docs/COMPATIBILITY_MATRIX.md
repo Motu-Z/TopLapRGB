@@ -24,6 +24,7 @@
 | 同方 EC Logo                | EC 工程 ID `0x1A`                          | 原厂效果直控（单色 / 呼吸 / 混色）                   | `experimental` | 已真机确认颜色可改、寄存器回读与交还恢复正确；原厂效果切换与呼吸 / 混色目视待验收                  |
 | 同方 ITE USB 辅助灯（灯带 / Logo） | `048D:7001`（灯带与 Logo）/ `048D:7000`（Logo） | 原厂效果直控（灯带与字母形 Logo 5 效果，图标形 Logo 2 效果） | `experimental` | 仅完成假 HID 单元测试，待真机验收                                         |
 | LANGTU T98 外接键盘           | `1A2C:8FFF`（2.4G 接收器）/ `1A2C:A047`（有线）   | 逐键 RGB（102 键）                          | `experimental` | 仅完成假 HID 单元测试，灯光写入待真机验收                                     |
+| RK R98 RGB 2.0 外接键盘       | `258A:0143`（Feature Report `0x208` 控制接口）/ `3554:FA09`（2.4G 接收器 `0xFF02`，20 字节报告） | 逐键 RGB（98 键 ANSI + Fn）+ 固件内置灯效（亮度 / 速度 / 颜色 / 混色可调） | `experimental` | 有线 `258A:0143` 与 2.4G 无线 `3554:FA09` 均已在真机验证 GetLED / SetLED / SetGame 与交还恢复：有线约 41–46 ms/帧（约 21 fps），无线逐包 ACK 流控下 27 包整帧约 0.3 s（约 3.4 fps）；内置灯效切换、亮度 / 速度 / 颜色 / 混色已在有线真机验证配置块回读，长时间稳定性待验收 |
 
 ## 布局与 DMI 匹配
 
@@ -43,6 +44,7 @@
 - **同方 ITE USB 辅助灯**：按 EC `0x74C` / `0x7CA` 读 BIOS 项目码并解码 `0xA2` 能力字节判定灯带与 Logo 形态（字母形 / 图标形）；灯带 `control=34` 支持 `static` / `breathing` / `wave` / `rain`（码 6）/ `color-cycle`（code2 + 七色板），字母形 Logo `control=35` 的 `color-cycle` 对应跑马码 9，图标形 Logo 仅 `static` / `breathing`；`nativeEffects` 下发厂商显示名，白名单外效果告警并回落单色；亮度 4 档；同一接口的灯带与 Logo 共享通道串行写入，设备键追加 `:lightbar` / `:logo`；不可回读，写入 `save=0`，交还 / 退出不写默认值。
 - **标准 HID LampArray**：`0x0059/0x0001`，按报告描述符解析报告 ID / 长度 / 多灯槽位，Feature 报告分块写入颜色。
 - **LANGTU T98**：私有 HID 通道 `0xFF02/0x02`（MI_00），64 字节定长帧、无 Report ID；进入自定义模式（`0x07` mode 24 + `0x0B`）后每帧 `0x09 01` + 6 块 `0xF0..0xF5`（每块 18 键 × RGB），交还发 `0x08` 重载灯光。协议来自社区逆向资料包（除 `0x0E` 外无应答）；`layouts/langtu-t98.json` 按 `key_index` 映射 102 键，几何坐标沿用通用 ANSI 104 近似。
+- **RK R98 RGB 2.0**：G5KB 私有协议。有线 `258A:0143` 走 `0x208` 字节定长 Feature Report（首字节 Report ID + 命令头 + 512 字节分块）：`0x84` 回读 `0x80` 字节 LED 配置块，`0x04` 进入自定义逐键模式，`0x06` 按 3×126 字节颜色平面写入逐键帧，交还时写回配置快照。2.4G 接收器 `3554:FA09` 走 `0xFF02/0x0002` 的 20 字节输入/输出报告（`0x13` 帧头 + 命令 + 分块 + 14 字节负载 + 累加和），`0x05` GetPSD 校验 R98 的 `03 00 00 00 00 53`，`0x44`/`0x04`/`0x02` 分别对应 GetLED / SetLED / SetGame，逐帧 ACK 重试。`layouts/rk-r98-ansi.json` 按设备配置表的 99 个键位与灯位编号生成；详见 [`RK_R98_PROTOCOL.md`](./RK_R98_PROTOCOL.md)。
 
 ## 提交新机型信息
 

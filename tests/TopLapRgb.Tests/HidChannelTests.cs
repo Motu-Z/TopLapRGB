@@ -12,6 +12,9 @@ internal sealed class FakeHidNative : IHidNative
 
     public bool WriteFileResult { get; set; }
     public int WriteFileError { get; set; }
+    public bool ReadFileResult { get; set; }
+    public int ReadFileError { get; set; }
+    public int ReadsIssued { get; private set; }
     public bool IoctlResult { get; set; }
     public int IoctlError { get; set; }
     public Queue<uint> WaitResults { get; } = new();
@@ -31,6 +34,9 @@ internal sealed class FakeHidNative : IHidNative
     public List<IntPtr> ClosedEvents { get; } = new();
     public List<IntPtr> FreedBuffers { get; } = new();
     public List<IntPtr> FreedOverlaps { get; } = new();
+    public List<byte[]> CopiedBuffers { get; } = new();
+    public uint LastIoctlInSize { get; private set; }
+    public bool LastIoctlInBufferWasNull { get; private set; }
 
     public IntPtr CreateEvent() { CreateEventCalls++; return (IntPtr)(_next++); }
     public void ResetEvent(IntPtr handle) => ResetEventCalls++;
@@ -58,8 +64,17 @@ internal sealed class FakeHidNative : IHidNative
         written = (uint)bytesToWrite;
         return true;
     }
+    public bool ReadFile(SafeFileHandle file, IntPtr buffer, uint bytesToRead, out uint read, IntPtr overlapped)
+    {
+        ReadsIssued++;
+        if (!ReadFileResult) { _lastError = ReadFileError; read = 0; return false; }
+        read = (uint)bytesToRead;
+        return true;
+    }
     public bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr inBuffer, uint inSize, IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped)
     {
+        LastIoctlInSize = inSize;
+        LastIoctlInBufferWasNull = inBuffer == IntPtr.Zero;
         if (!IoctlResult) { _lastError = IoctlError; returned = 0; return false; }
         returned = outSize;
         return true;
@@ -70,7 +85,12 @@ internal sealed class FakeHidNative : IHidNative
     public void FreeOverlapped(IntPtr overlapped) => FreedOverlaps.Add(overlapped);
     public void ResetOverlapped(IntPtr overlapped) => ResetOverlappedCalls++;
     public void SetOverlappedEvent(IntPtr overlapped, IntPtr evt) => SetOverlappedEventCalls++;
-    public void CopyToBuffer(byte[] source, IntPtr dest, int length) { }
+    public void CopyToBuffer(byte[] source, IntPtr dest, int length)
+    {
+        var copy = new byte[length];
+        Array.Copy(source, copy, length);
+        CopiedBuffers.Add(copy);
+    }
     public void CopyFromBuffer(IntPtr source, byte[] dest, int length) => Array.Clear(dest, 0, dest.Length);
     public int GetLastWin32Error() => _lastError;
 }
@@ -237,6 +257,19 @@ public class HidChannelTests
         Assert.Single(native.FreedOverlaps);
         Assert.Single(native.FreedBuffers);
         Assert.Single(native.ClosedEvents);
+    }
+
+    [Fact]
+    public void GetFeature_KeepsReportIdInOutputBufferWithoutInputBuffer()
+    {
+        var native = new FakeHidNative { IoctlResult = true, Transferred = 9 };
+        using var channel = Create(native);
+        var report = new byte[9];
+        report[0] = 0x06;
+        Assert.True(channel.GetFeature(report));
+        Assert.True(native.LastIoctlInBufferWasNull);
+        Assert.Equal(0u, native.LastIoctlInSize);
+        Assert.Contains(native.CopiedBuffers, b => b.Length == 9 && b[0] == 0x06 && b.Skip(1).All(v => v == 0));
     }
 
     [Fact]

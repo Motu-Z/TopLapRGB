@@ -1432,6 +1432,7 @@ main {
   border-radius: var(--radius-pill);
   border: 1px solid var(--line);
   background: var(--surface-subtle);
+  font: inherit;
   color: var(--muted);
   font-size: var(--text-meta);
   font-weight: 500;
@@ -1439,6 +1440,21 @@ main {
   white-space: nowrap;
   min-width: 0;
   flex-shrink: 1;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+.brand-status:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.brand-status:active:not(:disabled) { transform: scale(0.97); }
+.brand-status:disabled { cursor: progress; }
+.brand-status.is-reconnecting .status-dot {
+  background: var(--accent-strong);
+  animation: brand-status-pulse 1s ease-in-out infinite;
+}
+@keyframes brand-status-pulse {
+  50% { opacity: 0.35; }
 }
 .brand-status > span:last-child {
   min-width: 0;

@@ -6,7 +6,7 @@
 
 | 限制 | 说明 |
 | --- | --- |
-| 机型范围 | 已接入设备均为实验性状态，覆盖同方逐键 HID 键盘（101 键 / 85 键 ANSI）、标准 HID LampArray、Logo / 灯带附属灯与 LANGTU T98 外接键盘；硬件标识、DMI 匹配与验证范围见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。4 区 / 1 区键盘需社区提供设备 PID 与协议信息后适配。 |
+| 机型范围 | 已接入设备均为实验性状态，覆盖同方逐键 HID 键盘（101 键 / 85 键 ANSI）、标准 HID LampArray、Logo / 灯带附属灯、LANGTU T98 与 RK R98 RGB 2.0 外接键盘；硬件标识、DMI 匹配与验证范围见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。4 区 / 1 区键盘需社区提供设备 PID 与协议信息后适配。 |
 | 运行时依赖 | 发布包为 NativeAOT 单文件，无需预装 .NET 运行时。 |
 | 熄灯过渡 | 无操作超时后按 `idleFadeSeconds` 渐暗至全黑再熄灯，唤醒按 `wakeFadeSeconds` 渐亮（默认 2 秒，可关闭）；待机省电模式下亮度降至上限而非全黑。 |
 | 睡眠唤醒 | 已实现挂起交还与唤醒恢复，但缺少睡眠环境下的实测记录。 |

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using TopLapRgb.Core;
 using TopLapRgb.Drivers.Langtu;
+using TopLapRgb.Drivers.Rk;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Host;
 using TopLapRgb.Platform.Windows;
@@ -173,7 +174,7 @@ internal static class Program
     {
         bool consoleMode = args.Contains("--console");
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new LampArrayDriverEntry(), new LangtuDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new LampArrayDriverEntry(), new LangtuDriverEntry(), new RkDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);
@@ -189,7 +190,7 @@ internal static class Program
         foreach (var entry in drivers)
         {
             int before = devices.Count;
-            bool ok = entry.TryOpen(layout, devices, out string detail);
+            bool ok = entry.TryOpen(SelectDriverLayout(entry, layout), devices, out string detail);
             if (ok)
             {
                 if (devices.Count > before && !string.IsNullOrEmpty(detail)) deviceMessages.Add(detail);
@@ -271,8 +272,9 @@ internal static class Program
                 if (entry is TongfangDriverEntry tongfang && !string.IsNullOrEmpty(path) && !tongfang.InterfacePathFilter(path)) continue;
                 if (entry is IteAuxDriverEntry aux && !string.IsNullOrEmpty(path) && !aux.InterfacePathFilter(path)) continue;
                 if (entry is LangtuDriverEntry && !string.IsNullOrEmpty(path) && !entry.InterfacePathFilter(path)) continue;
+                if (entry is RkDriverEntry && !string.IsNullOrEmpty(path) && !entry.InterfacePathFilter(path)) continue;
                 var candidates = new List<ILightingDevice>();
-                entry.TryOpen(layout, candidates, out _);
+                entry.TryOpen(SelectDriverLayout(entry, layout), candidates, out _);
                 string warning = entry.LeaseWarning ?? "";
                 foreach (var candidate in candidates)
                 {
@@ -375,7 +377,7 @@ internal static class Program
                 foreach (var entry in drivers)
                 {
                     var recovered = new List<ILightingDevice>();
-                    if (!entry.TryOpen(layout, recovered, out _)) continue;
+                    if (!entry.TryOpen(SelectDriverLayout(entry, layout), recovered, out _)) continue;
                     ILightingDevice? match = null;
                     foreach (var candidate in recovered)
                     {
@@ -579,14 +581,31 @@ internal static class Program
     }
 
     private static KeyboardLayout? _langtuLayout;
+    private static KeyboardLayout? _rkLayout;
+
+    /// <summary>外接键盘驱动需使用自身默认布局建立键位槽映射，不能沿用宿主全局布局。</summary>
+    private static KeyboardLayout SelectDriverLayout(IDeviceDriverEntry entry, KeyboardLayout fallback)
+    {
+        if (entry.DriverId == LangtuLightingDevice.Id) return LoadLangtuLayout();
+        if (entry.DriverId == RkLightingDevice.Id) return LoadRkLayout();
+        return fallback;
+    }
+
+    private static KeyboardLayout LoadLangtuLayout() =>
+        _langtuLayout ??= KeyboardLayout.LoadFile(
+            FindLayoutByName(LangtuDriverEntry.LayoutId + ".json")
+            ?? throw new FileNotFoundException($"layouts/{LangtuDriverEntry.LayoutId}.json not found."));
+
+    private static KeyboardLayout LoadRkLayout() =>
+        _rkLayout ??= KeyboardLayout.LoadFile(
+            FindLayoutByName(RkDriverEntry.LayoutId + ".json")
+            ?? throw new FileNotFoundException($"layouts/{RkDriverEntry.LayoutId}.json not found."));
 
     private static KeyboardLayout SelectDeviceLayout(ILightingDevice device, KeyboardLayout keyboardLayout)
     {
         DeviceCapabilities caps = device.Capabilities;
-        if (device.DriverId == LangtuLightingDevice.Id)
-            return _langtuLayout ??= KeyboardLayout.LoadFile(
-                FindLayoutByName(LangtuDriverEntry.LayoutId + ".json")
-                ?? throw new FileNotFoundException($"layouts/{LangtuDriverEntry.LayoutId}.json not found."));
+        if (device.DriverId == LangtuLightingDevice.Id) return LoadLangtuLayout();
+        if (device.DriverId == RkLightingDevice.Id) return LoadRkLayout();
         if (caps.ZoneCount <= 0) return keyboardLayout;
         if (caps.FormFactor == DeviceFormFactor.LampArray)
             return KeyboardLayout.CreateLinearZones($"lamp-array-{caps.ZoneCount}", $"LampArray ({caps.ZoneCount})", caps.ZoneCount);

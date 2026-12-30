@@ -5,12 +5,12 @@ import {
 } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postFirmwareTuning, postGlobalState, postHardwareReconnect, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
   BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo, DeviceCapabilities, DeviceInfo,
-  DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
+  DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState, FirmwareTuning, GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig,
   HwCap, KeyGeom, Lang, LayerState, Layout, LightingState, PowerEnv, PowerSource, RunMode, ScreenSettings, SystemCapabilities,
   IdleBehavior, SyncMode, ThemePref, UIRunMode, UnadaptedDevice, ViewId, WireLayerState,
   QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
@@ -43,6 +43,7 @@ interface DeviceUi {
   leaseWarning: string;
   capabilities: DeviceCapabilities;
   firmware: FirmwareState;
+  firmwareTuning: FirmwareTuning;
   layout: Layout;
   keys: KeyGeom[];
   canvasH: number;
@@ -66,6 +67,7 @@ const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
   defaultCoordRect: { x: 0, y: 0, w: 1, h: 1 }, defaultName: '', supportedEffects: [],
 };
 const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
+const EMPTY_TUNING: FirmwareTuning = { brightnessSupported: false, brightness: 0, brightnessMax: 0, speedSupported: false, speed: 0, speedMax: 0 };
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
 const PRESET_KEY = 'tlr.presets';
 export const AUX_VIEW_KEY = '__aux__';
@@ -287,6 +289,7 @@ class AppStore {
   paintPresets = $state<PaintPreset[]>([]);
   toastVal = $state({ show: false, message: '' });
   paintVersion = $state(0);
+  reconnecting = $state(false);
 
   runMode = $state<RunMode>('ActiveSoftware');
   idleBehavior = $state<IdleBehavior>('Blackout');
@@ -410,6 +413,7 @@ class AppStore {
     return d.layers.find((l) => l.id === d.selectedId) ?? d.layers[d.layers.length - 1];
   }
   get firmware(): FirmwareState | null { return this.active?.firmware ?? null; }
+  get firmwareTuning(): FirmwareTuning | null { return this.active?.firmwareTuning ?? null; }
   get hwCap(): HwCap { return this.active?.capabilities.primary ?? 'None'; }
   get hardwareAttached(): boolean { return this.devices.some((d) => d.attached); }
   get hardwareFaulted(): boolean { return this.devices.some((d) => d.faulted); }
@@ -824,6 +828,7 @@ class AppStore {
       leaseWarning: e.leaseWarning ?? '',
       capabilities: e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS },
       firmware: e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] },
+      firmwareTuning: e.firmwareTuning ? { ...e.firmwareTuning } : { ...EMPTY_TUNING },
       layout: e.layout,
       keys: built.keys,
       canvasH: built.height,
@@ -851,6 +856,7 @@ class AppStore {
     ui.leaseWarning = e.leaseWarning ?? '';
     ui.capabilities = e.capabilities ? { ...DEFAULT_DEVICE_CAPS, ...e.capabilities } : { ...DEFAULT_DEVICE_CAPS };
     ui.firmware = e.firmware ? { ...e.firmware, presets: [...(e.firmware.presets ?? [])] } : { ...EMPTY_FIRMWARE, presets: [] };
+    ui.firmwareTuning = e.firmwareTuning ? { ...e.firmwareTuning } : { ...EMPTY_TUNING };
     ui.layout = e.layout;
     const built = buildKeys(e.layout);
     ui.keys = built.keys;
@@ -1241,6 +1247,36 @@ class AppStore {
       const msg = e instanceof Error ? e.message : String(e);
       this.toast(msg);
       return msg;
+    }
+  }
+
+  async setFirmwareTuning(patch: { brightness?: number; speed?: number; color?: string; mix?: boolean }): Promise<string | null> {
+    try {
+      await postFirmwareTuning(patch, this.activeDeviceKey || undefined);
+      await this.pullState();
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    }
+  }
+
+  async reconnectHardware(): Promise<string | null> {
+    if (this.reconnecting) return null;
+    this.reconnecting = true;
+    try {
+      await postHardwareReconnect(this.activeDeviceKey || undefined);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await this.pullState();
+      this.showToast(this.t('reconnected'));
+      return null;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      this.toast(msg);
+      return msg;
+    } finally {
+      this.reconnecting = false;
     }
   }
 

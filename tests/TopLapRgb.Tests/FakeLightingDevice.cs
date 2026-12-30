@@ -434,3 +434,75 @@ internal sealed class FakeFirmwareController : IFirmwareController
         }
     }
 }
+
+internal sealed class FakeTuningFirmwareController : IFirmwareController, IFirmwareTuning
+{
+    private readonly object _gate = new();
+    private FirmwareState _state;
+    private FirmwareTuning _tuning = new(true, 1, 4, true, 0, 4, true, "#ff0000", true, false);
+
+    public FakeTuningFirmwareController(FirmwareState state) => _state = state;
+
+    public HardwareCapabilityReport Capabilities { get; } = new(HwCapability.PerKey, true, false, true, false);
+    public FirmwareState State { get { lock (_gate) return _state; } }
+    public FirmwareTuning Tuning { get { lock (_gate) return _tuning; } }
+    public bool FailWrites { get; set; }
+    public int BrightnessCalls { get; private set; }
+    public int SpeedCalls { get; private set; }
+    public int ColorCalls { get; private set; }
+    public int MixCalls { get; private set; }
+
+    public bool SwitchPreset(string presetId, bool persist)
+    {
+        lock (_gate)
+        {
+            if (!_state.Presets.Any(p => p.Id == presetId)) return false;
+            _state = _state with { ActivePreset = presetId };
+            return true;
+        }
+    }
+
+    public bool SetBrightness(int level)
+    {
+        lock (_gate)
+        {
+            BrightnessCalls++;
+            if (FailWrites) return false;
+            _tuning = _tuning with { Brightness = level };
+            return true;
+        }
+    }
+
+    public bool SetSpeed(int level)
+    {
+        lock (_gate)
+        {
+            SpeedCalls++;
+            if (FailWrites) return false;
+            _tuning = _tuning with { Speed = level };
+            return true;
+        }
+    }
+
+    public bool SetColor(string hexColor)
+    {
+        lock (_gate)
+        {
+            ColorCalls++;
+            if (FailWrites) return false;
+            _tuning = _tuning with { Color = hexColor.ToLowerInvariant(), Mix = false };
+            return true;
+        }
+    }
+
+    public bool SetMix(bool enabled)
+    {
+        lock (_gate)
+        {
+            MixCalls++;
+            if (FailWrites) return false;
+            _tuning = _tuning with { Mix = enabled };
+            return true;
+        }
+    }
+}

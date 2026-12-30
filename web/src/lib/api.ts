@@ -102,6 +102,27 @@ export async function postFirmwareSave(persist: boolean, deviceKey?: string): Pr
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
+export async function postFirmwareTuning(
+  patch: { brightness?: number; speed?: number; color?: string; mix?: boolean },
+  deviceKey?: string,
+): Promise<void> {
+  const res = await fetch('/api/firmware/tuning', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ ...patch, deviceKey }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
+export async function postHardwareReconnect(deviceKey?: string): Promise<void> {
+  const res = await fetch('/api/hardware/reconnect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ deviceKey }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
 export async function fetchHotkeys(): Promise<HotkeyConfig> {
   const res = await fetch('/api/hotkeys', { cache: 'no-store' });
   if (!res.ok) throw new Error(await errorMessage(res));

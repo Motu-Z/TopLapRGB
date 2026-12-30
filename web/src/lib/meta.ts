@@ -434,8 +434,18 @@ export const FW_PRESET_NAME_EN: Record<string, string> = {
   '51': 'Custom',
 };
 
+const RK_BUILTIN_NAME_EN: Record<string, string> = {
+  'rk-1': 'Solid', 'rk-2': 'Breathing', 'rk-3': 'Dreamy Rainbow', 'rk-4': 'One-Touch Trigger',
+  'rk-5': 'Rain Walk', 'rk-6': 'Rainbow Wheel', 'rk-7': 'Ripple', 'rk-8': 'Starfield',
+  'rk-9': 'Snow Trail', 'rk-10': 'Endless Flow', 'rk-11': 'Drifting Waves', 'rk-12': 'Shadow Follow',
+  'rk-13': 'Sine Wave', 'rk-14': 'Spinning Windmill', 'rk-15': 'Colorful Waterfall', 'rk-16': 'Blossom',
+  'rk-18': 'Off',
+};
+
 export function fwPresetName(fp: { id: string; name: string }, lang: string): string {
   if (lang !== 'en') return fp.name;
+  const rk = RK_BUILTIN_NAME_EN[fp.id];
+  if (rk) return rk;
   const code = fp.id.replace(/^fw-/, '');
   return FW_PRESET_NAME_EN[code] || fp.name;
 }

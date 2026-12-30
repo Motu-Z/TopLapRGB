@@ -23,6 +23,7 @@ internal sealed record DeviceStateResponsePayload(
     string LeaseWarning,
     DeviceCapabilities Capabilities,
     FirmwareState Firmware,
+    FirmwareTuning FirmwareTuning,
     LayoutPayload Layout,
     DeviceLightingState State,
     string? NativeColor,
@@ -123,6 +124,7 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(HotkeyConfigJson.ScreenStateDocument))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(FirmwareState))]
+[JsonSerializable(typeof(FirmwareTuning))]
 [JsonSerializable(typeof(FirmwarePreset))]
 [JsonSerializable(typeof(IReadOnlyList<FirmwarePreset>))]
 [JsonSerializable(typeof(ParamDef))]

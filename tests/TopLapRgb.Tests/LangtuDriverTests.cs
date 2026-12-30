@@ -248,6 +248,8 @@ public sealed class LangtuDriverTests
             return !FailWrite;
         }
 
+        public bool Read(byte[] report) => false;
+
         public void Dispose()
         {
             Disposed = true;
