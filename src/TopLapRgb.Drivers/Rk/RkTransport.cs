@@ -82,7 +82,6 @@ internal sealed class RkFeatureTransport : IRkTransport
         return true;
     }
 
-    /// <summary>保证相邻两次命令写入至少间隔 delayMs；帧间隔已达标时不再额外盲等，避免白白增加每帧延迟。</summary>
     private void WaitWriteSpacing(int delayMs)
     {
         if (delayMs <= 0 || _lastWriteMs <= 0) return;

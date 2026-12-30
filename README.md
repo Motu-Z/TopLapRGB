@@ -43,7 +43,7 @@
 
 ## 反馈
 
-- 功能交流与提问请前往 [Discussions](https://github.com/Motu-Z/TopLapRGB/discussions)；问题反馈请通过 [Issues](https://github.com/Motu-Z/TopLapRGB/issues) 按模板提交；安全问题请走 [私密漏洞通道](https://github.com/Motu-Z/TopLapRGB/security/advisories/new)。
+- 交流提问：[Discussions](https://github.com/Motu-Z/TopLapRGB/discussions)；问题反馈：[Issues](https://github.com/Motu-Z/TopLapRGB/issues)；安全问题：[私密漏洞通道](https://github.com/Motu-Z/TopLapRGB/security/advisories/new)。
 - 需要适配未支持的笔记本或外接键盘，可单独下载 `TopLapRgb.Diag-vX.Y.Z-win-x64.zip`，运行 `TopLapRgb.Diag --json` 后按「新设备适配」模板提交 Issue。
 
 ## 构建
@@ -55,6 +55,4 @@ cd .. && dotnet build TopLapRGB.sln -c Release
 
 ## 许可
 
-本项目以 [`Apache-2.0`](LICENSE) 许可证发布，对其他项目的引用详见 [`NOTICE`](NOTICE)。
-
-另附独立的[社区承诺](docs/COMMITMENT.md)，仅表达社区立场，不修改、不限制上述授权条款。
+本项目以 [`Apache-2.0`](LICENSE) 许可证发布，对其他项目的引用详见 [`NOTICE`](NOTICE)；[社区承诺](docs/COMMITMENT.md)仅表达社区立场，不修改、不限制上述授权条款。

@@ -25,6 +25,7 @@ public sealed class LangtuDriverEntry : IDeviceDriverEntry
 
     public string DriverId => LangtuLightingDevice.Id;
     public string DefaultLayoutId => LayoutId;
+    public bool UsesFixedLayout => true;
     public Func<string, bool> InterfacePathFilter => MatchesPath;
 
     public bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail)

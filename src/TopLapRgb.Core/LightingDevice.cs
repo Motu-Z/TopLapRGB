@@ -109,6 +109,7 @@ public interface IDeviceDriverEntry
 {
     string DriverId { get; }
     string DefaultLayoutId { get; }
+    bool UsesFixedLayout => false;
     Func<string, bool> InterfacePathFilter { get; }
     string? LeaseWarning => null;
     /// <summary>本驱动已知的 ACPI 亮度键码（未知时为空；宿主负责升序去重）。</summary>

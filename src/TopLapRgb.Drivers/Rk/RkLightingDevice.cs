@@ -3,18 +3,14 @@ using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Rk;
 
-/// <summary>
-/// RK R98 RGB 2.0：逐键 RGB 通过「Gaoshou（自定义逐键）」灯效的 SetGame 命令写入，
-/// 每组 3 个 126 字节颜色平面（红/绿/蓝平面顺序按设备的 RGBIndex 映射）。
-/// 有线（258A:0143）使用 0x208 Feature 报告，2.4G 无线（3554:FA09）使用 20 字节输入/输出报告。
-/// 同时通过固件预设暴露键盘固件内置灯效（写 0x80 配置块模式字节）。
-/// </summary>
+/// <summary>RK R98 RGB 2.0 外接键盘：逐键流写入 Gaoshou 自定义模式，并暴露固件内置灯效预设。</summary>
 public sealed class RkLightingDevice : ILightingDevice
 {
     public const string Id = "rk-r98-ansi";
-    /// <summary>配置块（0x04 SetLED）写入间隔：真机实测 25ms 时连续第二次写入会被固件丢弃，60ms 以上才稳定。</summary>
+    // 配置块连续写入需 ≥60 ms，25 ms 时第二次写入会被固件丢弃。
     private const int ProfileIoDelayMs = 80;
     private const int FrameDelayMs = 25;
+    private const int WirelessMaxFps = 4;
 
     private readonly IHidChannel _channel;
     private readonly IRkTransport _transport;
@@ -30,14 +26,13 @@ public sealed class RkLightingDevice : ILightingDevice
     private bool _customMode;
     private bool _faulted;
     private bool _disposed;
-    private long _tuningInitFailedMs;
 
     internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, int featureReportLength, string? deviceName = null)
         : this(key, channel, layout, new RkFeatureTransport(channel, featureReportLength), deviceName)
     {
     }
 
-    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null)
+    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null, int? maxFps = null)
     {
         Key = key;
         _channel = channel;
@@ -48,18 +43,19 @@ public sealed class RkLightingDevice : ILightingDevice
             HwCapability.PerKey,
             0,
             DeviceFormFactor.Keyboard,
-            IsBuiltIn: true,
+            IsBuiltIn: false,
             SupportsCalibration: false,
             SupportsFirmwareRead: false,
             SupportsFirmwarePersist: false,
             SupportsIdleControl: false,
             SupportsLayers: true,
             SupportsMask: true,
-            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "RK R98 Keyboard" : deviceName.Trim());
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "RK R98 Keyboard" : deviceName.Trim(),
+            MaxFps: maxFps);
     }
 
     internal static RkLightingDevice CreateWireless(DeviceKey key, IHidChannel channel, KeyboardLayout layout, string? deviceName = null) =>
-        new(key, channel, layout, new RkWirelessTransport(channel), deviceName);
+        new(key, channel, layout, new RkWirelessTransport(channel), deviceName, WirelessMaxFps);
 
     public DeviceKey Key { get; }
     public string DriverId => Id;
@@ -104,6 +100,7 @@ public sealed class RkLightingDevice : ILightingDevice
                 }
                 _customMode = true;
                 _firmware.SetActivePreset(null);
+                SyncFirmwareParamsLocked();
             }
             _streaming = true;
             return true;
@@ -144,7 +141,6 @@ public sealed class RkLightingDevice : ILightingDevice
         }
     }
 
-    /// <summary>切换到键盘固件内置灯效：写偏移 9=0（退出逐键）、偏移 10=模式码，其余沿用快照。</summary>
     internal bool SwitchBuiltInMode(byte mode, string presetId)
     {
         lock (_gate)
@@ -165,78 +161,52 @@ public sealed class RkLightingDevice : ILightingDevice
             }
             Array.Copy(target, _baseProfile, target.Length);
             _firmware.SetActivePreset(presetId);
+            SyncFirmwareParamsLocked();
             return true;
         }
     }
 
-    /// <summary>读取当前固件内置灯效的可调参数；未初始化时不触发硬件 IO。</summary>
-    internal bool TryGetTuning(out RkTuning tuning)
+    private FirmwareEffectParams? BuildCurrentParamsLocked()
     {
-        lock (_gate)
+        if (_disposed || _faulted || _customMode || !_initialized || !RkProtocol.HasValidSignature(_baseProfile)) return null;
+        byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
+        bool brightnessSupported = RkBuiltInEffects.SupportsBrightness(mode);
+        bool speedSupported = RkBuiltInEffects.SupportsSpeed(mode);
+        bool colorSupported = RkBuiltInEffects.SupportsColor(mode);
+        if (!brightnessSupported && !speedSupported && !colorSupported) return null;
+        int? brightness = null;
+        if (brightnessSupported && mode >= 1 && mode <= RkProtocol.ProfileModeParamCount)
+            brightness = Math.Clamp((int)_baseProfile[RkProtocol.ModeBrightnessOffset(mode)], 0, BrightnessMax) * 25;
+        int? speed = null;
+        if (speedSupported)
         {
-            if (_disposed || _faulted || _customMode)
-            {
-                tuning = RkTuning.Unsupported;
-                return false;
-            }
-            if (!_initialized)
-            {
-                long now = Environment.TickCount64;
-                if (_tuningInitFailedMs != 0 && now - _tuningInitFailedMs < 2000)
-                {
-                    tuning = RkTuning.Unsupported;
-                    return false;
-                }
-                if (!EnsureInitializedLocked())
-                {
-                    _tuningInitFailedMs = now;
-                    tuning = RkTuning.Unsupported;
-                    return false;
-                }
-                _tuningInitFailedMs = 0;
-            }
-            if (!RkProtocol.HasValidSignature(_baseProfile))
-            {
-                tuning = RkTuning.Unsupported;
-                return false;
-            }
-            byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
-            bool light = RkBuiltInEffects.SupportsBrightness(mode);
-            int brightness = 0;
-            if (light && mode >= 1 && mode <= RkProtocol.ProfileModeParamCount)
-            {
-                int offset = RkProtocol.ModeBrightnessOffset(mode);
-                brightness = Math.Clamp((int)_baseProfile[offset], 0, BrightnessMax);
-            }
-            bool speedSupported = RkBuiltInEffects.SupportsSpeed(mode);
-            int speed = 0;
-            if (speedSupported)
-            {
-                int offset = RkProtocol.ModeSpeedOffset(mode);
-                byte nibble = (byte)((_baseProfile[offset] >> 4) & 0x0F);
-                speed = nibble is >= 1 and <= SpeedMax + 1 ? nibble - 1 : SpeedMax;
-            }
-            bool colorSupported = RkBuiltInEffects.SupportsColor(mode);
-            bool mixSupported = RkBuiltInEffects.SupportsMix(mode);
-            string? color = null;
-            bool mix = false;
-            if (colorSupported && mode >= 1 && mode <= RkProtocol.ColorTableModeCount)
-            {
-                color = FormatColor(_modeColors[mode - 1, 0]);
-                mix = (_baseProfile[RkProtocol.ModeSpeedOffset(mode)] & 0x0F) == 7;
-            }
-            tuning = new RkTuning(
-                light, light ? brightness : 0, BrightnessMax,
-                speedSupported, speed, SpeedMax,
-                colorSupported, color, mixSupported, mixSupported && mix);
-            return true;
+            int offset = RkProtocol.ModeSpeedOffset(mode);
+            byte nibble = (byte)((_baseProfile[offset] >> 4) & 0x0F);
+            int level = nibble is >= 1 and <= SpeedMax + 1 ? nibble - 1 : SpeedMax;
+            speed = RkFirmwareController.LevelToSpeedValue(level);
         }
+        IReadOnlyList<RgbColor>? colors = null;
+        bool? mix = null;
+        if (colorSupported && mode >= 1 && mode <= RkProtocol.ColorTableModeCount)
+        {
+            var palette = new RgbColor[RkProtocol.ColorTableColorSlots];
+            for (int i = 0; i < palette.Length; i++)
+            {
+                uint c = _modeColors[mode - 1, i];
+                palette[i] = new RgbColor((byte)(c & 0xFF), (byte)((c >> 8) & 0xFF), (byte)((c >> 16) & 0xFF));
+            }
+            colors = palette;
+            if (RkBuiltInEffects.SupportsMix(mode))
+                mix = (_baseProfile[RkProtocol.ModeSpeedOffset(mode)] & 0x0F) == 7;
+        }
+        return new FirmwareEffectParams(brightness, speed, null, colors, mix);
     }
+
+    private void SyncFirmwareParamsLocked() => _firmware.SetCurrentParams(BuildCurrentParamsLocked());
 
     private const int BrightnessMax = RkProtocol.ModeParamBrightnessMax;
     private const int SpeedMax = RkProtocol.ModeParamSpeedMax;
 
-    /// <summary>写入当前模式参数表首字节的亮度（0..4）。</summary>
     internal bool SetBrightnessLevel(int level)
     {
         lock (_gate)
@@ -255,11 +225,11 @@ public sealed class RkLightingDevice : ILightingDevice
                 return false;
             }
             Array.Copy(target, _baseProfile, target.Length);
+            SyncFirmwareParamsLocked();
             return true;
         }
     }
 
-    /// <summary>写入当前模式参数表第二字节高 4 位的速度（1..4，保留低 4 位）。</summary>
     internal bool SetSpeedLevel(int level)
     {
         lock (_gate)
@@ -280,11 +250,11 @@ public sealed class RkLightingDevice : ILightingDevice
                 return false;
             }
             Array.Copy(target, _baseProfile, target.Length);
+            SyncFirmwareParamsLocked();
             return true;
         }
     }
 
-    /// <summary>写入当前模式的主颜色（颜色表槽 0），并自动关闭混色。</summary>
     internal bool SetColor(string hexColor)
     {
         if (!TryParseColor(hexColor, out byte r, out byte g, out byte b)) return false;
@@ -306,12 +276,12 @@ public sealed class RkLightingDevice : ILightingDevice
             }
             Array.Copy(target, _baseProfile, target.Length);
             _modeColors[mode - 1, 0] = (uint)(r | (g << 8) | (b << 16));
+            SyncFirmwareParamsLocked();
             byte[] table = BuildColorTable();
             return _transport.SendColorTable(table, ProfileIoDelayMs);
         }
     }
 
-    /// <summary>切换混色开关：配置块速度字节低 4 位 7=混色开、0=关。</summary>
     internal bool SetMix(bool enabled)
     {
         lock (_gate)
@@ -331,11 +301,11 @@ public sealed class RkLightingDevice : ILightingDevice
                 return false;
             }
             Array.Copy(target, _baseProfile, target.Length);
+            SyncFirmwareParamsLocked();
             return true;
         }
     }
 
-    /// <summary>写入当前模式的 7 色槽颜色表（1 色写槽 0，多色依次写入前 N 槽），不改变混色开关。</summary>
     internal bool SetPalette(IReadOnlyList<RgbColor> colors)
     {
         if (colors.Count == 0) return false;
@@ -353,23 +323,8 @@ public sealed class RkLightingDevice : ILightingDevice
                 RgbColor c = colors[i];
                 _modeColors[mode - 1, i] = (uint)(c.R | (c.G << 8) | (c.B << 16));
             }
+            SyncFirmwareParamsLocked();
             return _transport.SendColorTable(BuildColorTable(), ProfileIoDelayMs);
-        }
-    }
-
-    internal RgbColor[] GetCurrentPalette()
-    {
-        lock (_gate)
-        {
-            byte mode = _baseProfile[RkProtocol.ProfileModeOffset];
-            if (mode < 1 || mode > RkProtocol.ColorTableModeCount) return [];
-            var colors = new RgbColor[RkProtocol.ColorTableColorSlots];
-            for (int i = 0; i < colors.Length; i++)
-            {
-                uint c = _modeColors[mode - 1, i];
-                colors[i] = new RgbColor((byte)(c & 0xFF), (byte)((c >> 8) & 0xFF), (byte)((c >> 16) & 0xFF));
-            }
-            return colors;
         }
     }
 
@@ -402,9 +357,6 @@ public sealed class RkLightingDevice : ILightingDevice
         return colors;
     }
 
-    private static string FormatColor(uint color) =>
-        $"#{color & 0xFF:x2}{(color >> 8) & 0xFF:x2}{(color >> 16) & 0xFF:x2}";
-
     private static bool TryParseColor(string? hex, out byte r, out byte g, out byte b)
     {
         r = g = b = 0;
@@ -427,6 +379,7 @@ public sealed class RkLightingDevice : ILightingDevice
             if (_disposed) return;
             _disposed = true;
             _streaming = false;
+            _firmware.SetCurrentParams(null);
             try { _channel.Dispose(); } catch { }
         }
     }
@@ -444,6 +397,7 @@ public sealed class RkLightingDevice : ILightingDevice
             if (ok) _firmware.SetActivePreset(ActivePresetFromProfile(_baseProfile));
         }
         _profileModified = false;
+        SyncFirmwareParamsLocked();
         return ok;
     }
 
@@ -456,6 +410,7 @@ public sealed class RkLightingDevice : ILightingDevice
     {
         _faulted = true;
         _streaming = false;
+        _firmware.SetCurrentParams(null);
     }
 
     private bool EnsureInitializedLocked()
@@ -466,22 +421,7 @@ public sealed class RkLightingDevice : ILightingDevice
         _initialized = true;
         _hasProfileSnapshot = true;
         _firmware.SetActivePreset(ActivePresetFromProfile(_baseProfile));
+        SyncFirmwareParamsLocked();
         return true;
     }
-}
-
-/// <summary>当前固件内置灯效的可调参数（亮度 / 速度档位从 0 起）。</summary>
-internal sealed record RkTuning(
-    bool BrightnessSupported,
-    int Brightness,
-    int BrightnessMax,
-    bool SpeedSupported,
-    int Speed,
-    int SpeedMax,
-    bool ColorSupported = false,
-    string? Color = null,
-    bool MixSupported = false,
-    bool Mix = false)
-{
-    public static readonly RkTuning Unsupported = new(false, 0, 0, false, 0, 0);
 }

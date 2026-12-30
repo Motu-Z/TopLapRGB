@@ -59,6 +59,9 @@ export const groupOf = (fx: EffectDef | null | undefined): string =>
   fx ? EFFECT_GROUP[fx.id] || 'other' : 'other';
 
 export const CUSTOM_PAINT_ID = 'custom-paint';
+export const RK_FIRMWARE_DRIVER_ID = 'rk-r98-ansi';
+// 固件只有 4 个速度档位，对应回读值 2/5/8/10。
+export const FW_SPEED_LEVELS = [2, 5, 8, 10] as const;
 export const PALETTE_MAX = 7;
 export const PALETTE_MIN = 3;
 export const CUSTOM_ZONE_MAX = 9;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { FX_ICONS } from '../lib/fx-icons';
-  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetLabel, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
+  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, RK_FIRMWARE_DRIVER_ID, effectDesc, effectGradient, fwPresetLabel, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
   import { store, type PaintPreset } from '../lib/store.svelte';
   import type { EffectDef } from '../lib/types';
 
@@ -52,7 +52,8 @@
   };
   const fwGradient = (presetId: string): string =>
     FW_GRADIENT[presetId] ?? effectGradient(store.effectOf(FW_SOFT_FX[presetId] ?? 'static-solid'));
-  const isFirmwareMode = $derived(store.lifecycle === 'Active' && store.active?.controlSource === 'Firmware');
+  const isRkFirmware = $derived(store.active?.driverId === RK_FIRMWARE_DRIVER_ID && (store.firmware?.presets.length ?? 0) > 0);
+  const isFirmwareMode = $derived(isRkFirmware && store.lifecycle === 'Active' && store.active?.controlSource === 'Firmware');
   const isNative = $derived(store.isNativeEffectDevice());
   const simplified = $derived(isSimplifiedCaps(store.active?.capabilities));
   const nativeList = $derived.by(() => {
@@ -67,7 +68,7 @@
   const softwareGroups = $derived(GROUPS.filter((g) =>
     g.id === 'all' || (g.id === 'custom' && !simplified && !isNative) || supported.some((f) => groupOf(f) === g.id)
   ));
-  const fwPresets = $derived(store.firmware?.presets ?? []);
+  const fwPresets = $derived(isRkFirmware ? (store.firmware?.presets ?? []) : []);
   const visibleGroups = $derived(
     isNative ? [] : isFirmwareMode ? [FACTORY_GROUP] : fwPresets.length ? [...softwareGroups, FACTORY_GROUP] : softwareGroups
   );

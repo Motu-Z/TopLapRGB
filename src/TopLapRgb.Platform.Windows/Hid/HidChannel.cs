@@ -276,11 +276,11 @@ public sealed class HidChannel : IHidChannel, IHidChannelHealth
             try
             {
                 if (inBuffer != IntPtr.Zero) _native.CopyToBuffer(input!, inBuffer, inLength);
-                // 部分 HID 驱动不回写 report ID 首字节，payload 从偏移 1 起，先清零避免残留。
+                // GET_FEATURE 走 METHOD_OUT_DIRECT，首字节须为调用方预填的 Report ID，其余字节清零。
                 if (outBuffer != IntPtr.Zero)
                 {
                     if (_zeroBuffer == null || _zeroBuffer.Length < outLength) _zeroBuffer = new byte[outLength];
-                    // GET_FEATURE 走 METHOD_OUT_DIRECT，需由输出缓冲首字节携带 Report ID（多集合设备如 RK R98 必须），其余字节清零。
+                    Array.Clear(_zeroBuffer, 0, outLength);
                     _zeroBuffer[0] = output![0];
                     _native.CopyToBuffer(_zeroBuffer, outBuffer, outLength);
                 }

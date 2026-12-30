@@ -109,6 +109,23 @@ public sealed class RkDriverTests
     }
 
     [Fact]
+    public void Firmware_StateReadDoesNotTouchHardware()
+    {
+        var channel = new FakeRkChannel();
+        using var device = CreateDevice(channel, Layout());
+        var firmware = device.Firmware!;
+
+        Assert.Null(firmware.State.CurrentParams);
+        Assert.Empty(channel.SetFeatures);
+        Assert.True(firmware.SwitchPreset("rk-3", false));
+        int writes = channel.SetFeatures.Count;
+        var state = firmware.State;
+        Assert.Equal(100, state.CurrentParams!.Brightness);
+        Assert.Equal(10, state.CurrentParams!.Speed);
+        Assert.Equal(writes, channel.SetFeatures.Count);
+    }
+
+    [Fact]
     public void Firmware_Params_ReadsAndWritesBrightnessAndSpeed()
     {
         var channel = new FakeRkChannel();
@@ -208,11 +225,12 @@ public sealed class RkDriverTests
         Assert.Equal(RkLightingDevice.Id, device.DriverId);
         Assert.Equal(HwCapability.PerKey, device.Capabilities.Primary);
         Assert.Equal(DeviceFormFactor.Keyboard, device.Capabilities.FormFactor);
-        Assert.True(device.Capabilities.IsBuiltIn);
+        Assert.False(device.Capabilities.IsBuiltIn);
         Assert.False(device.Capabilities.SupportsFirmwareRead);
         Assert.False(device.Capabilities.SupportsFirmwarePersist);
         Assert.False(device.Capabilities.SupportsCalibration);
         Assert.True(device.Capabilities.SupportsMask);
+        Assert.Null(device.Capabilities.MaxFps);
         Assert.Equal("RK R98 Keyboard", device.Capabilities.DefaultName);
         using var named = new RkLightingDevice(new DeviceKey("hid:258A:0143:FF00:0"), new FakeRkChannel(), Layout(), ReportSize, "R98 RGB Keyboard");
         Assert.Equal("R98 RGB Keyboard", named.Capabilities.DefaultName);
@@ -405,6 +423,7 @@ public sealed class RkDriverTests
         var channel = new FakeRkWirelessChannel();
         using var device = RkLightingDevice.CreateWireless(new DeviceKey("hid:3554:FA09:FF02:1"), channel, layout, "RK R98 Wireless");
 
+        Assert.Equal(4, device.Capabilities.MaxFps);
         Assert.True(device.BeginSoftwareStreaming());
         Assert.True(device.SoftwareStreaming);
         Assert.Equal(RkWirelessProtocol.CmdGetPsd, channel.Writes[0][1]);

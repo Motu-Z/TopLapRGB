@@ -12,25 +12,7 @@ internal sealed class RkFirmwareController : IFirmwareController
     public RkFirmwareController(RkLightingDevice device) => _device = device;
 
     public HardwareCapabilityReport Capabilities => _capabilities;
-    public FirmwareState State
-    {
-        get
-        {
-            var state = _state;
-            FirmwareEffectParams? current = null;
-            if (state.ActivePreset != null
-                && _device.TryGetTuning(out RkTuning tuning)
-                && (tuning.BrightnessSupported || tuning.SpeedSupported || tuning.ColorSupported))
-            {
-                int? brightness = tuning.BrightnessSupported ? tuning.Brightness * 25 : null;
-                int? speed = tuning.SpeedSupported ? LevelToSpeedValue(tuning.Speed) : null;
-                IReadOnlyList<RgbColor>? colors = tuning.ColorSupported ? _device.GetCurrentPalette() : null;
-                bool? mix = tuning.MixSupported ? tuning.Mix : null;
-                current = new FirmwareEffectParams(brightness, speed, null, colors, mix);
-            }
-            return state with { CurrentParams = current };
-        }
-    }
+    public FirmwareState State => _state;
 
     public bool SwitchPreset(string presetId, bool persist) => ApplyPreset(presetId, null, persist);
 
@@ -61,7 +43,7 @@ internal sealed class RkFirmwareController : IFirmwareController
     private static int SpeedToLevel(int speed) =>
         Math.Clamp((Math.Clamp(speed, 1, 10) + 2) / 3, 1, 4);
 
-    private static int LevelToSpeedValue(int zeroBasedLevel)
+    internal static int LevelToSpeedValue(int zeroBasedLevel)
     {
         int level = Math.Clamp(zeroBasedLevel + 1, 1, 4);
         return level == 4 ? 10 : level * 3 - 1;
@@ -71,5 +53,11 @@ internal sealed class RkFirmwareController : IFirmwareController
     {
         if (string.Equals(_state.ActivePreset, presetId, StringComparison.Ordinal)) return;
         _state = _state with { ActivePreset = presetId };
+    }
+
+    internal void SetCurrentParams(FirmwareEffectParams? current)
+    {
+        if (_state.CurrentParams == current) return;
+        _state = _state with { CurrentParams = current };
     }
 }

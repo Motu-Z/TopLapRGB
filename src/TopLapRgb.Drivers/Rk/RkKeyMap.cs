@@ -44,7 +44,6 @@ public static class RkKeyMap
         return ById.TryGetValue(keyId.Trim(), out ledSlot);
     }
 
-    /// <summary>按布局 LED 顺序返回各自对应的灯位编号；未映射为 -1。</summary>
     public static int[] ForLayout(KeyboardLayout layout)
     {
         var map = new int[layout.Leds.Length];

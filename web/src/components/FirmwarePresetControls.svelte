@@ -2,20 +2,14 @@
   import ColorField from './ColorField.svelte';
   import KeyboardCanvas from './KeyboardCanvas.svelte';
   import type { FirmwarePresetOptions } from '../lib/api';
-  import { canonicalZoneLabel, pctFill, visibleZonesOf } from '../lib/meta';
+  import { rgbHex } from '../lib/color';
+  import { canonicalZoneLabel, FW_SPEED_LEVELS, pctFill, visibleZonesOf } from '../lib/meta';
   import { store } from '../lib/store.svelte';
-  import type { FirmwarePreset, RgbColor } from '../lib/types';
+  import type { FirmwarePreset } from '../lib/types';
 
   const DEFAULT_FW_PALETTE = ['#ff0000', '#ff8000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
-  // 固件只有 4 个速度档位，对应回读值 2/5/8/10。
-  const FW_SPEED_LEVELS = [2, 5, 8, 10] as const;
 
   let { preset }: { preset: FirmwarePreset } = $props();
-
-  function rgbHex(c: RgbColor): string {
-    const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-    return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
-  }
 
   let busy = $state(false);
   let draftKey = '';

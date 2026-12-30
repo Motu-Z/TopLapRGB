@@ -69,10 +69,7 @@ internal sealed class RkWirelessTransport : IRkTransport
         return received == expectedPackets;
     }
 
-    /// <summary>
-    /// 逐包写入并等待同命令、同序号 ACK。2.4G 接收器对多包流水线会触发 RF 重传风暴（实测多包连发反而到秒级），
-    /// 逐包流控时每包约 10 ms，27 包整帧约 0.3 s；此前固定盲等 15 ms / 25 ms 是帧率瓶颈。
-    /// </summary>
+    // 多包连发会触发接收器 RF 重传风暴，必须逐包等待同命令同序号 ACK。
     private bool WriteBlock(byte command, byte block, ReadOnlySpan<byte> payload, int delayMs)
     {
         if (!_channel.IsOpen) return false;
@@ -105,7 +102,6 @@ internal sealed class RkWirelessTransport : IRkTransport
         return true;
     }
 
-    /// <summary>等待命令与序号都匹配的回包；错误标志按可重试处理，直到收到正确 ACK 或读超时。</summary>
     private AckResult WaitAck(byte command, int expectedIndex)
     {
         for (int i = 0; i < MaxUnmatchedFrames; i++)

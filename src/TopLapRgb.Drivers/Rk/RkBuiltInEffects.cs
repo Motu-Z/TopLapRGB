@@ -2,10 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Rk;
 
-/// <summary>
-/// RK R98 RGB 2.0 固件内置灯效。模式码与设备固件灯效列表顺序一致
-/// （已在真机逐项核对 1~10 与 18），选择时写入 0x80 配置块偏移 9=0、偏移 10=模式码。
-/// </summary>
+/// <summary>RK R98 固件内置灯效；切换时写 0x80 配置块偏移 9=0、偏移 10=模式码。</summary>
 public static class RkBuiltInEffects
 {
     // 可调项开关取自设备配置块 LedOptN：animation,speed,light,direct,random,colornum。

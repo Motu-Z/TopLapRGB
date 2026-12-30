@@ -1,4 +1,11 @@
+import type { RgbColor } from './types';
+
 export const PRESET_COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00b7ff', '#5856d6', '#b14dff'];
+
+export function rgbHex(c: RgbColor): string {
+  const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
+}
 
 const PRESET_RGB = PRESET_COLORS.map((hex) => ({
   hex,

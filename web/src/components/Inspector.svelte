@@ -6,20 +6,22 @@
     BLEND_MODES,
     CUSTOM_ZONE_MAX,
     EFFECT_NAME_EN,
+    RK_FIRMWARE_DRIVER_ID,
     canonicalZoneLabel,
     filterSchemaForCap,
     fmtNum,
     fwPresetLabel,
+    FW_SPEED_LEVELS,
     isCustomPaintLayer,
     isSimplifiedCaps,
     paramVisible,
     pctFill,
     visibleZonesOf,
   } from '../lib/meta';
-  import { nearestPresetColor, PRESET_COLORS } from '../lib/color';
+  import { nearestPresetColor, PRESET_COLORS, rgbHex } from '../lib/color';
   import type { FirmwarePresetOptions } from '../lib/api';
   import { store } from '../lib/store.svelte';
-  import type { ParamDef, RgbColor } from '../lib/types';
+  import type { ParamDef } from '../lib/types';
 
   let newZoneName = $state('');
   let selectionOpen = $state(false);
@@ -35,12 +37,11 @@
   const fwPresets = $derived(store.firmware?.presets ?? []);
   const fwPreset = $derived(fwPresets.find((p) => p.id === store.firmware?.activePreset) ?? null);
   const fwParams = $derived(store.firmware?.currentParams ?? null);
-  const showFirmwareCard = $derived(isFirmware && fwPresets.length > 0);
-  const FW_SPEED_LEVELS = [2, 5, 8, 10] as const;
-  const fwBriSupported = $derived(!!fwPreset && (fwPreset.hasSpeed || fwPreset.editableColor));
-  const fwSpdSupported = $derived(!!fwPreset && fwPreset.hasSpeed);
-  const fwColorSupported = $derived(!!fwPreset && fwPreset.editableColor);
-  const fwMixSupported = $derived(fwColorSupported);
+  const showFirmwareCard = $derived(isFirmware && dev?.driverId === RK_FIRMWARE_DRIVER_ID && fwPresets.length > 0);
+  const fwBriSupported = $derived(!!fwPreset && fwParams?.brightness != null);
+  const fwSpdSupported = $derived(!!fwPreset && fwParams?.speed != null);
+  const fwColorSupported = $derived(!!fwPreset && !!fwParams?.colors?.length);
+  const fwMixSupported = $derived(!!fwPreset && fwParams?.mix != null);
   const fwHasTuning = $derived(fwBriSupported || fwSpdSupported || fwColorSupported || fwMixSupported);
   let fwBriDraft = $state<number | null>(null);
   let fwSpdDraft = $state<number | null>(null);
@@ -152,11 +153,6 @@
     layer.params[key] = value;
   }
 
-  function rgbHex(c: RgbColor): string {
-    const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
-    return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
-  }
-
   async function commitFwTuning(patch: { brightness?: number; speed?: number; color?: string; mix?: boolean }) {
     if (fwBusy || linked || !fwPreset) return;
     fwBusy = true;
@@ -224,7 +220,7 @@
   {#if dev}
     {#if store.lifecycle === 'Idle'}
       <div class="insp-empty">{store.t('idleModeTitle')}</div>
-    {:else if isFirmware && fwPresets.length === 0}
+    {:else if isFirmware && !showFirmwareCard}
       <div class="insp-body">
         <div class="insp-head">
           <h3 class="insp-title">{store.t('firmwareMode')}</h3>
