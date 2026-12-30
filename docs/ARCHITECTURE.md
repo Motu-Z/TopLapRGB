@@ -54,6 +54,8 @@ flowchart TB
 - 单循环每帧取一次音频与屏幕采样，再按设备槽位分发。每设备有独立硬件门和故障退避，按各自目标帧率调度（默认 15 FPS，受 `DeviceCapabilities.MaxFps` 可选上限约束）。
 - 状态模型分两层：全局 `AppLifecycle` 只有 `Active` / `Idle`；单设备 `ControlSource` 为 `Software`（逐帧渲染）、`Firmware`（固件原生预设，仅固件能力设备可设）或 `Native`（`INativeEffectDevice` 原生直控）。引擎运行门控由槽位 `ControlSource` 与全局 `Lifecycle` 组合得出：全局手动 `Idle` 时所有可控设备直接熄灯（软件槽位写黑帧、原厂效果直控槽位下发 `Off`），忽略单设备超时覆写；固件槽位与其他设备互不影响；其他灯光即使主键盘切到 `Firmware` 仍按自身状态与原生效果工作（`linked` 时沿用主设备最近一次软件图层配色）。
 - 帧内容没变就跳过写入。状态落盘走单消费者通道异步合并，帧循环不碰磁盘。
+- 静态场景降频：全部槽位可见层均为静态效果、无进行中渐变且无强制帧时，按 1 秒心跳渲染并只重投递硬件帧；状态、输入、帧需求与设备唤醒会立即打断保持。弱链路设备可在 `Core` 实现 `IFrameWritePolicy` 声明通道容差去重与全帧心跳周期（当前 RK 2.4G 为 4 / 4 秒，全黑帧始终精确下发）。
+- 帧预算日志每 5 分钟输出一次：p95 / 平均 / 最大耗时、渲染均耗时、每帧分配字节数，并附带 GC 增量、实际帧率、静态省帧数、取帧延迟、平均写入耗时、写入失败、脏帧跳过与心跳次数。
 - 自动超时按各设备有效策略（单设备覆写优先，否则继承全局）分别判定：`timeoutSeconds <= 0` 为从不；熄灯与省电共用 `idleFadeSeconds` 熄灯渐暗与 `wakeFadeSeconds` 唤醒渐亮。熄灯渐暗至全黑后进入 `Blackout`（软件槽位保持软件接管写黑帧，原生直控槽位下发 `Off`）；省电（`eco`）不熄灯，按 `idleEcoMaxFps` / `idleEcoBrightnessCap` / `idleEcoSpeedScale`（默认 8 FPS / 0.30 / 0.8）压低帧率、亮度与速度，唤醒后渐亮恢复。单设备覆写可单独指定超时、行为、熄灯渐暗 / 唤醒渐亮与省电三项上限（仅逐帧软件设备生效）。电池省电（`dcPolicy`）默认上限 8 FPS / 亮度 0.30 / 速度 0.8，可按 `dcMaxFps` / `dcBrightnessCap` / `dcSpeedScale` 细调；`globalSpeedScale`（默认 1，0.1–2.0）与电池省电速度上限取较小值。
 - `INativeEffectDevice` 设备不逐帧渲染。状态应用、模式切换、接管、空闲和恢复时组合一次 `NativeEffectRequest`，经硬件门去重下发；写入失败进入既有恢复链。
 - HID 到达由运行时持有的监听线程置标志，不依赖 HTTP 服务，按需启动恢复或发现任务。发现与恢复回调经同一设备访问门串行；新设备自动挂载并递增 `topologyEpoch`，广播 `devices-changed`。

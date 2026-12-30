@@ -75,6 +75,7 @@ public sealed record RuntimeDeviceStateChange(string DeviceKey, bool Attached, b
 public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 {
     private const double PollIntervalSeconds = 0.25;
+    private const double StaticSceneHeartbeatSeconds = 1.0;
     private const double MaxScheduleLagIntervals = 2.0;
     private const int MaxRecoveryAttempts = 5;
     private const string DefaultDeviceKey = "default";
@@ -209,10 +210,26 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private double _lastFrameWorkMs;
     private long _lastSlowFrameReportMs;
     private int _slowFrameSuppressed;
+    private long _staticHeldFrames;
+    private long _diagFrames;
+    private double _diagStartSeconds;
+    private int _diagGc0;
+    private int _diagGc1;
+    private int _diagGc2;
     private double _nextFrame; // _gate
     private volatile bool _hardwareSuspended; // 由全局生命周期方法在 _gate 内设置；硬件路径只读
     private int _frameNowRequested;
     private bool _forceFrameAll; // _gate
+    private bool _staticHoldActive; // _gate
+    private DeviceSlot[] _frameSlots = []; // 仅帧循环线程
+    private bool[] _frameHardwareReady = [];
+    private bool[] _frameSubmit = [];
+    private bool[] _frameEmit = [];
+    private bool[] _frameEnterIdleSleep = [];
+    private bool[] _frameBlackoutIdle = [];
+    private bool[] _frameWakeFade = [];
+    private double[] _frameWakeLevels = [];
+    private double[] _frameIntervals = [];
     private bool _demandActive; // _gate
     private volatile bool _runModeSnapshot;
     private volatile bool _useGlobalInputSnapshot;
@@ -1077,6 +1094,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         StartHotkeys();
         _started = true;
+        _diagStartSeconds = _clock.Elapsed.TotalSeconds;
+        _diagGc0 = GC.CollectionCount(0);
+        _diagGc1 = GC.CollectionCount(1);
+        _diagGc2 = GC.CollectionCount(2);
         StartSlotPumps();
         _loopThread = new Thread(() => FrameLoop(_loopCts.Token))
         {
@@ -1882,8 +1903,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         finally
         {
-            string? finalReport = _frameBudget.TakeReport(_clock.Elapsed.TotalSeconds, force: true);
-            if (finalReport != null) Report(finalReport);
+            double finalNow = _clock.Elapsed.TotalSeconds;
+            string? finalReport = _frameBudget.TakeReport(finalNow, force: true);
+            if (finalReport != null) Report(finalReport + BuildDiagSuffix(finalNow));
         }
     }
 
@@ -1900,6 +1922,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 if (_stopping) return false;
                 DrainInputLocked();
+                _nextFrame = 0;
+                _forceFrameAll = true;
+                _staticHoldActive = false;
+                _lastRenderStartMs = 0;
             }
             now = _clock.Elapsed.TotalSeconds;
         }
@@ -1950,8 +1976,33 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         bool hasSink = demand && FrameRendered != null;
         DeviceSlot[] slots;
         bool[] hardwareReady;
-        lock (_gate) slots = _slots.ToArray();
-        hardwareReady = new bool[slots.Length];
+        lock (_gate)
+        {
+            int slotCount = _slots.Count;
+            if (_frameSlots.Length != slotCount)
+            {
+                _frameSlots = new DeviceSlot[slotCount];
+                _frameHardwareReady = new bool[slotCount];
+                _frameSubmit = new bool[slotCount];
+                _frameEmit = new bool[slotCount];
+                _frameEnterIdleSleep = new bool[slotCount];
+                _frameBlackoutIdle = new bool[slotCount];
+                _frameWakeFade = new bool[slotCount];
+                _frameWakeLevels = new double[slotCount];
+                _frameIntervals = new double[slotCount];
+            }
+            _slots.CopyTo(_frameSlots);
+            slots = _frameSlots;
+            hardwareReady = _frameHardwareReady;
+            Array.Clear(hardwareReady);
+            Array.Clear(_frameSubmit);
+            Array.Clear(_frameEmit);
+            Array.Clear(_frameEnterIdleSleep);
+            Array.Clear(_frameBlackoutIdle);
+            Array.Clear(_frameWakeFade);
+            Array.Clear(_frameWakeLevels);
+            Array.Clear(_frameIntervals);
+        }
         for (int i = 0; i < slots.Length; i++)
         {
             bool ready;
@@ -1960,19 +2011,22 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
 
         bool calibrationActive = _calibration.IsActive;
-        bool[] submit = new bool[slots.Length];
-        bool[] emit = new bool[slots.Length];
-        bool[] enterIdleSleep = new bool[slots.Length];
-        bool[] slotBlackoutIdle = new bool[slots.Length];
-        bool[] slotWakeFade = new bool[slots.Length];
-        double[] wakeIdleLevels = new double[slots.Length];
-        double[] slotIntervals = new double[slots.Length];
+        bool[] submit = _frameSubmit;
+        bool[] emit = _frameEmit;
+        bool[] enterIdleSleep = _frameEnterIdleSleep;
+        bool[] slotBlackoutIdle = _frameBlackoutIdle;
+        bool[] slotWakeFade = _frameWakeFade;
+        double[] wakeIdleLevels = _frameWakeLevels;
+        double[] slotIntervals = _frameIntervals;
         double frameStartMs = 0;
         double frameMs = 0;
+        double renderMs = 0;
+        long frameAlloc = 0;
         double minSubmitInterval = 0.1;
         double frameIntervalMs = 0;
         int frameEpoch = 0;
         bool rendered = false;
+        bool heartbeatRender = false;
         bool recorded = false;
         bool idleToggled = false;
         lock (_gate)
@@ -1983,6 +2037,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 _nextFrame = 0;
                 _forceFrameAll = true;
+                _staticHoldActive = false;
                 _lastRenderStartMs = 0;
             }
             bool demandEdge = demand && !_demandActive;
@@ -2063,6 +2118,21 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     return true;
                 }
             }
+            if (_forceFrameAll)
+            {
+                _nextFrame = 0;
+                _staticHoldActive = false;
+            }
+            else
+            {
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (!slots[i].ForceFrame) continue;
+                    _nextFrame = 0;
+                    _staticHoldActive = false;
+                    break;
+                }
+            }
             if (_nextFrame > 0 && now < _nextFrame)
             {
                 delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
@@ -2071,14 +2141,35 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             double interval = 1.0 / Math.Max(1, fps);
             if (_nextFrame > 0)
             {
+                bool continuous = false;
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (slots[i].ForceFrame || slots[i].Engine.NeedsContinuousFramesAt(now)) { continuous = true; break; }
+                }
+                if (_staticHoldActive)
+                {
+                    _staticHoldActive = false;
+                    heartbeatRender = true;
+                }
+                else if (!continuous && !_forceFrameAll)
+                {
+                    _staticHeldFrames += Math.Max(0, (int)Math.Round(StaticSceneHeartbeatSeconds / interval) - 1);
+                    _nextFrame = now + StaticSceneHeartbeatSeconds;
+                    _staticHoldActive = true;
+                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
+                    return true;
+                }
                 _nextFrame += interval;
                 if (_nextFrame < now - MaxScheduleLagIntervals * interval) _nextFrame = now + interval;
             }
             else
             {
+                _staticHoldActive = false;
                 _nextFrame = now + interval;
             }
             frameStartMs = _clock.Elapsed.TotalMilliseconds;
+            long allocStart = GC.GetAllocatedBytesForCurrentThread();
+            double renderStartMs = frameStartMs;
             BeginSignalFrameLocked();
             rendered = true;
             recorded = !allBlackoutIdle;
@@ -2095,9 +2186,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 }
                 bool hardwareForced = hwOut && (!slot.SoftwareOutput || slot.HardwareEpoch != slot.LastHardwareEpoch);
                 bool forced = _forceFrameAll || slot.ForceFrame || hardwareForced;
+                // 静态保持的低频心跳只重投递硬件帧，不重复广播 WS 帧。
+                bool heartbeatPost = heartbeatRender && hwOut;
                 slot.ForceFrame = false;
                 if (!hwOut) slot.Pump?.DiscardPending();
-                if (changed || forced)
+                if (changed || forced || heartbeatPost)
                 {
                     if (hwOut)
                     {
@@ -2106,7 +2199,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                         slot.LastHardwareEpoch = slot.HardwareEpoch;
                     }
                     submit[i] = hwOut;
-                    emit[i] = hasSink;
+                    emit[i] = hasSink && (changed || forced);
                 }
                 if (slotBlackoutIdle[i] && !slot.IdleSettled && slot.Engine.IdleFadeLevelAt(now) <= 0.0)
                 {
@@ -2118,6 +2211,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                     }
                 }
             }
+            renderMs = _clock.Elapsed.TotalMilliseconds - renderStartMs;
+            frameAlloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - allocStart);
             _forceFrameAll = false;
         }
 
@@ -2170,9 +2265,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         if (recorded)
         {
-            _frameBudget.Record(now, frameMs, hasSink);
+            _frameBudget.Record(now, frameMs, hasSink, renderMs, frameAlloc);
+            _diagFrames++;
             string? budgetReport = _frameBudget.TakeReport(now, force: false);
-            if (budgetReport != null) Report(budgetReport);
+            if (budgetReport != null) Report(budgetReport + BuildDiagSuffix(now));
         }
         if (rendered && recorded)
         {
@@ -2187,6 +2283,37 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         double endNow = _clock.Elapsed.TotalSeconds;
         lock (_gate) delaySeconds = ComputeDelay(endNow, nextPoll, pollOnly: false);
         return true;
+    }
+
+    private string BuildDiagSuffix(double nowSeconds)
+    {
+        DeviceSlot[] slots;
+        lock (_gate) slots = _slots.ToArray();
+        int pickupLagMs = 0, dirtySkipped = 0, heartbeats = 0, writeFailures = 0, writeCount = 0;
+        long writeMicros = 0;
+        foreach (var slot in slots)
+        {
+            var pump = slot.Pump;
+            if (pump == null) continue;
+            if (pump.LastPickupLagMs > pickupLagMs) pickupLagMs = pump.LastPickupLagMs;
+            dirtySkipped += pump.DirtySkipped;
+            heartbeats += pump.HeartbeatCount;
+            writeFailures += pump.WriteFailureCount;
+            writeMicros += pump.WriteTotalMicros;
+            writeCount += pump.WriteCount;
+        }
+        int gc0 = GC.CollectionCount(0) - _diagGc0;
+        int gc1 = GC.CollectionCount(1) - _diagGc1;
+        int gc2 = GC.CollectionCount(2) - _diagGc2;
+        _diagGc0 += gc0;
+        _diagGc1 += gc1;
+        _diagGc2 += gc2;
+        double span = Math.Max(0.001, nowSeconds - _diagStartSeconds);
+        long frames = _diagFrames;
+        _diagFrames = 0;
+        _diagStartSeconds = nowSeconds;
+        double avgWriteMs = writeCount > 0 ? writeMicros / 1000.0 / writeCount : 0.0;
+        return $" GC增量={gc0}/{gc1}/{gc2} 实际帧率={frames / span:0.0}fps 静态省帧={Interlocked.Read(ref _staticHeldFrames)} 取帧延迟={pickupLagMs}ms 写均={avgWriteMs:0.00}ms 失败={writeFailures} 脏跳={dirtySkipped} 心跳={heartbeats}";
     }
 
     private void ReportSlowFrame(double gapMs, double intervalMs, double renderMs, DeviceSlot[] slots)

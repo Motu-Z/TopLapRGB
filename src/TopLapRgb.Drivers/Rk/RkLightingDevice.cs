@@ -4,13 +4,17 @@ using TopLapRgb.Platform.Windows.Hid;
 namespace TopLapRgb.Drivers.Rk;
 
 /// <summary>RK R98 RGB 2.0 外接键盘：逐键流写入 Gaoshou 自定义模式，并暴露固件内置灯效预设。</summary>
-public sealed class RkLightingDevice : ILightingDevice
+public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
 {
     public const string Id = "rk-r98-ansi";
     // 配置块连续写入需 ≥60 ms，25 ms 时第二次写入会被固件丢弃。
     private const int ProfileIoDelayMs = 80;
     private const int FrameDelayMs = 25;
     internal const int WirelessMaxFps = 4;
+    // 2.4G 链路逐包 ACK：通道差 ≤ 容差的底噪/微抖不重发，心跳周期内整帧重发兜底。
+    internal const int WirelessFrameTolerance = 4;
+    internal const int WirelessHeartbeatSeconds = 4;
+    private readonly bool _wireless;
     private const int BrightnessMax = RkProtocol.ModeParamBrightnessMax;
     private const int SpeedMax = RkProtocol.ModeParamSpeedMax;
 
@@ -34,9 +38,10 @@ public sealed class RkLightingDevice : ILightingDevice
     {
     }
 
-    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null, int? maxFps = null)
+    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null, int? maxFps = null, bool wireless = false)
     {
         Key = key;
+        _wireless = wireless;
         _channel = channel;
         _transport = transport;
         _ledToSlot = RkKeyMap.ForLayout(layout);
@@ -57,7 +62,10 @@ public sealed class RkLightingDevice : ILightingDevice
     }
 
     internal static RkLightingDevice CreateWireless(DeviceKey key, IHidChannel channel, KeyboardLayout layout, string? deviceName = null) =>
-        new(key, channel, layout, new RkWirelessTransport(channel), deviceName, WirelessMaxFps);
+        new(key, channel, layout, new RkWirelessTransport(channel), deviceName, WirelessMaxFps, wireless: true);
+
+    public int FrameToleranceRgb => _wireless ? WirelessFrameTolerance : 0;
+    public int FrameHeartbeatSeconds => _wireless ? WirelessHeartbeatSeconds : 0;
 
     public DeviceKey Key { get; }
     public string DriverId => Id;

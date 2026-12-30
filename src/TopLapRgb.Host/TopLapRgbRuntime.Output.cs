@@ -21,6 +21,11 @@ public sealed partial class TopLapRgbRuntime
         private double _pendingMinInterval = 0.1;
         private double _postAtMs;
         private int _lastPickupLagMs;
+        private long _writeTotalMicros;
+        private int _writeCount;
+        private int _writeFailureCount;
+        private int _dirtySkipped;
+        private int _heartbeatCount;
         private volatile bool _stopping;
         private Thread? _thread;
         private long _nextMaintenanceMs;
@@ -66,6 +71,11 @@ public sealed partial class TopLapRgbRuntime
         }
 
         public int LastPickupLagMs => Volatile.Read(ref _lastPickupLagMs);
+        public long WriteTotalMicros => Interlocked.Read(ref _writeTotalMicros);
+        public int WriteCount => Volatile.Read(ref _writeCount);
+        public int WriteFailureCount => Volatile.Read(ref _writeFailureCount);
+        public int DirtySkipped => Volatile.Read(ref _dirtySkipped);
+        public int HeartbeatCount => Volatile.Read(ref _heartbeatCount);
 
         public void Post(ReadOnlySpan<LinearRgba> frame, double minInterval)
         {
@@ -190,8 +200,20 @@ public sealed partial class TopLapRgbRuntime
                             InvalidateSubmittedFrameLocked(slot);
                             _runtime.SetSoftwareOutputLocked(slot, true);
                         }
-                        if (slot.HasSubmittedFrame && slot.LastSubmittedFrame.AsSpan().SequenceEqual(_workFrame))
+                        bool sameFrame = slot.HasSubmittedFrame && slot.LastSubmittedFrame.AsSpan().SequenceEqual(_workFrame);
+                        IFrameWritePolicy? policy = device as IFrameWritePolicy;
+                        int heartbeatSec = policy?.FrameHeartbeatSeconds ?? 0;
+                        bool heartbeatDue = slot.HasSubmittedFrame && heartbeatSec > 0
+                            && _runtime._clock.Elapsed.TotalSeconds - slot.LastSubmitTime >= heartbeatSec;
+                        bool withinTolerance = !sameFrame && slot.HasSubmittedFrame && policy != null && policy.FrameToleranceRgb > 0
+                            && FramesWithinTolerance(slot.LastSubmittedFrame, _workFrame, Math.Clamp(policy.FrameToleranceRgb, 0, 255));
+                        if (sameFrame && !heartbeatDue)
                         {
+                            action = 0;
+                        }
+                        else if (withinTolerance && !heartbeatDue)
+                        {
+                            Interlocked.Increment(ref _dirtySkipped);
                             action = 0;
                         }
                         else if (slot.HasSubmittedFrame && minInterval > 0
@@ -204,6 +226,7 @@ public sealed partial class TopLapRgbRuntime
                         else
                         {
                             submitAt = _runtime._clock.Elapsed.TotalSeconds;
+                            if (heartbeatDue) Interlocked.Increment(ref _heartbeatCount);
                             action = 4;
                         }
                     }
@@ -330,12 +353,17 @@ public sealed partial class TopLapRgbRuntime
             ILightingDevice currentDevice = device!;
             bool submitted = false;
             Exception? submitError = null;
+            double writeStartMs = _runtime._clock.Elapsed.TotalMilliseconds;
             lock (slot.IoGate)
             {
                 if (Volatile.Read(ref slot.OutputEpoch) != epoch || _stopping) return true;
                 try { submitted = currentDevice.SubmitFrame(_workFrame); }
                 catch (Exception ex) { submitError = ex; }
             }
+            double writeMs = _runtime._clock.Elapsed.TotalMilliseconds - writeStartMs;
+            Interlocked.Add(ref _writeTotalMicros, (long)(Math.Max(0.0, writeMs) * 1000.0));
+            Interlocked.Increment(ref _writeCount);
+            if (submitError != null || !submitted) Interlocked.Increment(ref _writeFailureCount);
             List<string>? reports2 = null;
             bool faulted2 = false;
             lock (slot.HwGate)
@@ -445,6 +473,25 @@ public sealed partial class TopLapRgbRuntime
                 _runtime.RequestWake();
             }
         }
+    }
+
+    private static bool FramesWithinTolerance(ReadOnlySpan<LinearRgba> a, ReadOnlySpan<LinearRgba> b, int toleranceRgb)
+    {
+        if (a.Length != b.Length || toleranceRgb <= 0) return false;
+        bool aBlack = true, bBlack = true;
+        for (int i = 0; i < a.Length; i++)
+        {
+            var x = a[i];
+            var y = b[i];
+            if (x.R > 0f || x.G > 0f || x.B > 0f) aBlack = false;
+            if (y.R > 0f || y.G > 0f || y.B > 0f) bBlack = false;
+            if (Math.Abs(LinearRgba.ToSrgbByte(x.R) - LinearRgba.ToSrgbByte(y.R)) > toleranceRgb
+                || Math.Abs(LinearRgba.ToSrgbByte(x.G) - LinearRgba.ToSrgbByte(y.G)) > toleranceRgb
+                || Math.Abs(LinearRgba.ToSrgbByte(x.B) - LinearRgba.ToSrgbByte(y.B)) > toleranceRgb)
+                return false;
+        }
+        // 全黑帧视为关键状态，始终精确下发。
+        return !aBlack && !bBlack;
     }
 
     private void PostHardwareFrame(DeviceSlot slot, double minInterval)

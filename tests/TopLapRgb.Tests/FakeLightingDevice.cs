@@ -2,8 +2,11 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Tests;
 
-internal sealed class FakeLightingDevice : ILightingDevice
+internal sealed class FakeLightingDevice : ILightingDevice, IFrameWritePolicy
 {
+    public int FrameToleranceRgb { get; set; }
+    public int FrameHeartbeatSeconds { get; set; }
+
     private readonly object _gate = new();
     private bool _streaming;
     private bool _faulted;

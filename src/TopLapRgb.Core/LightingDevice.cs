@@ -69,6 +69,13 @@ public sealed record DeviceCapabilities(
     };
 }
 
+/// <summary>可选：弱链路（无线 / 低带宽 HID）帧写入去重策略。容差为 sRGB 通道差 0..255，心跳周期内至少整帧重发一次。</summary>
+public interface IFrameWritePolicy
+{
+    int FrameToleranceRgb { get; }
+    int FrameHeartbeatSeconds { get; }
+}
+
 /// <summary>通用灯光设备运行时契约。协议帧编码与分区降采样由驱动实现封装。</summary>
 public interface ILightingDevice : IDisposable
 {

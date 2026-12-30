@@ -214,6 +214,28 @@ public sealed class LightingEngine
 
     public bool IsIdleAt(double time) => _idleTimeout > 0 && (time - _lastActivity) > _idleTimeout;
 
+    /// <summary>当前是否仍有随时间变化的画面（动态图层或进行中的渐变）；静态场景可按低频心跳渲染，帧仅随状态变化。</summary>
+    public bool NeedsContinuousFramesAt(double time)
+    {
+        if (_runMode != RunMode.ActiveSoftware) return false;
+        if (!double.IsNaN(_wakeStartTime) || !double.IsNaN(_ecoFadeStart)) return true;
+        if (IsEcoIdleAt(time))
+        {
+            if (_idleFadeSeconds > 0 && time - _lastActivity - _idleTimeout < _idleFadeSeconds) return true;
+        }
+        else if (IsIdleAt(time))
+        {
+            double fade = IdleFadeLevelAt(time);
+            if (fade > 0.0 && fade < 1.0) return true;
+        }
+        foreach (var layer in _layers)
+        {
+            if (!layer.Visible || layer.Opacity <= 0f) continue;
+            if (!layer.Effect.IsStatic) return true;
+        }
+        return false;
+    }
+
     private bool IsEcoIdleAt(double time) =>
         !RealtimeConsumersActive && string.Equals(_idleAction, LightingOptions.IdleActionEco, StringComparison.Ordinal) && IsIdleAt(time);
 
