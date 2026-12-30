@@ -411,6 +411,7 @@ internal sealed class FakeFirmwareController : IFirmwareController
     public HashSet<string> FailPresets { get; } = new(StringComparer.Ordinal);
     public int SwitchCalls => Volatile.Read(ref _switchCalls);
     public bool LastPersist { get; private set; }
+    public FirmwareEffectParams? LastParams { get; private set; }
 
     public bool SwitchPreset(string presetId, bool persist)
     {
@@ -423,6 +424,25 @@ internal sealed class FakeFirmwareController : IFirmwareController
             _state = _state with { ActivePreset = presetId };
             return true;
         }
+    }
+
+    public bool ApplyPreset(string presetId, FirmwareEffectParams? options, bool persist)
+    {
+        if (!SwitchPreset(presetId, persist)) return false;
+        LastParams = options;
+        lock (_gate)
+        {
+            var prev = _state.CurrentParams;
+            _state = _state with
+            {
+                CurrentParams = options == null ? prev : new FirmwareEffectParams(
+                    options.Brightness ?? prev?.Brightness,
+                    options.Speed ?? prev?.Speed,
+                    options.Direction ?? prev?.Direction,
+                    options.Colors ?? prev?.Colors),
+            };
+        }
+        return true;
     }
 
     public void MarkCustomActive()

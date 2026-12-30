@@ -348,6 +348,80 @@ public sealed partial class TopLapRgbServer
         return true;
     }
 
+    private static bool TryReadIntInRange(JsonElement el, int min, int max, out int value)
+    {
+        value = 0;
+        return el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out value) && value >= min && value <= max;
+    }
+
+    private static bool TryReadFirmwareColors(JsonElement el, out IReadOnlyList<RgbColor>? colors, out string error)
+    {
+        colors = null;
+        error = "";
+        if (el.ValueKind != JsonValueKind.Array)
+        {
+            error = "colors 必须是颜色数组";
+            return false;
+        }
+        int length = el.GetArrayLength();
+        if (length == 0)
+        {
+            error = "colors 不能为空";
+            return false;
+        }
+        if (length > 7)
+        {
+            error = "colors 最多 7 项";
+            return false;
+        }
+        var list = new List<RgbColor>(length);
+        int index = 0;
+        foreach (var item in el.EnumerateArray())
+        {
+            if (!TryReadFirmwareColor(item, out var color))
+            {
+                error = $"colors[{index}] 必须是 {{r,g,b}} 对象或十六进制颜色字符串";
+                return false;
+            }
+            list.Add(color);
+            index++;
+        }
+        colors = list;
+        return true;
+    }
+
+    private static bool TryReadFirmwareColor(JsonElement el, out RgbColor color)
+    {
+        color = default;
+        if (el.ValueKind == JsonValueKind.String) return RgbColor.TryFromHex(el.GetString(), out color);
+        if (el.ValueKind != JsonValueKind.Object) return false;
+        if (!TryGetPropertyIgnoreCase(el, "r", out var rEl) || !TryGetPropertyIgnoreCase(el, "g", out var gEl) || !TryGetPropertyIgnoreCase(el, "b", out var bEl))
+            return false;
+        if (!TryReadByte(rEl, out byte r) || !TryReadByte(gEl, out byte g) || !TryReadByte(bEl, out byte b)) return false;
+        color = new RgbColor(r, g, b);
+        return true;
+    }
+
+    private static bool TryReadByte(JsonElement el, out byte value)
+    {
+        value = 0;
+        if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out int raw) || raw is < 0 or > 255) return false;
+        value = (byte)raw;
+        return true;
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (!string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
+            value = prop.Value;
+            return true;
+        }
+        value = default;
+        return false;
+    }
+
     private async Task HandlePostFirmwarePresetAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
     {
         if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
@@ -357,15 +431,17 @@ public sealed partial class TopLapRgbServer
         string? presetId = null;
         string? deviceKey = null;
         bool persist = false;
+        FirmwareEffectParams? options = null;
         try
         {
             using var doc = JsonDocument.Parse(body);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
             {
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "请求体必须是 JSON 对象", cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (!doc.RootElement.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("presetId", out var presetEl) || presetEl.ValueKind != JsonValueKind.String)
             {
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "缺少 presetId", cancellationToken).ConfigureAwait(false);
                 return;
@@ -376,12 +452,12 @@ public sealed partial class TopLapRgbServer
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "presetId 不能为空", cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (!TryReadOptionalDeviceKey(doc.RootElement, out deviceKey, out bool validKey))
+            if (!TryReadOptionalDeviceKey(root, out deviceKey, out bool validKey))
             {
                 await WriteControlErrorAsync(stream, 400, "invalid_request", "deviceKey 必须是字符串", cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (doc.RootElement.TryGetProperty("persist", out var persistEl))
+            if (root.TryGetProperty("persist", out var persistEl))
             {
                 if (persistEl.ValueKind != JsonValueKind.True && persistEl.ValueKind != JsonValueKind.False)
                 {
@@ -390,6 +466,45 @@ public sealed partial class TopLapRgbServer
                 }
                 persist = persistEl.ValueKind == JsonValueKind.True;
             }
+            int? brightness = null, speed = null, direction = null;
+            if (root.TryGetProperty("brightness", out var brightnessEl))
+            {
+                if (!TryReadIntInRange(brightnessEl, 0, 100, out int value))
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "brightness 必须是 0–100 的整数", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                brightness = value;
+            }
+            if (root.TryGetProperty("speed", out var speedEl))
+            {
+                if (!TryReadIntInRange(speedEl, 1, 10, out int value))
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "speed 必须是 1–10 的整数", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                speed = value;
+            }
+            if (root.TryGetProperty("direction", out var directionEl))
+            {
+                if (!TryReadIntInRange(directionEl, 0, 4, out int value))
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", "direction 必须是 0–4 的整数", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                direction = value;
+            }
+            IReadOnlyList<RgbColor>? colors = null;
+            if (root.TryGetProperty("colors", out var colorsEl))
+            {
+                if (!TryReadFirmwareColors(colorsEl, out colors, out string colorError))
+                {
+                    await WriteControlErrorAsync(stream, 400, "invalid_request", colorError, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+            }
+            if (brightness != null || speed != null || direction != null || colors != null)
+                options = new FirmwareEffectParams(brightness, speed, direction, colors);
         }
         catch (JsonException)
         {
@@ -397,11 +512,12 @@ public sealed partial class TopLapRgbServer
             return;
         }
 
-        var status = _runtime.SwitchFirmwarePreset(deviceKey, presetId!, persist);
+        var status = _runtime.SwitchFirmwarePreset(deviceKey, presetId!, options, persist);
         switch (status)
         {
             case FirmwareOperationStatus.Ok:
-                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwarePresetPayload(presetId!, persist), HostJsonContext.Default.FirmwarePresetPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                var applied = _runtime.GetFirmwareState(deviceKey)?.CurrentParams ?? options;
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new FirmwarePresetPayload(presetId!, persist, applied), HostJsonContext.Default.FirmwarePresetPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 break;
             case FirmwareOperationStatus.DeviceNotFound:
                 await WriteControlErrorAsync(stream, 404, "device_not_found", $"未找到设备：{deviceKey}", cancellationToken).ConfigureAwait(false);

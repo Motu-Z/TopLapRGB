@@ -418,26 +418,9 @@ export function isCustomPaintLayer(layer: LayerState | null | undefined): boolea
   return layer?.fxId === CUSTOM_PAINT_ID;
 }
 
-// 固件预设英文名按 Linux 权威码位名（controller.go EffectIDs）直译，与 Catalog 显示名一一对应。
-export const FW_PRESET_NAME_EN: Record<string, string> = {
-  '1': 'Single',
-  '2': 'Breathing',
-  '3': 'Wave',
-  '4': 'Reactive',
-  '5': 'Rainbow',
-  '6': 'Ripple',
-  '9': 'Marquee',
-  '10': 'Raindrop',
-  '14': 'Aurora',
-  '17': 'Spark',
-  '21': 'Gaming',
-  '51': 'Custom',
-};
-
-export function fwPresetName(fp: { id: string; name: string }, lang: string): string {
-  if (lang !== 'en') return fp.name;
-  const code = fp.id.replace(/^fw-/, '');
-  return FW_PRESET_NAME_EN[code] || fp.name;
+// 固件预设显示名由后端下发（含英文名），前端不再按协议数字码做映射。
+export function fwPresetLabel(fp: { name: string; nameEn?: string | null }, lang: string): string {
+  return lang === 'en' && fp.nameEn ? fp.nameEn : fp.name;
 }
 
 export const NATIVE_EFFECT_NAME_EN: Record<string, string> = {

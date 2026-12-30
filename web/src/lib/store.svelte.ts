@@ -5,7 +5,7 @@ import {
 } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import type {
@@ -65,7 +65,7 @@ const DEFAULT_DEVICE_CAPS: DeviceCapabilities = {
   supportsIdleControl: false, supportsLayers: true, supportsMask: false,
   defaultCoordRect: { x: 0, y: 0, w: 1, h: 1 }, defaultName: '', supportedEffects: [],
 };
-const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [] };
+const EMPTY_FIRMWARE: FirmwareState = { supported: false, canRead: false, canWritePersist: false, activePreset: null, presets: [], currentParams: null };
 const DEFAULT_COORD: CoordRect = { x: 0, y: 0, w: 1, h: 1 };
 const PRESET_KEY = 'tlr.presets';
 export const AUX_VIEW_KEY = '__aux__';
@@ -1220,9 +1220,9 @@ class AppStore {
     }
   }
 
-  async switchFirmwarePreset(presetId: string, persist = false): Promise<string | null> {
+  async switchFirmwarePreset(presetId: string, persist = false, options?: FirmwarePresetOptions): Promise<string | null> {
     try {
-      await postFirmwarePreset(presetId, persist, this.activeDeviceKey || undefined);
+      await postFirmwarePreset(presetId, persist, this.activeDeviceKey || undefined, options);
       await this.pullState();
       return null;
     } catch (e) {

@@ -57,9 +57,9 @@ public class HostRuntimeTests
         {
             State = new FirmwareState(true, true, canWritePersist, activePreset,
             [
-                new FirmwarePreset("fw-2", "呼吸"),
-                new FirmwarePreset("fw-3", "常亮"),
-                new FirmwarePreset("fw-51", "自定义画面", true),
+                new FirmwarePreset("fw-2", "呼吸", false, FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None, "Breathing"),
+                new FirmwarePreset("fw-3", "常亮", false, FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4, "Wave"),
+                new FirmwarePreset("fw-51", "自定义画面", true, FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, "Custom"),
             ]),
         };
         foreach (string preset in failedPresets) firmware.FailPresets.Add(preset);
@@ -2484,7 +2484,7 @@ public class HostRuntimeTests
     [Fact]
     public void LightingJson_SharedOptions_PreserveConverterContract()
     {
-        Assert.Equal(7, LightingJson.Options.Converters.Count);
+        Assert.Equal(9, LightingJson.Options.Converters.Count);
         Assert.Equal(JsonNamingPolicy.CamelCase, LightingJson.Options.PropertyNamingPolicy);
         Assert.True(LightingJson.Options.PropertyNameCaseInsensitive);
         var state = new LightingState { RunMode = RunMode.Idle, IdleBehavior = IdleBehavior.HandBack, DcPolicy = DcPolicy.PowerSave };
@@ -2492,6 +2492,10 @@ public class HostRuntimeTests
         Assert.Contains("\"runMode\":\"Idle\"", json);
         Assert.Contains("\"idleBehavior\":\"HandBack\"", json);
         Assert.Contains("\"dcPolicy\":\"PowerSave\"", json);
+        var preset = new FirmwarePreset("fw-3", "波浪", false, FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4, "Wave");
+        string presetJson = JsonSerializer.Serialize(preset, LightingJson.Options);
+        Assert.Contains("\"colorBehavior\":\"Palette7\"", presetJson);
+        Assert.Contains("\"directionKind\":\"Wave4\"", presetJson);
         var hotkeys = new HotkeyConfig { Bindings = [new HotkeyBinding { Code = 200, Action = HotkeyAction.BrightnessDown }] };
         string doc = HotkeyConfigJson.SerializeStateDocument(DeviceDocument(state, TestLayouts.Generic()), hotkeys);
         Assert.Contains("\"action\":\"brightnessDown\"", doc);
@@ -4004,6 +4008,149 @@ public class HostRuntimeTests
         await Task.Delay(300);
         Assert.Equal(outputsAfterSwitch, keyboard.SubmitCalls);
         Assert.False(keyboard.SoftwareStreaming);
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwarePreset_AcceptsParamsAndExposesCapabilitiesAndCurrentParams()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (keyboard, firmware) = CreateFirmwareDevice();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string presetUrl = server.Url + "/api/firmware/preset";
+
+        async Task<HttpResponseMessage> PostAsync(string body)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, presetUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Token", "test-token");
+            return await http.SendAsync(req);
+        }
+
+        const string body = """
+            {
+              "presetId": "fw-3",
+              "persist": true,
+              "brightness": 80,
+              "speed": 9,
+              "direction": 3,
+              "colors": ["#112233", { "r": 4, "g": 5, "b": 6 }]
+            }
+            """;
+        using (var ok = await PostAsync(body))
+        {
+            Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+            using var doc = JsonDocument.Parse(await ok.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.Equal("fw-3", root.GetProperty("presetId").GetString());
+            Assert.True(root.GetProperty("persist").GetBoolean());
+            var applied = root.GetProperty("params");
+            Assert.Equal(80, applied.GetProperty("brightness").GetInt32());
+            Assert.Equal(9, applied.GetProperty("speed").GetInt32());
+            Assert.Equal(3, applied.GetProperty("direction").GetInt32());
+            Assert.Equal(2, applied.GetProperty("colors").GetArrayLength());
+            Assert.Equal(17, applied.GetProperty("colors")[0].GetProperty("r").GetInt32());
+            Assert.Equal(4, applied.GetProperty("colors")[1].GetProperty("r").GetInt32());
+        }
+        Assert.Equal("fw-3", firmware.State.ActivePreset);
+        Assert.True(firmware.LastPersist);
+        var last = Assert.IsType<FirmwareEffectParams>(firmware.LastParams);
+        Assert.Equal(80, last.Brightness);
+        Assert.Equal(9, last.Speed);
+        Assert.Equal(3, last.Direction);
+        Assert.Equal(2, last.Colors!.Count);
+        Assert.Equal(new RgbColor(17, 34, 51), last.Colors[0]);
+        Assert.Equal(new RgbColor(4, 5, 6), last.Colors[1]);
+
+        using (var stateResp = await http.GetAsync(server.Url + "/api/state"))
+        {
+            using var doc = JsonDocument.Parse(await stateResp.Content.ReadAsStringAsync());
+            var fwNode = doc.RootElement.GetProperty("devices")[0].GetProperty("firmware");
+            var wave = fwNode.GetProperty("presets")[1];
+            Assert.Equal("fw-3", wave.GetProperty("id").GetString());
+            Assert.Equal("Wave", wave.GetProperty("nameEn").GetString());
+            Assert.Equal("Palette7", wave.GetProperty("colorBehavior").GetString());
+            Assert.True(wave.GetProperty("editableColor").GetBoolean());
+            Assert.True(wave.GetProperty("hasSpeed").GetBoolean());
+            Assert.Equal("Wave4", wave.GetProperty("directionKind").GetString());
+            var current = fwNode.GetProperty("currentParams");
+            Assert.Equal(80, current.GetProperty("brightness").GetInt32());
+            Assert.Equal(9, current.GetProperty("speed").GetInt32());
+            Assert.Equal(3, current.GetProperty("direction").GetInt32());
+            Assert.Equal(2, current.GetProperty("colors").GetArrayLength());
+        }
+        await server.StopAsync();
+    }
+
+    [Fact]
+    public async Task Server_FirmwarePreset_RejectsInvalidParams()
+    {
+        using var marker = new TempMarkerScope();
+        var layout = TestLayouts.Generic();
+        var (keyboard, firmware) = CreateFirmwareDevice();
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DeviceDocument(DefaultState.Create(), layout, keyboard),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string presetUrl = server.Url + "/api/firmware/preset";
+
+        async Task AssertBadAsync(string body)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, presetUrl)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            req.Headers.Add("X-Token", "test-token");
+            using var resp = await http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("invalid_request", doc.RootElement.GetProperty("error").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("message").GetString()));
+        }
+
+        string tooManyColors = string.Join(",", Enumerable.Range(0, 8).Select(i => $"\"#00000{i}\""));
+        string[] badBodies =
+        [
+            "{\"presetId\":\"fw-3\",\"brightness\":-1}",
+            "{\"presetId\":\"fw-3\",\"brightness\":101}",
+            "{\"presetId\":\"fw-3\",\"brightness\":1.5}",
+            "{\"presetId\":\"fw-3\",\"brightness\":\"80\"}",
+            "{\"presetId\":\"fw-3\",\"brightness\":null}",
+            "{\"presetId\":\"fw-3\",\"speed\":0}",
+            "{\"presetId\":\"fw-3\",\"speed\":11}",
+            "{\"presetId\":\"fw-3\",\"speed\":true}",
+            "{\"presetId\":\"fw-3\",\"direction\":-1}",
+            "{\"presetId\":\"fw-3\",\"direction\":5}",
+            "{\"presetId\":\"fw-3\",\"direction\":\"right\"}",
+            "{\"presetId\":\"fw-3\",\"colors\":[]}",
+            "{\"presetId\":\"fw-3\",\"colors\":\"#ff0000\"}",
+            $"{{\"presetId\":\"fw-3\",\"colors\":[{tooManyColors}]}}",
+            "{\"presetId\":\"fw-3\",\"colors\":[\"#12\"]}",
+            "{\"presetId\":\"fw-3\",\"colors\":[\"red\"]}",
+            "{\"presetId\":\"fw-3\",\"colors\":[{\"r\":256,\"g\":0,\"b\":0}]}",
+            "{\"presetId\":\"fw-3\",\"colors\":[{\"r\":1,\"g\":2}]}",
+            "{\"presetId\":\"fw-3\",\"colors\":[{\"r\":\"1\",\"g\":2,\"b\":3}]}",
+        ];
+        foreach (string body in badBodies) await AssertBadAsync(body);
+
+        Assert.Equal(0, firmware.SwitchCalls);
+        Assert.Null(firmware.LastParams);
         await server.StopAsync();
     }
 

@@ -84,11 +84,18 @@ export async function releaseAll(): Promise<void> {
   if (!res.ok) throw new Error('HTTP ' + res.status);
 }
 
-export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string): Promise<void> {
+export interface FirmwarePresetOptions {
+  brightness?: number;
+  speed?: number;
+  direction?: number;
+  colors?: string[];
+}
+
+export async function postFirmwarePreset(presetId: string, persist: boolean, deviceKey?: string, options?: FirmwarePresetOptions): Promise<void> {
   const res = await fetch('/api/firmware/preset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ presetId, persist, deviceKey }),
+    body: JSON.stringify({ presetId, persist, deviceKey, ...options }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
 }

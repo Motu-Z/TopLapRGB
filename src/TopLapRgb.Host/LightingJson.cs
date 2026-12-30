@@ -40,7 +40,7 @@ internal sealed record StateResponsePayload(
     EffectPayload[] Effects,
     DeviceStateResponsePayload[] Devices,
     UnadaptedDevicePayload[] UnadaptedDevices);
-internal sealed record FirmwarePresetPayload(string PresetId, bool Persist);
+internal sealed record FirmwarePresetPayload(string PresetId, bool Persist, FirmwareEffectParams? Params = null);
 internal sealed record FirmwareSavePayload(bool Persist);
 internal sealed record ControlErrorPayload(string Error, string Message);
 internal sealed record StateDirtyEventPayload(string Type, string Reason);
@@ -83,7 +83,7 @@ internal sealed record CalibrationEventPayload(
     Dictionary<string, int>? LocalOverrides = null,
     string? DeviceKey = null);
 
-/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写、5 个 PascalCase 枚举 + 2 个 camelCase 枚举，兼容 NativeAOT。</summary>
+/// <summary>Host 源生成 JSON 上下文：camelCase、忽略大小写，枚举以字符串输出，兼容 NativeAOT。</summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
@@ -94,6 +94,8 @@ internal sealed record CalibrationEventPayload(
         typeof(JsonStringEnumConverter<IdleBehavior>),
         typeof(JsonStringEnumConverter<PowerEnv>),
         typeof(JsonStringEnumConverter<DcPolicy>),
+        typeof(JsonStringEnumConverter<FirmwareColorBehavior>),
+        typeof(JsonStringEnumConverter<FirmwareDirectionKind>),
         typeof(CamelCaseParamKindConverter),
         typeof(CamelCaseHotkeyActionConverter),
     ])]
@@ -128,6 +130,11 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(FirmwareState))]
 [JsonSerializable(typeof(FirmwarePreset))]
 [JsonSerializable(typeof(IReadOnlyList<FirmwarePreset>))]
+[JsonSerializable(typeof(FirmwareEffectParams))]
+[JsonSerializable(typeof(RgbColor))]
+[JsonSerializable(typeof(IReadOnlyList<RgbColor>))]
+[JsonSerializable(typeof(List<RgbColor>))]
+[JsonSerializable(typeof(RgbColor[]))]
 [JsonSerializable(typeof(ParamDef))]
 [JsonSerializable(typeof(IReadOnlyList<ParamDef>))]
 [JsonSerializable(typeof(ParamVisibleWhen))]

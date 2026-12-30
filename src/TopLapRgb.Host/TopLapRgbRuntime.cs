@@ -781,9 +781,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
     }
 
-    public FirmwareOperationStatus SwitchFirmwarePreset(string presetId, bool persist) => SwitchFirmwarePreset(null, presetId, persist);
+    public FirmwareOperationStatus SwitchFirmwarePreset(string presetId, bool persist) =>
+        SwitchFirmwarePreset(null, presetId, null, persist);
 
-    public FirmwareOperationStatus SwitchFirmwarePreset(string? deviceKey, string presetId, bool persist)
+    public FirmwareOperationStatus SwitchFirmwarePreset(string? deviceKey, string presetId, bool persist) =>
+        SwitchFirmwarePreset(deviceKey, presetId, null, persist);
+
+    public FirmwareOperationStatus SwitchFirmwarePreset(string? deviceKey, string presetId, FirmwareEffectParams? options, bool persist)
     {
         var slot = ResolveDeviceSlot(deviceKey);
         if (slot == null) return deviceKey == null ? FirmwareOperationStatus.Unavailable : FirmwareOperationStatus.DeviceNotFound;
@@ -797,11 +801,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 return FirmwareOperationStatus.PresetNotFound;
             if (persist && !fwState.CanWritePersist)
                 return FirmwareOperationStatus.PersistUnavailable;
-            return ExecuteFirmwareWrite(slot, () => firmware.SwitchPreset(presetId, persist), "preset");
+            return ExecuteFirmwareWrite(slot, () => firmware.ApplyPreset(presetId, options, persist), "preset");
         }
     }
 
     public FirmwareOperationStatus SaveFirmwareFrame(bool persist) => SaveFirmwareFrame(null, persist);
+
+    public FirmwareState? GetFirmwareState(string? deviceKey = null) => ResolveDeviceSlot(deviceKey)?.Firmware.State;
 
     public FirmwareOperationStatus SaveFirmwareFrame(string? deviceKey, bool persist)
     {

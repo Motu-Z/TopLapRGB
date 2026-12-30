@@ -69,10 +69,32 @@ export interface EffectDef {
   schema: ParamDef[];
 }
 
+export type FirmwareColorBehavior = 'None' | 'Single' | 'Palette7';
+export type FirmwareDirectionKind = 'None' | 'Binary' | 'Wave4';
+
+export interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+  a?: number;
+}
+
+export interface FirmwareEffectParams {
+  brightness: number | null;
+  speed: number | null;
+  direction: number | null;
+  colors: RgbColor[] | null;
+}
+
 export interface FirmwarePreset {
   id: string;
   name: string;
+  nameEn?: string | null;
   isCustom: boolean;
+  colorBehavior: FirmwareColorBehavior;
+  editableColor: boolean;
+  hasSpeed: boolean;
+  directionKind: FirmwareDirectionKind;
 }
 
 export interface FirmwareState {
@@ -81,6 +103,7 @@ export interface FirmwareState {
   canWritePersist: boolean;
   activePreset: string | null;
   presets: FirmwarePreset[];
+  currentParams?: FirmwareEffectParams | null;
 }
 
 export interface SystemCapabilities {

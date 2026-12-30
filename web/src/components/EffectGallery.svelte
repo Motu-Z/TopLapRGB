@@ -1,6 +1,6 @@
 <script lang="ts">
   import { FX_ICONS } from '../lib/fx-icons';
-  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetName, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
+  import { CUSTOM_PAINT_ID, EFFECT_NAME_EN, GROUPS, effectDesc, effectGradient, fwPresetLabel, groupOf, isSimplifiedCaps, nativeEffectName } from '../lib/meta';
   import { store, type PaintPreset } from '../lib/store.svelte';
   import type { EffectDef, FirmwarePreset } from '../lib/types';
 
@@ -36,7 +36,7 @@
   const presetTag = (fp: FirmwarePreset) =>
     fp.isCustom
       ? store.t('fwCustomFrame')
-      : `${store.t('fwBuiltInPrefix')}${fp.id}`;
+      : store.t('fwBuiltInLabel');
 
   async function applyFwPreset(presetId: string) {
     if (fwBusy || store.activeLinked) return;
@@ -127,7 +127,7 @@
             class:is-selected={active}
             role="button"
             tabindex="0"
-            title={fwPresetName(fp, store.lang)}
+            title={fwPresetLabel(fp, store.lang)}
             aria-busy={fwBusy}
             onclick={() => applyFwPreset(fp.id)}
             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); applyFwPreset(fp.id); } }}
@@ -139,7 +139,7 @@
               </svg>
             </span>
             <div class="entry-copy">
-              <h3 class="entry-title">{fwPresetName(fp, store.lang)}</h3>
+              <h3 class="entry-title">{fwPresetLabel(fp, store.lang)}</h3>
               <p class="entry-meta">{presetTag(fp)}</p>
             </div>
           </div>

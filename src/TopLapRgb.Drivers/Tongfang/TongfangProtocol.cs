@@ -4,13 +4,10 @@ namespace TopLapRgb.Drivers.Tongfang;
 
 public sealed record HidWrite(bool Output, byte[] Data);
 
-public enum FirmwareColorBehavior { None, Single, Palette7 }
-
-public enum FirmwareDirectionKind { None, Binary, Wave4 }
-
 public sealed record FirmwareEffectDefinition(
     int Code,
     string Name,
+    string NameEn,
     FirmwareColorBehavior Color,
     bool EditableColor,
     bool HasSpeed,
@@ -46,18 +43,18 @@ public static class FirmwareCodec
 
     public static readonly FirmwareEffectDefinition[] Catalog =
     [
-        new(1, "单色", FirmwareColorBehavior.Single, true, false, FirmwareDirectionKind.None),
-        new(2, "呼吸", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(3, "波浪", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
-        new(4, "单点", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.Binary),
-        new(5, "彩虹", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(6, "涟漪", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
-        new(9, "跑马", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
-        new(10, "雨滴", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(14, "极光", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
-        new(17, "烟火", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
-        new(21, "游戏", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.None),
-        new(CustomFrameCode, "自定义", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
+        new(1, "单色", "Single", FirmwareColorBehavior.Single, true, false, FirmwareDirectionKind.None),
+        new(2, "呼吸", "Breathing", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(3, "波浪", "Wave", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
+        new(4, "单点", "Reactive", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.Binary),
+        new(5, "彩虹", "Rainbow", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(6, "涟漪", "Ripple", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(9, "跑马", "Marquee", FirmwareColorBehavior.Palette7, true, true, FirmwareDirectionKind.Wave4),
+        new(10, "雨滴", "Raindrop", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(14, "极光", "Aurora", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.None),
+        new(17, "烟火", "Spark", FirmwareColorBehavior.Palette7, false, true, FirmwareDirectionKind.Binary),
+        new(21, "游戏", "Gaming", FirmwareColorBehavior.Palette7, false, false, FirmwareDirectionKind.None),
+        new(CustomFrameCode, "自定义", "Custom", FirmwareColorBehavior.None, false, false, FirmwareDirectionKind.None, true),
     ];
 
     public static readonly byte[] SupportedFirmwareVersions = [0x12, 0x13, 0x14, 0x15, 0x16, 0x20, 0x22];

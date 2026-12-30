@@ -1,16 +1,24 @@
 <script lang="ts">
+  import ColorField from './ColorField.svelte';
   import CustomSelect from './CustomSelect.svelte';
   import DeviceIcon from './DeviceIcon.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
-  import { fetchCalibrationLayouts, fetchStartupState, openLogDirectory, setStartupEnabled } from '../lib/api';
-  import { FPS_PRESETS, fwPresetName } from '../lib/meta';
+  import { fetchCalibrationLayouts, fetchStartupState, openLogDirectory, setStartupEnabled, type FirmwarePresetOptions } from '../lib/api';
+  import { FPS_PRESETS, fwPresetLabel } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
-  import type { CalibrationLayoutSummary, HotkeyBinding, HotkeyConfig, QuickMenuItemId, ThemePref } from '../lib/types';
+  import type { CalibrationLayoutSummary, HotkeyBinding, HotkeyConfig, QuickMenuItemId, RgbColor, ThemePref } from '../lib/types';
   import avatarUrl from '../assets/ZMotu.png';
 
   type DeviceUi = (typeof store.devices)[number];
+
+  const DEFAULT_FW_PALETTE = ['#ff0000', '#ff8000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
+
+  function rgbHex(c: RgbColor): string {
+    const part = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
+  }
 
   let fileInput = $state<HTMLInputElement>();
   let resetConfirm = $state(false);
@@ -19,6 +27,11 @@
   let saveMsg = $state('');
   let saveBusy = $state(false);
   let savePersist = $state(false);
+  let fwBrightness = $state(100);
+  let fwSpeed = $state(5);
+  let fwDirection = $state(0);
+  let fwColors = $state<string[]>(['#ff0000']);
+  let fwDraftKey = '';
   let hotkeyMsg = $state('');
   let hotkeyBusy = $state(false);
   let globalHotkeyMsg = $state('');
@@ -101,7 +114,37 @@
     if (!fw.activePreset) return store.t('fwPresetNone');
     const active = fw.presets.find((p) => p.id === fw.activePreset);
     if (active?.isCustom) return store.t('fwPresetCustom');
-    return active ? fwPresetName(active, store.lang) : fw.activePreset;
+    return active ? fwPresetLabel(active, store.lang) : fw.activePreset;
+  });
+  const activeFwPreset = $derived(fwPresets.find((p) => p.id === fw?.activePreset) ?? null);
+  const fwNativePreset = $derived(activeFwPreset && !activeFwPreset.isCustom ? activeFwPreset : null);
+  const fwDirectionOptions = $derived.by(() => {
+    const kind = fwNativePreset?.directionKind ?? 'None';
+    if (kind === 'Binary') return [{ value: 0, label: store.t('fwDirRandom') }, { value: 1, label: store.t('fwDirKey') }];
+    if (kind === 'Wave4') return [
+      { value: 1, label: store.t('fwDirRight') }, { value: 2, label: store.t('fwDirLeft') },
+      { value: 3, label: store.t('fwDirUp') }, { value: 4, label: store.t('fwDirDown') },
+    ];
+    return [];
+  });
+
+  $effect(() => {
+    const preset = fwNativePreset;
+    const activeId = fw?.activePreset ?? '';
+    const params = fw?.currentParams ?? null;
+    if (!preset) {
+      fwDraftKey = '';
+      return;
+    }
+    const key = `${activeId}|${JSON.stringify(params)}`;
+    if (key === fwDraftKey) return;
+    fwDraftKey = key;
+    fwBrightness = Math.max(0, Math.min(100, Math.round(params?.brightness ?? 100)));
+    fwSpeed = Math.max(1, Math.min(10, Math.round(params?.speed ?? 5)));
+    fwDirection = params?.direction ?? (preset.directionKind === 'Wave4' ? 1 : 0);
+    const palette = (params?.colors ?? []).map(rgbHex);
+    if (preset.colorBehavior === 'Single') fwColors = [palette[0] ?? '#ff0000'];
+    else if (preset.colorBehavior === 'Palette7') fwColors = palette.length ? palette.slice(0, 7) : [...DEFAULT_FW_PALETTE];
   });
 
   const brightnessSteps = $derived(Math.max(0, Math.round(store.active?.capabilities.brightnessSteps ?? 0)));
@@ -178,7 +221,38 @@
     presetMsg = '';
     const err = await store.switchFirmwarePreset(presetId, false);
     presetBusy = false;
-    presetMsg = err ? store.t('fwPresetFailed') + err : store.t('setFwPreviewApplied');
+    presetMsg = err ? store.t('fwPresetFailed') + err : store.t('fwPreviewApplied');
+  }
+
+  async function applyFirmwareParams(persist: boolean) {
+    const preset = fwNativePreset;
+    if (!preset || presetBusy) return;
+    presetBusy = true;
+    presetMsg = '';
+    const options: FirmwarePresetOptions = { brightness: fwBrightness };
+    if (preset.hasSpeed) options.speed = fwSpeed;
+    if (preset.directionKind !== 'None') options.direction = fwDirection;
+    if (preset.editableColor) options.colors = preset.colorBehavior === 'Single' ? fwColors.slice(0, 1) : fwColors.slice(0, 7);
+    const write = persist && !!fw?.canWritePersist;
+    const err = await store.switchFirmwarePreset(preset.id, write, options);
+    presetBusy = false;
+    if (err) {
+      presetMsg = (write ? store.t('fwWriteFailed') : store.t('fwPresetFailed')) + err;
+      return;
+    }
+    presetMsg = write ? store.t('fwWriteDone') : store.t('fwPreviewApplied');
+  }
+
+  function setFwColor(index: number, hex: string) {
+    fwColors = fwColors.map((c, i) => (i === index ? hex : c));
+  }
+
+  function addFwColor() {
+    if (fwColors.length < 7) fwColors = [...fwColors, '#ffffff'];
+  }
+
+  function removeFwColor(index: number) {
+    if (fwColors.length > 1) fwColors = fwColors.filter((_, i) => i !== index);
   }
 
   async function saveFirmware() {
@@ -1033,7 +1107,7 @@
                       ariaLabel={store.t('gFwPreset')}
                       options={fwPresets.map((p) => ({
                         value: p.id,
-                        label: p.isCustom ? store.t('fwPresetCustom') : `${fwPresetName(p, store.lang)} (${p.id})`,
+                        label: p.isCustom ? store.t('fwPresetCustom') : fwPresetLabel(p, store.lang),
                       }))}
                       onchange={applyPreset}
                     />
@@ -1042,6 +1116,78 @@
                   <div class="set-control"><span class="set-sub">{activePresetLabel}</span></div>
                 {/if}
               </div>
+              {#if fwNativePreset}
+                <div class="set-row">
+                  <span class="set-label">{store.t('fwBrightness')}</span>
+                  <div class="set-control">
+                    <div class="slider-wrap" style="width:220px">
+                      <input type="range" class="md-slider" min="0" max="100" step="1" bind:value={fwBrightness} style={pctStyle(fwBrightness, 0, 100)} aria-label={store.t('fwBrightness')} />
+                      <span class="slider-val">{fwBrightness}%</span>
+                    </div>
+                  </div>
+                </div>
+                {#if fwNativePreset.hasSpeed}
+                  <div class="set-row">
+                    <span class="set-label">{store.t('fwSpeed')}</span>
+                    <div class="set-control">
+                      <div class="slider-wrap" style="width:220px">
+                        <input type="range" class="md-slider" min="1" max="10" step="1" bind:value={fwSpeed} style={pctStyle(fwSpeed, 1, 10)} aria-label={store.t('fwSpeed')} />
+                        <span class="slider-val">{fwSpeed}</span>
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+                {#if fwDirectionOptions.length}
+                  <div class="set-row">
+                    <span class="set-label">{store.t('fwDirection')}</span>
+                    <div class="set-control">
+                      <div class="segmented" data-cols={fwDirectionOptions.length} style={`width:${fwDirectionOptions.length > 2 ? 280 : 210}px`} role="group" aria-label={store.t('fwDirection')}>
+                        {#each fwDirectionOptions as opt (opt.value)}
+                          <button type="button" class="seg-pill" class:is-current={fwDirection === opt.value} onclick={() => (fwDirection = opt.value)}>{opt.label}</button>
+                        {/each}
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+                {#if fwNativePreset.editableColor}
+                  <div class="set-row">
+                    <span class="set-label">{store.t('fwColors')}</span>
+                    <div class="set-control">
+                      <div class="palette-row">
+                        {#each fwColors as c, i (i)}
+                          <span class="swatch-chip">
+                            <ColorField value={c} compact label={`${store.t('fwColors')} ${i + 1}`} onchange={(hex) => setFwColor(i, hex)} />
+                            {#if fwColors.length > 1}
+                              <button type="button" class="swatch-remove" aria-label={store.t('removeColor')} onclick={() => removeFwColor(i)}>×</button>
+                            {/if}
+                          </span>
+                        {/each}
+                        {#if fwNativePreset.colorBehavior === 'Palette7' && fwColors.length < 7}
+                          <button type="button" class="icon-btn" title={store.t('addColor')} aria-label={store.t('addColor')} onclick={addFwColor}>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                {/if}
+                <div class="set-row">
+                  <span class="set-label">{store.t('fwPreviewAction')}</span>
+                  <div class="set-control">
+                    <span class="set-sub">{store.t('fwPreviewHint')}</span>
+                    <button type="button" class="set-btn" disabled={presetBusy} onclick={() => applyFirmwareParams(false)}>{store.t('fwPreviewAction')}</button>
+                  </div>
+                </div>
+                {#if fw?.canWritePersist}
+                  <div class="set-row">
+                    <span class="set-label">{store.t('fwWriteAction')}</span>
+                    <div class="set-control">
+                      <span class="set-sub">{store.t('fwWriteHint')}</span>
+                      <button type="button" class="set-btn primary" disabled={presetBusy} onclick={() => applyFirmwareParams(true)}>{store.t('fwWriteAction')}</button>
+                    </div>
+                  </div>
+                {/if}
+              {/if}
               <div class="set-row">
                 <span class="set-label">{store.t('fwSavePersist')}</span>
                 <div class="set-control">

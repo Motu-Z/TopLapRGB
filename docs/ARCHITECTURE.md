@@ -26,7 +26,7 @@ flowchart TB
   Diag -.可选探测挂件.-> Drivers
 ```
 
-- `TopLapRgb.Core`：灯效渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`）。不依赖硬件、平台或 HTTP。
+- `TopLapRgb.Core`：灯效渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`FirmwareEffectParams`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`）。不依赖硬件、平台或 HTTP。
 - `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知、ACPI 热键监听；还有厂商无关的 Win32 HID 共享层与标准 HID LampArray 接入。屏幕采样先探测 DXGI，失败回退 GDI。
 - `TopLapRgb.Drivers.*`：各厂商驱动，实现 `IDeviceDriverEntry` 与 `ILightingDevice`（逐帧渲染）或 `INativeEffectDevice`（原厂效果直控）。VID/PID、帧长、接口过滤、固件编解码和单写者租约留在各自驱动内，不进入 `Core` 与 `Host`。
 - `TopLapRgb.Host`：只编排 `ILightingDevice` 与平台信号源，不引用 `Drivers.*`。`TopLapRgbRuntime` 持有帧循环、设备槽位与热插拔监听；`TopLapRgbServer` 是 HTTP/1.1 与 WebSocket 监听壳，可自建运行时（独立版）或挂载外部运行时按需启停，监听基于 `TcpListener` 和 `WebSocket.CreateFromStream`，不依赖 ASP.NET Core；前端资源从 `wwwroot/` 嵌入。
@@ -73,7 +73,7 @@ flowchart TB
 
 ## 6. 前端与诊断
 
-前端源码在 `web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`。接口包括 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/startup`、`/api/logs/open`、`/api/version`，以及 `/ws`（`0x01` 像素帧头含 `devIdx` 与 `topologyEpoch`，`0x02` 事件含 `devices-changed` 与 `device-state`）。固件自定义槽位用 `FirmwarePreset.IsCustom` 标识，不写死协议预设 ID。
+前端源码在 `web/`，构建输出到 `src/TopLapRgb.Host/wwwroot/`。接口包括 `GET /api/state`、`POST /api/state/global`、`POST /api/devices/{key}/state`、`/api/trigger`、`/api/firmware/*`、`/api/calibration/*`、`/api/hotkeys`、`/api/startup`、`/api/logs/open`、`/api/version`，以及 `/ws`（`0x01` 像素帧头含 `devIdx` 与 `topologyEpoch`，`0x02` 事件含 `devices-changed` 与 `device-state`）。固件自定义槽位用 `FirmwarePreset.IsCustom` 标识，不写死协议预设 ID。`FirmwarePreset` 下发颜色行为、可改色、速度与方向能力，`FirmwareState.CurrentParams` 给出当前生效参数；前端按所选预设能力动态显隐控件，`POST /api/firmware/preset` 在 `presetId` / `persist` 之外可选传 `brightness`、`speed`、`direction`、`colors`（最多 7 色）。
 
 `tools/TopLapRgb.Diag` 输出厂商无关的设备枚举与候选驱动字段；具体厂商探测以可选挂件形式接入。
 
