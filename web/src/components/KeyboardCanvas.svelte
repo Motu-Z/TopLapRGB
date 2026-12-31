@@ -10,9 +10,9 @@
 
   let canvasEl = $state<HTMLCanvasElement>();
   type DragState =
-    | { kind: 'paint'; erase: boolean }
-    | { kind: 'mask-click'; add: boolean; keyIdx: number; startClientX: number; startClientY: number; startX: number; startY: number }
-    | { kind: 'mask-marquee'; add: boolean; startX: number; startY: number; curX: number; curY: number; base: Set<number> };
+    | { kind: 'paint'; pointerId: number; erase: boolean }
+    | { kind: 'mask-click'; pointerId: number; add: boolean; keyIdx: number; startClientX: number; startClientY: number; startX: number; startY: number }
+    | { kind: 'mask-marquee'; pointerId: number; add: boolean; startX: number; startY: number; curX: number; curY: number; base: Set<number> };
   let dragging: DragState | null = null;
   let lastIdx = -1;
   let held = -1;
@@ -94,9 +94,17 @@
     dragging = null;
     lastIdx = -1;
     releaseHeld();
+    if (d && canvasEl) {
+      try {
+        if (canvasEl.hasPointerCapture(d.pointerId)) canvasEl.releasePointerCapture(d.pointerId);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   function onPointerDown(e: PointerEvent) {
+    if (dragging) return;
     if (!canvasEl) return;
     if (mode === 'avatar') return;
     if (!store.fwPaintActive && isSimplifiedCaps(store.active?.capabilities)) return;
@@ -113,7 +121,7 @@
       if (!k) return;
       const erase = e.button === 2 || e.altKey || store.erase;
       store.paintKey(k.idx, erase);
-      dragging = { kind: 'paint', erase };
+      dragging = { kind: 'paint', pointerId: e.pointerId, erase };
       return;
     }
     const m = store.boardMode;
@@ -130,6 +138,7 @@
       const pt = canvasPoint(e);
       dragging = {
         kind: 'mask-click',
+        pointerId: e.pointerId,
         add: !(e.button === 2 || e.altKey),
         keyIdx: k ? k.idx : -1,
         startClientX: e.clientX,
@@ -142,13 +151,14 @@
     if (!k) return;
     const erase = e.button === 2 || e.altKey || store.erase;
     store.paintKey(k.idx, erase);
-    dragging = { kind: 'paint', erase };
+    dragging = { kind: 'paint', pointerId: e.pointerId, erase };
   }
 
   function onPointerMove(e: PointerEvent) {
-    if (!dragging) return;
-    if (dragging.kind === 'mask-click') {
-      if (Math.hypot(e.clientX - dragging.startClientX, e.clientY - dragging.startClientY) < DRAG_THRESHOLD) return;
+    const d = dragging;
+    if (!d || e.pointerId !== d.pointerId) return;
+    if (d.kind === 'mask-click') {
+      if (Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) < DRAG_THRESHOLD) return;
       const layer = store.selectedLayer;
       if (!layer || !store.canMask()) {
         finishPointer(false);
@@ -158,9 +168,10 @@
       const pt = canvasPoint(e);
       dragging = {
         kind: 'mask-marquee',
-        add: dragging.add,
-        startX: dragging.startX,
-        startY: dragging.startY,
+        pointerId: d.pointerId,
+        add: d.add,
+        startX: d.startX,
+        startY: d.startY,
         curX: pt.x,
         curY: pt.y,
         base,
@@ -168,29 +179,40 @@
       applyMarquee();
       return;
     }
-    if (dragging.kind === 'mask-marquee') {
+    if (d.kind === 'mask-marquee') {
       const pt = canvasPoint(e);
-      dragging.curX = pt.x;
-      dragging.curY = pt.y;
+      d.curX = pt.x;
+      d.curY = pt.y;
       applyMarquee();
       return;
     }
     const k = hitKey(e);
     if (!k || k.idx === lastIdx) return;
     lastIdx = k.idx;
-    store.paintKey(k.idx, dragging.erase);
+    store.paintKey(k.idx, d.erase);
   }
 
-  function onPointerUp() {
+  function onPointerUp(e: PointerEvent) {
+    if (dragging && e.pointerId !== dragging.pointerId) return;
     finishPointer(true);
   }
 
-  function onPointerCancel() {
+  function onPointerCancel(e: PointerEvent) {
+    if (dragging && e.pointerId !== dragging.pointerId) return;
     finishPointer(false);
   }
 
-  function onPointerLeave() {
-    finishPointer(false);
+  function onPointerLeave(e: PointerEvent) {
+    if (dragging) {
+      if (canvasEl?.hasPointerCapture(e.pointerId)) return;
+      finishPointer(false);
+      return;
+    }
+    releaseHeld();
+  }
+
+  function onLostPointerCapture(e: PointerEvent) {
+    if (dragging && e.pointerId === dragging.pointerId) finishPointer(false);
   }
 
   function onContextMenu(e: MouseEvent) {
@@ -389,5 +411,6 @@
     onpointerup={onPointerUp}
     onpointercancel={onPointerCancel}
     onpointerleave={onPointerLeave}
+    onlostpointercapture={onLostPointerCapture}
   ></canvas>
 {/if}
