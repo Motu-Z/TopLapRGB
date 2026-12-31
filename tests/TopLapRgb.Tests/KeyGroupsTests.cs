@@ -282,4 +282,72 @@ public sealed class KeyGroupsTests
             Directory.Delete(dir, true);
         }
     }
+
+    private static bool IsRed(RgbColor c) => c.R > 40 && c.R > c.G * 3 && c.R > c.B * 3;
+
+    private static LightingState ZoneReactiveState(params KeyGroup[] groups) => new()
+    {
+        Brightness = 1,
+        KeyGroups = [.. groups],
+        Layers =
+        [
+            new LayerState
+            {
+                Id = "zone", Effect = ReactiveZoneEffect.EffectId,
+                Params = new() { ["mode"] = "zone", ["colorMode"] = "single", ["color"] = "#ff0000", ["decaySpeed"] = "1.0" },
+            },
+        ],
+    };
+
+    [Fact]
+    public void ReactiveZone_CustomGroup_LightsGroupAndFallsBackToBuiltinZone()
+    {
+        var layout = TestLayouts.Generic();
+        int w = IndexOf(layout, "W");
+        int a = IndexOf(layout, "A");
+        int s = IndexOf(layout, "S");
+        int d = IndexOf(layout, "D");
+        int esc = IndexOf(layout, "Esc");
+        int f1 = IndexOf(layout, "F1");
+        var wasd = new KeyGroup { Id = "wasd", Name = "WASD", KeyIds = ["W", "A", "S", "D"] };
+
+        var groupHarness = RenderHarness.Create(ZoneReactiveState(wasd), layout);
+        groupHarness.Engine.Trigger(w, 0.0);
+        var groupFrame = groupHarness.FrameAt(0.2);
+        foreach (int idx in new[] { w, a, s, d }) Assert.True(IsRed(groupFrame[idx]));
+        Assert.False(IsRed(groupFrame[esc]));
+        Assert.False(IsRed(groupFrame[f1]));
+
+        var fallbackHarness = RenderHarness.Create(ZoneReactiveState(wasd), layout);
+        fallbackHarness.Engine.Trigger(esc, 0.0);
+        var fallbackFrame = fallbackHarness.FrameAt(0.2);
+        Assert.True(IsRed(fallbackFrame[esc]));
+        Assert.True(IsRed(fallbackFrame[f1]));
+        Assert.False(IsRed(fallbackFrame[w]));
+    }
+
+    [Fact]
+    public void ReactiveZone_OverlappingGroups_FirstDefinedGroupWins()
+    {
+        var layout = TestLayouts.Generic();
+        int w = IndexOf(layout, "W");
+        int a = IndexOf(layout, "A");
+        int s = IndexOf(layout, "S");
+        var g1 = new KeyGroup { Id = "g1", Name = "G1", KeyIds = ["W", "A"] };
+        var g2 = new KeyGroup { Id = "g2", Name = "G2", KeyIds = ["A", "S"] };
+
+        var firstHarness = RenderHarness.Create(ZoneReactiveState(g1, g2), layout);
+        firstHarness.Engine.Trigger(a, 0.0);
+        var firstFrame = firstHarness.FrameAt(0.2);
+        Assert.True(IsRed(firstFrame[w]));
+        Assert.True(IsRed(firstFrame[a]));
+        Assert.False(IsRed(firstFrame[s]));
+
+        var secondHarness = RenderHarness.Create(ZoneReactiveState(g1, g2), layout);
+        secondHarness.Engine.Trigger(s, 0.0);
+        var secondFrame = secondHarness.FrameAt(0.2);
+        Assert.True(IsRed(secondFrame[a]));
+        Assert.True(IsRed(secondFrame[s]));
+        Assert.False(IsRed(secondFrame[w]));
+    }
 }

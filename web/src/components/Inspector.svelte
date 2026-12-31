@@ -95,11 +95,12 @@
         : store.t('roleOverlay')
   );
 
-  function groupActive(g: ResolvedKeyGroup): boolean {
-    if (!layer || g.indices.length === 0) return false;
-    if (layer.mask === null) return g.indices.length >= totalKeys;
-    if (layer.mask.size !== g.indices.length) return false;
-    return g.indices.every((i) => layer.mask!.has(i));
+  function groupState(g: ResolvedKeyGroup): 'none' | 'partial' | 'all' {
+    if (!layer || g.indices.length === 0) return 'none';
+    if (layer.mask === null) return 'all';
+    let hit = 0;
+    for (const idx of g.indices) if (layer.mask.has(idx)) hit++;
+    return hit === 0 ? 'none' : hit === g.indices.length ? 'all' : 'partial';
   }
 
   function setBlend(id: string) {
@@ -476,6 +477,7 @@
                 </div>
                 <div class="selection-actions">
                   <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.applyMaskOp('all')}>{store.t('maskAll')}</button>
+                  <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.applyMaskOp('clear')}>{store.t('maskClear')}</button>
                   <button type="button" class="btn-text" disabled={!store.canMask()} onclick={() => store.applyMaskOp('invert')}>{store.t('maskInvert')}</button>
                   <button
                     type="button"
@@ -523,16 +525,29 @@
                 <div class="zone-chips" role="group" aria-label={store.t('kgTitle')}>
                   {#if keyGroups.length}
                     {#each keyGroups as g (g.id)}
-                      <div class="zone-chip" class:is-current={groupActive(g)}>
-                        <button type="button" class="zone-chip-apply" aria-pressed={groupActive(g)} title={store.t('kgApply')} aria-label={`${store.t('kgApply')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'replace')}>{g.name}</button>
-                        <button type="button" class="zone-chip-op" title={store.t('kgAdd')} aria-label={`${store.t('kgAdd')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'add')}>+</button>
-                        <button type="button" class="zone-chip-op" title={store.t('kgRemove')} aria-label={`${store.t('kgRemove')} ${g.name}`} onclick={() => store.applyKeyGroupMask(g.id, 'remove')}>−</button>
-                        {#if !g.builtIn}
-                          <button type="button" class="zone-chip-op" title={store.t('kgRename')} aria-label={`${store.t('kgRename')} ${g.name}`} onclick={() => startRenameGroup(g)}>
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l3 3"/></svg>
-                          </button>
-                        {/if}
-                        <button type="button" class="zone-chip-del" aria-label={`${store.t('del')} ${g.name}`} onclick={() => removeGroupChip(g)}>×</button>
+                      {@const state = groupState(g)}
+                      <div class="zone-chip" class:is-partial={state === 'partial'} class:is-current={state === 'all'}>
+                        <button
+                          type="button"
+                          class="zone-chip-main"
+                          aria-pressed={state === 'all'}
+                          title={store.t('kgToggle')}
+                          aria-label={`${store.t('kgToggle')} ${g.name}`}
+                          onclick={() => store.toggleKeyGroupMask(g.id)}
+                        >
+                          {#if state === 'all'}
+                            <svg class="zone-chip-check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5 9.5 17 19 7.5"/></svg>
+                          {/if}
+                          <span class="zone-chip-label">{g.name}</span>
+                        </button>
+                        <div class="zone-chip-actions">
+                          {#if !g.builtIn}
+                            <button type="button" class="zone-chip-act" title={store.t('kgRename')} aria-label={`${store.t('kgRename')} ${g.name}`} onclick={() => startRenameGroup(g)}>
+                              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3zM13.5 6.5l3 3"/></svg>
+                            </button>
+                          {/if}
+                          <button type="button" class="zone-chip-act zone-chip-del" aria-label={`${store.t('del')} ${g.name}`} onclick={() => removeGroupChip(g)}>×</button>
+                        </div>
                       </div>
                     {/each}
                   {:else}

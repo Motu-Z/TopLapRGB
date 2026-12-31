@@ -381,7 +381,7 @@ internal static class Program
                 }
             },
             PreferredPort = document.Global.PreferredPort,
-            Log = msg => AppLog.Info(msg),
+            Log = msg => AppLog.Write(LogLevels.Classify(msg), msg),
             LogLevelChanged = level => AppLog.SetLevel(level),
             LogDirectory = LogDirectoryPath,
             StartupEnabled = startupRegistration != null ? startupRegistration.IsEnabled : null,

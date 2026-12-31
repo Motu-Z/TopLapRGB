@@ -28,7 +28,7 @@ public sealed class EcLogoDevice : ILightingDevice, INativeEffectDevice
             IsBuiltIn: true,
             SupportsLayers: true,
             SupportsMask: false,
-            DefaultName: "EC Logo",
+            DefaultName: "EC Accent",
             SupportedEffects: ["static", "breathing", "color-cycle"],
             EffectParams: new Dictionary<string, EffectParamSupport>
             {

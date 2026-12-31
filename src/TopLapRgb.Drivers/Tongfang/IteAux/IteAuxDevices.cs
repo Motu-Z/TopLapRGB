@@ -272,7 +272,7 @@ internal sealed class IteLightbarDevice : IteAuxDevice
         IsBuiltIn: true,
         SupportsLayers: true,
         SupportsMask: false,
-        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Lightbar" : deviceName.Trim(),
+        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "ITE Lightbar" : deviceName.Trim(),
         SupportedEffects: IteAuxProtocol.LightbarEffects,
         EffectParams: IteAuxProtocol.FullEffectParams(),
         BrightnessSteps: 4,
@@ -298,7 +298,7 @@ internal sealed class IteHingeDevice : IteAuxDevice
         IsBuiltIn: true,
         SupportsLayers: true,
         SupportsMask: false,
-        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Hinge Light" : deviceName.Trim(),
+        DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "ITE Hinge Light" : deviceName.Trim(),
         SupportedEffects: IteAuxProtocol.HingeEffects,
         EffectParams: IteAuxProtocol.FullEffectParams(),
         BrightnessSteps: 4,
@@ -319,7 +319,7 @@ internal sealed class IteUsbLogoDevice : IteAuxDevice
 
     private static DeviceCapabilities LogoCapabilities(bool lettering, string? deviceName)
     {
-        string defaultName = string.IsNullOrWhiteSpace(deviceName) ? "USB Logo" : deviceName.Trim();
+        string defaultName = string.IsNullOrWhiteSpace(deviceName) ? "ITE Logo" : deviceName.Trim();
         if (lettering)
         {
             return new DeviceCapabilities(

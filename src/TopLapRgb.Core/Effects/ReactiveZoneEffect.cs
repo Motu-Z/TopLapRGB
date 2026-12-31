@@ -51,10 +51,39 @@ public sealed class ReactiveZoneEffect : LightEffect
     private float _spreadBright = 0.8f;
     private bool _hold;
     private float _decaySpeed = Fx.SpeedDefault;
+    private KeyMask[] _customGroupMasks = [];
+    private int[] _ledFirstGroup = [];
 
     public override string Id => EffectId;
     public override string Name => "区块";
     public override IReadOnlyList<ParamDef> Schema => Defs;
+
+    public override void AttachKeyGroups(KeyGroupSet? groups)
+    {
+        var custom = new List<ResolvedKeyGroup>();
+        int ledCount = 0;
+        if (groups != null)
+        {
+            foreach (ResolvedKeyGroup group in groups.Groups)
+            {
+                if (group.IsBuiltIn) continue;
+                custom.Add(group);
+                if (group.Mask.LedCount > ledCount) ledCount = group.Mask.LedCount;
+                foreach (int index in group.Indices)
+                    if (index + 1 > ledCount) ledCount = index + 1;
+            }
+        }
+        _customGroupMasks = new KeyMask[custom.Count];
+        _ledFirstGroup = new int[ledCount];
+        Array.Fill(_ledFirstGroup, -1);
+        // 重叠键组按 KeyGroupSet 顺序先定义优先：一个按键只归属第一个包含它的自定义键组。
+        for (int gi = 0; gi < custom.Count; gi++)
+        {
+            _customGroupMasks[gi] = custom[gi].Mask;
+            foreach (int index in custom[gi].Indices)
+                if ((uint)index < (uint)ledCount && _ledFirstGroup[index] < 0) _ledFirstGroup[index] = gi;
+        }
+    }
 
     public override void Configure(ParamReader p)
     {
@@ -209,6 +238,17 @@ public sealed class ReactiveZoneEffect : LightEffect
             {
                 float level = held ? 1f : (1f - t) * (1f - t);
                 if (level < 0.005f) continue;
+                int gi = (uint)pulse.Led < (uint)_ledFirstGroup.Length ? _ledFirstGroup[pulse.Led] : -1;
+                if (gi >= 0)
+                {
+                    KeyMask mask = _customGroupMasks[gi];
+                    for (int i = 0; i < ledCount; i++)
+                    {
+                        if (!mask.Contains(i)) continue;
+                        Fx.Glow(ref frame[i], col, level);
+                    }
+                    continue;
+                }
                 for (int i = 0; i < ledCount; i++)
                 {
                     if (leds[i].Zone != pulse.Zone) continue;

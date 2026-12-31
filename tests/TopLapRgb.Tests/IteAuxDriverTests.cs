@@ -129,6 +129,7 @@ public sealed class IteAuxDriverTests
 
         Assert.Equal("tongfang-ite-lightbar", lightbar.DriverId);
         var caps = lightbar.Capabilities;
+        Assert.Equal("ITE Lightbar", caps.DefaultName);
         Assert.Equal(HwCapability.None, caps.Primary);
         Assert.Equal(1, caps.ZoneCount);
         Assert.Equal(DeviceFormFactor.LightBar, caps.FormFactor);
@@ -150,7 +151,7 @@ public sealed class IteAuxDriverTests
         using var icon = new IteUsbLogoDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7000))), new DeviceKey("k:icon"), lettering: false);
         Assert.Equal(["static", "breathing"], icon.Capabilities.SupportedEffects!);
         Assert.Equal(new EffectParamSupport("rgb", false, true, false), icon.Capabilities.EffectParams!["breathing"]);
-        Assert.Equal("USB Logo", icon.Capabilities.DefaultName);
+        Assert.Equal("ITE Logo", icon.Capabilities.DefaultName);
         Assert.Equal(new Dictionary<string, string> { ["static"] = "单色", ["breathing"] = "呼吸" }, icon.Capabilities.NativeEffects);
         Assert.Equal("七彩跑马", lettering.Capabilities.NativeEffects!["color-cycle"]);
         using var named = new IteLightbarDevice(new IteAuxChannel(() => new FakeHidChannel(Descriptor(0x7001))), new DeviceKey("k:named"), "ITE Lamp");
@@ -160,7 +161,7 @@ public sealed class IteAuxDriverTests
         Assert.Equal(DeviceFormFactor.LightBar, hinge.Capabilities.FormFactor);
         Assert.Equal(["static", "breathing", "wave", "rain", "color-cycle"], hinge.Capabilities.SupportedEffects!);
         Assert.Equal(new EffectParamSupport("none", true, true, false), hinge.Capabilities.EffectParams!["color-cycle"]);
-        Assert.Equal("Hinge Light", hinge.Capabilities.DefaultName);
+        Assert.Equal("ITE Hinge Light", hinge.Capabilities.DefaultName);
     }
 
     [Fact]

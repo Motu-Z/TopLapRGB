@@ -645,7 +645,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 4px;
-  margin: 0 0 4px -8px;
+  margin: 0 0 4px;
 }
 .selection-actions .btn-text {
   height: 30px;
@@ -670,71 +670,91 @@
   gap: 8px;
 }
 .zone-chip {
+  --chip-bg: var(--surface-subtle);
+  position: relative;
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  border-radius: var(--radius-pill);
+  min-height: 32px;
+  border-radius: var(--radius-chip);
   border: 1px solid var(--line);
-  background: var(--surface-subtle);
+  background: var(--chip-bg);
   color: var(--ink);
   overflow: hidden;
   transition: background-color var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out);
 }
+.zone-chip.is-partial {
+  --chip-bg: color-mix(in srgb, var(--accent-container) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
 .zone-chip.is-current {
-  background: var(--accent-container);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  --chip-bg: var(--accent-container);
+  border-color: transparent;
   color: var(--on-accent-container);
 }
-.zone-chip-apply {
+.zone-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 30px;
   border: 0;
   background: transparent;
-  padding: 4px 6px 4px 10px;
+  padding: 0 12px;
   font: inherit;
   font-size: var(--text-meta);
   font-weight: 500;
   color: inherit;
-  white-space: nowrap;
   cursor: pointer;
 }
-.zone-chip.is-current .zone-chip-apply { font-weight: 600; }
-.zone-chip-apply:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.zone-chip-op {
+.zone-chip.is-current .zone-chip-main { font-weight: 600; }
+.zone-chip-main:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.zone-chip-check { flex: 0 0 auto; }
+.zone-chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zone-chip-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 6px 0 20px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--chip-bg) 30%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.zone-chip:hover .zone-chip-actions,
+.zone-chip:focus-within .zone-chip-actions { opacity: 1; pointer-events: auto; }
+.zone-chip-act {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
+  min-width: 24px;
+  min-height: 28px;
   border: 0;
   background: transparent;
-  padding: 4px 3px;
-  font: inherit;
-  font-size: var(--text-meta);
-  line-height: 1;
-  color: var(--muted);
-  cursor: pointer;
-}
-.zone-chip-op:hover { color: var(--ink); }
-.zone-chip.is-current .zone-chip-op { color: color-mix(in srgb, var(--on-accent-container) 75%, transparent); }
-.zone-chip.is-current .zone-chip-op:hover { color: var(--on-accent-container); }
-.kg-color-list {
-  display: grid;
-  gap: 4px;
-}
-.zone-chip-del {
-  border: 0;
-  background: transparent;
-  padding: 4px 8px 4px 2px;
+  padding: 0 4px;
   font: inherit;
   font-size: var(--text-body);
   line-height: 1;
   color: var(--muted);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.zone-chip:hover .zone-chip-del,
-.zone-chip:focus-within .zone-chip-del { opacity: 1; }
-.zone-chip.is-current .zone-chip-del { color: color-mix(in srgb, var(--on-accent-container) 75%, transparent); }
-.zone-chip-del:hover { color: var(--danger); }
+.zone-chip-act:hover { color: var(--ink); }
+.zone-chip.is-current .zone-chip-act { color: color-mix(in srgb, var(--on-accent-container) 78%, transparent); }
+.zone-chip.is-current .zone-chip-act:hover { color: var(--on-accent-container); }
+.zone-chip-act.zone-chip-del:hover { color: var(--danger); }
+.kg-color-list {
+  display: grid;
+  gap: 4px;
+}
 .zone-empty-hint { font-size: var(--text-meta); color: var(--muted); }
 .cz-add {
   display: flex;

@@ -114,4 +114,13 @@ public class LogLevelTests
         Assert.Equal("GDI", n.ScreenBackendPref);
         Assert.Equal("error", n.LogLevel);
     }
+
+    [Fact]
+    public void Classify_MapsFailureMessagesToWarnOrError()
+    {
+        Assert.Equal(LogSeverity.Error, LogLevels.Classify("硬件帧写入失败，已停止硬件输出"));
+        Assert.Equal(LogSeverity.Warn, LogLevels.Classify("进入软件灯效模式失败，硬件输出已跳过"));
+        Assert.Equal(LogSeverity.Warn, LogLevels.Classify("设备维护异常：IOException"));
+        Assert.Equal(LogSeverity.Info, LogLevels.Classify("检测到外部灯效接管"));
+    }
 }

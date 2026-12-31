@@ -9,9 +9,15 @@
   let { mode = 'board' }: { mode?: 'board' | 'avatar' } = $props();
 
   let canvasEl = $state<HTMLCanvasElement>();
-  let dragging: null | { kind: 'paint'; erase: boolean } | { kind: 'mask'; add: boolean } = null;
+  type DragState =
+    | { kind: 'paint'; erase: boolean }
+    | { kind: 'mask-click'; add: boolean; keyIdx: number; startClientX: number; startClientY: number; startX: number; startY: number }
+    | { kind: 'mask-marquee'; add: boolean; startX: number; startY: number; curX: number; curY: number; base: Set<number> };
+  let dragging: DragState | null = null;
   let lastIdx = -1;
   let held = -1;
+
+  const DRAG_THRESHOLD = 5;
 
   function hexRgb(hex: string): [number, number, number] | null {
     const m = /^#?([0-9a-f]{6})/i.exec((hex || '').trim());
@@ -48,6 +54,48 @@
     }
   }
 
+  function canvasPoint(e: PointerEvent) {
+    const r = canvasEl!.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * canvasEl!.width,
+      y: ((e.clientY - r.top) / r.height) * canvasEl!.height,
+    };
+  }
+
+  function marqueeBounds() {
+    if (dragging?.kind !== 'mask-marquee') return null;
+    const d = dragging;
+    const x1 = Math.max(0, Math.min(canvasEl?.width ?? 0, Math.min(d.startX, d.curX)));
+    const y1 = Math.max(0, Math.min(canvasEl?.height ?? 0, Math.min(d.startY, d.curY)));
+    const x2 = Math.max(0, Math.min(canvasEl?.width ?? 0, Math.max(d.startX, d.curX)));
+    const y2 = Math.max(0, Math.min(canvasEl?.height ?? 0, Math.max(d.startY, d.curY)));
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+  }
+
+  function applyMarquee() {
+    if (dragging?.kind !== 'mask-marquee') return;
+    const d = dragging;
+    const b = marqueeBounds();
+    if (!b) return;
+    const next = new Set(d.base);
+    for (const k of store.keys) {
+      const r = geomRect(k);
+      const hit = r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y;
+      if (!hit) continue;
+      if (d.add) next.add(k.idx);
+      else next.delete(k.idx);
+    }
+    store.setMaskIndices(next);
+  }
+
+  function finishPointer(commitClick: boolean) {
+    const d = dragging;
+    if (commitClick && d?.kind === 'mask-click' && d.keyIdx >= 0) store.toggleMaskKey(d.keyIdx);
+    dragging = null;
+    lastIdx = -1;
+    releaseHeld();
+  }
+
   function onPointerDown(e: PointerEvent) {
     if (!canvasEl) return;
     if (mode === 'avatar') return;
@@ -76,44 +124,73 @@
       store.triggerKey(k.idx, true);
       return;
     }
-    if (!k) return;
     if (m === 'mask') {
       const layer = store.selectedLayer;
-      if (!layer) return;
-      const add = layer.mask !== null && !layer.mask.has(k.idx);
-      store.toggleMaskKey(k.idx);
-      dragging = { kind: 'mask', add };
-    } else {
-      const erase = e.button === 2 || e.altKey || store.erase;
-      store.paintKey(k.idx, erase);
-      dragging = { kind: 'paint', erase };
+      if (!layer || !store.canMask()) return;
+      const pt = canvasPoint(e);
+      dragging = {
+        kind: 'mask-click',
+        add: !(e.button === 2 || e.altKey),
+        keyIdx: k ? k.idx : -1,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: pt.x,
+        startY: pt.y,
+      };
+      return;
     }
+    if (!k) return;
+    const erase = e.button === 2 || e.altKey || store.erase;
+    store.paintKey(k.idx, erase);
+    dragging = { kind: 'paint', erase };
   }
 
   function onPointerMove(e: PointerEvent) {
     if (!dragging) return;
+    if (dragging.kind === 'mask-click') {
+      if (Math.hypot(e.clientX - dragging.startClientX, e.clientY - dragging.startClientY) < DRAG_THRESHOLD) return;
+      const layer = store.selectedLayer;
+      if (!layer || !store.canMask()) {
+        finishPointer(false);
+        return;
+      }
+      const base = new Set(layer.mask ?? store.keys.map((k) => k.idx));
+      const pt = canvasPoint(e);
+      dragging = {
+        kind: 'mask-marquee',
+        add: dragging.add,
+        startX: dragging.startX,
+        startY: dragging.startY,
+        curX: pt.x,
+        curY: pt.y,
+        base,
+      };
+      applyMarquee();
+      return;
+    }
+    if (dragging.kind === 'mask-marquee') {
+      const pt = canvasPoint(e);
+      dragging.curX = pt.x;
+      dragging.curY = pt.y;
+      applyMarquee();
+      return;
+    }
     const k = hitKey(e);
     if (!k || k.idx === lastIdx) return;
     lastIdx = k.idx;
-    if (dragging.kind === 'mask') {
-      const layer = store.selectedLayer;
-      if (!layer) return;
-      const has = layer.mask === null || layer.mask.has(k.idx);
-      if (dragging.add && !has) store.toggleMaskKey(k.idx);
-      else if (!dragging.add && has) store.toggleMaskKey(k.idx);
-    } else {
-      store.paintKey(k.idx, dragging.erase);
-    }
+    store.paintKey(k.idx, dragging.erase);
   }
 
   function onPointerUp() {
-    dragging = null;
-    lastIdx = -1;
-    releaseHeld();
+    finishPointer(true);
+  }
+
+  function onPointerCancel() {
+    finishPointer(false);
   }
 
   function onPointerLeave() {
-    if (!dragging) releaseHeld();
+    finishPointer(false);
   }
 
   function onContextMenu(e: MouseEvent) {
@@ -243,11 +320,21 @@
         }
       }
 
-      if (dragging?.kind === 'mask' && layer) {
-        ctx.fillStyle = 'rgba(155,192,201,0.12)';
-        ctx.beginPath();
-        ctx.roundRect(0, 0, W, H, 12);
-        ctx.fill();
+      const marquee = marqueeBounds();
+      if (marquee && dragging?.kind === 'mask-marquee') {
+        const remove = !dragging.add;
+        ctx.save();
+        ctx.fillStyle = remove
+          ? (dark ? 'rgba(226,128,133,0.16)' : 'rgba(184,74,79,0.12)')
+          : (dark ? 'rgba(155,192,201,0.18)' : 'rgba(88,138,151,0.14)');
+        ctx.strokeStyle = remove
+          ? (dark ? 'rgba(226,128,133,0.9)' : 'rgba(184,74,79,0.78)')
+          : (dark ? 'rgba(216,236,240,0.86)' : 'rgba(36,64,74,0.72)');
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.fillRect(marquee.x, marquee.y, marquee.w, marquee.h);
+        ctx.strokeRect(marquee.x + 1, marquee.y + 1, Math.max(0, marquee.w - 2), Math.max(0, marquee.h - 2));
+        ctx.restore();
       }
     };
 
@@ -258,7 +345,9 @@
       const dark = store.isDark();
       const devIdx = store.devIdx;
       const frame = getFrame(devIdx);
-      const key = `${devIdx}|${getSeq(devIdx)}|${store.active?.deviceKey ?? ''}|${store.active?.capabilities.primary ?? ''}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}|${store.lifecycle}|${store.active?.controlSource ?? ''}|${store.fwPaintActive ? 1 : 0}`;
+      const marquee = marqueeBounds();
+      const marqueeKey = marquee ? `${marquee.x.toFixed(1)},${marquee.y.toFixed(1)},${marquee.w.toFixed(1)},${marquee.h.toFixed(1)},${dragging?.kind === 'mask-marquee' && dragging.add ? 1 : 0}` : '';
+      const key = `${devIdx}|${getSeq(devIdx)}|${store.active?.deviceKey ?? ''}|${store.active?.capabilities.primary ?? ''}|${store.boardMode}|${store.selectedId}|${store.paintVersion}|${store.canvasH}|${store.layout?.id ?? ''}|${store.keys.length}|${dark ? 1 : 0}|${dragging?.kind ?? ''}|${marqueeKey}|${store.lifecycle}|${store.active?.controlSource ?? ''}|${store.fwPaintActive ? 1 : 0}`;
       if (key === lastKey) return;
       lastKey = key;
       if (mode === 'avatar') {
@@ -298,7 +387,7 @@
     onpointerdown={onPointerDown}
     onpointermove={onPointerMove}
     onpointerup={onPointerUp}
-    onpointercancel={onPointerUp}
+    onpointercancel={onPointerCancel}
     onpointerleave={onPointerLeave}
   ></canvas>
 {/if}

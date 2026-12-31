@@ -40,7 +40,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
             SupportsIdleControl: true,
             SupportsLayers: true,
             SupportsMask: true,
-            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "Keyboard" : deviceName.Trim());
+            DefaultName: string.IsNullOrWhiteSpace(deviceName) ? "ITE Keyboard" : deviceName.Trim());
     }
 
     public DeviceKey Key { get; }

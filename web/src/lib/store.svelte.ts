@@ -1716,6 +1716,16 @@ class AppStore {
     this.paintVersion++;
   }
 
+  setMaskIndices(indices: Iterable<number>): void {
+    const l = this.selectedLayer;
+    if (!l || !this.canMask()) return;
+    const total = this.keys.length;
+    const next = new Set<number>();
+    for (const idx of indices) next.add(idx);
+    l.mask = total > 0 && next.size >= total ? null : next;
+    this.paintVersion++;
+  }
+
   /* ---------- paint ---------- */
   paintKey(idx: number, erase: boolean): void {
     if (this.fwPaintActive) {
@@ -2099,21 +2109,18 @@ class AppStore {
     this.scheduleSave();
   }
 
-  applyKeyGroupMask(groupId: string, op: 'replace' | 'add' | 'remove'): void {
+  toggleKeyGroupMask(groupId: string): void {
     const group = this.findKeyGroup(groupId);
     const l = this.selectedLayer;
     if (!group || !l || !this.canMask() || !group.indices.length) return;
     const total = this.keys.length;
-    if (op === 'replace') {
-      l.mask = group.indices.length >= total ? null : new Set(group.indices);
-    } else {
-      const next = new Set(l.mask ?? this.keys.map((k) => k.idx));
-      for (const idx of group.indices) {
-        if (op === 'add') next.add(idx);
-        else next.delete(idx);
-      }
-      l.mask = next.size >= total ? null : next;
+    const current = l.mask === null ? new Set(this.keys.map((k) => k.idx)) : new Set(l.mask);
+    const all = group.indices.every((idx) => current.has(idx));
+    for (const idx of group.indices) {
+      if (all) current.delete(idx);
+      else current.add(idx);
     }
+    l.mask = total > 0 && current.size >= total ? null : current;
     this.paintVersion++;
   }
 

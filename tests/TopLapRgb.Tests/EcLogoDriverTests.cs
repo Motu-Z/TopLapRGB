@@ -82,7 +82,7 @@ public sealed class EcLogoDriverTests
         Assert.Equal(DeviceFormFactor.Logo, caps.FormFactor);
         Assert.True(caps.IsBuiltIn);
         Assert.False(caps.SupportsMask);
-        Assert.Equal("EC Logo", caps.DefaultName);
+        Assert.Equal("EC Accent", caps.DefaultName);
         Assert.NotNull(caps.SupportedEffects);
         Assert.Equal(["static", "breathing", "color-cycle"], caps.SupportedEffects);
         Assert.Equal(4, caps.BrightnessSteps);
