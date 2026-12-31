@@ -4,9 +4,5 @@
   "id": "generic-ansi-87",
   "name": "Generic 87-Key ANSI (TKL)",
   "category": "keyboard",
-  "template": "ansi-87",
-  "mirrors": {
-    "5": 29,
-    "341": 317
-  }
+  "template": "ansi-87"
 }

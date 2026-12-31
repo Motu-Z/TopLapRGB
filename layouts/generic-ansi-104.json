@@ -4,9 +4,5 @@
   "id": "generic-ansi-104",
   "name": "Generic 104-Key ANSI (Full-Size)",
   "category": "keyboard",
-  "template": "ansi-104",
-  "mirrors": {
-    "5": 29,
-    "341": 317
-  }
+  "template": "ansi-104"
 }

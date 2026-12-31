@@ -22,7 +22,7 @@
 | 外接键盘 | `keyboard` | `<品牌>-<型号>[-<变体/配列>]` | `langtu-t98`、`rk-r98-ansi` |
 | 通用回退布局 | `keyboard` | `generic-<配列>-<键数>` | `generic-ansi-87`、`generic-ansi-104` |
 
-模板 id 按配列族命名，例如 `ansi-104`、`ansi-87`、`ansi-98`、`laptop-ansi-101`、`laptop-ansi-85`。
+模板 id 按配列族命名，例如 `ansi-104`、`ansi-87`、`ansi-98`、`laptop-ansi-101`、`laptop-ansi-85`。`ansi-98` 对应市售 98 键紧凑配列族；RK R98 实际有 99 个物理键（功能行含 `Insert`），因此模板展示名按实际键数标为 99 键，id 仍沿用配列族名。
 
 配列标识符含义：
 
@@ -93,6 +93,8 @@
 }
 ```
 
+`langtu-t98` 的型号名中的「98」不是键数：协议映射 104 个 `key_index`（31、96 留空），实际 102 个物理灯位；因此以 `ansi-104` 为模板通过 `overrides` 差分化表达，避免复制一份几乎相同的几何。
+
 | 字段 | 类型 | 必填 | 约束与说明 |
 | --- | --- | --- | --- |
 | `format` | `string` | 是 | 固定 `"toplaprgb.layout"` |
@@ -143,7 +145,7 @@
 | `id` | `name` | 归属按键 |
 | --- | --- | --- |
 | `0` | `main` | 字母、数字、标点、空格、修饰键（`Ctrl` / `Alt` / `Shift` / `Win` / `Fn` / `Menu` / `Copilot`）、`Tab`、`Caps`、`Enter`、`Backspace` |
-| `1` | `function` | `Esc`、`F1`–`F12`、`PrtSc`、`Sc`、`ScrLk`、`Pause`、`Ins`、`Del`、`Home`、`End`、`PgUp`、`PgDn` |
+| `1` | `function` | `Esc`、`F1`–`F12`、`PrtSc`、`Sc`、`ScrLk`、`Pause`、`Insert`、`Del`、`Home`、`End`、`PgUp`、`PgDn` |
 | `2` | `arrows` | `Up`、`Down`、`Left`、`Right` |
 | `3` | `numpad` | `NumLock`、`Num0`–`Num9`、`NumDot`、`NumDiv`、`NumMul`、`NumMinus`、`NumPlus`、`NumEnter` |
 

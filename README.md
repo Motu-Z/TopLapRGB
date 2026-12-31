@@ -18,7 +18,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/assets/console-zh.jpg" alt="TopLapRGB 控制台预览" width="860">
+  <img src="docs/assets/console-zh.webp" alt="TopLapRGB 控制台预览" width="860">
 </p>
 
 “轻量”与“美观”，这样的词太廉价了，不如请你亲自来看看。

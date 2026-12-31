@@ -18,7 +18,7 @@ A lighting console.
 </div>
 
 <p align="center">
-  <img src="docs/assets/console-en.jpg" alt="TopLapRGB console preview" width="860">
+  <img src="docs/assets/console-en.webp" alt="TopLapRGB console preview" width="860">
 </p>
 
 See it for yourself.

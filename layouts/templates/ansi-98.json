@@ -2,7 +2,7 @@
   "format": "toplaprgb.layout-template",
   "version": 1,
   "id": "ansi-98",
-  "name": "Compact 98-Key ANSI",
+  "name": "Compact 99-Key ANSI (98-Key Family)",
   "category": "keyboard",
   "gap": 0.005,
   "zones": [
@@ -26,7 +26,7 @@
     { "id": "F11", "label": "F11", "x": 11.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
     { "id": "F12", "label": "F12", "x": 12.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
     { "id": "Del", "label": "Del", "x": 14.25, "y": 0, "w": 1, "h": 1, "zone": 1 },
-    { "id": "Ins", "label": "Ins", "x": 15.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
+    { "id": "Insert", "label": "Ins", "x": 15.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
     { "id": "PrtSc", "label": "PrtSc", "x": 16.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
     { "id": "PgUp", "label": "PgUp", "x": 17.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
     { "id": "PgDn", "label": "PgDn", "x": 18.75, "y": 0, "w": 1, "h": 1, "zone": 1 },
