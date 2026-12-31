@@ -107,8 +107,8 @@ public sealed class EcLogoDriverEntry : IDeviceDriverEntry, IDisposable
         devices.Add(new EcLogoDevice(_ec, new DeviceKey(EcLogoDevice.KeyValue)));
         int brightness = (control & EcLogoProtocol.BrightnessMask) >> 5;
         detail = experimental
-            ? $"EC Logo（{source} · experimental，待真机验收 · 亮度档 {brightness}）"
-            : $"EC Logo（{source} · 亮度档 {brightness}）";
+            ? $"EC Accent（{source} · experimental，待真机验收 · 亮度档 {brightness}）"
+            : $"EC Accent（{source} · 亮度档 {brightness}）";
         return true;
     }
 

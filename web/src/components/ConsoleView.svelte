@@ -24,6 +24,7 @@
         || (!!dev && dev.capabilities.formFactor !== 'Keyboard'))
   );
   const multi = $derived(keyboards.length > 1);
+  const canvasAvailable = $derived(store.canvasKeyboards.length > 1);
   const devIsPrim = $derived(multi && !!dev && dev.deviceKey === store.primaryDeviceKey);
   const simplified = $derived(isSimplifiedCaps(dev?.capabilities));
   const solo = $derived(auxActive);
@@ -158,17 +159,18 @@
                       </div>
                     {/if}
 
-                    <div class="dev-pop-sep" aria-hidden="true"></div>
-                    <div class="dev-pop-row is-reserved" aria-disabled="true">
-                      <span class="dev-pop-icon">
-                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
-                      </span>
-                      <span class="dev-pop-meta">
-                        <span class="dev-pop-name">{store.t('allCanvasTitle')}</span>
-                        <span class="dev-pop-sub">{store.t('allCanvasDesc')}</span>
-                      </span>
-                      <span class="dev-pop-tag">{store.t('allCanvasSoon')}</span>
-                    </div>
+                    {#if canvasAvailable}
+                      <div class="dev-pop-sep" aria-hidden="true"></div>
+                      <div class="dev-pop-row" role="button" tabindex="0" onclick={() => { devMenuOpen = false; store.setView('settings', 'devices'); }} onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); devMenuOpen = false; store.setView('settings', 'devices'); } }}>
+                        <span class="dev-pop-icon">
+                          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+                        </span>
+                        <span class="dev-pop-meta">
+                          <span class="dev-pop-name">{store.t('canvasTitle')}</span>
+                          <span class="dev-pop-sub">{store.t('canvasEntryDesc')}</span>
+                        </span>
+                      </div>
+                    {/if}
                   </div>
                 </div>
               {/if}

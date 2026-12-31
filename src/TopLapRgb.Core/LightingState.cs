@@ -182,7 +182,7 @@ public sealed class DeviceLightingState
     public string? Alias { get; set; }
     public bool Enabled { get; set; } = true;
     public string LayoutId { get; set; } = "";
-    /// <summary>联动方式与画布矩形为 0.4.0 多设备画布预留，当前仅持久化透传。</summary>
+    /// <summary>follow 为 linked 的兼容写法；ZIndex 仅决定画布预览叠放顺序，不参与光效采样。</summary>
     public string SyncMode { get; set; } = "independent";
     public CoordRect CoordRect { get; set; } = new();
     public int ZIndex { get; set; }

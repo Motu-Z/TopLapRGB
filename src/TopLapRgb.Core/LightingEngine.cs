@@ -19,8 +19,17 @@ public sealed class LightingEngine
 
     private readonly KeyboardLayout _layout;
     private readonly LedPoint[] _leds;
-    private readonly int _layoutKey;
+    private readonly LedPoint[] _mappedLeds;
+    private int _layoutKey;
     private readonly int _count;
+    private LedPoint[] _renderLeds;
+    private float _renderAspect;
+    private bool _canvasMapped;
+    private CoordRect _mapRect = new();
+    private float _mapMinX;
+    private float _mapMinY;
+    private float _mapSpanX = 1f;
+    private float _mapSpanY = 1f;
     private readonly RgbColor[] _scratch;
     private readonly LinearRgba[] _accum;
     private readonly IAudioSpectrumSource? _audio;
@@ -67,6 +76,9 @@ public sealed class LightingEngine
     {
         _layout = layout;
         _leds = layout.Leds;
+        _mappedLeds = new LedPoint[_leds.Length];
+        _renderLeds = _leds;
+        _renderAspect = layout.AspectRatio;
         _layoutKey = layout.Id.GetHashCode(StringComparison.Ordinal);
         _count = _leds.Length;
         _scratch = new RgbColor[_count];
@@ -78,6 +90,53 @@ public sealed class LightingEngine
 
     public KeyboardLayout Layout => _layout;
     public int LedCount => _count;
+
+    /// <summary>按 CoordRect 将设备 LED 映射到共享画布归一化坐标；只在配置变化时调用，渲染零分配。</summary>
+    public void SetCanvasMapping(CoordRect rect, float minX, float minY, float spanX, float spanY, float aspect)
+    {
+        if (!(rect.W > 0f) || !(rect.H > 0f) || !(spanX > 0f) || !(spanY > 0f)
+            || !float.IsFinite(minX) || !float.IsFinite(minY) || !float.IsFinite(aspect) || !(aspect > 0f))
+        {
+            ClearCanvasMapping();
+            return;
+        }
+        if (_canvasMapped && _mapRect == rect && _mapMinX == minX && _mapMinY == minY
+            && _mapSpanX == spanX && _mapSpanY == spanY && _renderAspect == aspect)
+            return;
+        float invSpanX = 1f / spanX;
+        float invSpanY = 1f / spanY;
+        for (int i = 0; i < _count; i++)
+        {
+            var led = _leds[i];
+            _mappedLeds[i] = led with
+            {
+                X = (rect.X + led.X * rect.W - minX) * invSpanX,
+                Y = (rect.Y + led.Y * rect.H - minY) * invSpanY,
+                Width = led.Width * rect.W * invSpanX,
+                Height = led.Height * rect.H * invSpanY,
+            };
+        }
+        _canvasMapped = true;
+        _renderLeds = _mappedLeds;
+        _renderAspect = aspect;
+        _mapRect = rect;
+        _mapMinX = minX;
+        _mapMinY = minY;
+        _mapSpanX = spanX;
+        _mapSpanY = spanY;
+        BumpLayoutKey();
+    }
+
+    public void ClearCanvasMapping()
+    {
+        if (!_canvasMapped) return;
+        _canvasMapped = false;
+        _renderLeds = _leds;
+        _renderAspect = _layout.AspectRatio;
+        BumpLayoutKey();
+    }
+
+    private void BumpLayoutKey() => _layoutKey = unchecked(_layoutKey + 1);
     public KeyGroupSet KeyGroups => _keyGroups;
     public double WorldTime => _worldTime;
     public bool AudioConsumersActive { get; private set; }
@@ -157,7 +216,7 @@ public sealed class LightingEngine
             cl.Effect.Configure(new ParamReader(cl.Effect.Schema, ls.Params));
             if (!cl.LayoutAttached || cl.AttachedLayoutKey != _layoutKey)
             {
-                cl.Effect.AttachLayout(_leds, _layoutKey);
+                cl.Effect.AttachLayout(_renderLeds, _layoutKey);
                 cl.AttachedLayoutKey = _layoutKey;
                 cl.LayoutAttached = true;
             }
@@ -287,7 +346,7 @@ public sealed class LightingEngine
         MarkUserActivity(time);
         if ((uint)ledIndex >= (uint)_count) return;
         double w = WorldTimeAt(time);
-        var point = _leds[ledIndex];
+        var point = _renderLeds[ledIndex];
         foreach (var layer in _layers)
             if (layer.Visible)
                 layer.Effect.Trigger(ledIndex, point.Zone, point.X, point.Y, w);
@@ -368,7 +427,7 @@ public sealed class LightingEngine
         float scale = SpeedScaleAt(time);
         _worldTime += dt * scale;
         float scaledDt = (float)(dt * scale);
-        var ctx = new EffectContext(_worldTime, scaledDt, _leds, _audio, _screen, _telemetry, _layout.AspectRatio);
+        var ctx = new EffectContext(_worldTime, scaledDt, _renderLeds, _audio, _screen, _telemetry, _renderAspect);
         bool dcOff = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.Off;
 
         _accum.AsSpan().Clear();

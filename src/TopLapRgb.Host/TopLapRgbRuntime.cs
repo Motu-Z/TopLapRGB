@@ -321,8 +321,8 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             new() { Code = KnownAcpiKeys[0], Action = HotkeyAction.BrightnessDown },
         };
-        if (KnownAcpiKeys.Count > 1)
-            bindings.Add(new HotkeyBinding { Code = KnownAcpiKeys[1], Action = HotkeyAction.BrightnessUp });
+        for (int i = 1; i < KnownAcpiKeys.Count; i++)
+            bindings.Add(new HotkeyBinding { Code = KnownAcpiKeys[i], Action = HotkeyAction.BrightnessUp });
         return new HotkeyConfig
         {
             Enabled = config.Enabled,
@@ -676,14 +676,103 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         };
     }
 
+    private bool IsLinkedToPrimaryLocked(DeviceSlot slot, DeviceSlot? primary = null)
+    {
+        if (!IsLinkedSyncMode(slot.State.SyncMode)) return false;
+        if (string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal)) return false;
+        primary ??= FindSlotByKeyLocked(_document.Global.PrimaryDeviceKey);
+        return primary != null && primary.Device != null;
+    }
+
+    private static bool IsLinkedSyncMode(string? mode) =>
+        string.Equals(mode, "linked", StringComparison.Ordinal)
+        || string.Equals(mode, "follow", StringComparison.Ordinal);
+
+    private static bool IsKeyboardSlot(DeviceSlot slot) =>
+        slot.Capabilities.FormFactor == DeviceFormFactor.Keyboard
+        && slot.Capabilities.NativeEffects is not { Count: > 0 };
+
+    private static bool IsDefaultCoordRect(CoordRect r) =>
+        r.X == 0f && r.Y == 0f && r.W == 1f && r.H == 1f;
+
+    private void RefreshCanvasMappingsLocked()
+    {
+        var primary = string.IsNullOrEmpty(_document.Global.PrimaryDeviceKey)
+            ? null
+            : FindSlotByKeyLocked(_document.Global.PrimaryDeviceKey);
+        bool hasCanvas = primary != null && primary.Device != null && IsKeyboardSlot(primary);
+        bool hasLinked = false;
+        if (hasCanvas)
+        {
+            foreach (var slot in _slots)
+            {
+                if (ReferenceEquals(slot, primary)) continue;
+                if (IsKeyboardSlot(slot) && IsLinkedToPrimaryLocked(slot, primary))
+                {
+                    hasLinked = true;
+                    break;
+                }
+            }
+        }
+        if (!hasCanvas || !hasLinked)
+        {
+            foreach (var slot in _slots) slot.Engine.ClearCanvasMapping();
+            return;
+        }
+
+        var primaryRect = primary!.State.CoordRect;
+        bool offset = !IsDefaultCoordRect(primaryRect);
+        float minX = primaryRect.X;
+        float minY = primaryRect.Y;
+        float maxX = primaryRect.X + primaryRect.W;
+        float maxY = primaryRect.Y + primaryRect.H;
+        foreach (var slot in _slots)
+        {
+            if (ReferenceEquals(slot, primary)) continue;
+            if (!IsKeyboardSlot(slot) || !IsLinkedToPrimaryLocked(slot, primary)) continue;
+            var r = slot.State.CoordRect;
+            if (!IsDefaultCoordRect(r)) offset = true;
+            if (r.X < minX) minX = r.X;
+            if (r.Y < minY) minY = r.Y;
+            if (r.X + r.W > maxX) maxX = r.X + r.W;
+            if (r.Y + r.H > maxY) maxY = r.Y + r.H;
+        }
+        if (!offset)
+        {
+            foreach (var slot in _slots) slot.Engine.ClearCanvasMapping();
+            return;
+        }
+        float spanX = maxX - minX;
+        float spanY = maxY - minY;
+        if (!(spanX > 1e-4f) || !(spanY > 1e-4f))
+        {
+            foreach (var slot in _slots) slot.Engine.ClearCanvasMapping();
+            return;
+        }
+        float aspect = primary.Layout.AspectRatio;
+        if (primaryRect.W > 0f && primaryRect.H > 0f)
+        {
+            float scaled = aspect * (spanX / spanY) * (primaryRect.H / primaryRect.W);
+            if (float.IsFinite(scaled) && scaled > 0f) aspect = scaled;
+        }
+        foreach (var slot in _slots)
+        {
+            bool participant = ReferenceEquals(slot, primary)
+                || (IsKeyboardSlot(slot) && IsLinkedToPrimaryLocked(slot, primary));
+            if (participant)
+                slot.Engine.SetCanvasMapping(slot.State.CoordRect, minX, minY, spanX, spanY, aspect);
+            else
+                slot.Engine.ClearCanvasMapping();
+        }
+    }
+
     private List<LayerState> ResolveLayersLocked(DeviceSlot slot)
     {
         var own = slot.State;
-        if (string.Equals(own.SyncMode, "linked", StringComparison.Ordinal)
-            && !string.Equals(_document.Global.PrimaryDeviceKey, slot.Key, StringComparison.Ordinal))
+        if (IsLinkedToPrimaryLocked(slot))
         {
             var primary = FindSlotByKeyLocked(_document.Global.PrimaryDeviceKey);
-            if (primary != null && primary.Device != null)
+            if (primary != null)
                 return StripLayoutLayers(primary.State.Layers);
         }
         return own.Layers;
@@ -718,11 +807,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         return false;
     }
 
+    private static bool SameCoordRect(CoordRect a, CoordRect b) =>
+        a.X == b.X && a.Y == b.Y && a.W == b.W && a.H == b.H;
+
     private void ReapplyLinkedLocked()
     {
-        foreach (var slot in _slots)
-            if (string.Equals(slot.State.SyncMode, "linked", StringComparison.Ordinal))
-                ApplyEngineToSlotLocked(slot);
+        RefreshCanvasMappingsLocked();
+        foreach (var slot in _slots) ApplyEngineToSlotLocked(slot, refreshCanvas: false);
     }
 
     private void BeginWakeFadeLocked(DeviceSlot slot, double fromLevel = 0.0) =>
@@ -777,8 +868,9 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         };
     }
 
-    private void ApplyEngineToSlotLocked(DeviceSlot slot)
+    private void ApplyEngineToSlotLocked(DeviceSlot slot, bool refreshCanvas = true)
     {
+        if (refreshCanvas) RefreshCanvasMappingsLocked();
         slot.SoftwareOutputDesired = SlotSoftwareOutputEnabledLocked(slot);
         slot.Engine.ApplyState(ComposeStateLocked(slot));
     }
@@ -1300,13 +1392,15 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             bool enabling = !slot.State.Enabled && next.Enabled;
             bool wasIdle = _slots.Any(s => s.IdleActive);
             sourceChanged = slot.State.ControlSource != next.ControlSource;
+            bool canvasChanged = !string.Equals(slot.State.SyncMode, next.SyncMode, StringComparison.Ordinal)
+                || !SameCoordRect(slot.State.CoordRect, next.CoordRect);
+            bool primaryChanged = string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal);
             slot.State = next;
             _document.Devices[slot.Key] = next;
             ResetAutoIdleLocked();
-            ApplyEngineToSlotLocked(slot);
+            if (canvasChanged || primaryChanged) ReapplyLinkedLocked();
+            else ApplyEngineToSlotLocked(slot);
             if (sourceChanged && next.ControlSource == DeviceControlSource.Software) BeginWakeFadeLocked(slot);
-            if (string.Equals(slot.Key, _document.Global.PrimaryDeviceKey, StringComparison.Ordinal))
-                ReapplyLinkedLocked();
             double now = _clock.Elapsed.TotalSeconds;
             foreach (var s in _slots) s.Engine.NotifyUserActivity(now);
             BeginWakeFadeAfterStateApplyLocked(wasIdle, enteringSoftware: false);

@@ -67,7 +67,9 @@ export const I18N: Record<Lang, Record<string, string>> = {
     auxLightsTitle: '其他灯光',
     setUnadaptedTitle: '已检测但未适配', setUnadaptedNotice: '未适配，无法自动确认是否支持灯效',
     setUnadaptedEmpty: '当前未检测到未适配的外接 HID 键盘。',
-    allCanvasTitle: '全部画布', allCanvasDesc: '跨设备 2D 联动', allCanvasSoon: '预留',
+    canvasTitle: '多设备画布', canvasEntryDesc: '调整各键盘的相对位置',
+    canvasArrangeRow: '并排', canvasArrangeStack: '叠放', canvasReset: '重置',
+    canvasRolePrimary: '主控', canvasRoleFollow: '跟随', canvasRoleIndependent: '独立',
     idleModeTitle: '已暂停', singleEffectTitle: '当前效果（首层）',
 
     backupActionLabel: '导出或导入当前配置', resetAllLabel: '重置所有设置', layoutChanged: '已切换键盘布局。',
@@ -297,7 +299,9 @@ export const I18N: Record<Lang, Record<string, string>> = {
     auxLightsTitle: 'Other lights',
     setUnadaptedTitle: 'Detected · Not supported', setUnadaptedNotice: 'Not supported — lighting support cannot be confirmed automatically',
     setUnadaptedEmpty: 'No unsupported external HID keyboards detected.',
-    allCanvasTitle: 'All canvases', allCanvasDesc: 'Cross-device 2D sync', allCanvasSoon: 'Planned',
+    canvasTitle: 'Device canvas', canvasEntryDesc: 'Arrange keyboard positions',
+    canvasArrangeRow: 'Side by side', canvasArrangeStack: 'Stack', canvasReset: 'Reset',
+    canvasRolePrimary: 'Primary', canvasRoleFollow: 'Follower', canvasRoleIndependent: 'Independent',
     idleModeTitle: 'Paused', singleEffectTitle: 'Effect (First layer)',
 
     backupActionLabel: 'Export or import configuration', resetAllLabel: 'Reset all settings', layoutChanged: 'Layout switched.',

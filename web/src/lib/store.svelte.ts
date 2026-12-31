@@ -90,6 +90,24 @@ export const AUX_VIEW_KEY = '__aux__';
 const SKIP_KEY = 'tlr.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const MAX_COORD_EXTENT = 16;
+
+function normalizeCoordRect(raw: Partial<CoordRect> | null | undefined): CoordRect {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_COORD };
+  const num = (v: unknown, def: number): number => {
+    const n = typeof v === 'number' ? v : Number(v);
+    return Number.isFinite(n) ? n : def;
+  };
+  const w = num(raw.w, 1);
+  const h = num(raw.h, 1);
+  if (!(w > 0.0001) || !(h > 0.0001)) return { ...DEFAULT_COORD };
+  return {
+    x: clamp(num(raw.x, 0), 0, MAX_COORD_EXTENT),
+    y: clamp(num(raw.y, 0), 0, MAX_COORD_EXTENT),
+    w: clamp(w, 0, MAX_COORD_EXTENT),
+    h: clamp(h, 0, MAX_COORD_EXTENT),
+  };
+}
 
 const defaultRoi = (): ScreenRoi => ({ x: 0, y: 0, w: 1, h: 1 });
 
@@ -293,6 +311,9 @@ class AppStore {
 
   get keyboards(): DeviceUi[] {
     return this.devices.filter((d) => d.capabilities.formFactor === 'Keyboard');
+  }
+  get canvasKeyboards(): DeviceUi[] {
+    return this.keyboards.filter((d) => !this.isNativeEffectDevice(d));
   }
   get auxDevices(): DeviceUi[] {
     return this.devices.filter((d) => d.capabilities.formFactor !== 'Keyboard');
@@ -697,7 +718,7 @@ class AppStore {
       enabled: a.enabled !== false,
       layoutId: a.layout.id,
       syncMode: a.syncMode === 'linked' || a.syncMode === 'canvas' ? a.syncMode : 'independent',
-      coordRect: { x: clamp(a.coordRect.x, 0, 1), y: clamp(a.coordRect.y, 0, 1), w: clamp(a.coordRect.w, 0, 1), h: clamp(a.coordRect.h, 0, 1) },
+      coordRect: normalizeCoordRect(a.coordRect),
       zIndex: Math.round(Number(a.zIndex) || 0),
       brightness: clamp(a.brightness, 0, 1),
       controlSource: this.isNativeEffectDevice(a) ? 'Native' : a.controlSource === 'Firmware' ? 'Firmware' : 'Software',
@@ -815,13 +836,7 @@ class AppStore {
       const n = typeof v === 'number' ? v : Number(v);
       return Number.isFinite(n) ? n : def;
     };
-    const r = st?.coordRect;
-    device.coordRect = {
-      x: clamp(num(r?.x, 0), 0, 1),
-      y: clamp(num(r?.y, 0), 0, 1),
-      w: clamp(num(r?.w, 1), 0, 1),
-      h: clamp(num(r?.h, 1), 0, 1),
-    };
+    device.coordRect = normalizeCoordRect(st?.coordRect);
     device.alias = typeof st?.alias === 'string' && st.alias.trim() ? st.alias.trim() : null;
     device.enabled = st?.enabled !== false;
     device.brightness = clamp(num(st?.brightness, 1), 0, 1);
@@ -1077,6 +1092,20 @@ class AppStore {
     this.scheduleSave();
   }
 
+  setDeviceCanvasRects(rects: Record<string, CoordRect>): void {
+    let changed = false;
+    for (const d of this.devices) {
+      const raw = rects[d.deviceKey];
+      if (!raw) continue;
+      const next = normalizeCoordRect(raw);
+      const cur = d.coordRect;
+      if (cur.x === next.x && cur.y === next.y && cur.w === next.w && cur.h === next.h) continue;
+      d.coordRect = next;
+      changed = true;
+    }
+    if (changed) this.scheduleSave();
+  }
+
   setDeviceAlias(key: string, alias: string): void {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d) return;
@@ -1122,7 +1151,11 @@ class AppStore {
   setDeviceBrightnessPercent(key: string, percent: number): void {
     const d = this.devices.find((x) => x.deviceKey === key);
     if (!d) return;
-    const next = clamp(Number(percent) || 0, 0, 100) / 100;
+    const raw = clamp(Number(percent) || 0, 0, 100);
+    const steps = d.capabilities.brightnessSteps ?? 0;
+    // 离散档位设备统一吸附到硬件支持的档位，所有亮度入口共用同一映射。
+    const snapped = steps >= 1 ? (Math.round((raw / 100) * steps) / steps) * 100 : raw;
+    const next = clamp(snapped, 0, 100) / 100;
     if (d.brightness === next) return;
     d.brightness = next;
     this.scheduleSave();

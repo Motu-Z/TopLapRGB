@@ -1892,6 +1892,63 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public void NextCycleBrightnessPercent_CyclesBackToZero()
+    {
+        Assert.True(TopLapRgbRuntime.IsBrightnessCycleKey(185));
+        Assert.False(TopLapRgbRuntime.IsBrightnessCycleKey(178));
+        Assert.Equal(25, TopLapRgbRuntime.NextCycleBrightnessPercent(0, 25));
+        Assert.Equal(50, TopLapRgbRuntime.NextCycleBrightnessPercent(25, 25));
+        Assert.Equal(75, TopLapRgbRuntime.NextCycleBrightnessPercent(50, 25));
+        Assert.Equal(100, TopLapRgbRuntime.NextCycleBrightnessPercent(75, 25));
+        Assert.Equal(0, TopLapRgbRuntime.NextCycleBrightnessPercent(100, 25));
+        Assert.Equal(50, TopLapRgbRuntime.NextCycleBrightnessPercent(30, 25));
+        Assert.Equal(100, TopLapRgbRuntime.NextCycleBrightnessPercent(80, 20));
+    }
+
+    [Fact]
+    public async Task Runtime_CycleBrightnessKey_DefaultBindingStepsMasterBrightnessAndWraps()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        var logs = new List<string>();
+        var source = new FakeAcpiKeyEventSource();
+        var layout = TestLayouts.Generic();
+        var state = DefaultState.Create();
+        state.RunMode = RunMode.ActiveSoftware;
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, keyboard),
+            Devices = [new RuntimeDeviceOptions { Device = keyboard, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+            AcpiKeys = [177, 178, 185],
+            AcpiKeyEvents = source,
+            Hotkeys = new HotkeyConfig { Enabled = true, BrightnessStepPercent = 25, Bindings = [] },
+            Log = m =>
+            {
+                lock (logs) logs.Add(m);
+            },
+        });
+        runtime.Start();
+        Assert.Equal([177, 178, 185], source.SubscribedCodes.OrderBy(c => c).ToArray());
+        Assert.Equal([177, 178, 185], runtime.GetHotkeys().Bindings!.Select(b => b.Code).ToArray());
+
+        source.Raise(185);
+        Assert.Equal(0.0, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(185);
+        Assert.Equal(0.25, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(185);
+        Assert.Equal(0.5, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(185);
+        Assert.Equal(0.75, runtime.GetStateSnapshot().Brightness, 6);
+        source.Raise(185);
+        Assert.Equal(1.0, runtime.GetStateSnapshot().Brightness, 6);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
     public void HotkeyConfig_NormalizeClampsStepAndDeduplicatesBindings()
     {
         var config = new HotkeyConfig

@@ -1,6 +1,7 @@
 <script lang="ts">
   import CustomSelect from './CustomSelect.svelte';
   import DeviceIcon from './DeviceIcon.svelte';
+  import MultiDeviceCanvas from './MultiDeviceCanvas.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import { fetchCalibrationLayouts, fetchStartupState, setStartupEnabled } from '../lib/api';
   import { FPS_PRESETS, pctFill } from '../lib/meta';
@@ -132,7 +133,7 @@
 
   function deviceBriStep(d: DeviceUi): number {
     const steps = d.capabilities.brightnessSteps;
-    return steps && steps > 0 ? Math.round(100 / steps) : 1;
+    return steps && steps > 0 ? 100 / steps : 1;
   }
 
   function patchIdleOverride(d: DeviceUi, patch: Partial<DeviceIdleOverride>): void {
@@ -890,6 +891,8 @@
                 {/each}
               </div>
             </div>
+
+            <MultiDeviceCanvas />
 
             <details class="card set-card set-unadapted">
               <summary class="set-unadapted-summary">

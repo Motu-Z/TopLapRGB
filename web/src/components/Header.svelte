@@ -41,6 +41,10 @@
     activeQuickTab.startsWith('dev:') ? store.devices.find((d) => `dev:${d.deviceKey}` === activeQuickTab) : undefined
   );
   const quickIsAux = $derived(!!quickDevice && quickDevice.capabilities.formFactor !== 'Keyboard');
+  const deviceBriStep = (d: (typeof store.devices)[number] | undefined) => {
+    const n = d?.capabilities.brightnessSteps ?? 0;
+    return n > 0 ? 100 / n : 1;
+  };
   const showQuickPanel = $derived(showLifecycle || showOutputRows || showBatteryMode || showBatteryLimits || quickTabs.length > 1);
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
@@ -333,7 +337,7 @@
               <div class="g-row">
                 <span class="insp-label">{store.t('deviceBrightness')}</span>
                 <div class="slider-wrap">
-                  <input type="range" class="md-slider" min="0" max="100" step="1" value={Math.round(quickDevice.brightness * 100)} style={pctFill(Math.round(quickDevice.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('deviceBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
+                  <input type="range" class="md-slider" min="0" max="100" step={deviceBriStep(quickDevice)} value={Math.round(quickDevice.brightness * 100)} style={pctFill(Math.round(quickDevice.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('deviceBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
                   <span class="slider-val">{Math.round(quickDevice.brightness * 100)}%</span>
                 </div>
               </div>
@@ -380,7 +384,7 @@
               <div class="g-row">
                 <span class="insp-label">{store.t('auxBrightness')}</span>
                 <div class="slider-wrap">
-                  <input type="range" class="md-slider" min="0" max="100" step="1" value={Math.round(quickDevice.brightness * 100)} style={pctFill(Math.round(quickDevice.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('auxBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
+                  <input type="range" class="md-slider" min="0" max="100" step={deviceBriStep(quickDevice)} value={Math.round(quickDevice.brightness * 100)} style={pctFill(Math.round(quickDevice.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('auxBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
                   <span class="slider-val">{Math.round(quickDevice.brightness * 100)}%</span>
                 </div>
               </div>

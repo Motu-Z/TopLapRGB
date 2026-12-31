@@ -377,6 +377,7 @@ public sealed class EcLogoDriverTests
         Assert.True(entry.TryOpen(Layout(), devices, out string detail));
         Assert.Single(devices);
         Assert.Contains("X6", detail);
+        Assert.Contains("EC Accent", detail);
         Assert.DoesNotContain("experimental", detail);
     }
 

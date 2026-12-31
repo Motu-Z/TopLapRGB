@@ -36,8 +36,8 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
     public string DefaultLayoutId => DefaultLayout;
     public Func<string, bool> InterfacePathFilter => TongfangHidFilter.Matches;
     public string? LeaseWarning { get; private set; }
-    // KI-01 真机验证的同方平台 ACPI 亮度键码（降/升）。
-    public IReadOnlyList<int> KnownAcpiBrightnessKeys { get; } = [177, 178];
+    // 同方平台 ACPI 亮度键码：177/178 为降/升，185 为单键循环（0→25→50→75→100→0）。
+    public IReadOnlyList<int> KnownAcpiBrightnessKeys { get; } = [177, 178, 185];
 
     public bool TryOpen(KeyboardLayout layout, ICollection<ILightingDevice> devices, out string detail)
     {

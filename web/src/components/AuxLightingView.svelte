@@ -75,7 +75,7 @@
 
   function briSliderStep(d: AuxDevice): number {
     const n = d.capabilities.brightnessSteps ?? 0;
-    return n > 0 ? Math.max(1, Math.round(100 / n)) : 1;
+    return n > 0 ? 100 / n : 1;
   }
 
   function nativeSpeedOf(l: LayerState | undefined): number {

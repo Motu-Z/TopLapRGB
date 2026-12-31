@@ -188,7 +188,9 @@ public sealed partial class TopLapRgbRuntime
         {
             if (_stopping) return;
             currentPercent = Math.Clamp(_document.Global.MasterBrightness, 0, 100);
-            nextPercent = NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
+            nextPercent = IsBrightnessCycleKey(code) && action == HotkeyAction.BrightnessUp
+                ? NextCycleBrightnessPercent(currentPercent, config.BrightnessStepPercent)
+                : NextBrightnessPercent(currentPercent, action, config.BrightnessStepPercent);
             result = ApplyHotkeyDocumentLocked(doc => doc.Global.MasterBrightness = nextPercent);
         }
         if (result == null) return;
@@ -452,6 +454,17 @@ public sealed partial class TopLapRgbRuntime
         StateChanged?.Invoke(result.Changed);
         EnqueueStatePersist(result.Changed);
         StateDirty?.Invoke(dirtyReason);
+    }
+
+    /// <summary>单键循环亮度键（如 185）：每次按键跳到下一档，满档后回到 0。</summary>
+    internal static bool IsBrightnessCycleKey(int code) => code == 185;
+
+    internal static int NextCycleBrightnessPercent(int currentPercent, int stepPercent)
+    {
+        int current = Math.Clamp(currentPercent, 0, 100);
+        int step = stepPercent is >= 1 and <= 100 ? stepPercent : HotkeyConfig.DefaultBrightnessStepPercent;
+        if (current >= 100) return 0;
+        return Math.Clamp(((current / step) + 1) * step, 0, 100);
     }
 
     internal static int NextBrightnessPercent(int currentPercent, HotkeyAction action, int stepPercent)

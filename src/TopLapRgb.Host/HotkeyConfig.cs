@@ -406,7 +406,8 @@ public static class HotkeyConfigJson
     internal static string NormalizeSyncMode(string? mode)
     {
         string value = mode?.Trim() ?? "";
-        if (string.Equals(value, "linked", StringComparison.OrdinalIgnoreCase)) return "linked";
+        if (string.Equals(value, "linked", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "follow", StringComparison.OrdinalIgnoreCase)) return "linked";
         if (string.Equals(value, "canvas", StringComparison.OrdinalIgnoreCase)) return "canvas";
         return "independent";
     }

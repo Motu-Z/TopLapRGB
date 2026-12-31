@@ -41,8 +41,12 @@ public sealed partial class TopLapRgbRuntime
         if (g.Lifecycle == AppLifecycle.Idle) return NativeEffectRequest.Off;
         if (slot.IdleActive) return NativeEffectRequest.Off;
         var s = slot.State;
-        float brightness = (float)Math.Clamp(s.Brightness * (g.MasterBrightness / 100.0), 0, 1);
-        if (!s.Enabled || brightness <= 0f) return NativeEffectRequest.Off;
+        double brightness = s.Brightness * (g.MasterBrightness / 100.0);
+        // 原生直控与逐帧软件设备共用同一电池省电亮度上限。
+        if (_powerEnv == PowerEnv.DC && g.DcPolicy == DcPolicy.PowerSave)
+            brightness = Math.Min(brightness, g.DcBrightnessCap);
+        brightness = Math.Clamp(brightness, 0, 1);
+        if (!s.Enabled || brightness <= 0.0) return NativeEffectRequest.Off;
         var layers = ResolveLayersLocked(slot);
         LayerState? layer = null;
         foreach (var item in layers)
@@ -55,9 +59,7 @@ public sealed partial class TopLapRgbRuntime
         }
         layer ??= layers.Count > 0 ? layers[0] : null;
         string sourceEffect = string.IsNullOrWhiteSpace(layer?.Effect) ? "static" : layer!.Effect.Trim();
-        bool linkedToPrimary = string.Equals(s.SyncMode, "linked", StringComparison.Ordinal)
-            && !string.Equals(g.PrimaryDeviceKey, slot.Key, StringComparison.Ordinal)
-            && FindSlotByKeyLocked(g.PrimaryDeviceKey)?.Device != null;
+        bool linkedToPrimary = IsLinkedToPrimaryLocked(slot);
         bool multiColor = TryResolveLayerColor(layer, out string color);
         string effect = ResolveNativeEffect(sourceEffect, slot.Capabilities, linkedToPrimary, multiColor);
         float speed = 0.5f;
@@ -65,7 +67,7 @@ public sealed partial class TopLapRgbRuntime
             && layer.Params.TryGetValue("speed", out string? sp)
             && float.TryParse(sp, NumberStyles.Float, CultureInfo.InvariantCulture, out float f))
             speed = Math.Clamp(f, 0f, 1f);
-        return new NativeEffectRequest(effect, color, speed, brightness, true);
+        return new NativeEffectRequest(effect, color, speed, (float)brightness, true);
     }
 
     private static string ResolveNativeEffect(string sourceEffect, DeviceCapabilities caps, bool linkedToPrimary, bool multiColor)

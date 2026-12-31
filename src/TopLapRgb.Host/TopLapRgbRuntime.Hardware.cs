@@ -268,7 +268,7 @@ public sealed partial class TopLapRgbRuntime
                             epoch = BumpTopologyLocked();
                         }
                         NormalizeSlotStateLocked(slot, slot.State);
-                        ApplyEngineToSlotLocked(slot);
+                        ReapplyLinkedLocked();
                         desired = slot.SoftwareOutputDesired;
                     }
                     if (epoch is { } newEpoch) DevicesChanged?.Invoke(newEpoch);

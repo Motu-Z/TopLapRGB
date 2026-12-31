@@ -70,9 +70,7 @@ internal static class LightingStateNormalizer
         s.ControlSource = s.ControlSource is DeviceControlSource.Software or DeviceControlSource.Firmware or DeviceControlSource.Native
             ? s.ControlSource : DeviceControlSource.Software;
         s.SyncMode = HotkeyConfigJson.NormalizeSyncMode(s.SyncMode);
-        var r = s.CoordRect ?? new CoordRect();
-        static float Clamp01(float v) => float.IsFinite(v) ? Math.Clamp(v, 0f, 1f) : 0f;
-        s.CoordRect = new CoordRect(Clamp01(r.X), Clamp01(r.Y), Clamp01(r.W), Clamp01(r.H));
+        s.CoordRect = NormalizeCoordRect(s.CoordRect);
         s.Layers ??= new List<LayerState>();
         s.Layers.RemoveAll(l => l == null);
         s.LayoutId ??= "";
@@ -80,4 +78,19 @@ internal static class LightingStateNormalizer
     }
 
     internal static bool IsValidPort(int port) => port == 0 || (port >= 1024 && port <= 65535);
+
+    private const float MaxCoordExtent = 16f;
+
+    internal static CoordRect NormalizeCoordRect(CoordRect? r)
+    {
+        if (r is null
+            || !float.IsFinite(r.X) || !float.IsFinite(r.Y) || !float.IsFinite(r.W) || !float.IsFinite(r.H)
+            || !(r.W > 1e-4f) || !(r.H > 1e-4f))
+            return new CoordRect();
+        return new CoordRect(
+            Math.Clamp(r.X, 0f, MaxCoordExtent),
+            Math.Clamp(r.Y, 0f, MaxCoordExtent),
+            Math.Clamp(r.W, 0f, MaxCoordExtent),
+            Math.Clamp(r.H, 0f, MaxCoordExtent));
+    }
 }
