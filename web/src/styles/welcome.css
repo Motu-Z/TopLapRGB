@@ -6,24 +6,24 @@
 .welcome-hero {
   position: relative;
   min-height: 100dvh;
-  padding: calc(var(--bar-height) + 16px) clamp(20px, 5vw, 48px) 20px;
+  padding: calc(var(--bar-height) + 16px) clamp(20px, 5vw, 48px) 28px;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 .welcome-grid-inner {
   width: 100%;
-  max-width: 760px;
+  max-width: 960px;
   margin: auto 0;
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: 300px minmax(0, 1fr);
   align-items: center;
-  gap: clamp(32px, 6vw, 68px);
+  gap: clamp(56px, 7vw, 96px);
 }
 .welcome-mark-wrap {
   position: relative;
-  width: 280px;
-  height: 280px;
+  width: 300px;
+  height: 300px;
   display: grid;
   place-items: center;
   color: var(--accent-strong);
@@ -46,56 +46,82 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
 }
 .welcome-kicker {
-  margin: 0;
+  margin: 0 0 14px;
   font-size: var(--text-meta);
   font-weight: 600;
   letter-spacing: 0.16em;
   color: var(--accent-strong);
 }
 .welcome-title {
-  margin: 0;
-  font-size: clamp(38px, 5vw, 52px);
+  margin: 0 0 18px;
+  font-size: clamp(3.2rem, 5.8vw, 4.8rem);
   font-weight: 700;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
   color: var(--ink);
 }
 .welcome-sub {
   margin: 0;
   font-size: var(--text-section);
+  line-height: 1.6;
   color: var(--muted);
   max-width: 42ch;
 }
 .welcome-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 14px;
+  gap: 24px;
+  margin-top: 36px;
 }
 .welcome-enter {
   height: 44px;
-  padding: 0 24px;
+  padding: 0 28px;
+  gap: 12px;
+  font-size: 14px;
+}
+.welcome-enter:hover {
+  background: color-mix(in srgb, var(--accent) 52%, var(--surface));
+}
+.enter-arrow {
+  flex: none;
+  overflow: visible;
+}
+.enter-arrow-stem,
+.enter-arrow-tip {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.enter-arrow-stem {
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+.welcome-enter:hover .enter-arrow-stem { transform: scaleX(1.6); }
+.welcome-enter:hover .enter-arrow-tip { transform: translateX(6px); }
+@media (prefers-reduced-motion: reduce) {
+  .enter-arrow-stem,
+  .enter-arrow-tip { transition: none; }
 }
 .welcome-icon-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-pill);
   color: var(--muted);
   text-decoration: none;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+  transition: color 150ms var(--ease-out), transform 150ms var(--ease-out);
 }
 .welcome-icon-link:hover {
   color: var(--ink);
-  background: var(--surface-subtle);
-  border-color: var(--line-strong);
+}
+.welcome-icon-link:active {
+  transform: scale(0.94);
+}
+.welcome-icon-link:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
 }
 .welcome-scroll-btn {
   flex: none;
@@ -123,16 +149,18 @@
 /* Editorial About below SCROLL */
 .welcome-about {
   border-top: 1px solid var(--line);
-  padding: 88px clamp(20px, 5vw, 48px) 96px;
+  padding: 104px clamp(24px, 6vw, 64px) 120px;
   background: color-mix(in srgb, var(--surface-subtle) 45%, var(--bg));
   scroll-margin-top: var(--bar-height);
 }
 .wa-inner {
-  max-width: 960px;
+  max-width: 1120px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 48px;
+}
+.wa-lead-block {
+  margin-bottom: 64px;
 }
 .wa-kicker,
 .wa-label {
@@ -160,8 +188,8 @@
 }
 .wa-cols {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 40px 56px;
+  grid-template-columns: minmax(260px, 0.8fr) minmax(0, 1.2fr);
+  gap: 48px 72px;
 }
 .wa-author {
   display: flex;
@@ -216,67 +244,14 @@
   font-size: var(--text-body);
   color: var(--muted);
 }
-.wa-contributors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-top: 16px;
-}
-.wa-contrib {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ink);
-  text-decoration: none;
-  font-size: var(--text-body);
-  font-weight: 600;
-  border-radius: var(--radius-chip);
-  transition: color 150ms var(--ease-out);
-}
-.wa-contrib:hover {
-  color: var(--accent-strong);
-}
-.wa-contrib:focus-visible {
-  outline: 2px solid var(--accent-strong);
-  outline-offset: 3px;
-}
-.wa-contrib-name {
-  text-decoration: underline;
-  text-decoration-color: transparent;
-  text-underline-offset: 3px;
-  transition: text-decoration-color 150ms var(--ease-out);
-}
-.wa-contrib:hover .wa-contrib-name,
-.wa-contrib:focus-visible .wa-contrib-name {
-  text-decoration-color: currentColor;
-}
-.wa-contrib-role {
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--surface-subtle);
-  font-size: var(--text-meta);
-  font-weight: 500;
-  line-height: 1.6;
-  color: var(--muted);
-}
-.wa-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 18px;
-}
-.wa-credits {
-  margin: 0;
-  font-size: var(--text-subtitle);
-  line-height: 1.7;
-  color: var(--muted);
-}
 .wa-oss-list {
   display: flex;
   flex-direction: column;
   gap: 14px;
   margin-top: 14px;
+}
+.wa-contrib-list {
+  margin-top: 20px;
 }
 .ref-group {
   display: flex;
@@ -315,9 +290,44 @@
   font-weight: 600;
   white-space: nowrap;
 }
+.wa-credits {
+  margin: 0;
+  font-size: var(--text-subtitle);
+  line-height: 1.7;
+  color: var(--muted);
+}
+.wa-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+.wa-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--text-body);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 150ms var(--ease-out);
+}
+.wa-text-link:hover {
+  color: var(--accent-strong);
+}
+.wa-back-top:hover {
+  color: var(--ink);
+}
 .wa-footer {
   display: flex;
   justify-content: flex-end;
+  margin-top: 56px;
 }
 
 

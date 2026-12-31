@@ -47,9 +47,12 @@ internal static class LightingStateNormalizer
         g.Screen.Normalize();
         if (g.Window is { } w && (w.Width <= 0 || w.Height <= 0 || w.X <= -30000 || w.Y <= -30000))
             g.Window = null;
-        g.KeyGroups = KeyGroupRules.Normalize(g.KeyGroups);
+        g.KeyGroups = NormalizeKeyGroups(g.KeyGroups);
+        g.SystemRules = SystemRuleNormalizer.Normalize(g.SystemRules);
         return g;
     }
+
+    internal static List<KeyGroup> NormalizeKeyGroups(IEnumerable<KeyGroup>? groups) => KeyGroupRules.Normalize(groups);
 
     internal static DeviceLightingState NormalizeDevice(DeviceLightingState s)
     {

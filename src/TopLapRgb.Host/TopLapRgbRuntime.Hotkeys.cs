@@ -233,6 +233,8 @@ public sealed partial class TopLapRgbRuntime
             {
                 message = $"ACPI 热键 {code}：restoreSoftware {previous}→Active";
             }
+            if (result != null && action == HotkeyAction.RestoreAndNextEffect)
+                NotifyManualSystemRuleSwitchLocked();
         }
         if (result == null)
         {
@@ -290,6 +292,11 @@ public sealed partial class TopLapRgbRuntime
 
     internal void HandleGlobalHotkey(HotkeyAction action)
     {
+        if (action is HotkeyAction.PeekSystemRule or HotkeyAction.ToggleSystemRule)
+        {
+            HandleSystemRuleHotkey(action);
+            return;
+        }
         switch (action)
         {
             case HotkeyAction.ToggleLighting:
@@ -364,6 +371,8 @@ public sealed partial class TopLapRgbRuntime
                     message = $"全局热键：restoreSoftware {previousLifecycle}→Active";
                 }
             }
+            if (result != null && action is HotkeyAction.NextEffect or HotkeyAction.RestoreAndNextEffect)
+                NotifyManualSystemRuleSwitchLocked();
         }
         if (result == null)
         {

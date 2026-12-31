@@ -210,6 +210,20 @@ export interface KeyGroup {
   keyIds: string[];
 }
 
+export type SystemMetric = 'battery' | 'cpu' | 'memory';
+export type SystemRuleOperator = 'lt' | 'gte';
+
+export interface SystemRule {
+  id: string;
+  enabled: boolean;
+  metric: SystemMetric;
+  operator: SystemRuleOperator;
+  threshold: number;
+  durationSeconds: number;
+  effectId: string;
+  params?: Record<string, string> | null;
+}
+
 export interface GlobalLightingState {
   lifecycle: AppLifecycle;
   globalSpeedScale: number;
@@ -235,6 +249,7 @@ export interface GlobalLightingState {
   syncCanvasAspect: number;
   screen?: ScreenSettings | null;
   keyGroups?: KeyGroup[] | null;
+  systemRules?: SystemRule[] | null;
 }
 
 export interface DeviceLightingState {
@@ -429,6 +444,7 @@ export interface HotkeyBinding {
 export interface HotkeyConfig {
   enabled: boolean;
   brightnessStepPercent: number;
+  systemPeekSeconds?: number;
   bindings: HotkeyBinding[];
 }
 
@@ -442,6 +458,29 @@ export interface WireLayerState {
   params?: Record<string, string> | null;
   mask?: number[] | null;
   keyColors?: Record<string, string> | null;
+}
+
+export type EffectPackUse = 'screen' | 'audio' | 'reactive' | 'telemetry';
+
+export interface EffectPackMeta {
+  name: string;
+  author?: string | null;
+  description?: string | null;
+  tags?: string[] | null;
+}
+
+export interface EffectPack {
+  format: string;
+  schemaVersion: number;
+  meta: EffectPackMeta;
+  uses: string[];
+  keyGroups?: KeyGroup[] | null;
+  layers: WireLayerState[];
+}
+
+export interface EffectPackValidationResult {
+  pack: EffectPack;
+  warnings: string[];
 }
 
 export interface LightingState {

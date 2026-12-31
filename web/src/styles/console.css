@@ -649,6 +649,62 @@
   font-size: var(--text-meta);
   color: var(--muted);
 }
+.pp-pack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-card-sm);
+  background: var(--surface-subtle);
+}
+.pp-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pp-pack-actions .btn-text {
+  height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-meta);
+}
+.pp-pack-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+.pp-pack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pp-pack-uses {
+  margin: 0;
+  padding: 3px 8px;
+  align-self: flex-start;
+  border-radius: var(--radius-pill);
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.pp-pack-warn {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+.pp-pack-result .pp-apply {
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+}
+.pp-pack-result .pp-apply:hover {
+  background: color-mix(in srgb, var(--accent-container) 86%, var(--ink));
+}
 
 /* Paint session badge & controls */
 .paint-session-badge {

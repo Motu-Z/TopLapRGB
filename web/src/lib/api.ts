@@ -8,6 +8,7 @@ import type {
   CalibrationMode,
   CalibrationStepPayload,
   DeviceLightingState,
+  EffectPackValidationResult,
   GlobalLightingState,
   HotkeyConfig,
   ScreenWindow,
@@ -25,6 +26,14 @@ export function getToken(): string {
   return token;
 }
 
+export class ApiError extends Error {
+  code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 async function errorMessage(res: Response): Promise<string> {
   try {
     const data = (await res.json()) as { message?: string; error?: string };
@@ -34,6 +43,28 @@ async function errorMessage(res: Response): Promise<string> {
     /* ignore */
   }
   return 'HTTP ' + res.status;
+}
+
+export async function validateEffectPack(body: string): Promise<EffectPackValidationResult> {
+  const res = await fetch('/api/packs/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body,
+  });
+  if (!res.ok) {
+    let code = 'http_' + res.status;
+    let message = 'HTTP ' + res.status;
+    try {
+      const data = (await res.json()) as { error?: string; message?: string };
+      if (typeof data?.error === 'string' && data.error) code = data.error;
+      if (typeof data?.message === 'string' && data.message) message = data.message;
+      else if (typeof data?.error === 'string' && data.error) message = data.error;
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(message, code);
+  }
+  return res.json() as Promise<EffectPackValidationResult>;
 }
 
 export async function fetchBootstrap(): Promise<Bootstrap> {

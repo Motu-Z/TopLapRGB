@@ -2,13 +2,31 @@
   import { BLEND_MAP, EFFECT_NAME_EN, isSimplifiedCaps, layerStyle } from '../lib/meta';
   import { FX_ICONS } from '../lib/fx-icons';
   import { store } from '../lib/store.svelte';
+  import { ApiError, validateEffectPack } from '../lib/api';
   import { openContextMenu } from './ContextMenu.svelte';
-  import type { ContextMenuItem, LayerState } from '../lib/types';
+  import type { ContextMenuItem, EffectPackValidationResult, LayerState } from '../lib/types';
 
   let collapsed = $state(false);
   let presetOpen = $state(false);
   let presetName = $state('');
   let presetWrapEl = $state<HTMLDivElement>();
+  let packInput = $state<HTMLInputElement>();
+  let packResult = $state<EffectPackValidationResult | null>(null);
+  let packBusy = $state(false);
+
+  const PACK_ERR_KEYS: Record<string, string> = {
+    invalid_json: 'packErrJson',
+    invalid_layers: 'packErrJson',
+    invalid_format: 'packErrFormat',
+    unsupported_schema: 'packErrVersion',
+    invalid_schema_version: 'packErrVersion',
+    pack_too_large: 'packErrTooLarge',
+    no_valid_layers: 'packErrEmpty',
+    too_many_layers: 'packErrLayers',
+  };
+  const PACK_USE_KEYS: Record<string, string> = {
+    screen: 'packUseScreen', audio: 'packUseAudio', reactive: 'packUseReactive', telemetry: 'packUseTelemetry',
+  };
 
   const dev = $derived(store.active);
   const isNative = $derived(store.isNativeEffectDevice(dev));
@@ -43,6 +61,80 @@
     store.saveCustomPreset(presetName);
     presetName = '';
     store.showToast(store.t('presetSaved'));
+  }
+
+  function packFileName(name: string): string {
+    const clean = name.trim().replace(/[\\/:*?"<>|]+/g, '_').replace(/\s+/g, ' ').slice(0, 60) || 'effect-pack';
+    return clean.endsWith('.json') ? clean : clean + '.tlrpack.json';
+  }
+
+  function exportPack() {
+    const fallback = store.t('packDefaultName');
+    const json = store.exportEffectPack(fallback);
+    let name = fallback;
+    try {
+      const parsed = JSON.parse(json) as { meta?: { name?: string } };
+      if (parsed.meta?.name) name = parsed.meta.name;
+    } catch { /* ignore */ }
+    const blob = new Blob([json], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = packFileName(name);
+    a.click();
+    URL.revokeObjectURL(a.href);
+    store.showToast(store.t('packExported'));
+  }
+
+  async function onPackFile(e: Event) {
+    const inp = e.currentTarget as HTMLInputElement;
+    const file = inp.files?.[0];
+    inp.value = '';
+    if (!file || packBusy) return;
+    packResult = null;
+    if (file.size > 512 * 1024) {
+      store.showToast(store.t('packErrTooLarge'));
+      return;
+    }
+    packBusy = true;
+    try {
+      const result = await validateEffectPack(await file.text());
+      packResult = result;
+      if (result.warnings.length) {
+        const extra = result.warnings.length > 1 ? ` (+${result.warnings.length - 1})` : '';
+        store.showToast(result.warnings[0] + extra);
+      }
+    } catch (err) {
+      const key = err instanceof ApiError ? PACK_ERR_KEYS[err.code] : undefined;
+      store.showToast(key ? store.t(key) : store.t('packImportFailed') + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      packBusy = false;
+    }
+  }
+
+  function applyPack() {
+    if (!packResult) return;
+    if (!store.applyEffectPack(packResult.pack)) {
+      store.showToast(store.t('packApplyBlocked'));
+      return;
+    }
+    store.showToast(store.t('packApplied'));
+    packResult = null;
+    presetOpen = false;
+  }
+
+  function savePackPreset() {
+    if (!packResult) return;
+    if (!store.saveEffectPackAsPreset(packResult.pack)) {
+      store.showToast(store.t('packErrEmpty'));
+      return;
+    }
+    store.showToast(store.t('packSavedPreset'));
+    packResult = null;
+    presetOpen = false;
+  }
+
+  function packUsesText(uses: string[]): string {
+    return uses.map((u) => (PACK_USE_KEYS[u] ? store.t(PACK_USE_KEYS[u]) : u)).join(' · ');
   }
 
   function openLayerMenu(e: MouseEvent, layer: LayerState, idx: number) {
@@ -116,6 +208,36 @@
                   onkeydown={(e) => { if (e.key === 'Enter') saveCurrentPreset(); }}
                 />
                 <button type="button" class="btn-text" onclick={saveCurrentPreset}>{store.t('save')}</button>
+              </div>
+
+              <div class="pp-pack">
+                <div class="pp-pack-actions">
+                  <button type="button" class="btn-text" onclick={exportPack}>{store.t('packExport')}</button>
+                  <button type="button" class="btn-text" onclick={() => packInput?.click()} disabled={packBusy}>{store.t('packImport')}</button>
+                </div>
+                <input type="file" bind:this={packInput} accept="application/json,.json,.tlrpack.json" hidden onchange={onPackFile} />
+                {#if packResult}
+                  <div class="pp-pack-result">
+                    <div class="pp-pack-head">
+                      <span class="pp-name">{packResult.pack.meta.name}</span>
+                      <span class="pp-meta">{packResult.pack.layers.length} {store.t('layersTitle')}</span>
+                    </div>
+                    {#if packResult.pack.uses.length}
+                      <p class="pp-pack-uses">{packUsesText(packResult.pack.uses)}</p>
+                    {/if}
+                    {#if packResult.warnings.length}
+                      <ul class="pp-pack-warn">
+                        {#each packResult.warnings as w}
+                          <li>{w}</li>
+                        {/each}
+                      </ul>
+                    {/if}
+                    <div class="pp-pack-actions">
+                      <button type="button" class="btn-text pp-apply" onclick={applyPack}>{store.t('packApply')}</button>
+                      <button type="button" class="btn-text" onclick={savePackPreset}>{store.t('packSavePreset')}</button>
+                    </div>
+                  </div>
+                {/if}
               </div>
             </div>
           </div>

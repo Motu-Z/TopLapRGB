@@ -34,7 +34,7 @@ export interface PaintPreset {
   keyColors: Record<string, string>;
 }
 
-export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect';
+export type GlobalHotkeyAction = 'toggleLighting' | 'nextEffect' | 'restoreSoftware' | 'restoreAndNextEffect' | 'peekSystemRule' | 'toggleSystemRule';
 
 export interface GlobalHotkeyBinding {
   combo: string;
@@ -52,7 +52,17 @@ export const DEFAULT_GLOBAL_BINDINGS: GlobalHotkeyBinding[] = [
   { combo: 'Ctrl+Alt+F10', action: 'nextEffect' },
   { combo: 'Ctrl+Shift+F6', action: 'restoreSoftware' },
   { combo: 'Ctrl+Shift+F7', action: 'restoreAndNextEffect' },
+  { combo: '', action: 'peekSystemRule' },
+  { combo: '', action: 'toggleSystemRule' },
 ];
+
+function ensureGlobalBindingActions(bindings: GlobalHotkeyBinding[]): GlobalHotkeyBinding[] {
+  const out = bindings.map((b) => ({ ...b }));
+  for (const def of DEFAULT_GLOBAL_BINDINGS) {
+    if (!out.some((b) => b.action === def.action)) out.push({ ...def });
+  }
+  return out;
+}
 
 function parseStoredPresets(raw: string | null): CustomPreset[] | null {
   if (!raw) return null;
@@ -178,9 +188,9 @@ export function readGlobalBindings(): GlobalHotkeyBinding[] {
     if (!raw) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr) || !arr.length) return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
-    return arr
+    return ensureGlobalBindingActions(arr
       .filter((b) => b && typeof b.combo === 'string' && typeof b.action === 'string')
-      .map((b) => ({ combo: String(b.combo), action: b.action as GlobalHotkeyAction }));
+      .map((b) => ({ combo: String(b.combo), action: b.action as GlobalHotkeyAction })));
   } catch {
     return DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b }));
   }

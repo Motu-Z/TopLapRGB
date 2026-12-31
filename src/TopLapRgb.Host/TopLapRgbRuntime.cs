@@ -42,6 +42,8 @@ public sealed class TopLapRgbRuntimeOptions
     public IReadOnlyList<int>? AcpiKeys { get; init; }
     public IGlobalHotkeySource? GlobalHotkeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
+    /// <summary>系统状态指标源；缺省使用 Windows 原生轻量实现。</summary>
+    public ISystemMetricSource? SystemMetrics { get; init; }
     public Action<string>? Log { get; init; }
     /// <summary>global.logLevel 变化时回调（构造时不触发）。</summary>
     public Action<string>? LogLevelChanged { get; init; }
@@ -258,6 +260,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         _power = options.Power;
         _idle = options.Idle;
+        _systemMetrics = options.SystemMetrics ?? new WindowsSystemMetricSource();
         if (options.Log != null) Log += options.Log;
         var weakSelf = new WeakReference<TopLapRgbRuntime>(this);
         EffectCatalog.OnUnknownEffect = msg =>
@@ -327,6 +330,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         {
             Enabled = config.Enabled,
             BrightnessStepPercent = config.BrightnessStepPercent,
+            SystemPeekSeconds = config.SystemPeekSeconds,
             Bindings = bindings,
             GlobalBindings = config.GlobalBindings,
         };
@@ -768,6 +772,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     private List<LayerState> ResolveLayersLocked(DeviceSlot slot)
     {
+        if (_arbiterLayers != null) return _arbiterLayers;
         var own = slot.State;
         if (IsLinkedToPrimaryLocked(slot))
         {
@@ -1304,6 +1309,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 slot.State = ds;
                 _document.Devices[slot.Key] = ds;
             }
+            NotifyManualSystemRuleSwitchLocked();
             foreach (var s in _slots)
             {
                 ApplyEngineToSlotLocked(s);
@@ -1338,6 +1344,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             next ??= new GlobalLightingState();
             LightingStateNormalizer.NormalizeGlobal(next);
             var prev = _document.Global;
+            bool rulesChanged = !SameSystemRuleList(prev.SystemRules, next.SystemRules);
             next.LastUsedPort = prev.LastUsedPort;
             next.Window = CloneWindowPlacement(prev.Window);
             logLevelChanged = !string.Equals(prev.LogLevel, next.LogLevel, StringComparison.Ordinal);
@@ -1355,6 +1362,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _runModeSnapshot = next.Lifecycle == AppLifecycle.Active;
             _useGlobalInputSnapshot = next.UseGlobalInput;
             ResetAutoIdleLocked();
+            if (rulesChanged)
+            {
+                _systemRuleEvaluator.Reset();
+                _systemRuleArbiter.SetThresholdRule(null);
+                _nextSystemRulePoll = 0;
+            }
+            SyncSystemOverlayLocked(_clock.Elapsed.TotalSeconds);
             foreach (var s in _slots)
             {
                 ApplyEngineToSlotLocked(s);
@@ -1389,6 +1403,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             LightingStateNormalizer.NormalizeDevice(next);
             next.LayoutId = slot.Layout.Id;
             NormalizeSlotStateLocked(slot, next);
+            bool layersChanged = !SameLayerStack(slot.State.Layers, next.Layers);
             bool enabling = !slot.State.Enabled && next.Enabled;
             bool wasIdle = _slots.Any(s => s.IdleActive);
             sourceChanged = slot.State.ControlSource != next.ControlSource;
@@ -1398,6 +1413,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             slot.State = next;
             _document.Devices[slot.Key] = next;
             ResetAutoIdleLocked();
+            if (layersChanged) NotifyManualSystemRuleSwitchLocked();
             if (canvasChanged || primaryChanged) ReapplyLinkedLocked();
             else ApplyEngineToSlotLocked(slot);
             if (sourceChanged && next.ControlSource == DeviceControlSource.Software) BeginWakeFadeLocked(slot);
@@ -2050,11 +2066,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             if (_power != null) _power.Poll();
             LightingStateDocument? polledState = null;
             bool powerEdge = false;
+            bool systemRuleChanged = false;
             lock (_gate)
             {
                 if (_stopping) return false;
                 if (activity)
                     foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
+                StepSystemRulesLocked(now, ref systemRuleChanged);
                 if (_power != null)
                 {
                     var applied = _powerDebounce.Observe(_power.Current, _powerEnv, now);
@@ -2076,6 +2094,12 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             now = _clock.Elapsed.TotalSeconds;
             if (powerEdge) NotifyDevicePowerSourceChanged();
+            if (systemRuleChanged)
+            {
+                SyncSignalSources();
+                SyncNativeDevices();
+                RequestFrameNow();
+            }
         }
 
         bool demand = IsFrameDemanded();

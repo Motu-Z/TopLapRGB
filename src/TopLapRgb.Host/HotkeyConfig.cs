@@ -13,6 +13,8 @@ public enum HotkeyAction
     NextEffect,
     RestoreSoftware,
     RestoreAndNextEffect,
+    PeekSystemRule,
+    ToggleSystemRule,
 }
 
 public sealed class HotkeyBinding
@@ -31,9 +33,12 @@ public sealed class GlobalHotkeyBinding
 public sealed class HotkeyConfig
 {
     public const int DefaultBrightnessStepPercent = 25;
+    public const int DefaultSystemPeekSeconds = 5;
 
     public bool Enabled { get; set; } = true;
     public int BrightnessStepPercent { get; set; } = DefaultBrightnessStepPercent;
+    /// <summary>系统状态速览热键点按后的保持秒数。</summary>
+    public int SystemPeekSeconds { get; set; } = DefaultSystemPeekSeconds;
     public List<HotkeyBinding>? Bindings { get; set; } = new();
     public List<GlobalHotkeyBinding>? GlobalBindings { get; set; } = new();
 
@@ -41,6 +46,7 @@ public sealed class HotkeyConfig
     {
         Enabled = true,
         BrightnessStepPercent = DefaultBrightnessStepPercent,
+        SystemPeekSeconds = DefaultSystemPeekSeconds,
         Bindings = [],
         GlobalBindings = [],
     };
@@ -49,6 +55,7 @@ public sealed class HotkeyConfig
     public HotkeyConfig Normalize()
     {
         int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
+        int peekSeconds = SystemPeekSeconds is >= 1 and <= 60 ? SystemPeekSeconds : DefaultSystemPeekSeconds;
         var seen = new HashSet<int>();
         var bindings = new List<HotkeyBinding>();
         foreach (var binding in Bindings ?? [])
@@ -69,7 +76,8 @@ public sealed class HotkeyConfig
             if (binding.Modifiers is < 1 or > 15) continue;
             if (binding.VirtualKey is < 1 or > 254) continue;
             if (binding.Action is not (HotkeyAction.ToggleLighting or HotkeyAction.NextEffect
-                or HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect)) continue;
+                or HotkeyAction.RestoreSoftware or HotkeyAction.RestoreAndNextEffect
+                or HotkeyAction.PeekSystemRule or HotkeyAction.ToggleSystemRule)) continue;
             if (!seenGlobal.Add((binding.Modifiers, binding.VirtualKey))) continue;
             globalBindings.Add(new GlobalHotkeyBinding
             {
@@ -82,6 +90,7 @@ public sealed class HotkeyConfig
         {
             Enabled = Enabled,
             BrightnessStepPercent = step,
+            SystemPeekSeconds = peekSeconds,
             Bindings = bindings,
             GlobalBindings = globalBindings,
         };
@@ -476,6 +485,7 @@ public static class HotkeyConfigJson
         Screen = g.Screen?.Clone() ?? new ScreenSettings(),
         Window = CloneWindowPlacement(g.Window),
         KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
+        SystemRules = SystemRuleNormalizer.Clone(g.SystemRules),
     };
 
     internal static WindowPlacementState? CloneWindowPlacement(WindowPlacementState? p) => p == null ? null : new WindowPlacementState
@@ -530,6 +540,7 @@ public static class HotkeyConfigJson
         public ScreenStateDocument Screen { get; set; } = new();
         public WindowPlacementState? Window { get; set; }
         public List<KeyGroup> KeyGroups { get; set; } = new();
+        public List<SystemRule> SystemRules { get; set; } = new();
         public HotkeyConfig? Hotkeys { get; set; }
 
         public static GlobalStateDocument From(GlobalLightingState g, HotkeyConfig hotkeys) => new()
@@ -559,6 +570,7 @@ public static class HotkeyConfigJson
             Screen = CloneScreenState(g.Screen),
             Window = CloneWindowPlacement(g.Window),
             KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
+            SystemRules = SystemRuleNormalizer.Clone(g.SystemRules),
             Hotkeys = hotkeys,
         };
 
@@ -596,6 +608,7 @@ public static class HotkeyConfigJson
             },
             Window = CloneWindowPlacement(Window),
             KeyGroups = KeyGroupRules.Clone(KeyGroups),
+            SystemRules = SystemRuleNormalizer.Clone(SystemRules),
         };
     }
 

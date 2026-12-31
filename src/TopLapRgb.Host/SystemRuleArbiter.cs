@@ -15,7 +15,6 @@ public sealed record SystemRuleTarget(string RuleId, string EffectId, IReadOnlyD
 /// 优先级：手动快捷键速览/切换 > 自动阈值/持续规则 > 当前常规灯效。
 /// 严禁在此处或调用层硬编码 Caps/CapsLock/Esc 作为状态指示键位。
 /// </summary>
-// 预留未接入：当前运行时尚无调用方。
 public sealed class SystemRuleArbiter
 {
     private readonly object _gate = new();
@@ -28,11 +27,7 @@ public sealed class SystemRuleArbiter
     {
         lock (_gate)
         {
-            if (_peekTarget != null && !_peekIsToggle && !double.IsNaN(_peekExpiresAt) && nowSeconds >= _peekExpiresAt)
-            {
-                _peekTarget = null;
-                _peekExpiresAt = double.NaN;
-            }
+            ExpirePeekLocked(nowSeconds);
 
             if (_peekTarget != null)
                 return (_peekIsToggle ? ActiveLightSource.HotkeyToggle : ActiveLightSource.HotkeyPeek, _peekTarget);
@@ -41,6 +36,25 @@ public sealed class SystemRuleArbiter
                 return (ActiveLightSource.ThresholdRule, _activeRule);
 
             return (ActiveLightSource.Base, null);
+        }
+    }
+
+    /// <summary>当前是否处于热键速览/持续切换态（到期后自动清除）。</summary>
+    public bool IsPeekActive(double nowSeconds)
+    {
+        lock (_gate)
+        {
+            ExpirePeekLocked(nowSeconds);
+            return _peekTarget != null;
+        }
+    }
+
+    private void ExpirePeekLocked(double nowSeconds)
+    {
+        if (_peekTarget != null && !_peekIsToggle && !double.IsNaN(_peekExpiresAt) && nowSeconds >= _peekExpiresAt)
+        {
+            _peekTarget = null;
+            _peekExpiresAt = double.NaN;
         }
     }
 

@@ -89,15 +89,15 @@
 
 /* About view */
 .about-wrap {
-  max-width: 920px;
+  max-width: 1000px;
   margin: 0 auto;
-  padding: 28px 20px 64px;
+  padding: 32px 24px 72px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 24px;
 }
 .about-hero {
-  padding: 28px;
+  padding: 32px;
 }
 .about-hero h1 {
   margin: 0 0 8px;
@@ -116,11 +116,11 @@
 .about-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 20px;
 }
 
 .about-card {
-  padding: 22px 24px;
+  padding: 24px 28px;
 }
 .about-card h2 {
   margin: 0 0 10px;
@@ -202,7 +202,7 @@
 .about-card table { width: 100%; }
 
 .fw-mode-card {
-  padding: 22px 24px;
+  padding: 24px 28px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -229,7 +229,7 @@
 }
 
 /* Settings Page (Finalized 8 drawers) */
-.settings-stage { padding: calc(var(--bar-height) + 28px) clamp(16px, 3vw, 36px) 88px; }
+.settings-stage { padding: calc(var(--bar-height) + 28px) clamp(20px, 4vw, 48px) 96px; }
 .settings-page-title {
   margin: 0 0 18px;
   padding: 0;
@@ -256,7 +256,7 @@
   margin-bottom: 14px;
 }
 .set-sec-head h2 { margin: 0; }
-.set-card { padding: 20px 22px; }
+.set-card { padding: 22px 26px; }
 .set-card h2 { margin: 0 0 12px; font-size: var(--text-section); font-weight: 650; color: var(--ink); }
 .set-card + .set-card { margin-top: 16px; }
 .set-row {
@@ -288,6 +288,32 @@
 .set-input:focus { outline: none; border-color: var(--accent); }
 .set-input.port-input { width: 100px; text-align: center; font-variant-numeric: tabular-nums; }
 .set-control.shortcut-row { width: 100%; margin-left: 0; flex-wrap: nowrap; justify-content: space-between; }
+.sys-rule {
+  margin-top: 10px;
+  padding: 4px 14px 2px;
+  border-radius: var(--radius-card-sm);
+  background: var(--surface-subtle);
+}
+.sys-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 2px;
+}
+.sys-rule-title { font-size: var(--text-subtitle); font-weight: 600; color: var(--ink); }
+.sys-rule-del { margin-left: auto; }
+.sys-rule .set-row { border-top: 0; padding: 8px 0; }
+.sys-rule .set-control > .csel { width: 132px; }
+.sys-rule .set-control > .palette-row { width: 280px; }
+.sys-rule .set-input.sys-num {
+  width: 78px;
+  height: 32px;
+  padding: 0 8px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sys-rule .sys-control { gap: 8px; }
+.sys-rule .sys-unit { font-size: var(--text-meta); color: var(--muted); }
 .shortcut-row .shortcut-action { width: 240px; max-width: 100%; flex: 0 1 240px; }
 .shortcut-row .key-cap-btn { margin-left: auto; min-width: 140px; }
 .set-warn {

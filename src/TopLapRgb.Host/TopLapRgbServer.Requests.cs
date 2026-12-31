@@ -231,6 +231,9 @@ public sealed partial class TopLapRgbServer
             case "/api/logs/open":
                 await HandlePostOpenLogsAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
+            case "/api/packs/validate":
+                await HandlePostPackValidateAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
             case "/api/startup":
                 await HandlePostStartupAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;

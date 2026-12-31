@@ -32,6 +32,8 @@ public sealed class GlobalLightingState
     public WindowPlacementState? Window { get; set; }
     /// <summary>自定义键组（全局，按语义按键 id 存储，跨布局复用）。</summary>
     public List<KeyGroup> KeyGroups { get; set; } = new();
+    /// <summary>系统状态阈值/持续规则（全局）。</summary>
+    public List<SystemRule> SystemRules { get; set; } = new();
 }
 
 /// <summary>控制台窗口位置与尺寸（物理像素）；Maximized 为 true 时 X/Y/Width/Height 为还原后的正常矩形。</summary>

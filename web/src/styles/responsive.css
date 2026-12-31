@@ -134,18 +134,15 @@
   .welcome-hero {
     padding: calc(var(--bar-height) + 8px) clamp(20px, 5vw, 48px) 12px;
   }
-  .welcome-grid-inner { gap: 20px; }
-  .welcome-mark-wrap { width: 152px; height: 152px; }
-  .welcome-mark-wrap .tr-logo { width: 108px; height: 108px; }
-  .welcome-copy { gap: 8px; }
-  .welcome-title { font-size: clamp(32px, 5vw, 42px); }
-  .welcome-actions { margin-top: 10px; }
-  .welcome-enter { height: 40px; padding: 0 20px; }
-  .welcome-icon-link { width: 40px; height: 40px; }
+  .welcome-grid-inner { gap: 28px; }
+  .welcome-mark-wrap { width: 170px; height: 170px; }
+  .welcome-mark-wrap .tr-logo { width: 122px; height: 122px; }
+  .welcome-title { font-size: clamp(2.4rem, 4.4vw, 3.2rem); }
+  .welcome-actions { margin-top: 22px; }
   .welcome-scroll-btn { margin-top: 10px; padding: 6px 14px; }
 }
 @media (min-width: 750px) and (max-height: 680px) {
-  .welcome-grid-inner { grid-template-columns: 152px minmax(0, 1fr); gap: 24px; }
+  .welcome-grid-inner { grid-template-columns: 170px minmax(0, 1fr); gap: 28px; }
 }
 @media (max-height: 540px) {
   .welcome-scroll-btn { display: none; }

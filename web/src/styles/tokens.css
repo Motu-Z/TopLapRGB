@@ -37,7 +37,7 @@
   --subtle: #6b788e;
   --line: rgba(35, 51, 85, 0.09);
   --line-strong: rgba(35, 51, 85, 0.16);
-  --grid-line: rgba(32, 39, 56, 0.045);
+  --grid-line: rgba(32, 39, 56, 0.055);
   --shadow-card: 0 2px 6px rgba(35, 51, 85, 0.08), 0 0 0 1px rgba(35, 51, 85, 0.05);
   --shadow-card-hover: 0 6px 18px rgba(35, 51, 85, 0.11), 0 0 0 1px rgba(35, 51, 85, 0.08);
   --shadow-panel: 0 14px 36px rgba(35, 51, 85, 0.14), 0 0 0 1px rgba(35, 51, 85, 0.08);
@@ -72,7 +72,7 @@
   --subtle: #7f8ea6;
   --line: rgba(215, 228, 245, 0.09);
   --line-strong: rgba(215, 228, 245, 0.16);
-  --grid-line: rgba(220, 232, 248, 0.04);
+  --grid-line: rgba(220, 232, 248, 0.05);
   --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(215, 228, 245, 0.07);
   --shadow-card-hover: 0 8px 22px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(215, 228, 245, 0.12);
   --shadow-panel: 0 18px 44px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(215, 228, 245, 0.12);
@@ -152,9 +152,9 @@ body::before {
   background-image:
     linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
     linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 72px 72px;
-  -webkit-mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
-  mask-image: radial-gradient(ellipse 95% 65% at 50% 0%, #000 0%, transparent 82%);
+  background-size: 116px 116px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 84%, transparent 100%);
 }
 
 button, input, select, textarea { font: inherit; color: inherit; }

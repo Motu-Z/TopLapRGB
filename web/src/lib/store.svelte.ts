@@ -17,9 +17,9 @@ import type { CustomPreset, CustomZone, GlobalHotkeyAction, GlobalHotkeyBinding,
 export type { CustomPreset, GlobalHotkeyAction, GlobalHotkeyBinding, PaintPreset } from './persist';
 import type {
   AppLifecycle, BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo,
-  DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState,
+  DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, EffectPack, FirmwareState,
   GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, KeyGroup, Lang, LayerState, Layout, LightingState, PowerEnv,
-  PowerSource, ScreenRoi, ScreenSettings, ScreenTargetMode, SystemCapabilities, SyncMode, ThemePref, UnadaptedDevice, ViewId,
+  PowerSource, ScreenRoi, ScreenSettings, ScreenTargetMode, SystemCapabilities, SystemRule, SystemMetric, SystemRuleOperator, SyncMode, ThemePref, UnadaptedDevice, ViewId,
   WireLayerState, QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
 export interface ResolvedKeyGroup {
@@ -33,6 +33,8 @@ export interface ResolvedKeyGroup {
 
 const BUILTIN_ZONE_IDS: Record<number, string> = { 0: 'main', 1: 'function', 2: 'arrows', 3: 'numpad' };
 const BUILTIN_GROUP_IDS = new Set(Object.values(BUILTIN_ZONE_IDS));
+const PACK_REACTIVE_EFFECTS = new Set(['reactive-key', 'reactive-zone', 'ripple', 'beam', 'heatmap']);
+const PACK_USES_ORDER = ['screen', 'audio', 'reactive', 'telemetry'];
 
 const QUICK_MENU_ALL: QuickMenuItemId[] = ['device', 'lifecycle', 'brightness', 'speed', 'fps', 'idle', 'idleFade', 'wakeFade', 'idleAction', 'battery', 'batteryLimits'];
 const QUICK_MENU_PRESETS: Record<'compact' | 'detailed', Record<QuickMenuItemId, boolean>> = {
@@ -199,6 +201,7 @@ class AppStore {
     return QUICK_MENU_ALL.filter((k) => QUICK_MENU_PRESETS.compact[k]);
   })());
   keyGroups = $state<KeyGroup[]>([]);
+  systemRules = $state<SystemRule[]>([]);
   hiddenBuiltinZones = $state<number[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
@@ -254,6 +257,7 @@ class AppStore {
   hotkeys = $state<HotkeyConfig>({
     enabled: true,
     brightnessStepPercent: 25,
+    systemPeekSeconds: 5,
     bindings: [],
   });
   customPresets = $state<CustomPreset[]>([]);
@@ -709,6 +713,16 @@ class AppStore {
       syncCanvasAspect: this.syncCanvasAspect > 0 ? this.syncCanvasAspect : 16 / 9,
       screen: normalizeScreen(this.screen),
       keyGroups: this.keyGroups.map((g) => ({ id: g.id, name: g.name, keyIds: [...g.keyIds] })),
+      systemRules: this.systemRules.map((r) => ({
+        id: r.id,
+        enabled: r.enabled !== false,
+        metric: r.metric,
+        operator: r.operator,
+        threshold: clamp(Number(r.threshold) || 0, 0, 100),
+        durationSeconds: clamp(Math.round(Number(r.durationSeconds) || 0), 0, 3600),
+        effectId: r.effectId,
+        params: r.params ? { ...r.params } : null,
+      })),
     };
   }
 
@@ -783,7 +797,7 @@ class AppStore {
     this.normalizeBoardMode();
   }
 
-  private applyGlobalWire(g: Partial<GlobalLightingState>): void {
+  private applyGlobalWire(g: Partial<GlobalLightingState>, initial = false): void {
     const legacyRunMode = (g as { runMode?: string }).runMode;
     if (g.lifecycle === 'Active' || g.lifecycle === 'Idle') this.lifecycle = g.lifecycle;
     else if (legacyRunMode === 'Idle') this.lifecycle = 'Idle';
@@ -814,6 +828,13 @@ class AppStore {
     this.primaryDeviceKey = typeof g.primaryDeviceKey === 'string' && g.primaryDeviceKey ? g.primaryDeviceKey : null;
     this.screen = normalizeScreen(g.screen);
     if (Array.isArray(g.keyGroups)) this.applyKeyGroupsWire(g.keyGroups);
+    if (Array.isArray(g.systemRules)) {
+      this.systemRules = g.systemRules
+        .filter((r): r is SystemRule => !!r && typeof r === 'object')
+        .map((r, i) => this.sanitizeSystemRule(r, i));
+    } else if (initial) {
+      this.systemRules = [];
+    }
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
     this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
     this._wakeFadeCustom = !FADE_PRESETS.includes(this.wakeFadeSeconds);
@@ -979,7 +1000,7 @@ class AppStore {
     if (b.global) {
       const clean = initial || JSON.stringify(this.serializeGlobal()) === this.confirmedGlobalJson;
       if (clean) {
-        this.applyGlobalWire(b.global);
+        this.applyGlobalWire(b.global, initial);
         this.confirmedGlobalJson = JSON.stringify(this.serializeGlobal());
       }
     }
@@ -1158,6 +1179,79 @@ class AppStore {
     const next = clamp(snapped, 0, 100) / 100;
     if (d.brightness === next) return;
     d.brightness = next;
+    this.scheduleSave();
+  }
+
+  /* ---------- system status rules ---------- */
+
+  private defaultRuleParams(effectId: string): Record<string, string> {
+    const fx = this.effects.find((e) => e.id === effectId);
+    if (!fx) return {};
+    return defaultParamsForCap(fx, this.active?.capabilities.primary ?? ('PerKey' as never));
+  }
+
+  private sanitizeSystemRule(raw: Partial<SystemRule>, index: number): SystemRule {
+    const metric: SystemMetric = raw.metric === 'cpu' || raw.metric === 'memory' ? raw.metric : 'battery';
+    const operator: SystemRuleOperator = raw.operator === 'gte' ? 'gte' : 'lt';
+    const thresholdNum = Number(raw.threshold);
+    const durationNum = Number(raw.durationSeconds);
+    const params: Record<string, string> = {};
+    if (raw.params && typeof raw.params === 'object') {
+      for (const [k, v] of Object.entries(raw.params)) if (typeof v === 'string') params[k] = v;
+    }
+    return {
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `rule-${index + 1}`,
+      enabled: raw.enabled !== false,
+      metric,
+      operator,
+      threshold: Number.isFinite(thresholdNum) ? clamp(thresholdNum, 0, 100) : 20,
+      durationSeconds: Number.isFinite(durationNum) ? clamp(Math.round(durationNum), 0, 3600) : 3,
+      effectId: typeof raw.effectId === 'string' && raw.effectId ? raw.effectId : 'breathing',
+      params,
+    };
+  }
+
+  addSystemRule(): string {
+    if (this.systemRules.length >= 16) return '';
+    const preferred = this.effects.some((e) => e.id === 'breathing') ? 'breathing' : (this.effects[0]?.id || 'static-solid');
+    let n = 1;
+    while (this.systemRules.some((r) => r.id === `rule-${n}`)) n++;
+    const id = `rule-${n}`;
+    this.systemRules.push({
+      id,
+      enabled: true,
+      metric: 'battery',
+      operator: 'lt',
+      threshold: 20,
+      durationSeconds: 3,
+      effectId: preferred,
+      params: this.defaultRuleParams(preferred),
+    });
+    this.scheduleSave();
+    return id;
+  }
+
+  updateSystemRule(id: string, patch: Partial<SystemRule>): void {
+    const rule = this.systemRules.find((r) => r.id === id);
+    if (!rule) return;
+    const effectChanged = typeof patch.effectId === 'string' && patch.effectId !== rule.effectId;
+    const merged = this.sanitizeSystemRule({ ...rule, ...patch }, this.systemRules.indexOf(rule));
+    if (effectChanged) merged.params = this.defaultRuleParams(merged.effectId);
+    this.systemRules[this.systemRules.indexOf(rule)] = merged;
+    this.scheduleSave();
+  }
+
+  setSystemRuleParam(id: string, key: string, value: string): void {
+    const rule = this.systemRules.find((r) => r.id === id);
+    if (!rule) return;
+    rule.params = { ...(rule.params || {}), [key]: value };
+    this.scheduleSave();
+  }
+
+  removeSystemRule(id: string): void {
+    const i = this.systemRules.findIndex((r) => r.id === id);
+    if (i < 0) return;
+    this.systemRules.splice(i, 1);
     this.scheduleSave();
   }
 
@@ -2536,6 +2630,155 @@ class AppStore {
     if (i < 0) return;
     this.customPresets.splice(i, 1);
     persistCustomPresets(this.customPresets);
+  }
+
+  /* ---------- effect packs ---------- */
+  private computePackUses(layers: { effect?: string | null }[]): string[] {
+    const found = new Set<string>();
+    for (const l of layers) {
+      const id = (l.effect || '').trim();
+      if (id === 'screen-ambient') found.add('screen');
+      else if (id === 'audio-viz') found.add('audio');
+      else if (PACK_REACTIVE_EFFECTS.has(id)) found.add('reactive');
+    }
+    return PACK_USES_ORDER.filter((u) => found.has(u));
+  }
+
+  exportEffectPack(name?: string): string {
+    const dev = this.layerSource ?? this.active;
+    const layers: WireLayerState[] = dev ? [...dev.layers].reverse().map((l) => this.toWireLayer(l, dev)) : [];
+    const usedGroupIds = new Set<string>();
+    for (const l of layers) {
+      const raw = l.params?.groupColors;
+      if (!raw) continue;
+      for (const token of raw.split(/[;,]/)) {
+        const eq = token.indexOf('=');
+        if (eq > 0) usedGroupIds.add(token.slice(0, eq).trim().toLowerCase());
+      }
+    }
+    const keyGroups = this.keyGroups
+      .filter((g) => usedGroupIds.has(g.id.toLowerCase()))
+      .map((g) => ({ id: g.id, name: g.name, keyIds: [...g.keyIds] }));
+    const pack: EffectPack = {
+      format: 'toplaprgb-effect-pack',
+      schemaVersion: 1,
+      meta: { name: (name || '').trim() || this.t('packDefaultName') },
+      uses: this.computePackUses(layers),
+      ...(keyGroups.length ? { keyGroups } : {}),
+      layers,
+    };
+    return JSON.stringify(pack, null, 2);
+  }
+
+  private remapGroupColors(raw: string, idMap: Record<string, string>): string {
+    const parts: string[] = [];
+    for (const token of raw.split(';')) {
+      const eq = token.indexOf('=');
+      if (eq <= 0) continue;
+      const oldId = token.slice(0, eq).trim();
+      const color = token.slice(eq + 1).trim();
+      if (!oldId || !color) continue;
+      parts.push(`${idMap[oldId] || idMap[oldId.toLowerCase()] || oldId}=${color}`);
+    }
+    return parts.join(';');
+  }
+
+  private packToPresetLayers(layers: WireLayerState[] | null | undefined, idMap?: Record<string, string>): CustomPreset['layers'] {
+    const out: CustomPreset['layers'] = [];
+    if (!Array.isArray(layers)) return out;
+    for (const w of layers) {
+      if (!w || typeof w.effect !== 'string') continue;
+      const fx = this.effectOf(w.effect);
+      if (!fx) continue;
+      const params: Record<string, string> = {};
+      for (const [k, v] of Object.entries(w.params || {})) {
+        if (typeof v === 'string') params[k] = v;
+      }
+      if (idMap && params.groupColors) params.groupColors = this.remapGroupColors(params.groupColors, idMap);
+      out.push({
+        fxId: fx.id,
+        enabled: w.visible !== false,
+        blend: BLEND_FROM_WIRE[w.blend] || 'normal',
+        opacity: clamp(Math.round((typeof w.opacity === 'number' && Number.isFinite(w.opacity) ? w.opacity : 1) * 100), 0, 100),
+        lumaKey: !!w.lumaKey,
+        params,
+        mask: Array.isArray(w.mask) ? [...w.mask].sort((a, b) => a - b) : null,
+        keyColors: w.keyColors && typeof w.keyColors === 'object' ? { ...w.keyColors } : {},
+      });
+    }
+    return out;
+  }
+
+  /** 同名同键视为已存在；同名不同键另存新组，不覆盖已有键组。 */
+  private mergePackKeyGroups(groups: KeyGroup[] | null | undefined): Record<string, string> {
+    const idMap: Record<string, string> = {};
+    if (!Array.isArray(groups) || !groups.length) return idMap;
+    for (const g of groups) {
+      if (!g || typeof g.id !== 'string' || typeof g.name !== 'string' || !Array.isArray(g.keyIds)) continue;
+      const name = g.name.trim();
+      const keyIds = g.keyIds.map((k) => String(k).trim()).filter(Boolean);
+      if (!name || !keyIds.length) continue;
+      const srcId = g.id.trim();
+      if (!srcId) continue;
+      const existing = this.keyGroups.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+      if (existing) {
+        const sameKeys = existing.keyIds.length === keyIds.length
+          && existing.keyIds.every((k, i) => k.toLowerCase() === keyIds[i].toLowerCase());
+        if (sameKeys) {
+          idMap[srcId] = existing.id;
+          idMap[srcId.toLowerCase()] = existing.id;
+          continue;
+        }
+        if (this.keyGroups.length >= KEY_GROUP_MAX) continue;
+        const id = this.newKeyGroupId();
+        this.keyGroups.push({ id, name: this.uniqueGroupName(name), keyIds });
+        idMap[srcId] = id;
+        idMap[srcId.toLowerCase()] = id;
+        continue;
+      }
+      if (this.keyGroups.length >= KEY_GROUP_MAX) continue;
+      const collision = this.keyGroups.some((x) => x.id.toLowerCase() === srcId.toLowerCase());
+      const id = collision ? this.newKeyGroupId() : srcId;
+      this.keyGroups.push({ id, name, keyIds });
+      idMap[srcId] = id;
+      idMap[srcId.toLowerCase()] = id;
+    }
+    return idMap;
+  }
+
+  applyEffectPack(pack: EffectPack): boolean {
+    const a = this.active;
+    if (!a || !this.canEditActive || this.activeLinked || !a.capabilities.supportsLayers) return false;
+    if (!this.effects.some((e) => this.isEffectSupported(e))) return false;
+    const idMap = this.mergePackKeyGroups(pack.keyGroups);
+    const seeds: PresetSeed[] = this.packToPresetLayers(pack.layers, idMap).map((l) => ({
+      effect: l.fxId,
+      params: l.params,
+      blend: l.blend,
+      opacity: l.opacity,
+      lumaKey: l.lumaKey,
+      mask: l.mask,
+      keyColors: l.keyColors,
+    }));
+    const layers = seeds.map((s) => this.materializeSeed(s)).filter((x): x is LayerState => !!x);
+    if (!layers.length) return false;
+    this.layers = layers.reverse();
+    this.selectedId = this.layers[this.layers.length - 1].id;
+    this.paintVersion++;
+    this.normalizeBoardMode();
+    this.scheduleSave();
+    return true;
+  }
+
+  saveEffectPackAsPreset(pack: EffectPack): boolean {
+    const idMap = this.mergePackKeyGroups(pack.keyGroups);
+    const layers = this.packToPresetLayers(pack.layers, idMap);
+    if (!layers.length) return false;
+    const name = this.uniquePresetName((pack.meta?.name || '').trim() || this.t('presetName'));
+    this.customPresets.push({ id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, layers });
+    persistCustomPresets(this.customPresets);
+    this.scheduleSave();
+    return true;
   }
 
 }
