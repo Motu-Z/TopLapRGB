@@ -159,12 +159,12 @@ body::before {
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
-/* 控件默认不可选中，避免点击/拖拽误选文本 */
-button, summary, [role="tab"], [role="button"], [role="switch"], .seg-pill, .zone-chip {
+/* 全局禁止误选文本，避免触发划词/翻译悬浮条；输入框与代码文本仍可复制 */
+body {
   user-select: none;
   -webkit-user-select: none;
 }
-input, textarea, pre, code, .selectable {
+input, textarea, [contenteditable="true"], pre, code, .selectable {
   user-select: text;
   -webkit-user-select: text;
 }

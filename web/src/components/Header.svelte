@@ -33,15 +33,14 @@
   const quickTabs = $derived([
     { id: 'global', label: store.t('qmGlobal') },
     ...keyboards.map((d) => ({ id: `dev:${d.deviceKey}`, label: store.deviceLabel(d) })),
-    ...(auxDevices.length ? [{ id: 'aux', label: store.t('qmAux') }] : []),
+    ...auxDevices.map((d) => ({ id: `dev:${d.deviceKey}`, label: store.deviceLabel(d) })),
   ]);
   let quickTab = $state('global');
   const activeQuickTab = $derived(quickTabs.some((t) => t.id === quickTab) ? quickTab : 'global');
   const quickDevice = $derived(
-    activeQuickTab.startsWith('dev:') ? keyboards.find((d) => `dev:${d.deviceKey}` === activeQuickTab) : undefined
+    activeQuickTab.startsWith('dev:') ? store.devices.find((d) => `dev:${d.deviceKey}` === activeQuickTab) : undefined
   );
-  let auxQuickKey = $state('');
-  const auxQuick = $derived(auxDevices.find((d) => d.deviceKey === auxQuickKey) ?? auxDevices[0]);
+  const quickIsAux = $derived(!!quickDevice && quickDevice.capabilities.formFactor !== 'Keyboard');
   const showQuickPanel = $derived(showLifecycle || showOutputRows || showBatteryMode || showBatteryLimits || quickTabs.length > 1);
   const connLabel = $derived(
     writeFailed ? store.t('connFail')
@@ -323,7 +322,7 @@
                 {/if}
               </div>
             {/if}
-          {:else if quickDevice}
+          {:else if quickDevice && !quickIsAux}
             {@const qfpsOk = fpsVisibleFor(quickDevice)}
             {@const qmax = store.maxFpsOf(quickDevice)}
             <div class="console-gsec">
@@ -360,38 +359,29 @@
               {/if}
               {/if}
             </div>
-          {:else if activeQuickTab === 'aux' && auxQuick}
-            {@const aLinked = store.isLinked(auxQuick)}
-            {@const aCanFollow = store.devices.length > 1 && !!store.primaryDeviceKey && auxQuick.deviceKey !== store.primaryDeviceKey}
-            {@const aEffects = auxQuick.capabilities.supportedEffects || []}
+          {:else if quickDevice}
+            {@const aLinked = store.isLinked(quickDevice)}
+            {@const aCanFollow = store.devices.length > 1 && !!store.primaryDeviceKey && quickDevice.deviceKey !== store.primaryDeviceKey}
+            {@const aEffects = quickDevice.capabilities.supportedEffects || []}
             <div class="console-gsec">
-              {#if auxDevices.length > 1}
-              <CustomSelect
-                compact
-                value={auxQuick.deviceKey}
-                ariaLabel={store.t('qmAux')}
-                options={auxDevices.map((d) => ({ value: d.deviceKey, label: store.deviceLabel(d) }))}
-                onchange={(v) => (auxQuickKey = v)}
-              />
-              {/if}
               <div class="g-row">
                 <span class="insp-label">{store.t('deviceEnabled')}</span>
-                <button type="button" class="md-switch" role="switch" aria-checked={auxQuick.enabled} aria-label={`${store.deviceLabel(auxQuick)} · ${store.t('deviceEnabled')}`} onclick={() => store.setDeviceEnabled(auxQuick.deviceKey, !auxQuick.enabled)}></button>
+                <button type="button" class="md-switch" role="switch" aria-checked={quickDevice.enabled} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('deviceEnabled')}`} onclick={() => store.setDeviceEnabled(quickDevice.deviceKey, !quickDevice.enabled)}></button>
               </div>
               {#if aCanFollow}
               <div class="g-row stack">
                 <span class="insp-label">{store.t('gSyncMode')}</span>
                 <div class="segmented" data-cols="2">
-                  <button type="button" class="seg-pill" class:is-current={aLinked} onclick={() => store.setDeviceSync(auxQuick.deviceKey, 'linked')}>{store.t('auxFollow')}</button>
-                  <button type="button" class="seg-pill" class:is-current={!aLinked} onclick={() => store.setDeviceSync(auxQuick.deviceKey, 'independent')}>{store.t('auxIndependent')}</button>
+                  <button type="button" class="seg-pill" class:is-current={aLinked} onclick={() => store.setDeviceSync(quickDevice.deviceKey, 'linked')}>{store.t('auxFollow')}</button>
+                  <button type="button" class="seg-pill" class:is-current={!aLinked} onclick={() => store.setDeviceSync(quickDevice.deviceKey, 'independent')}>{store.t('auxIndependent')}</button>
                 </div>
               </div>
               {/if}
               <div class="g-row">
                 <span class="insp-label">{store.t('auxBrightness')}</span>
                 <div class="slider-wrap">
-                  <input type="range" class="md-slider" min="0" max="100" step="1" value={Math.round(auxQuick.brightness * 100)} style={pctFill(Math.round(auxQuick.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(auxQuick)} · ${store.t('auxBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(auxQuick.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
-                  <span class="slider-val">{Math.round(auxQuick.brightness * 100)}%</span>
+                  <input type="range" class="md-slider" min="0" max="100" step="1" value={Math.round(quickDevice.brightness * 100)} style={pctFill(Math.round(quickDevice.brightness * 100), 0, 100)} aria-label={`${store.deviceLabel(quickDevice)} · ${store.t('auxBrightness')}`} oninput={(e) => store.setDeviceBrightnessPercent(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
+                  <span class="slider-val">{Math.round(quickDevice.brightness * 100)}%</span>
                 </div>
               </div>
               {#if !aLinked && aEffects.length}
@@ -399,7 +389,7 @@
                 <span class="insp-label">{store.t('auxEffectLabel')}</span>
                 <div class="segmented wrap">
                   {#each aEffects as fxId}
-                    <button type="button" class="seg-pill" class:is-current={(store.mainLayerOf(auxQuick)?.fxId || aEffects[0]) === fxId} onclick={() => store.setDeviceEffect(auxQuick.deviceKey, fxId)}>{store.isNativeEffectDevice(auxQuick) ? store.nativeEffectLabel(fxId, store.lang, auxQuick) : (store.lang === 'en' ? EFFECT_NAME_EN[fxId] || store.effectOf(fxId)?.name || fxId : store.effectOf(fxId)?.name || fxId)}</button>
+                    <button type="button" class="seg-pill" class:is-current={(store.mainLayerOf(quickDevice)?.fxId || aEffects[0]) === fxId} onclick={() => store.setDeviceEffect(quickDevice.deviceKey, fxId)}>{store.isNativeEffectDevice(quickDevice) ? store.nativeEffectLabel(fxId, store.lang, quickDevice) : (store.lang === 'en' ? EFFECT_NAME_EN[fxId] || store.effectOf(fxId)?.name || fxId : store.effectOf(fxId)?.name || fxId)}</button>
                   {/each}
                 </div>
               </div>

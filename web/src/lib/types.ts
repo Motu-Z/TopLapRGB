@@ -518,6 +518,14 @@ export interface KeyGeom {
 }
 
 export type QuickMenuMode = 'compact' | 'detailed' | 'custom';
+
+export interface ContextMenuItem {
+  label: string;
+  action: () => void;
+  danger?: boolean;
+  disabled?: boolean;
+  divider?: boolean;
+}
 export type QuickMenuItemId =
   | 'device'
   | 'lifecycle'

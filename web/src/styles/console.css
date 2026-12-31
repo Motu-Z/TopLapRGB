@@ -659,13 +659,7 @@
   gap: 8px;
   margin: 6px 0 6px;
 }
-.zone-preset-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.zone-restore-btn,
-.zone-manage-btn {
+.zone-restore-btn {
   height: 26px;
   padding: 0 8px;
   font-size: var(--text-meta);
@@ -715,33 +709,7 @@
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.zone-chip.is-manage .zone-chip-main { padding: 0 4px 0 12px; }
 .zone-chip-main:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.zone-chip-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  padding-right: 4px;
-}
-.zone-chip-act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 28px;
-  border: 0;
-  background: transparent;
-  padding: 0 4px;
-  font: inherit;
-  font-size: var(--text-body);
-  line-height: 1;
-  color: var(--muted);
-  cursor: pointer;
-}
-.zone-chip-act:hover { color: var(--ink); }
-.zone-chip.is-current .zone-chip-act { color: color-mix(in srgb, var(--on-accent-container) 78%, transparent); }
-.zone-chip.is-current .zone-chip-act:hover { color: var(--on-accent-container); }
-.zone-chip-act.zone-chip-del:hover { color: var(--danger); }
 .kg-color-list {
   display: grid;
   gap: 4px;

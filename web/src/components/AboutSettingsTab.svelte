@@ -1,5 +1,6 @@
 <script lang="ts">
   import ReferenceProjects from './ReferenceProjects.svelte';
+  import Contributors from './Contributors.svelte';
   import { store } from '../lib/store.svelte';
   import avatarUrl from '../assets/ZMotu.png';
 </script>
@@ -41,6 +42,7 @@
         <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
       </div>
     </a>
+    <Contributors />
   </div>
 
   <div class="card set-card">

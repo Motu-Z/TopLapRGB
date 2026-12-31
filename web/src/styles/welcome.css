@@ -122,12 +122,52 @@
 .welcome-scroll-btn svg {
   transition: transform 220ms var(--ease-out);
 }
+.welcome-scroll-btn.is-open svg {
+  transform: rotate(180deg);
+}
 
 /* Editorial About below SCROLL */
+.welcome-about-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 420ms cubic-bezier(0.4, 0, 0.2, 1), opacity 320ms var(--ease-out);
+}
+.welcome-about-wrap.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.welcome-about-clip {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0s linear 420ms;
+}
+.welcome-about-wrap.is-open .welcome-about-clip {
+  visibility: visible;
+  transition-delay: 0s;
+}
 .welcome-about {
   border-top: 1px solid var(--line);
   padding: 88px clamp(20px, 5vw, 48px) 96px;
   background: color-mix(in srgb, var(--surface-subtle) 45%, var(--bg));
+  transform: translateY(-10px);
+  transition: transform 420ms var(--ease-out);
+}
+.welcome-about-wrap.is-open .welcome-about {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .welcome-about-wrap,
+  .welcome-about-clip,
+  .welcome-about,
+  .welcome-scroll-btn svg {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+  .welcome-about {
+    transform: none;
+  }
 }
 .wa-inner {
   max-width: 960px;
@@ -216,6 +256,50 @@
 }
 .wa-author-sub {
   font-size: var(--text-body);
+  color: var(--muted);
+}
+.wa-contributors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 16px;
+}
+.wa-contrib {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: var(--text-body);
+  font-weight: 600;
+  border-radius: var(--radius-chip);
+  transition: color 150ms var(--ease-out);
+}
+.wa-contrib:hover {
+  color: var(--accent-strong);
+}
+.wa-contrib:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
+}
+.wa-contrib-name {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms var(--ease-out);
+}
+.wa-contrib:hover .wa-contrib-name,
+.wa-contrib:focus-visible .wa-contrib-name {
+  text-decoration-color: currentColor;
+}
+.wa-contrib-role {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1.6;
   color: var(--muted);
 }
 .wa-links {

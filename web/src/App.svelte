@@ -5,17 +5,28 @@
   import ConsoleView from './components/ConsoleView.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import Toast from './components/Toast.svelte';
+  import ContextMenu, { closeContextMenu } from './components/ContextMenu.svelte';
   import { store } from './lib/store.svelte';
 
   function onBlur() {
     store.releaseAllKeys();
   }
 
+  function onContextMenu(e: MouseEvent) {
+    if (e.defaultPrevented) return;
+    const target = e.target;
+    if (target instanceof Element && (target.closest('input, textarea, [contenteditable="true"], pre, code, .selectable') || target.closest('canvas'))) return;
+    e.preventDefault();
+    closeContextMenu();
+  }
+
   onMount(() => {
     store.boot();
     window.addEventListener('blur', onBlur);
+    window.addEventListener('contextmenu', onContextMenu);
     return () => {
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('contextmenu', onContextMenu);
       store.releaseAllKeys();
     };
   });
@@ -37,6 +48,7 @@
     {/key}
   </main>
   <Toast />
+  <ContextMenu />
 {:else}
   <div class="boot-screen">
     {#if store.error}

@@ -1,23 +1,31 @@
 <script lang="ts">
   import TrLogo from './TrLogo.svelte';
   import ReferenceProjects from './ReferenceProjects.svelte';
+  import Contributors from './Contributors.svelte';
   import { store } from '../lib/store.svelte';
   import avatarUrl from '../assets/ZMotu.png';
 
   let aboutOpen = $state(false);
   let aboutEl = $state<HTMLElement>();
 
+  function scrollBehavior(): ScrollBehavior {
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  }
+
   function toggleAbout() {
-    aboutOpen = !aboutOpen;
     if (aboutOpen) {
-      requestAnimationFrame(() => {
-        aboutEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
+      aboutOpen = false;
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
+      return;
     }
+    aboutOpen = true;
+    requestAnimationFrame(() => {
+      aboutEl?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+    });
   }
 
   function backToTop() {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 </script>
 
@@ -67,55 +75,60 @@
       </div>
     </div>
 
-    <button type="button" class="welcome-scroll-btn" aria-expanded={aboutOpen} aria-controls="welcome-about" onclick={toggleAbout}>
+    <button type="button" class="welcome-scroll-btn" class:is-open={aboutOpen} aria-expanded={aboutOpen} aria-controls="welcome-about" onclick={toggleAbout}>
       <span>{store.t('scrollLabel')}</span>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={aboutOpen ? 'transform:rotate(180deg)' : ''}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="m6 9 6 6 6-6" />
       </svg>
     </button>
   </div>
 
-  <section id="welcome-about" class="welcome-about" hidden={!aboutOpen} bind:this={aboutEl} aria-label={store.t('aboutAria')}>
-    <div class="wa-inner">
-      <div class="wa-lead-block">
-        <p class="wa-kicker">{store.t('aboutKicker')}</p>
-        <h2 class="wa-title">{store.t('heroTitle')}</h2>
-        <p class="wa-desc">{store.t('aboutLead')}</p>
-      </div>
+  <div class="welcome-about-wrap" class:is-open={aboutOpen}>
+    <div class="welcome-about-clip">
+      <section id="welcome-about" class="welcome-about" bind:this={aboutEl} aria-hidden={!aboutOpen} aria-label={store.t('aboutAria')}>
+        <div class="wa-inner">
+          <div class="wa-lead-block">
+            <p class="wa-kicker">{store.t('aboutKicker')}</p>
+            <h2 class="wa-title">{store.t('heroTitle')}</h2>
+            <p class="wa-desc">{store.t('aboutLead')}</p>
+          </div>
 
-      <div class="wa-cols">
-        <div class="wa-col">
-          <p class="wa-label">{store.t('maintainerLabel')}</p>
-          <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
-            <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
-            <div class="wa-author-meta">
-              <div class="wa-author-name">ZMotu</div>
-              <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
+          <div class="wa-cols">
+            <div class="wa-col">
+              <p class="wa-label">{store.t('maintainerLabel')}</p>
+              <a class="wa-author" href="https://github.com/Motu-Z" target="_blank" rel="noreferrer" title="GitHub · Motu-Z">
+                <div class="wa-avatar"><img src={avatarUrl} alt="ZMotu" /></div>
+                <div class="wa-author-meta">
+                  <div class="wa-author-name">ZMotu</div>
+                  <div class="wa-author-sub">{store.t('setMaintainerRole')}</div>
+                </div>
+              </a>
+              <Contributors />
+              <div class="wa-links">
+                <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer">
+                  <span>GitHub</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+                </a>
+                <button type="button" class="set-btn" onclick={() => store.setView('settings', 'about')}>
+                  <span>{store.t('licensesDetails')}</span>
+                </button>
+              </div>
             </div>
-          </a>
-          <div class="wa-links">
-            <a class="set-btn" href="https://github.com/Motu-Z/TopLapRGB" target="_blank" rel="noreferrer">
-              <span>GitHub</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
-            </a>
-            <button type="button" class="set-btn" onclick={() => store.setView('settings', 'about')}>
-              <span>{store.t('licensesDetails')}</span>
+
+            <div class="wa-col">
+              <p class="wa-label">{store.t('aboutCreditsTitle')}</p>
+              <ReferenceProjects />
+            </div>
+          </div>
+
+          <div class="wa-footer">
+            <button type="button" class="set-btn" onclick={backToTop}>
+              <span>{store.t('backToTop')}</span>
+              <span aria-hidden="true">↑</span>
             </button>
           </div>
         </div>
-
-        <div class="wa-col">
-          <p class="wa-label">{store.t('aboutCreditsTitle')}</p>
-          <ReferenceProjects />
-        </div>
-      </div>
-
-      <div class="wa-footer">
-        <button type="button" class="set-btn" onclick={backToTop}>
-          <span>{store.t('backToTop')}</span>
-          <span aria-hidden="true">↑</span>
-        </button>
-      </div>
+      </section>
     </div>
-  </section>
+  </div>
 </section>

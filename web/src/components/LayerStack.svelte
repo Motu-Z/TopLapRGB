@@ -2,6 +2,8 @@
   import { BLEND_MAP, EFFECT_NAME_EN, isSimplifiedCaps, layerStyle } from '../lib/meta';
   import { gradCss, layerSwatchPalette } from '../lib/effects';
   import { store } from '../lib/store.svelte';
+  import { openContextMenu } from './ContextMenu.svelte';
+  import type { ContextMenuItem, LayerState } from '../lib/types';
 
   let collapsed = $state(false);
   let presetOpen = $state(false);
@@ -41,6 +43,20 @@
     store.saveCustomPreset(presetName);
     presetName = '';
     store.showToast(store.t('presetSaved'));
+  }
+
+  function openLayerMenu(e: MouseEvent, layer: LayerState, idx: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isNative) return;
+    const single = store.layers.length === 1;
+    const items: ContextMenuItem[] = [
+      { label: layer.enabled ? store.t('layerHide') : store.t('layerShow'), action: () => store.toggleLayer(layer.id) },
+      { label: store.t('layerMoveUp'), disabled: idx === 0, action: () => store.moveLayer(layer.id, -1) },
+      { label: store.t('layerMoveDown'), disabled: idx === store.layers.length - 1, action: () => store.moveLayer(layer.id, 1) },
+      { label: store.t('layerDelete'), danger: true, divider: true, disabled: single || store.activeLinked, action: () => store.removeLayer(layer.id) },
+    ];
+    openContextMenu(e.clientX, e.clientY, items);
   }
 </script>
 
@@ -124,6 +140,7 @@
           role="button"
           tabindex="0"
           onclick={() => store.selectLayer(layer.id)}
+          oncontextmenu={(e) => openLayerMenu(e, layer, idx)}
           onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.selectLayer(layer.id); } }}
         >
           <span class="entry-swatch" style="background-image:{fx ? gradCss(layerSwatchPalette(layer, fx)) : 'none'}"></span>

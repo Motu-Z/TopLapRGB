@@ -2,9 +2,6 @@
 @media (hover: none), (max-width: 749px) {
   .pp-del { opacity: 0.55; }
 }
-@media (hover: none), (max-width: 749px) {
-  .zone-chip-del { opacity: 0.55; }
-}
 
 /* ===== Three-tier responsive breakpoints: wide >=1200 | mid 750-1199 | narrow <=749 ===== */
 @media (min-width: 1200px) {
