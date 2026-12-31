@@ -547,7 +547,6 @@
             <p class="cal-prompt">{store.t('calColorCheckDesc')}</p>
           </div>
           {@render board()}
-          <p class="set-note">{store.t('calLayoutHint')}</p>
         </div>
         <div class="cal-foot">
           <div class="cal-actions">
@@ -567,7 +566,6 @@
           <div class="cal-hero">
             <div class="cal-badge">{store.t('calVerifyBadge')}</div>
             <p class="cal-prompt">{store.t('calVerifyDesc')}</p>
-            <p class="set-note">{store.t('calVerifyPrompt')}</p>
           </div>
 
           {@render board()}

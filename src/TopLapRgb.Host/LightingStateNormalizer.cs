@@ -43,7 +43,8 @@ internal static class LightingStateNormalizer
         if (!double.IsFinite(g.SyncCanvasAspect) || g.SyncCanvasAspect <= 0) g.SyncCanvasAspect = 16.0 / 9.0;
         g.ScreenBackendPref = LightingOptions.NormalizeScreenBackendPref(g.ScreenBackendPref);
         g.LogLevel = LightingOptions.NormalizeLogLevel(g.LogLevel);
-        g.Screen ??= new ScreenSettings();
+        g.Screen = g.Screen ?? new ScreenSettings();
+        g.Screen.Normalize();
         if (g.Window is { } w && (w.Width <= 0 || w.Height <= 0 || w.X <= -30000 || w.Y <= -30000))
             g.Window = null;
         g.KeyGroups = KeyGroupRules.Normalize(g.KeyGroups);

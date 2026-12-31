@@ -47,6 +47,10 @@ public sealed class AudioVizEffect : LightEffect
     private int _beatIndex;
     private float _energy;
     private bool _primed;
+    private RgbColor[]? _lastFrame;
+    private long _consumedVersion = -1;
+    private bool _settled;
+    private bool _hasLastFrame;
 
     public override string Id => EffectId;
     public override string Name => "音频律动";
@@ -64,11 +68,21 @@ public sealed class AudioVizEffect : LightEffect
         _noise = Math.Clamp(p.GetFloat("noiseFloor"), 0f, 0.5f);
         _dir = p.GetFloat("direction");
         EnsureBandTables(_preparedBands > 0 ? _preparedBands : MaxBands);
+        _settled = false;
     }
 
     public override void AttachLayout(ReadOnlySpan<LedPoint> leds, int layoutKey)
     {
         EnsureBandTables(_preparedBands > 0 ? _preparedBands : MaxBands);
+        _lastFrame = null;
+        _hasLastFrame = false;
+        _settled = false;
+    }
+
+    public override bool NeedsContinuousFrameUpdate(IAudioSpectrumSource? audio, IScreenSampleSource? screen)
+    {
+        if (audio is not IFrameVersionSource { HasVersion: true } versioned) return true;
+        return !_settled || versioned.Version != _consumedVersion;
     }
 
     private void EnsureBandTables(int bands)
@@ -120,6 +134,17 @@ public sealed class AudioVizEffect : LightEffect
 
         int bands = Math.Clamp(src.BandCount, 1, MaxBands);
         EnsureBandTables(bands);
+
+        var leds = ctx.Leds;
+        int count = Math.Min(frame.Length, leds.Length);
+        var versionedSource = src as IFrameVersionSource;
+        bool versioned = versionedSource is { HasVersion: true };
+        long version = versioned ? versionedSource!.Version : 0;
+        if (versioned && _settled && _hasLastFrame && version == _consumedVersion && _lastFrame != null && _lastFrame.Length == count)
+        {
+            _lastFrame.AsSpan(0, count).CopyTo(frame);
+            return;
+        }
 
         var sp = _spectrum.AsSpan(0, bands);
         sp.Clear();
@@ -197,8 +222,6 @@ public sealed class AudioVizEffect : LightEffect
         }
 
         var bg = _c.Bg;
-        var leds = ctx.Leds;
-        int count = Math.Min(frame.Length, leds.Length);
         for (int i = 0; i < count; i++)
         {
             var l = leds[i];
@@ -233,6 +256,27 @@ public sealed class AudioVizEffect : LightEffect
             }
             level = Math.Clamp(level, 0f, 1f);
             frame[i] = level > 0.015f ? Fx.Lit(_c, col, level) : bg;
+        }
+
+        _consumedVersion = version;
+        bool silent = _energy < 0.001f && _beat < 0.001f;
+        if (silent)
+        {
+            for (int i = 0; i < bands; i++)
+                if (_bands[i] >= 0.001f) { silent = false; break; }
+        }
+        bool same = _hasLastFrame && _lastFrame != null && _lastFrame.Length == count
+            && frame[..count].SequenceEqual(_lastFrame.AsSpan());
+        if (silent && same)
+        {
+            _settled = true;
+        }
+        else
+        {
+            if (_lastFrame == null || _lastFrame.Length != count) _lastFrame = new RgbColor[count];
+            frame[..count].CopyTo(_lastFrame);
+            _hasLastFrame = true;
+            _settled = false;
         }
     }
 

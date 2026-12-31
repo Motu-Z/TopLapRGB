@@ -33,7 +33,17 @@ internal sealed record ZonePayload(int Id, string Name);
 internal sealed record LedPayload(int Index, string Id, string Label, float X, float Y, float Width, float Height, int Zone);
 internal sealed record LayoutPayload(string Id, string Name, float Width, float Height, ZonePayload[] Zones, LedPayload[] Leds);
 internal sealed record EffectPayload(string Id, string Name, string MinCap, IReadOnlyList<ParamDef> Schema);
-internal sealed record CapabilitiesPayload(bool AudioAvailable, bool ScreenAvailable, bool TelemetryAvailable, string ScreenBackend, int[] AcpiKeys);
+internal sealed record CapabilitiesPayload(
+    bool AudioAvailable,
+    bool ScreenAvailable,
+    bool TelemetryAvailable,
+    string ScreenBackend,
+    int[] AcpiKeys,
+    bool ScreenWgcAvailable,
+    string? ScreenWgcReason,
+    bool ScreenDxgiAvailable,
+    string? ScreenDxgiReason);
+internal sealed record ScreenWindowPayload(long Handle, string Title);
 internal sealed record ServerPayload(int PreferredPort, int ActualPort, bool PortFallback);
 internal sealed record DeviceStateResponsePayload(
     int DevIdx,
@@ -127,7 +137,10 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(LightingStateDocument))]
 [JsonSerializable(typeof(Dictionary<string, DeviceLightingState>))]
 [JsonSerializable(typeof(CoordRect))]
+[JsonSerializable(typeof(ScreenRoi))]
 [JsonSerializable(typeof(ScreenSettings))]
+[JsonSerializable(typeof(ScreenWindowPayload))]
+[JsonSerializable(typeof(ScreenWindowPayload[]))]
 [JsonSerializable(typeof(WindowPlacementState))]
 [JsonSerializable(typeof(KeyGroup))]
 [JsonSerializable(typeof(List<KeyGroup>))]

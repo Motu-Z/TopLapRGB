@@ -235,7 +235,7 @@ public sealed class LightingEngine
         foreach (var layer in _layers)
         {
             if (!layer.Visible || layer.Opacity <= 0f) continue;
-            if (!layer.Effect.IsStatic) return true;
+            if (layer.Effect.NeedsContinuousFrameUpdate(_audio, _screen)) return true;
         }
         return false;
     }

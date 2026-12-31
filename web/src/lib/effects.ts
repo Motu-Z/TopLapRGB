@@ -1,4 +1,4 @@
-import type { EffectDef, LayerState } from './types';
+import type { EffectDef } from './types';
 
 const hexCache = new Map<string, [number, number, number]>();
 export const hexToRgb = (hex: string | undefined | null): [number, number, number] => {
@@ -30,11 +30,6 @@ export const parsePalette = (str: string | undefined, fallback?: string[]): stri
   return out;
 };
 
-export const gradCss = (palette: string[]) =>
-  palette.length === 1
-    ? `linear-gradient(135deg, ${palette[0]}, ${palette[0]})`
-    : `linear-gradient(135deg, ${palette.slice(0, 4).join(', ')})`;
-
 export const effectDefaultsPalette = (fx: EffectDef | null | undefined): string[] => {
   const out: string[] = [];
   for (const p of fx?.schema || []) {
@@ -46,16 +41,4 @@ export const effectDefaultsPalette = (fx: EffectDef | null | undefined): string[
     if (out.length >= 3) break;
   }
   return out.length ? out : ['#9bc0c9', '#38d996', '#6f8fd8'];
-};
-
-export const layerSwatchPalette = (layer: LayerState, fx?: EffectDef | null): string[] => {
-  const p = layer.params || {};
-  const fb = effectDefaultsPalette(fx);
-  if (p.colorMode === 'single' && p.color) return [p.color];
-  if (p.colorMode === 'dual' && p.color && p.color2) return [p.color, p.color2];
-  if (p.colorMode === 'multi' && p.palette) return parsePalette(p.palette, fb);
-  if (p.palette) return parsePalette(p.palette, fb);
-  if (p.color && p.color2) return [p.color, p.color2];
-  if (p.color) return [p.color];
-  return fb;
 };

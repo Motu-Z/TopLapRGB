@@ -7,7 +7,7 @@ using Vortice.DXGI;
 
 namespace TopLapRgb.Platform.Windows;
 
-public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
+public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetControl, IFrameVersionSource, IFramePollSource, IDisposable
 {
     private const int SamplesPerAxis = 4;
     private const int FailureLogThreshold = 5;
@@ -21,9 +21,13 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
     private readonly Action<string>? _log;
     private int _front;
     private long _frameCount;
+    private long _frameVersion;
     private long _lastFrameTicks;
     private long _lastSampleTicks;
     private volatile bool _hasFirstFrame;
+    private ScreenSettings _target;
+    private ScreenRect _outputRect;
+    private bool _targetLost;
     private Thread? _thread;
     private volatile bool _stop;
     private int _disposed;
@@ -40,13 +44,38 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
     public long LastFrameTicks => Volatile.Read(ref _lastFrameTicks);
     public bool HasFirstFrame => _hasFirstFrame;
     public string? InitializeError { get; private set; }
+    public long Version => Volatile.Read(ref _frameVersion);
+    public bool HasVersion => true;
 
-    private DxgiScreenSampleSource(int columns, int rows, Action<string>? log)
+    private DxgiScreenSampleSource(int columns, int rows, Action<string>? log, ScreenSettings? target)
     {
         Columns = columns;
         Rows = rows;
         _log = log;
         _grids = [new RgbColor[columns * rows], new RgbColor[columns * rows]];
+        _target = CloneTarget(target);
+    }
+
+    public void SetTarget(ScreenSettings settings)
+    {
+        var next = CloneTarget(settings);
+        lock (_sync)
+        {
+            if (_disposed != 0 || _target.SameTarget(next)) return;
+            _target = next;
+            Interlocked.Increment(ref _frameVersion);
+            Volatile.Write(ref _lastFrameTicks, 0);
+            Volatile.Write(ref _lastSampleTicks, Environment.TickCount64);
+        }
+    }
+
+    public void Poll() => Volatile.Write(ref _lastSampleTicks, Environment.TickCount64);
+
+    private static ScreenSettings CloneTarget(ScreenSettings? target)
+    {
+        var copy = (target ?? new ScreenSettings()).Clone();
+        copy.Normalize();
+        return copy;
     }
 
     // 仅检查是否存在可枚举的 DXGI 输出，不创建 D3D 设备或桌面复制。
@@ -84,11 +113,11 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         }
     }
 
-    public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
+    public static bool TryCreate(out DxgiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null, ScreenSettings? target = null)
     {
         source = null;
         error = null;
-        var instance = new DxgiScreenSampleSource(columns, rows, log);
+        var instance = new DxgiScreenSampleSource(columns, rows, log, target);
         if (!instance.Initialize(out error))
         {
             instance.Dispose();
@@ -111,7 +140,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 error = "D3D11CreateDevice 失败：0x" + result.Code.ToString("X8");
                 return false;
             }
-            if (!TryCreateDuplication(out _duplication))
+            if (!TryCreateDuplication(out _duplication, out _outputRect))
             {
                 error = "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
                 return false;
@@ -127,9 +156,10 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         }
     }
 
-    private bool TryCreateDuplication(out IDXGIOutputDuplication? duplication)
+    private bool TryCreateDuplication(out IDXGIOutputDuplication? duplication, out ScreenRect desktop)
     {
         duplication = null;
+        desktop = default;
         using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         for (uint ai = 0; ; ai++)
         {
@@ -141,9 +171,15 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                     if (adapter.EnumOutputs(oi, out IDXGIOutput output).Failure) break;
                     try
                     {
+                        var bounds = output.Description.DesktopCoordinates;
                         using var output1 = output.QueryInterface<IDXGIOutput1>();
                         duplication = output1.DuplicateOutput(_device!);
-                        if (duplication != null) return true;
+                        if (duplication != null)
+                        {
+                            desktop = new ScreenRect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+                            if (desktop.IsEmpty) desktop = ScreenTargetResolver.GetVirtualScreenRect();
+                            return true;
+                        }
                     }
                     catch (SharpGenException)
                     {
@@ -188,6 +224,17 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                     continue;
                 }
             }
+            ScreenSettings target;
+            lock (_sync) target = _target;
+            var region = ScreenTargetResolver.Resolve(target, _outputRect, out ScreenTargetFailure failure);
+            if (failure != ScreenTargetFailure.None)
+            {
+                HandleTargetLost(failure);
+                PublishBlack();
+                Volatile.Write(ref _lastFrameTicks, now);
+                continue;
+            }
+            ClearTargetLost();
             Result result = _duplication.AcquireNextFrame(500, out OutduplFrameInfo _, out IDXGIResource? resource);
             if (result.Failure || resource == null)
             {
@@ -235,7 +282,17 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                 var mapped = _context.Map(_staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
                 try
                 {
-                    SampleGrid(mapped, (int)desc.Width, (int)desc.Height, desc.Format);
+                    int width = (int)desc.Width;
+                    int height = (int)desc.Height;
+                    int relX = (int)((long)(region.X - _outputRect.X) * width / Math.Max(1, _outputRect.Width));
+                    int relY = (int)((long)(region.Y - _outputRect.Y) * height / Math.Max(1, _outputRect.Height));
+                    int relW = (int)((long)region.Width * width / Math.Max(1, _outputRect.Width));
+                    int relH = (int)((long)region.Height * height / Math.Max(1, _outputRect.Height));
+                    relX = Math.Clamp(relX, 0, Math.Max(0, width - 1));
+                    relY = Math.Clamp(relY, 0, Math.Max(0, height - 1));
+                    relW = Math.Clamp(relW, 1, width - relX);
+                    relH = Math.Clamp(relH, 1, height - relY);
+                    SampleGrid(mapped, width, height, desc.Format, relX, relY, relW, relH);
                     consecutiveFailures = 0;
                     long count = Interlocked.Increment(ref _frameCount);
                     Volatile.Write(ref _lastFrameTicks, Environment.TickCount64);
@@ -288,7 +345,38 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         return (int)(sum / grid.Length);
     }
 
-    private unsafe void SampleGrid(MappedSubresource mapped, int width, int height, Format format)
+    private void HandleTargetLost(ScreenTargetFailure failure)
+    {
+        if (_targetLost) return;
+        _targetLost = true;
+        ReportCaptureError(failure switch
+        {
+            ScreenTargetFailure.WindowMinimized => "屏幕同步目标窗口已最小化，已淡出至黑色",
+            ScreenTargetFailure.WindowNotFound => "屏幕同步目标窗口已关闭或不可见，已淡出至黑色",
+            _ => "屏幕同步目标区域不在可见桌面内，已淡出至黑色",
+        });
+    }
+
+    private void ClearTargetLost()
+    {
+        if (!_targetLost) return;
+        _targetLost = false;
+        ReportInfo("屏幕同步目标已恢复");
+    }
+
+    private void PublishBlack()
+    {
+        lock (_sync)
+        {
+            var next = _grids[_front ^ 1];
+            next.AsSpan().Fill(new RgbColor(0, 0, 0, 255));
+            bool changed = !next.AsSpan().SequenceEqual(_grids[_front]);
+            _front ^= 1;
+            if (changed) Interlocked.Increment(ref _frameVersion);
+        }
+    }
+
+    private unsafe void SampleGrid(MappedSubresource mapped, int width, int height, Format format, int regionX, int regionY, int regionWidth, int regionHeight)
     {
         var grid = _grids[_front ^ 1];
         byte* data = (byte*)mapped.DataPointer;
@@ -297,12 +385,12 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
         const int sampleCount = SamplesPerAxis * SamplesPerAxis;
         for (int r = 0; r < Rows; r++)
         {
-            float cellY0 = r * (float)height / Rows;
-            float cellY1 = (r + 1) * (float)height / Rows;
+            float cellY0 = regionY + r * (float)regionHeight / Rows;
+            float cellY1 = regionY + (r + 1) * (float)regionHeight / Rows;
             for (int c = 0; c < Columns; c++)
             {
-                float cellX0 = c * (float)width / Columns;
-                float cellX1 = (c + 1) * (float)width / Columns;
+                float cellX0 = regionX + c * (float)regionWidth / Columns;
+                float cellX1 = regionX + (c + 1) * (float)regionWidth / Columns;
                 int sumR = 0, sumG = 0, sumB = 0;
                 for (int sy = 0; sy < SamplesPerAxis; sy++)
                 {
@@ -333,7 +421,12 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
                     255);
             }
         }
-        lock (_sync) _front ^= 1;
+        lock (_sync)
+        {
+            bool changed = !grid.AsSpan().SequenceEqual(_grids[_front]);
+            _front ^= 1;
+            if (changed) Interlocked.Increment(ref _frameVersion);
+        }
     }
 
     public void Sample(Span<RgbColor> grid)
@@ -382,12 +475,13 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IDisposable
             _staging = null;
             _stagingWidth = 0;
             _stagingHeight = 0;
-            if (!TryCreateDuplication(out var duplication) || duplication == null)
+            if (!TryCreateDuplication(out var duplication, out var desktop) || duplication == null)
             {
                 ReportCaptureError("DXGI 输出丢失且重建失败，已停止屏幕取色");
                 return false;
             }
             _duplication = duplication;
+            _outputRect = desktop;
             ReportInfo("DXGI 输出丢失，已重建桌面复制");
             return true;
         }

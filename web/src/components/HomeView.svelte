@@ -5,23 +5,14 @@
   import { store } from '../lib/store.svelte';
   import avatarUrl from '../assets/ZMotu.png';
 
-  let aboutOpen = $state(false);
   let aboutEl = $state<HTMLElement>();
 
   function scrollBehavior(): ScrollBehavior {
     return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   }
 
-  function toggleAbout() {
-    if (aboutOpen) {
-      aboutOpen = false;
-      window.scrollTo({ top: 0, behavior: scrollBehavior() });
-      return;
-    }
-    aboutOpen = true;
-    requestAnimationFrame(() => {
-      aboutEl?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-    });
+  function scrollToAbout() {
+    aboutEl?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
   }
 
   function backToTop() {
@@ -75,7 +66,7 @@
       </div>
     </div>
 
-    <button type="button" class="welcome-scroll-btn" class:is-open={aboutOpen} aria-expanded={aboutOpen} aria-controls="welcome-about" onclick={toggleAbout}>
+    <button type="button" class="welcome-scroll-btn" aria-controls="welcome-about" onclick={scrollToAbout}>
       <span>{store.t('scrollLabel')}</span>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="m6 9 6 6 6-6" />
@@ -83,10 +74,8 @@
     </button>
   </div>
 
-  <div class="welcome-about-wrap" class:is-open={aboutOpen}>
-    <div class="welcome-about-clip">
-      <section id="welcome-about" class="welcome-about" bind:this={aboutEl} aria-hidden={!aboutOpen} aria-label={store.t('aboutAria')}>
-        <div class="wa-inner">
+  <section id="welcome-about" class="welcome-about" bind:this={aboutEl} aria-label={store.t('aboutAria')}>
+    <div class="wa-inner">
           <div class="wa-lead-block">
             <p class="wa-kicker">{store.t('aboutKicker')}</p>
             <h2 class="wa-title">{store.t('heroTitle')}</h2>
@@ -127,8 +116,6 @@
               <span aria-hidden="true">↑</span>
             </button>
           </div>
-        </div>
-      </section>
     </div>
-  </div>
+  </section>
 </section>

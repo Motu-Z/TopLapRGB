@@ -10,6 +10,7 @@ import type {
   DeviceLightingState,
   GlobalLightingState,
   HotkeyConfig,
+  ScreenWindow,
 } from './types';
 import { parseWsMessage } from './frame';
 
@@ -208,6 +209,15 @@ export async function selectCalibrationLayout(payload: CalibrationLayoutRequest)
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationLayoutResponse>;
+}
+
+export async function fetchScreenWindows(): Promise<ScreenWindow[]> {
+  const res = await fetch('/api/screen/windows', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  const data = (await res.json()) as unknown;
+  return Array.isArray(data)
+    ? data.filter((w): w is ScreenWindow => !!w && typeof w === 'object' && typeof (w as ScreenWindow).handle === 'number' && typeof (w as ScreenWindow).title === 'string')
+    : [];
 }
 
 export async function stopCalibration(deviceKey?: string): Promise<CalibrationEvent> {

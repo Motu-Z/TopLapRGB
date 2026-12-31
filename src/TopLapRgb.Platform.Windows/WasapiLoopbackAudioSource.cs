@@ -455,7 +455,7 @@ internal sealed unsafe class WasapiLoopbackCaptureDevice : ILoopbackCaptureDevic
     }
 }
 
-public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCaptureControl, IDisposable
+public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCaptureControl, IFrameVersionSource, IDisposable
 {
     private const int DeviceCheckIntervalMs = 3000;
 
@@ -469,6 +469,7 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
     private ILoopbackCaptureDevice? _capture;
     private string _deviceId = "";
     private long _generation;
+    private long _version;
     private bool _wanted;
     private bool _checkDevice;
     private Thread? _worker;
@@ -492,6 +493,8 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
 
     public int BandCount => SpectrumAnalyzer.BandCount;
     public bool IsRecording => _recording;
+    public long Version => Volatile.Read(ref _version);
+    public bool HasVersion => true;
 
     // 启动时只验证默认输出设备与混音格式，不创建采集客户端也不启动采集线程。
     public static bool TryCreate(out WasapiLoopbackAudioSource? source, out string? error)
@@ -743,6 +746,7 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
             _ringWrite = 0;
             _ringCount = 0;
             _front = 1;
+            Interlocked.Increment(ref _version);
         }
     }
 
@@ -780,8 +784,18 @@ public sealed class WasapiLoopbackAudioSource : IAudioSpectrumSource, IAudioCapt
                 _linear[pad + i] = _ring[(start + i) % _ring.Length];
             var next = _bandBuffers[_front ^ 1];
             SpectrumAnalyzer.ComputeBands(_linear, _sampleRate, next);
+            bool changed = !SpectrumEqual(next, _bandBuffers[_front]);
             _front ^= 1;
+            if (changed) Interlocked.Increment(ref _version);
         }
+    }
+
+    private static bool SpectrumEqual(float[] a, float[] b)
+    {
+        int n = Math.Min(a.Length, b.Length);
+        for (int i = 0; i < n; i++)
+            if (MathF.Abs(a[i] - b[i]) > 1e-4f) return false;
+        return true;
     }
 
     public void Dispose()

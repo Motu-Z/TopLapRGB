@@ -16,6 +16,7 @@ public sealed class ScreenAmbientEffect : LightEffect
     ];
 
     private RgbColor[]? _grid;
+    private RgbColor[]? _lastFrame;
     private float[]? _smoothR;
     private float[]? _smoothG;
     private float[]? _smoothB;
@@ -24,6 +25,9 @@ public sealed class ScreenAmbientEffect : LightEffect
     private float _smoothing = 0.5f;
     private float _brightness = 1f;
     private bool _ignoreBlack;
+    private long _consumedVersion = -1;
+    private bool _settled;
+    private bool _hasLastFrame;
 
     public override bool RequiresScreen => true;
 
@@ -40,7 +44,10 @@ public sealed class ScreenAmbientEffect : LightEffect
             _smoothR = new float[ledCount];
             _smoothG = new float[ledCount];
             _smoothB = new float[ledCount];
+            _lastFrame = null;
+            _hasLastFrame = false;
         }
+        _settled = false;
     }
 
     public override void Configure(ParamReader p)
@@ -50,6 +57,14 @@ public sealed class ScreenAmbientEffect : LightEffect
         _brightness = Math.Clamp(p.GetFloat("brightness"), 0f, 1f);
         _ignoreBlack = p.GetBool("ignoreBlackBars");
         _bg = p.GetColor("bgColor");
+        _settled = false;
+    }
+
+    public override bool NeedsContinuousFrameUpdate(IAudioSpectrumSource? audio, IScreenSampleSource? screen)
+    {
+        if (screen is IFramePollSource poll) poll.Poll();
+        if (screen is not IFrameVersionSource { HasVersion: true } versioned) return true;
+        return !_settled || versioned.Version != _consumedVersion;
     }
 
     private RgbColor Average(ReadOnlySpan<RgbColor> grid, int cols, int rows, int x0, int y0, int x1, int y1)
@@ -101,9 +116,6 @@ public sealed class ScreenAmbientEffect : LightEffect
             frame.Fill(_bg);
             return;
         }
-        int cells = cols * rows;
-        if (_grid == null || _grid.Length != cells) _grid = new RgbColor[cells];
-        src.Sample(_grid);
 
         var leds = ctx.Leds;
         if (_smoothR == null || _smoothR.Length != leds.Length)
@@ -111,7 +123,20 @@ public sealed class ScreenAmbientEffect : LightEffect
             _smoothR = new float[leds.Length];
             _smoothG = new float[leds.Length];
             _smoothB = new float[leds.Length];
+            _lastFrame = null;
+            _hasLastFrame = false;
         }
+        var versionedSource = src as IFrameVersionSource;
+        bool versioned = versionedSource is { HasVersion: true };
+        long version = versioned ? versionedSource!.Version : 0;
+        if (versioned && _settled && _hasLastFrame && version == _consumedVersion && _lastFrame != null && _lastFrame.Length == leds.Length)
+        {
+            _lastFrame.AsSpan(0, leds.Length).CopyTo(frame);
+            return;
+        }
+        int cells = cols * rows;
+        if (_grid == null || _grid.Length != cells) _grid = new RgbColor[cells];
+        src.Sample(_grid);
         var sr = _smoothR;
         var sg = _smoothG!;
         var sb = _smoothB!;
@@ -177,6 +202,22 @@ public sealed class ScreenAmbientEffect : LightEffect
                 float level = (0.25f + 0.75f * (1f - dist)) * _brightness;
                 frame[i] = Smooth(i, Fx.Lit(_bg, center, level), a, sr, sg, sb);
             }
+        }
+
+        if (versioned) version = versionedSource!.Version;
+        _consumedVersion = version;
+        bool same = _hasLastFrame && _lastFrame != null && _lastFrame.Length == leds.Length
+            && frame[..leds.Length].SequenceEqual(_lastFrame.AsSpan());
+        if (same)
+        {
+            _settled = true;
+        }
+        else
+        {
+            if (_lastFrame == null || _lastFrame.Length != leds.Length) _lastFrame = new RgbColor[leds.Length];
+            frame[..leds.Length].CopyTo(_lastFrame);
+            _hasLastFrame = true;
+            _settled = false;
         }
     }
 

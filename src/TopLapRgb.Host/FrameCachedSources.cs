@@ -3,7 +3,7 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Host;
 
 /// <summary>帧级音频缓存：同一帧内多设备共享一次频谱读取。</summary>
-internal sealed class FrameCachedAudioSource : IAudioSpectrumSource
+internal sealed class FrameCachedAudioSource : IAudioSpectrumSource, IFrameVersionSource
 {
     private readonly IAudioSpectrumSource _inner;
     private readonly float[] _cache;
@@ -16,6 +16,8 @@ internal sealed class FrameCachedAudioSource : IAudioSpectrumSource
     }
 
     public int BandCount => _inner.BandCount;
+    public bool HasVersion => _inner is IFrameVersionSource { HasVersion: true };
+    public long Version => _inner is IFrameVersionSource { HasVersion: true } versioned ? versioned.Version : -1;
 
     public void BeginFrame() => _cached = false;
 
@@ -34,7 +36,7 @@ internal sealed class FrameCachedAudioSource : IAudioSpectrumSource
 }
 
 /// <summary>帧级屏幕缓存：同一帧内多设备共享一次采样结果。</summary>
-internal sealed class FrameCachedScreenSource : IScreenSampleSource, IScreenBackendInfo
+internal sealed class FrameCachedScreenSource : IScreenSampleSource, IScreenBackendInfo, IFrameVersionSource, IFramePollSource
 {
     private readonly IScreenSampleSource _inner;
     private readonly RgbColor[] _cache;
@@ -49,8 +51,17 @@ internal sealed class FrameCachedScreenSource : IScreenSampleSource, IScreenBack
     public int Columns => _inner.Columns;
     public int Rows => _inner.Rows;
     public string Backend => _inner is IScreenBackendInfo info ? info.Backend : "DXGI";
+    public bool HasVersion => _inner is IFrameVersionSource { HasVersion: true };
+    public long Version => _inner is IFrameVersionSource { HasVersion: true } versioned ? versioned.Version : -1;
+    public bool IsBackendAvailable(string backend) => _inner is IScreenBackendInfo info && info.IsBackendAvailable(backend);
+    public string? BackendUnavailableReason(string backend) => _inner is IScreenBackendInfo info ? info.BackendUnavailableReason(backend) : null;
 
     public void BeginFrame() => _cached = false;
+
+    public void Poll()
+    {
+        if (_inner is IFramePollSource poll) poll.Poll();
+    }
 
     public void Sample(Span<RgbColor> grid)
     {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BLEND_MAP, EFFECT_NAME_EN, isSimplifiedCaps, layerStyle } from '../lib/meta';
-  import { gradCss, layerSwatchPalette } from '../lib/effects';
+  import { FX_ICONS } from '../lib/fx-icons';
   import { store } from '../lib/store.svelte';
   import { openContextMenu } from './ContextMenu.svelte';
   import type { ContextMenuItem, LayerState } from '../lib/types';
@@ -133,6 +133,7 @@
         {@const blend = store.lang === 'en' ? BLEND_MAP[layer.blend].en : BLEND_MAP[layer.blend].zh}
         {@const stText = store.tt(layerStyle(layer, fx), fx?.id, 'style')}
         {@const title = isNative ? store.nativeEffectLabel(layer.fxId) : fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}
+        {@const swatchIcon = FX_ICONS[layer.fxId] ?? FX_ICONS['static']}
         <div
           class="card entry-card"
           class:is-selected={layer.id === store.selectedId}
@@ -143,7 +144,11 @@
           oncontextmenu={(e) => openLayerMenu(e, layer, idx)}
           onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); store.selectLayer(layer.id); } }}
         >
-          <span class="entry-swatch" style="background-image:{fx ? gradCss(layerSwatchPalette(layer, fx)) : 'none'}"></span>
+          <span class="entry-swatch" aria-hidden="true">
+            {#if swatchIcon}
+              <svg width="22" height="22" viewBox={`0 0 ${swatchIcon.width} ${swatchIcon.height}`} aria-hidden="true">{@html swatchIcon.body}</svg>
+            {/if}
+          </span>
           <div class="entry-copy">
             <h3 class="entry-title">{title}</h3>
             {#if !isNative}<p class="entry-meta">{isSingle ? `${role}${stText ? ` · ${stText}` : ''}` : `${role} · ${blend} · ${layer.opacity}%`}</p>{/if}

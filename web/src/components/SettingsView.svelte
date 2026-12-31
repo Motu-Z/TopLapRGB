@@ -67,16 +67,23 @@
   });
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
-  const missingSources = $derived(!caps.audioAvailable || !caps.screenAvailable || !caps.telemetryAvailable);
   const actualBackend = $derived.by(() => {
     const b = store.capabilities.screenBackend;
     if (b && b !== 'None') return b;
     if (store.capabilities.screenAvailable) return store.screenBackendPref === 'GDI' ? 'GDI' : 'DXGI';
     return '';
   });
-  const showActualBackend = $derived(
-    !!actualBackend && (store.screenBackendPref === 'Auto' || store.screenBackendPref !== actualBackend),
+  const screenBackendFallback = $derived(
+    !!actualBackend && store.screenBackendPref !== 'Auto' && store.screenBackendPref !== actualBackend,
   );
+  const screenBackendOptions = $derived.by(() => {
+    const opts: { value: 'Auto' | 'DXGI' | 'GDI'; label: string }[] = [
+      { value: 'Auto', label: store.t('screenPrefAuto') },
+    ];
+    if (store.capabilities.screenDxgiAvailable !== false) opts.push({ value: 'DXGI', label: 'DXGI' });
+    opts.push({ value: 'GDI', label: 'GDI' });
+    return opts;
+  });
   const primaryCandidates = $derived(store.primaryCandidates);
   function customFpsFor(d: DeviceUi): number {
     const max = store.maxFpsOf(d);
@@ -699,7 +706,7 @@
                       <div class="set-row">
                         <span class="set-label">{store.t('devIdlePolicy')}</span>
                         <div class="set-control">
-                          <span class="set-note">{store.t('devIdleFirmwareHint')}</span>
+                          <span class="set-sub">{store.t('firmwareMode')}</span>
                         </div>
                       </div>
                     {:else}
@@ -712,9 +719,6 @@
                           </div>
                         </div>
                       </div>
-                      {#if !d.idleOverride && store.idleTimeoutSeconds <= 0}
-                        <p class="set-note">{store.t('devIdleGlobalOffHint')}</p>
-                      {/if}
                       {#if d.idleOverride}
                         <div class="set-subgroup">
                           <div class="set-row">
@@ -1028,20 +1032,23 @@
             <div class="card set-card">
               <h2>{store.t('secSourcesStatus')}</h2>
               <div class="set-row">
-                <span class="set-label">{store.t('capAudioWasapi')}</span>
+                <span class="set-label">{store.t('capScreenCapture')}</span>
                 <div class="set-control">
-                  {#if caps.audioAvailable}
-                    <span class="dev-primary-badge">{store.t('capReady')}</span>
+                  {#if caps.screenAvailable}
+                    <span class="dev-primary-badge">{actualBackend}</span>
+                    {#if screenBackendFallback}
+                      <span class="set-sub">{store.t('screenBackendFallbackNote').replace('{pref}', store.screenBackendPref)}</span>
+                    {/if}
                   {:else}
                     <span class="set-sub">{store.t('capUnavailable')}</span>
                   {/if}
                 </div>
               </div>
               <div class="set-row">
-                <span class="set-label">{store.t('capScreenCapture')}</span>
+                <span class="set-label">{store.t('capAudioWasapi')}</span>
                 <div class="set-control">
-                  {#if caps.screenAvailable}
-                    <span class="dev-primary-badge">{actualBackend}</span>
+                  {#if caps.audioAvailable}
+                    <span class="dev-primary-badge">{store.t('capReady')}</span>
                   {:else}
                     <span class="set-sub">{store.t('capUnavailable')}</span>
                   {/if}
@@ -1060,22 +1067,19 @@
               <div class="set-row">
                 <span class="set-label">{store.t('screenCaptureBackend')}</span>
                 <div class="set-control">
-                  <div class="segmented" data-cols="3">
-                    {#each ([['Auto', store.t('screenPrefAuto')], ['DXGI', 'DXGI'], ['GDI', 'GDI']] as const) as [v, label]}
-                      <button type="button" class="seg-pill" class:is-current={store.screenBackendPref === v} onclick={() => (store.screenBackendPref = v)}>{label}</button>
+                  <div class="segmented" data-cols={screenBackendOptions.length}>
+                    {#each screenBackendOptions as opt (opt.value)}
+                      <button
+                        type="button"
+                        class="seg-pill"
+                        class:is-current={store.screenBackendPref === opt.value}
+                        disabled={!caps.screenAvailable}
+                        onclick={() => (store.screenBackendPref = opt.value)}
+                      >{opt.label}</button>
                     {/each}
                   </div>
                 </div>
               </div>
-              {#if showActualBackend}
-                <div class="set-row">
-                  <span class="set-label">{store.t('currentBackend')}</span>
-                  <div class="set-control"><span class="set-sub">{actualBackend}</span></div>
-                </div>
-              {/if}
-              {#if missingSources}
-                <div class="set-warn">{store.t('fxUnavailableNotice')}</div>
-              {/if}
             </div>
 
           {:else if store.settingsTab === 'firmware'}

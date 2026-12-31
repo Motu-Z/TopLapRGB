@@ -80,7 +80,6 @@
 
 {#if preset.isCustom}
   {#if store.fwPaintActive}
-    <p class="fw-note">{store.t('fwPaintHint')}</p>
     <div class="board-well">
       <KeyboardCanvas mode="board" />
     </div>

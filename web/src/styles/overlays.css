@@ -28,7 +28,7 @@
 .console-gsec .g-row.stack { display: flex; flex-direction: column; align-items: stretch; gap: 7px; min-height: 0; }
 .console-gsec .g-row.stack .insp-label { display: block; line-height: 1.35; margin: 0; }
 .console-gsec .slider-val { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
-.console-gsec .dc-policy-detail { padding-top: 10px; border-top: 1px dashed var(--line); }
+.console-gsec .dc-policy-detail { padding-top: 10px; border-top: 1px solid var(--line); }
 .console-gsec .dc-policy-detail.is-flush { padding-top: 0; border-top: 0; }
 
 .quick-custom-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin-top: 12px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent); }

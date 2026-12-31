@@ -122,6 +122,10 @@ export interface SystemCapabilities {
   screenAvailable: boolean;
   telemetryAvailable: boolean;
   screenBackend?: string;
+  screenWgcAvailable?: boolean;
+  screenWgcReason?: string | null;
+  screenDxgiAvailable?: boolean;
+  screenDxgiReason?: string | null;
   acpiKeys?: number[];
 }
 
@@ -160,6 +164,10 @@ export interface Capabilities {
   firmwarePersist: boolean;
   supportsCalibration?: boolean;
   screenBackend?: string;
+  screenWgcAvailable?: boolean;
+  screenWgcReason?: string | null;
+  screenDxgiAvailable?: boolean;
+  screenDxgiReason?: string | null;
   acpiKeys: number[];
 }
 
@@ -170,9 +178,26 @@ export interface CoordRect {
   h: number;
 }
 
+export interface ScreenRoi {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type ScreenTargetMode = 'fullscreen' | 'window' | 'roi';
+
 export interface ScreenSettings {
+  mode: ScreenTargetMode;
   displayId?: string | null;
-  roi?: unknown;
+  roi?: ScreenRoi | null;
+  windowHandle?: number | null;
+  windowTitle?: string | null;
+}
+
+export interface ScreenWindow {
+  handle: number;
+  title: string;
 }
 
 export type IdleAction = 'off' | 'eco';

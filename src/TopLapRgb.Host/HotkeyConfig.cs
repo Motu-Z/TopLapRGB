@@ -472,11 +472,7 @@ public static class HotkeyConfigJson
         SyncCanvasAspect = g.SyncCanvasAspect,
         ScreenBackendPref = g.ScreenBackendPref,
         LogLevel = g.LogLevel,
-        Screen = new ScreenSettings
-        {
-            DisplayId = g.Screen?.DisplayId,
-            Roi = g.Screen?.Roi is { } roi ? roi.Clone() : null,
-        },
+        Screen = g.Screen?.Clone() ?? new ScreenSettings(),
         Window = CloneWindowPlacement(g.Window),
         KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
     };
@@ -559,7 +555,7 @@ public static class HotkeyConfigJson
             SyncCanvasAspect = g.SyncCanvasAspect,
             ScreenBackendPref = g.ScreenBackendPref,
             LogLevel = g.LogLevel,
-            Screen = new ScreenStateDocument { DisplayId = g.Screen?.DisplayId, Roi = g.Screen?.Roi?.Clone() },
+            Screen = CloneScreenState(g.Screen),
             Window = CloneWindowPlacement(g.Window),
             KeyGroups = KeyGroupRules.Clone(g.KeyGroups),
             Hotkeys = hotkeys,
@@ -589,7 +585,14 @@ public static class HotkeyConfigJson
             SyncCanvasAspect = SyncCanvasAspect,
             ScreenBackendPref = ScreenBackendPref,
             LogLevel = LogLevel,
-            Screen = new ScreenSettings { DisplayId = Screen?.DisplayId, Roi = Screen?.Roi?.Clone() },
+            Screen = new ScreenSettings
+            {
+                Mode = Screen?.Mode ?? LightingOptions.ScreenModeFullscreen,
+                DisplayId = Screen?.DisplayId,
+                Roi = Screen?.Roi?.Clone(),
+                WindowHandle = Screen?.WindowHandle,
+                WindowTitle = Screen?.WindowTitle,
+            },
             Window = CloneWindowPlacement(Window),
             KeyGroups = KeyGroupRules.Clone(KeyGroups),
         };
@@ -597,7 +600,19 @@ public static class HotkeyConfigJson
 
     internal sealed class ScreenStateDocument
     {
+        public string Mode { get; set; } = LightingOptions.ScreenModeFullscreen;
         public string? DisplayId { get; set; }
-        public JsonElement? Roi { get; set; }
+        public ScreenRoi? Roi { get; set; }
+        public long? WindowHandle { get; set; }
+        public string? WindowTitle { get; set; }
     }
+
+    private static ScreenStateDocument CloneScreenState(ScreenSettings? screen) => new()
+    {
+        Mode = screen?.Mode ?? LightingOptions.ScreenModeFullscreen,
+        DisplayId = screen?.DisplayId,
+        Roi = screen?.Roi?.Clone(),
+        WindowHandle = screen?.WindowHandle,
+        WindowTitle = screen?.WindowTitle,
+    };
 }

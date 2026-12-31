@@ -174,6 +174,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly IAudioCaptureControl? _audioControl;
     private readonly IScreenCaptureControl? _screenControl;
     private readonly IScreenBackendPreference? _screenBackendPref;
+    private readonly IScreenTargetControl? _screenTarget;
     private readonly ITelemetryProvider? _telemetry;
     private readonly DemandGate _audioDemand;
     private readonly DemandGate _screenDemand;
@@ -275,6 +276,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         _audioControl = options.Audio as IAudioCaptureControl;
         _screenControl = options.Screen as IScreenCaptureControl;
         _screenBackendPref = options.Screen as IScreenBackendPreference;
+        _screenTarget = options.Screen as IScreenTargetControl;
         _powerEnv = _power?.Current ?? PowerEnv.AC;
         _runModeSnapshot = _document.Global.Lifecycle == AppLifecycle.Active;
         _useGlobalInputSnapshot = _document.Global.UseGlobalInput;
@@ -291,6 +293,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             _statePersist = new RuntimeStatePersistWriter(persist, Report);
         if (primaryBackfilled && _statePersist != null) EnqueueStatePersist(CloneDocumentLocked());
         _screenBackendPref?.SetBackendPreference(_document.Global.ScreenBackendPref);
+        _screenTarget?.SetTarget(_document.Global.Screen);
         SyncSignalSources();
     }
 
@@ -298,6 +301,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     public string ScreenBackend =>
         _screenBackendInfo != null ? _screenBackendInfo.Backend
         : _screenBackendOption ?? (_screenCache != null ? "DXGI" : "None");
+    public bool ScreenWgcAvailable => _screenBackendInfo?.IsBackendAvailable(LightingOptions.ScreenBackendWgc) == true;
+    public string? ScreenWgcReason => _screenBackendInfo?.BackendUnavailableReason(LightingOptions.ScreenBackendWgc);
+    public bool ScreenDxgiAvailable => _screenBackendInfo?.IsBackendAvailable(LightingOptions.ScreenBackendDxgi) != false;
+    public string? ScreenDxgiReason => _screenBackendInfo?.BackendUnavailableReason(LightingOptions.ScreenBackendDxgi);
     public bool AudioAvailable => _audioCache != null;
     public bool ScreenAvailable => _screenCache != null;
     public bool TelemetryAvailable => _telemetry != null;
@@ -1231,6 +1238,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         bool lifecycleChanged;
         bool logLevelChanged;
         bool screenBackendChanged;
+        bool screenTargetChanged;
         string nextLogLevel;
         string nextScreenBackend;
         lock (_gate)
@@ -1244,6 +1252,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             nextLogLevel = next.LogLevel;
             screenBackendChanged = !string.Equals(prev.ScreenBackendPref, next.ScreenBackendPref, StringComparison.Ordinal);
             nextScreenBackend = next.ScreenBackendPref;
+            screenTargetChanged = !prev.Screen.SameTarget(next.Screen);
             lifecycleChanged = prev.Lifecycle != next.Lifecycle;
             bool enteringActive = prev.Lifecycle != AppLifecycle.Active && next.Lifecycle == AppLifecycle.Active;
             bool wasIdle = _slots.Any(s => s.IdleActive);
@@ -1265,6 +1274,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         if (logLevelChanged) _logLevelChanged?.Invoke(nextLogLevel);
         if (screenBackendChanged) _screenBackendPref?.SetBackendPreference(nextScreenBackend);
+        if (screenTargetChanged) _screenTarget?.SetTarget(next.Screen);
         if (lifecycleChanged) ApplyHardwareModes();
         SyncNativeDevices();
         SyncSignalSources();
@@ -2137,8 +2147,26 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             if (_nextFrame > 0 && now < _nextFrame)
             {
-                delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
-                return true;
+                if (_staticHoldActive)
+                {
+                    bool sourceWake = false;
+                    for (int i = 0; i < slots.Length; i++)
+                    {
+                        if (slots[i].ForceFrame || slots[i].Engine.NeedsContinuousFramesAt(now)) { sourceWake = true; break; }
+                    }
+                    if (sourceWake)
+                    {
+                        _nextFrame = 0;
+                        _forceFrameAll = true;
+                        _staticHoldActive = false;
+                        _lastRenderStartMs = 0;
+                    }
+                }
+                if (_nextFrame > 0 && now < _nextFrame)
+                {
+                    delaySeconds = ComputeDelay(now, nextPoll, pollOnly: false);
+                    return true;
+                }
             }
             double interval = 1.0 / Math.Max(1, fps);
             if (_nextFrame > 0)

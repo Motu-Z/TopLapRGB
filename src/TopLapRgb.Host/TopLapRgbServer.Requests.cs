@@ -80,7 +80,11 @@ public sealed partial class TopLapRgbServer
                     screenAvailable,
                     telemetryAvailable,
                     _runtime.ScreenBackend,
-                    _runtime.KnownAcpiKeys.ToArray());
+                    _runtime.KnownAcpiKeys.ToArray(),
+                    _runtime.ScreenWgcAvailable,
+                    _runtime.ScreenWgcReason,
+                    _runtime.ScreenDxgiAvailable,
+                    _runtime.ScreenDxgiReason);
                 var effects = _runtime.Effects;
                 var devices = views.Select(v => new DeviceStateResponsePayload(
                     v.DevIdx,
@@ -111,6 +115,22 @@ public sealed partial class TopLapRgbServer
             {
                 var config = _runtime.GetHotkeys();
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/screen/windows":
+            {
+                ScreenWindowPayload[] windows;
+                try
+                {
+                    windows = ScreenWindowEnumerator.Enumerate()
+                        .Select(w => new ScreenWindowPayload(w.Handle, w.Title))
+                        .ToArray();
+                }
+                catch
+                {
+                    windows = [];
+                }
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(windows, HostJsonContext.Default.ScreenWindowPayloadArray), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
             case "/api/startup":

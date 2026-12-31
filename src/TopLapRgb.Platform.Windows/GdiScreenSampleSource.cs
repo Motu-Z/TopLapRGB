@@ -4,7 +4,7 @@ using TopLapRgb.Core;
 namespace TopLapRgb.Platform.Windows;
 
 /// <summary>按需 GDI 屏幕取色：96×54 缩略抓屏，按网格区域均值填充，无后台线程。</summary>
-public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
+public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetControl, IFrameVersionSource, IFramePollSource, IDisposable
 {
     private const int ThumbnailWidth = 96;
     private const int ThumbnailHeight = 54;
@@ -12,12 +12,12 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
     private const int SrcCopy = 0x00CC0020;
     private const int CaptureBlt = 0x40000000;
     private const int Halftone = 4;
-    private const int DesktopHorzRes = 118;
-    private const int DesktopVertRes = 119;
 
     private readonly object _sync = new();
     private readonly RgbColor[] _grid;
+    private readonly RgbColor[] _published;
     private readonly Action<string>? _log;
+    private ScreenSettings _target;
     private volatile bool _hasFirstFrame;
     private IntPtr _screen;
     private IntPtr _memory;
@@ -25,19 +25,44 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
     private IntPtr _oldBitmap;
     private IntPtr _pixels;
     private long _lastCaptureTicks;
+    private long _version;
     private bool _hasCapture;
+    private bool _targetLost;
     private bool _disposed;
 
     public int Columns { get; }
     public int Rows { get; }
     public bool HasFirstFrame => _hasFirstFrame;
+    public long Version => Volatile.Read(ref _version);
+    public bool HasVersion => true;
 
-    private GdiScreenSampleSource(int columns, int rows, Action<string>? log)
+    private GdiScreenSampleSource(int columns, int rows, Action<string>? log, ScreenSettings? target)
     {
         Columns = columns;
         Rows = rows;
         _log = log;
         _grid = new RgbColor[columns * rows];
+        _published = new RgbColor[columns * rows];
+        _target = CloneTarget(target);
+    }
+
+    public void SetTarget(ScreenSettings settings)
+    {
+        var next = CloneTarget(settings);
+        lock (_sync)
+        {
+            if (_disposed || _target.SameTarget(next)) return;
+            _target = next;
+            _hasCapture = false;
+            Interlocked.Increment(ref _version);
+        }
+    }
+
+    private static ScreenSettings CloneTarget(ScreenSettings? target)
+    {
+        var copy = (target ?? new ScreenSettings()).Clone();
+        copy.Normalize();
+        return copy;
     }
 
     public static bool Probe(out string? error)
@@ -53,7 +78,7 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
         return true;
     }
 
-    public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null)
+    public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null, ScreenSettings? target = null)
     {
         source = null;
         error = null;
@@ -62,7 +87,7 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
             error = "网格尺寸无效";
             return false;
         }
-        var instance = new GdiScreenSampleSource(columns, rows, log);
+        var instance = new GdiScreenSampleSource(columns, rows, log, target);
         if (!instance.Initialize(out error))
         {
             instance.Dispose();
@@ -111,6 +136,15 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
         return true;
     }
 
+    public void Poll()
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            RefreshLocked();
+        }
+    }
+
     public void Sample(Span<RgbColor> grid)
     {
         lock (_sync)
@@ -120,39 +154,84 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
                 grid.Clear();
                 return;
             }
-            long now = Environment.TickCount64;
-            if (!_hasCapture || now - _lastCaptureTicks >= MinCaptureIntervalMs)
-            {
-                _lastCaptureTicks = now;
-                if (CaptureLocked())
-                {
-                    _hasCapture = true;
-                    SampleGridLocked();
-                    if (!_hasFirstFrame)
-                    {
-                        _hasFirstFrame = true;
-                        int avg = ComputeAverageBrightness(_grid);
-                        string msg = $"屏幕取色后端已启用：GDI（首帧均亮 {avg}）";
-                        if (_log != null) _log(msg);
-                        else Console.WriteLine(msg);
-                    }
-                }
-            }
+            RefreshLocked();
             int n = Math.Min(grid.Length, _grid.Length);
             _grid.AsSpan(0, n).CopyTo(grid);
             if (grid.Length > n) grid[n..].Clear();
         }
     }
 
-    private bool CaptureLocked()
+    private void RefreshLocked()
+    {
+        long now = Environment.TickCount64;
+        if (_hasCapture && now - _lastCaptureTicks < MinCaptureIntervalMs) return;
+        _lastCaptureTicks = now;
+        var display = ScreenTargetResolver.GetVirtualScreenRect();
+        var region = ScreenTargetResolver.Resolve(_target, display, out ScreenTargetFailure failure);
+        if (failure == ScreenTargetFailure.None && StretchRegionLocked(region))
+        {
+            _hasCapture = true;
+            ClearTargetLost();
+            SampleGridLocked();
+            if (!_hasFirstFrame)
+            {
+                _hasFirstFrame = true;
+                int avg = ComputeAverageBrightness(_grid);
+                Report($"屏幕取色后端已启用：GDI（首帧均亮 {avg}）");
+            }
+        }
+        else if (failure != ScreenTargetFailure.None)
+        {
+            HandleTargetLost(failure);
+            FillBlackLocked();
+        }
+    }
+
+    private bool StretchRegionLocked(ScreenRect region)
     {
         if (_pixels == IntPtr.Zero || _screen == IntPtr.Zero || _memory == IntPtr.Zero) return false;
-        int width = GetDeviceCaps(_screen, DesktopHorzRes);
-        int height = GetDeviceCaps(_screen, DesktopVertRes);
-        if (width <= 0) width = GetSystemMetrics(0);
-        if (height <= 0) height = GetSystemMetrics(1);
-        if (width <= 0 || height <= 0) return false;
-        return StretchBlt(_memory, 0, 0, ThumbnailWidth, ThumbnailHeight, _screen, 0, 0, width, height, SrcCopy | CaptureBlt);
+        if (region.IsEmpty) return false;
+        return StretchBlt(_memory, 0, 0, ThumbnailWidth, ThumbnailHeight, _screen,
+            region.X, region.Y, region.Width, region.Height, SrcCopy | CaptureBlt);
+    }
+
+    private void HandleTargetLost(ScreenTargetFailure failure)
+    {
+        if (_targetLost) return;
+        _targetLost = true;
+        string message = failure switch
+        {
+            ScreenTargetFailure.WindowMinimized => "屏幕同步目标窗口已最小化，已淡出至黑色",
+            ScreenTargetFailure.WindowNotFound => "屏幕同步目标窗口已关闭或不可见，已淡出至黑色",
+            _ => "屏幕同步目标区域不在可见桌面内，已淡出至黑色",
+        };
+        Report(message);
+    }
+
+    private void ClearTargetLost()
+    {
+        if (!_targetLost) return;
+        _targetLost = false;
+        Report("屏幕同步目标已恢复");
+    }
+
+    private void Report(string message)
+    {
+        if (_log != null) _log(message);
+        else Console.WriteLine(message);
+    }
+
+    private void FillBlackLocked()
+    {
+        _grid.AsSpan().Fill(new RgbColor(0, 0, 0, 255));
+        PublishGridLocked();
+    }
+
+    private void PublishGridLocked()
+    {
+        if (_grid.AsSpan().SequenceEqual(_published)) return;
+        _grid.AsSpan().CopyTo(_published);
+        Interlocked.Increment(ref _version);
     }
 
     private unsafe void SampleGridLocked()
@@ -184,6 +263,7 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IDisposable
                     : new RgbColor(0, 0, 0, 255);
             }
         }
+        PublishGridLocked();
     }
 
     private static int ComputeAverageBrightness(RgbColor[] grid)

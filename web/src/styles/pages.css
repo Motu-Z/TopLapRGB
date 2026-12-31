@@ -57,10 +57,6 @@
 }
 .fw-note {
   margin: 0 0 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--line);
-  background: var(--surface-subtle);
   color: var(--muted);
   font-size: var(--text-meta);
   line-height: 1.5;

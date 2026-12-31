@@ -36,6 +36,8 @@ public abstract class LightEffect
     public virtual bool RequiresScreen => false;
     public virtual bool RequiresTelemetry => false;
     public virtual bool IsStatic => false;
+    /// <summary>灯效是否仍需逐帧推进；数据源无新帧且平滑已收敛时可返回 false 以配合静态保持跳过重算。</summary>
+    public virtual bool NeedsContinuousFrameUpdate(IAudioSpectrumSource? audio, IScreenSampleSource? screen) => !IsStatic;
     public virtual bool SupportsKeyColors => false;
     /// <summary>双色模式下次色仅作暗部/谷底修饰，不视为独立可见色。</summary>
     public virtual bool DualSecondaryIsShading => false;

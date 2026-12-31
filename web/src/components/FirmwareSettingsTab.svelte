@@ -4,8 +4,7 @@
   import { store } from '../lib/store.svelte';
   import type { FirmwarePreset, RgbColor } from '../lib/types';
 
-  const DEFAULT_FW_PALETTE = ['#ff0000', '#ff8000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
-  const NEUTRAL_SWATCH = 'background-image:linear-gradient(135deg, #9bc0c9, #588a97)';
+  const DEFAULT_SINGLE_COLOR = '#ff0000';
 
   const fw = $derived(store.firmware);
   const dev = $derived(store.active);
@@ -21,18 +20,11 @@
     return `#${part(c.r)}${part(c.g)}${part(c.b)}`;
   }
 
-  function presetColors(p: FirmwarePreset): string[] {
-    if (p.colorBehavior === 'None') return [];
+  function singleColor(p: FirmwarePreset): string {
+    if (p.colorBehavior !== 'Single') return '';
     const params = activePreset?.id === p.id ? fw?.currentParams ?? null : null;
     const palette = (params?.colors ?? []).map(rgbHex);
-    if (p.colorBehavior === 'Single') return [palette[0] ?? DEFAULT_FW_PALETTE[0]];
-    return palette.length ? palette.slice(0, 7) : [...DEFAULT_FW_PALETTE];
-  }
-
-  function swatchStyle(p: FirmwarePreset): string {
-    const colors = presetColors(p);
-    if (!colors.length) return NEUTRAL_SWATCH;
-    return colors.length === 1 ? `background:${colors[0]}` : `background-image:linear-gradient(135deg, ${colors.join(', ')})`;
+    return palette[0] ?? DEFAULT_SINGLE_COLOR;
   }
 
   function dirLabel(p: FirmwarePreset, dir: number): string {
@@ -100,7 +92,6 @@
   <div class="card set-card">
     <h2>{store.t('fwPresetTitle')}</h2>
     {#if presets.length}
-      <p class="fw-note">{store.t('fwRenderNotice')}</p>
       <div class="fx-grid" class:insp-readonly={paused}>
         {#each presets as p (p.id)}
           {@const active = selected?.id === p.id}
@@ -113,12 +104,13 @@
             onclick={() => pickPreset(p)}
             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickPreset(p); } }}
           >
-            <span class="entry-swatch" style={swatchStyle(p)} aria-hidden="true">
-              {#if presetColors(p).length === 0}
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
-                  <path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21" />
-                </svg>
+            <span class="entry-swatch" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+                <path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21" />
+              </svg>
+              {#if singleColor(p)}
+                <span class="entry-color-dot" style={`background:${singleColor(p)}`}></span>
               {/if}
             </span>
             <div class="entry-copy">

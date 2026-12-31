@@ -20,7 +20,7 @@
   import type { FirmwarePresetOptions } from '../lib/api';
   import { store, type ResolvedKeyGroup } from '../lib/store.svelte';
   import { openContextMenu } from './ContextMenu.svelte';
-  import type { ContextMenuItem, ParamDef } from '../lib/types';
+  import type { ContextMenuItem, ParamDef, ScreenRoi, ScreenTargetMode } from '../lib/types';
 
   let newGroupName = $state('');
   let saveGroupOpen = $state(false);
@@ -223,6 +223,24 @@
     openContextMenu(e.clientX, e.clientY, items);
   }
 
+  const isScreenAmbient = $derived(!!layer && layer.fxId === 'screen-ambient');
+  const screenRoi = $derived(store.screen.roi ?? { x: 0, y: 0, w: 1, h: 1 });
+  const screenRoiPresets = [
+    { key: 'top', labelKey: 'screenRoiPresetTop', roi: { x: 0, y: 0, w: 1, h: 0.5 } },
+    { key: 'bottom', labelKey: 'screenRoiPresetBottom', roi: { x: 0, y: 0.5, w: 1, h: 0.5 } },
+    { key: 'center', labelKey: 'screenRoiPresetCenter', roi: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } },
+    { key: 'left', labelKey: 'screenRoiPresetLeft', roi: { x: 0, y: 0, w: 0.5, h: 1 } },
+    { key: 'right', labelKey: 'screenRoiPresetRight', roi: { x: 0.5, y: 0, w: 0.5, h: 1 } },
+  ] as const;
+
+  function chooseScreenMode(mode: ScreenTargetMode) {
+    store.setScreenMode(mode);
+  }
+
+  function patchRoi(key: keyof ScreenRoi, value: number) {
+    store.setScreenRoi({ [key]: value });
+  }
+
   $effect(() => {
     if (selecting) foldOpen = true;
     else {
@@ -421,6 +439,77 @@
             {#each otherDefs as def (def.key)}
               <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
             {/each}
+          </section>
+        {/if}
+
+        {#if isScreenAmbient}
+          <section class="insp-sec span-full">
+            <h4>{store.t('secScreenCapture')}</h4>
+            {#if !store.capabilities.screenAvailable}
+              <p class="set-note">{store.t('screenUnavailable')}</p>
+            {/if}
+            <div class="insp-row">
+              <span class="insp-label">{store.t('screenTargetMode')}</span>
+              <div class="insp-control">
+                <div class="segmented" data-cols="3">
+                  {#each ([['fullscreen', 'screenModeFull'], ['window', 'screenModeWindow'], ['roi', 'screenModeRoi']] as const) as [mode, labelKey]}
+                    <button
+                      type="button"
+                      class="seg-pill"
+                      class:is-current={store.screen.mode === mode}
+                      disabled={!store.canEditActive || !store.capabilities.screenAvailable}
+                      onclick={() => chooseScreenMode(mode)}
+                    >{store.t(labelKey)}</button>
+                  {/each}
+                </div>
+              </div>
+            </div>
+            {#if store.screen.mode === 'roi'}
+              {@const roi = screenRoi}
+              <div class="roi-preview" aria-hidden="true">
+                <div
+                  class="roi-preview-box"
+                  style={`left:${roi.x * 100}%;top:${roi.y * 100}%;width:${roi.w * 100}%;height:${roi.h * 100}%`}
+                ></div>
+              </div>
+              <div class="roi-presets">
+                {#each screenRoiPresets as preset (preset.key)}
+                  <button
+                    type="button"
+                    class="roi-preset"
+                    disabled={!store.canEditActive}
+                    onclick={() => store.setScreenRoi(preset.roi)}
+                  >{store.t(preset.labelKey)}</button>
+                {/each}
+              </div>
+              <div class="roi-grid">
+                {#each ([
+                  { key: 'x' as const, label: store.t('screenRoiX'), value: roi.x, max: 1 - roi.w, min: 0 },
+                  { key: 'y' as const, label: store.t('screenRoiY'), value: roi.y, max: 1 - roi.h, min: 0 },
+                  { key: 'w' as const, label: store.t('screenRoiW'), value: roi.w, max: 1 - roi.x, min: 0.05 },
+                  { key: 'h' as const, label: store.t('screenRoiH'), value: roi.h, max: 1 - roi.y, min: 0.05 },
+                ]) as item}
+                  <div class="roi-cell">
+                    <div class="roi-cell-head">
+                      <span>{item.label}</span>
+                      <span class="slider-val">{Math.round(item.value * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      class="md-slider"
+                      min={item.min}
+                      max={Math.max(item.min, item.max)}
+                      step="0.01"
+                      value={item.value}
+                      disabled={!store.canEditActive}
+                      style={pctFill(item.value, 0, 1)}
+                      aria-label={item.label}
+                      oninput={(e) => patchRoi(item.key, Number((e.currentTarget as HTMLInputElement).value))}
+                    />
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </section>
         {/if}
         {/if}

@@ -1,5 +1,4 @@
 import type { BlendMode, DeviceCapabilities, EffectDef, LayerState, ParamDef, Zone } from './types';
-import { gradCss } from './effects';
 
 export const BLEND_MODES: { id: BlendMode; zh: string; en: string }[] = [
   { id: 'normal', zh: '正常', en: 'Normal' },
@@ -216,54 +215,29 @@ export function effectStyleOptions(fx: EffectDef | null | undefined): string[] {
   return st?.options || [];
 }
 
-export const EFFECT_PALETTE: Record<string, string[]> = {
-  'static-solid': ['#9bc0c9', '#6f8fd8'],
-  'static-gradient': ['#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff'],
-  'static-zone': ['#ff7a1a', '#ffd23f', '#38d996', '#4aa8ff'],
-  breathing: ['#7fa8c9', '#c4d7e8'],
-  rainbow: ['#ff6b6b', '#ffd23f', '#38d996', '#4aa8ff', '#b14dff'],
-  flow: ['#22ffb0', '#2f7bff', '#b14dff'],
-  wave: ['#ff7a1a', '#12204a', '#c9a0dc'],
-  vortex: ['#00e5ff', '#12204a', '#b8d4c8'],
-  scan: ['#00e5ff', '#6f8fd8', '#c9a0dc'],
-  marquee: ['#ffd23f', '#ff7a1a'],
-  rain: ['#4aa8ff', '#9fe8ff'],
-  sparkle: ['#ffffff', '#9fe8ff'],
-  fire: ['#ff4d00', '#ffb300', '#fff1a8'],
-  lightning: ['#9fe8ff', '#3b6bff'],
-  'reactive-key': ['#33c8ff', '#ff2d92'],
-  'reactive-zone': ['#33c8ff', '#9fe8ff'],
-  ripple: ['#00e5ff', '#9bc0c9'],
-  beam: ['#00e5ff', '#ff2d92'],
-  heatmap: ['#10204a', '#1e78ff', '#ffd23f', '#ff3b1f'],
-  'audio-viz': ['#00e5ff', '#ff2d7a'],
-  'screen-ambient': ['#6ea8a1', '#6f8fd8', '#a88ec9'],
-  'custom-paint': ['#ff6a1a', '#ffd23f', '#38d996', '#4aa8ff'],
-};
-
 export const EFFECT_DESC: Record<string, { zh: string; en: string }> = {
   'static-solid': { zh: '整盘单色常亮', en: 'Solid single color' },
-  'static-gradient': { zh: '静态双色或多色渐变', en: 'Static multi-color gradient' },
-  'static-zone': { zh: '按键组或分区调色盘着色', en: 'Color by key groups or zones' },
-  breathing: { zh: '亮度平缓起伏，像呼吸一样', en: 'Brightness swells gently' },
-  rainbow: { zh: '高饱和光谱循环流动', en: 'Vivid spectrum cycling' },
-  flow: { zh: '缓慢流动的有机云雾色带', en: 'Organic drifting color clouds' },
-  wave: { zh: '规则波浪光带按方向推进', en: 'Periodic wave bands' },
-  vortex: { zh: '绕中心旋转的螺旋光带', en: 'Spiral arms spin around center' },
-  scan: { zh: '连续软边光束扫过键盘', en: 'Soft beam sweeps across keys' },
-  marquee: { zh: '按行或外框逐格顺序点亮', en: 'Discrete keys light in sequence' },
-  rain: { zh: '自上而下的雨滴光点与溅落', en: 'Falling raindrops and splashes' },
-  sparkle: { zh: '随机闪烁的星点与萤火', en: 'Twinkling stars and fireflies' },
-  fire: { zh: '自下而上的火焰渐变', en: 'Flames rise from the bottom' },
-  lightning: { zh: '随机劈落的闪电与云闪', en: 'Electric arcs and sheet flash' },
-  'reactive-key': { zh: '按下哪颗键就亮起哪颗', en: 'Lights only pressed keys' },
-  'reactive-zone': { zh: '按键点亮邻近区域或分区', en: 'Lights nearby keys or zones' },
-  ripple: { zh: '从按键向外扩散的水波纹', en: 'Ripples spread from pressed keys' },
-  beam: { zh: '从触发键射出一维光束', en: 'Linear beams from pressed keys' },
-  heatmap: { zh: '按按键热度分布着色', en: 'Heat distribution across keys' },
-  'audio-viz': { zh: '随音频节拍跳动的频谱', en: 'Spectrum driven by audio' },
-  'screen-ambient': { zh: '映射屏幕色彩的环境光', en: 'Ambient light from screen colors' },
-  'custom-paint': { zh: '自由涂色并叠放在其他灯效上', en: 'Paint keys freely and layer them' },
+  'static-gradient': { zh: '多色静态渐变', en: 'Static gradient' },
+  'static-zone': { zh: '按分区或键组着色', en: 'Color by zone or group' },
+  breathing: { zh: '亮度柔和起伏', en: 'Gentle brightness pulse' },
+  rainbow: { zh: '彩虹光谱流动', en: 'Flowing rainbow spectrum' },
+  flow: { zh: '柔和色带流动', en: 'Smooth drifting colors' },
+  wave: { zh: '光带按方向推进', en: 'Directional wave bands' },
+  vortex: { zh: '绕中心螺旋旋转', en: 'Spiral around center' },
+  scan: { zh: '光束扫过键盘', en: 'Sweeping light beam' },
+  marquee: { zh: '按顺序逐格点亮', en: 'Sequential key chase' },
+  rain: { zh: '光点自上而下落', en: 'Falling raindrop trails' },
+  sparkle: { zh: '按键随机闪烁', en: 'Random twinkling keys' },
+  fire: { zh: '自下而上火焰渐变', en: 'Rising flame gradient' },
+  lightning: { zh: '随机闪现电弧', en: 'Occasional flash arcs' },
+  'reactive-key': { zh: '按下单键后渐灭', en: 'Pressed keys fade out' },
+  'reactive-zone': { zh: '按键点亮所在分区', en: 'Lights active key zone' },
+  ripple: { zh: '从按键向外扩散', en: 'Ripples from pressed key' },
+  beam: { zh: '从按键向两侧射出', en: 'Linear beam from key' },
+  heatmap: { zh: '按使用频率着色', en: 'Colors by key frequency' },
+  'audio-viz': { zh: '随系统音频跳动', en: 'Reacts to system audio' },
+  'screen-ambient': { zh: '同步屏幕画面色彩', en: 'Syncs with screen colors' },
+  'custom-paint': { zh: '手动逐键涂色', en: 'Paint individual keys' },
 };
 
 export function effectDesc(fx: EffectDef | null | undefined, lang: 'zh' | 'en'): string {
@@ -271,24 +245,6 @@ export function effectDesc(fx: EffectDef | null | undefined, lang: 'zh' | 'en'):
   const d = EFFECT_DESC[fx.id];
   if (d) return lang === 'en' ? d.en : d.zh;
   return effectStyleOptions(fx).slice(0, 3).map((s) => localizeTerm(s, lang, fx?.id, 'style')).join(' / ');
-}
-
-export function effectGradient(fx: EffectDef | null | undefined): string {
-  if (!fx) return 'linear-gradient(135deg, #9bc0c9, #6f8fd8)';
-  const curated = EFFECT_PALETTE[fx.id];
-  if (curated?.length) return gradCss(curated);
-  const colors: string[] = [];
-  for (const p of fx.schema || []) {
-    if (p.kind === 'palette' || (p.kind === 'color' && p.key === 'color')) {
-      for (const c of String(p.default || '').split(',')) {
-        if (/^#[0-9a-f]{6}$/i.test(c.trim())) colors.push(c.trim());
-      }
-    }
-    if (colors.length >= 3) break;
-  }
-  if (!colors.length) return 'linear-gradient(135deg, #9bc0c9, #6f8fd8)';
-  if (colors.length === 1) return `linear-gradient(135deg, ${colors[0]}, ${colors[0]})`;
-  return `linear-gradient(135deg, ${colors.slice(0, 3).join(', ')})`;
 }
 
 const TERM_EN: Record<string, string> = {

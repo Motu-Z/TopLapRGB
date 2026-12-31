@@ -19,7 +19,7 @@ import type {
   AppLifecycle, BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo,
   DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, FirmwareState,
   GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, KeyGroup, Lang, LayerState, Layout, LightingState, PowerEnv,
-  PowerSource, ScreenSettings, SystemCapabilities, SyncMode, ThemePref, UnadaptedDevice, ViewId,
+  PowerSource, ScreenRoi, ScreenSettings, ScreenTargetMode, SystemCapabilities, SyncMode, ThemePref, UnadaptedDevice, ViewId,
   WireLayerState, QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
 export interface ResolvedKeyGroup {
@@ -90,6 +90,38 @@ export const AUX_VIEW_KEY = '__aux__';
 const SKIP_KEY = 'tlr.skipHome';
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+const defaultRoi = (): ScreenRoi => ({ x: 0, y: 0, w: 1, h: 1 });
+
+function normalizeRoi(raw: unknown): ScreenRoi {
+  const r = raw && typeof raw === 'object' ? (raw as Partial<ScreenRoi>) : null;
+  const num = (v: unknown, def: number): number => {
+    const n = typeof v === 'number' ? v : Number(v);
+    return Number.isFinite(n) ? n : def;
+  };
+  const x = clamp(num(r?.x, 0), 0, 1);
+  const y = clamp(num(r?.y, 0), 0, 1);
+  let w = clamp(num(r?.w, 1), 0, 1);
+  let h = clamp(num(r?.h, 1), 0, 1);
+  if (x + w > 1) w = 1 - x;
+  if (y + h > 1) h = 1 - y;
+  if (w <= 0.001 || h <= 0.001) return defaultRoi();
+  return { x, y, w, h };
+}
+
+function normalizeScreen(raw: unknown): ScreenSettings {
+  const s = raw && typeof raw === 'object' ? (raw as Partial<ScreenSettings>) : null;
+  const mode: ScreenTargetMode = s?.mode === 'window' || s?.mode === 'roi' ? s.mode : 'fullscreen';
+  return {
+    mode,
+    displayId: typeof s?.displayId === 'string' && s.displayId.trim() ? s.displayId.trim() : null,
+    roi: s?.roi != null ? normalizeRoi(s.roi) : mode === 'roi' ? defaultRoi() : null,
+    windowHandle: null,
+    windowTitle: null,
+  };
+}
+
+const normalizeScreenBackend = (v: unknown): ScreenBackendPref => (v === 'DXGI' || v === 'GDI' ? v : 'Auto');
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const newBid = () => 'l' + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
 
@@ -172,8 +204,8 @@ class AppStore {
   topologyEpoch = $state(0);
   devices = $state<DeviceUi[]>([]);
   activeKey = $state('');
-  systemCaps = $state<SystemCapabilities>({ audioAvailable: false, screenAvailable: false, telemetryAvailable: false, screenBackend: 'None', acpiKeys: [] });
-  screen = $state<ScreenSettings>({ displayId: null, roi: null });
+  systemCaps = $state<SystemCapabilities>({ audioAvailable: false, screenAvailable: false, telemetryAvailable: false, screenBackend: 'None', screenWgcAvailable: false, screenWgcReason: null, screenDxgiAvailable: false, screenDxgiReason: null, acpiKeys: [] });
+  screen = $state<ScreenSettings>({ mode: 'fullscreen', displayId: null, roi: null, windowHandle: null, windowTitle: null });
   lastUsedPort = $state(0);
   appVersion = $state('');
   serverInfo = $state<{ preferredPort: number; actualPort: number; portFallback: boolean }>({ preferredPort: 0, actualPort: 0, portFallback: false });
@@ -415,6 +447,10 @@ class AppStore {
       firmwarePersist: ac?.supportsFirmwarePersist ?? false,
       supportsCalibration: ac?.supportsCalibration ?? false,
       screenBackend: sc.screenBackend || 'None',
+      screenWgcAvailable: !!sc.screenWgcAvailable,
+      screenWgcReason: sc.screenWgcReason ?? null,
+      screenDxgiAvailable: sc.screenDxgiAvailable !== false,
+      screenDxgiReason: sc.screenDxgiReason ?? null,
       acpiKeys: sc.acpiKeys ?? [],
     };
   }
@@ -616,7 +652,7 @@ class AppStore {
       idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 8, 1, 30),
       idleEcoBrightnessCap: clamp(this.idleEcoBrightnessCap, 0.05, 1),
       idleEcoSpeedScale: clamp(this.idleEcoSpeedScale, 0.2, 1.5),
-      screenBackendPref: this.screenBackendPref === 'DXGI' || this.screenBackendPref === 'GDI' ? this.screenBackendPref : 'Auto',
+      screenBackendPref: normalizeScreenBackend(this.screenBackendPref),
       logLevel: this.logLevel === 'debug' || this.logLevel === 'warn' || this.logLevel === 'error' ? this.logLevel : 'info',
       dcPolicy: this.dcPolicy,
       dcMaxFps: clamp(Math.round(this.dcMaxFps) || 8, 1, 30),
@@ -638,7 +674,7 @@ class AppStore {
       idleEcoMaxFps: clamp(Math.round(this.idleEcoMaxFps) || 8, 1, 30),
       idleEcoBrightnessCap: clamp(this.idleEcoBrightnessCap, 0.05, 1),
       idleEcoSpeedScale: clamp(this.idleEcoSpeedScale, 0.2, 1.5),
-      screenBackendPref: this.screenBackendPref === 'DXGI' || this.screenBackendPref === 'GDI' ? this.screenBackendPref : 'Auto',
+      screenBackendPref: normalizeScreenBackend(this.screenBackendPref),
       logLevel: this.logLevel === 'debug' || this.logLevel === 'warn' || this.logLevel === 'error' ? this.logLevel : 'info',
       dcPolicy: this.dcPolicy === 'PowerSave' || this.dcPolicy === 'Off' ? this.dcPolicy : 'PowerSave',
       dcMaxFps: clamp(Math.round(this.dcMaxFps) || 8, 1, 30),
@@ -650,7 +686,7 @@ class AppStore {
       masterBrightness: clamp(Math.round(this.masterBrightness), 0, 100),
       primaryDeviceKey: this.primaryDeviceKey,
       syncCanvasAspect: this.syncCanvasAspect > 0 ? this.syncCanvasAspect : 16 / 9,
-      screen: { displayId: this.screen.displayId ?? null, roi: this.screen.roi ?? null },
+      screen: normalizeScreen(this.screen),
       keyGroups: this.keyGroups.map((g) => ({ id: g.id, name: g.name, keyIds: [...g.keyIds] })),
     };
   }
@@ -698,7 +734,7 @@ class AppStore {
     this.idleEcoMaxFps = clamp(Math.round(num(st.idleEcoMaxFps, 8)) || 8, 1, 30);
     this.idleEcoBrightnessCap = clamp(num(st.idleEcoBrightnessCap, 0.3), 0.05, 1);
     this.idleEcoSpeedScale = clamp(num(st.idleEcoSpeedScale, 0.8), 0.2, 1.5);
-    this.screenBackendPref = st.screenBackendPref === 'DXGI' || st.screenBackendPref === 'GDI' ? st.screenBackendPref : 'Auto';
+    this.screenBackendPref = normalizeScreenBackend(st.screenBackendPref);
     this.logLevel = st.logLevel === 'debug' || st.logLevel === 'warn' || st.logLevel === 'error' ? st.logLevel : 'info';
     this.dcPolicy = st.dcPolicy === 'PowerSave' || st.dcPolicy === 'Off' || st.dcPolicy === 'Normal' ? st.dcPolicy : 'PowerSave';
     this.dcMaxFps = clamp(Math.round(num(st.dcMaxFps, 8)) || 8, 1, 30);
@@ -745,7 +781,7 @@ class AppStore {
     if (typeof g.idleEcoMaxFps === 'number') this.idleEcoMaxFps = clamp(Math.round(g.idleEcoMaxFps) || 8, 1, 30);
     if (typeof g.idleEcoBrightnessCap === 'number') this.idleEcoBrightnessCap = clamp(g.idleEcoBrightnessCap, 0.05, 1);
     if (typeof g.idleEcoSpeedScale === 'number') this.idleEcoSpeedScale = clamp(g.idleEcoSpeedScale, 0.2, 1.5);
-    if (g.screenBackendPref === 'Auto' || g.screenBackendPref === 'DXGI' || g.screenBackendPref === 'GDI') this.screenBackendPref = g.screenBackendPref;
+    if (g.screenBackendPref !== undefined) this.screenBackendPref = normalizeScreenBackend(g.screenBackendPref);
     if (g.logLevel === 'debug' || g.logLevel === 'info' || g.logLevel === 'warn' || g.logLevel === 'error') this.logLevel = g.logLevel;
     if (g.dcPolicy === 'PowerSave' || g.dcPolicy === 'Off' || g.dcPolicy === 'Normal') this.dcPolicy = g.dcPolicy;
     if (typeof g.dcMaxFps === 'number') this.dcMaxFps = clamp(Math.round(g.dcMaxFps) || 8, 1, 30);
@@ -755,10 +791,7 @@ class AppStore {
     if (typeof g.masterBrightness === 'number') this.masterBrightness = g.masterBrightness;
     if (typeof g.syncCanvasAspect === 'number' && Number.isFinite(g.syncCanvasAspect) && g.syncCanvasAspect > 0) this.syncCanvasAspect = g.syncCanvasAspect;
     this.primaryDeviceKey = typeof g.primaryDeviceKey === 'string' && g.primaryDeviceKey ? g.primaryDeviceKey : null;
-    const sc = g.screen;
-    this.screen = sc && typeof sc === 'object'
-      ? { displayId: sc.displayId ?? null, roi: sc.roi ?? null }
-      : { displayId: null, roi: null };
+    this.screen = normalizeScreen(g.screen);
     if (Array.isArray(g.keyGroups)) this.applyKeyGroupsWire(g.keyGroups);
     this._idleCustom = !IDLE_PRESETS.includes(this.idleTimeoutSeconds);
     this._idleFadeCustom = !FADE_PRESETS.includes(this.idleFadeSeconds);
@@ -920,6 +953,10 @@ class AppStore {
         screenAvailable: !!sc.screenAvailable,
         telemetryAvailable: !!sc.telemetryAvailable,
         screenBackend: sc.screenBackend || 'None',
+        screenWgcAvailable: !!sc.screenWgcAvailable,
+        screenWgcReason: sc.screenWgcReason ?? null,
+        screenDxgiAvailable: sc.screenDxgiAvailable !== false,
+        screenDxgiReason: sc.screenDxgiReason ?? null,
         acpiKeys: Array.isArray(sc.acpiKeys) ? sc.acpiKeys.filter((k: unknown) => typeof k === 'number' && Number.isFinite(k)) : [],
       };
     }
@@ -985,6 +1022,39 @@ class AppStore {
     target.syncMode = 'independent';
     this.primaryDeviceKey = key;
     this.showToast(`${this.t('primarySetPrefix')}${this.deviceLabel(target)}${this.t('primarySetSuffix')}`);
+    this.scheduleSave();
+  }
+
+  setScreenMode(mode: ScreenTargetMode): void {
+    const cur = this.screen;
+    if (mode === cur.mode && cur.windowHandle == null && cur.windowTitle == null) return;
+    if (mode === 'roi') {
+      this.screen = { mode: 'roi', displayId: cur.displayId ?? null, roi: normalizeRoi(cur.roi ?? defaultRoi()), windowHandle: null, windowTitle: null };
+    } else {
+      this.screen = { ...cur, mode, windowHandle: null, windowTitle: null };
+    }
+    this.scheduleSave();
+  }
+
+  setScreenWindow(handle: number | null, title: string | null): void {
+    if (handle == null || !Number.isFinite(handle) || handle <= 0) {
+      if (this.screen.mode === 'fullscreen' && this.screen.windowHandle == null) return;
+      this.screen = { ...this.screen, mode: 'fullscreen', windowHandle: null, windowTitle: null };
+      this.scheduleSave();
+      return;
+    }
+    const nextHandle = Math.round(handle);
+    const nextTitle = title?.trim() || null;
+    if (this.screen.mode === 'window' && this.screen.windowHandle === nextHandle && this.screen.windowTitle === nextTitle) return;
+    this.screen = { ...this.screen, mode: 'window', windowHandle: nextHandle, windowTitle: nextTitle };
+    this.scheduleSave();
+  }
+
+  setScreenRoi(patch: Partial<ScreenRoi>): void {
+    const cur = normalizeRoi(this.screen.roi ?? defaultRoi());
+    const next = normalizeRoi({ ...cur, ...patch });
+    if (cur.x === next.x && cur.y === next.y && cur.w === next.w && cur.h === next.h) return;
+    this.screen = { ...this.screen, roi: next };
     this.scheduleSave();
   }
 
@@ -1386,7 +1456,9 @@ class AppStore {
       this.preferredPort, this.idleTimeoutSeconds, this.idleFadeSeconds, this.wakeFadeSeconds, this.idleAction,
       this.idleEcoMaxFps, this.idleEcoBrightnessCap, this.idleEcoSpeedScale, this.screenBackendPref,
       this.logLevel, this.primaryDeviceKey, this.dcPolicy, this.dcMaxFps, this.dcBrightnessCap, this.dcSpeedScale,
-      this.masterBrightness, this.syncCanvasAspect, this.screen.displayId, this.screen.roi,
+      this.masterBrightness, this.syncCanvasAspect,
+      this.screen.mode, this.screen.displayId, this.screen.windowHandle, this.screen.windowTitle,
+      this.screen.roi?.x, this.screen.roi?.y, this.screen.roi?.w, this.screen.roi?.h,
     ];
     for (const g of this.keyGroups) {
       void [g.id, g.name];
