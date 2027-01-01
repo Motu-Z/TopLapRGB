@@ -172,6 +172,7 @@ internal sealed class FakeRawDevice : ILightingDevice, IRawSlotTestable
     public DeviceCapabilities Capabilities { get; }
     public IFirmwareController? Firmware { get; set; }
     public bool FailWrites { get; set; }
+    public bool FailRawWrites { get; set; }
     public bool SoftwareStreaming { get { lock (_gate) return _streaming; } }
     public bool Faulted { get { lock (_gate) return _faulted; } }
     public int SubmitCalls => Volatile.Read(ref _submitCalls);
@@ -245,7 +246,7 @@ internal sealed class FakeRawDevice : ILightingDevice, IRawSlotTestable
     public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
     {
         Interlocked.Increment(ref _rawWrites);
-        lock (_gate) return _streaming;
+        lock (_gate) return _streaming && !FailRawWrites;
     }
 
     public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
@@ -289,6 +290,7 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     public int HandBackCalls => Volatile.Read(ref _handBackCalls);
     public int RawWrites => Volatile.Read(ref _rawWrites);
     public int ApplyOverrideCalls => Volatile.Read(ref _applyOverrideCalls);
+    public bool FailRawWrites { get; set; }
     public IReadOnlyDictionary<string, int> LastOverrides => _overrides;
     public int RawFrameSize => 512;
     public int RawSlotStride => 4;
@@ -334,7 +336,7 @@ internal sealed class FakeRecoveryLightingDevice : ILightingDevice, IDeviceIdleC
     public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
     {
         Interlocked.Increment(ref _rawWrites);
-        lock (_gate) return _streaming;
+        lock (_gate) return _streaming && !FailRawWrites;
     }
 
     public IReadOnlyDictionary<string, int> GetReferenceKeyMap() =>

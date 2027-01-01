@@ -62,7 +62,8 @@ public sealed record CalibrationExportResult(
     string FileName,
     string Markdown,
     CalibrationDiff Diff,
-    string LayoutPatchJson);
+    string LayoutPatchJson,
+    string CalibrationJson);
 
 public sealed record CalibrationDiff(
     IReadOnlyList<CalibrationDiffAdded> Added,
@@ -146,6 +147,15 @@ public static class KeyCalibrationFileNaming
             return $"TopLapRgb-KeySlots-{board}.md";
         string vp = SanitizeBoardName(vidPid.Replace(':', '_'));
         return $"TopLapRgb-KeySlots-{board}-{vp}.md";
+    }
+
+    public static string BuildSanitizedFileName(string? layoutId, string? vidPid)
+    {
+        string layout = SanitizeBoardName(string.IsNullOrWhiteSpace(layoutId) ? "Unknown" : layoutId);
+        if (string.IsNullOrWhiteSpace(vidPid))
+            return $"TopLapRgb-KeySlots-{layout}.md";
+        string vp = SanitizeBoardName(vidPid.Replace(':', '_'));
+        return $"TopLapRgb-KeySlots-{layout}-{vp}.md";
     }
 }
 
@@ -1100,12 +1110,15 @@ public sealed class KeyCalibrationSession
 
     public CalibrationExportResult ExportReportDetailed(
         CalibrationDeviceContext context,
-        string? note)
+        string? note,
+        bool includeDiagnostics = false)
     {
         CalibrationDiff diff = BuildDiff();
-        string fileName = KeyCalibrationFileNaming.BuildFileName(context.DmiBoard, context.SystemModel, context.VidPid);
 
         KeyCalibrationMode mode;
+        int rawFrameSize;
+        int rawSlotStride;
+        int rawFirstSlotOffset;
         Dictionary<string, int> kvMap;
         CalibrationVerifyEntry[] verifyResults;
         Dictionary<int, int[]> detectedMirrors;
@@ -1120,6 +1133,9 @@ public sealed class KeyCalibrationSession
         lock (_gate)
         {
             mode = _mode;
+            rawFrameSize = _rawFrameSize;
+            rawSlotStride = _rawSlotStride;
+            rawFirstSlotOffset = _rawFirstSlotOffset;
             verifyResults = _verifyResults.ToArray();
             detectedMirrors = _detectedMirrors.OrderBy(p => p.Key)
                 .ToDictionary(p => p.Key, p => p.Value.ToArray());
@@ -1150,6 +1166,9 @@ public sealed class KeyCalibrationSession
             }
         }
 
+        string fileName = includeDiagnostics
+            ? KeyCalibrationFileNaming.BuildFileName(context.DmiBoard, context.SystemModel, context.VidPid)
+            : KeyCalibrationFileNaming.BuildSanitizedFileName(layoutId, context.VidPid);
         var sb = new StringBuilder();
         sb.AppendLine("# TopLapRGB 键位校准 / 未知槽位上报");
         sb.AppendLine();
@@ -1157,9 +1176,16 @@ public sealed class KeyCalibrationSession
         sb.AppendLine($"- 模式：`{mode.ToString().ToLowerInvariant()}`");
         if (!string.IsNullOrWhiteSpace(layoutId))
             sb.AppendLine($"- 布局：`{layoutId}`（{layoutName ?? layoutId}）");
-        sb.AppendLine($"- DMI 主板：`{context.DmiBoard ?? "unknown"}`");
-        sb.AppendLine($"- 系统型号：`{context.SystemModel ?? "unknown"}`");
-        sb.AppendLine($"- BIOS 版本：`{context.BiosVersion ?? "unknown"}`");
+        if (includeDiagnostics)
+        {
+            sb.AppendLine($"- DMI 主板：`{context.DmiBoard ?? "unknown"}`");
+            sb.AppendLine($"- 系统型号：`{context.SystemModel ?? "unknown"}`");
+            sb.AppendLine($"- BIOS 版本：`{context.BiosVersion ?? "unknown"}`");
+        }
+        else
+        {
+            sb.AppendLine("- 诊断信息：已省略（默认不导出主板 / 系统型号 / BIOS）");
+        }
         sb.AppendLine($"- VID:PID：`{context.VidPid ?? "unknown"}`");
         sb.AppendLine($"- usage_page：`{context.UsagePage ?? "unknown"}`");
         sb.AppendLine($"- FW 版本：`{context.FirmwareVersion ?? "unknown"}`");
@@ -1292,8 +1318,8 @@ public sealed class KeyCalibrationSession
             .ToArray();
         var patch = new CalibrationPatch
         {
-            DmiBoard = context.DmiBoard,
-            BiosVersion = context.BiosVersion,
+            DmiBoard = includeDiagnostics ? context.DmiBoard : null,
+            BiosVersion = includeDiagnostics ? context.BiosVersion : null,
             VidPid = context.VidPid,
             LayoutId = layoutId,
             LayoutName = layoutName,
@@ -1303,13 +1329,35 @@ public sealed class KeyCalibrationSession
             UnlitKeys = unlitKeys,
         };
         string patchJson = JsonSerializer.Serialize(patch, CalibrationPatchJsonContext.Default.CalibrationPatch).TrimEnd();
+        var package = new CalibrationPackage
+        {
+            Format = CalibrationPackageFormat.Id,
+            Version = CalibrationPackageFormat.Version,
+            Source = CalibrationPackageFormat.Source,
+            Status = CalibrationPackageFormat.Status,
+            LayoutId = layoutId,
+            FrameSize = rawFrameSize,
+            SlotStride = rawSlotStride,
+            FirstSlotOffset = rawFirstSlotOffset,
+            SlotOverrides = slotOverrides,
+            UnlitKeys = unlitKeys,
+            Diagnostics = includeDiagnostics
+                ? new CalibrationDiagnostics
+                {
+                    DmiBoard = context.DmiBoard,
+                    SystemModel = context.SystemModel,
+                    BiosVersion = context.BiosVersion,
+                }
+                : null,
+        };
+        string calibrationJson = CalibrationPackageCodec.Serialize(package).TrimEnd();
         sb.AppendLine("## JSON Patch");
         sb.AppendLine();
         sb.AppendLine("```json");
         sb.AppendLine(patchJson);
         sb.AppendLine("```");
 
-        return new CalibrationExportResult(fileName, sb.ToString().Replace("\r\n", "\n"), diff, patchJson);
+        return new CalibrationExportResult(fileName, sb.ToString().Replace("\r\n", "\n"), diff, patchJson, calibrationJson);
     }
 
     private void ResetProgressLocked()
@@ -1576,8 +1624,12 @@ public sealed class KeyCalibrationSession
 
 internal sealed class CalibrationPatch
 {
-    [JsonPropertyName("dmi_board")] public string? DmiBoard { get; set; }
-    [JsonPropertyName("bios_version")] public string? BiosVersion { get; set; }
+    [JsonPropertyName("dmi_board")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DmiBoard { get; set; }
+    [JsonPropertyName("bios_version")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BiosVersion { get; set; }
     [JsonPropertyName("vid_pid")] public string? VidPid { get; set; }
     [JsonPropertyName("layout_id")] public string? LayoutId { get; set; }
     [JsonPropertyName("layout_name")] public string? LayoutName { get; set; }

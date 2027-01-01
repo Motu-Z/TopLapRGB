@@ -12,6 +12,8 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
     private const int SrcCopy = 0x00CC0020;
     private const int CaptureBlt = 0x40000000;
     private const int Halftone = 4;
+    private const int DesktopHorzRes = 118;
+    private const int DesktopVertRes = 119;
 
     private readonly object _sync = new();
     private readonly RgbColor[] _grid;
@@ -28,6 +30,9 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
     private long _version;
     private bool _hasCapture;
     private bool _targetLost;
+    private bool _captureFailedLogged;
+    private int _surfaceWidth;
+    private int _surfaceHeight;
     private bool _disposed;
 
     public int Columns { get; }
@@ -67,15 +72,21 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
 
     public static bool Probe(out string? error)
     {
-        error = null;
-        IntPtr screen = GetDC(IntPtr.Zero);
-        if (screen == IntPtr.Zero)
+        if (!TryCreate(out var probe, out error, 1, 1)) return false;
+        try
         {
-            error = "GetDC 失败";
-            return false;
+            lock (probe!._sync)
+            {
+                var display = ScreenTargetResolver.GetVirtualScreenRect();
+                if (probe.StretchRegionLocked(display, display)) return true;
+                error = "StretchBlt 抓屏测试失败";
+                return false;
+            }
         }
-        ReleaseDC(IntPtr.Zero, screen);
-        return true;
+        finally
+        {
+            probe!.Dispose();
+        }
     }
 
     public static bool TryCreate(out GdiScreenSampleSource? source, out string? error, int columns = 9, int rows = 4, Action<string>? log = null, ScreenSettings? target = null)
@@ -133,6 +144,10 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
         _oldBitmap = SelectObject(_memory, _bitmap);
         SetStretchBltMode(_memory, Halftone);
         SetBrushOrgEx(_memory, 0, 0, IntPtr.Zero);
+        _surfaceWidth = GetDeviceCaps(_screen, DesktopHorzRes);
+        _surfaceHeight = GetDeviceCaps(_screen, DesktopVertRes);
+        if (_surfaceWidth <= 0) _surfaceWidth = GetSystemMetrics(0);
+        if (_surfaceHeight <= 0) _surfaceHeight = GetSystemMetrics(1);
         return true;
     }
 
@@ -168,9 +183,10 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
         _lastCaptureTicks = now;
         var display = ScreenTargetResolver.GetVirtualScreenRect();
         var region = ScreenTargetResolver.Resolve(_target, display, out ScreenTargetFailure failure);
-        if (failure == ScreenTargetFailure.None && StretchRegionLocked(region))
+        if (failure == ScreenTargetFailure.None && StretchRegionLocked(region, display))
         {
             _hasCapture = true;
+            _captureFailedLogged = false;
             ClearTargetLost();
             SampleGridLocked();
             if (!_hasFirstFrame)
@@ -185,14 +201,29 @@ public sealed class GdiScreenSampleSource : IScreenSampleSource, IScreenTargetCo
             HandleTargetLost(failure);
             FillBlackLocked();
         }
+        else if (!_captureFailedLogged)
+        {
+            _captureFailedLogged = true;
+            Report("GDI 抓屏失败（StretchBlt 返回失败）");
+        }
     }
 
-    private bool StretchRegionLocked(ScreenRect region)
+    private bool StretchRegionLocked(ScreenRect region, ScreenRect display)
     {
         if (_pixels == IntPtr.Zero || _screen == IntPtr.Zero || _memory == IntPtr.Zero) return false;
-        if (region.IsEmpty) return false;
-        return StretchBlt(_memory, 0, 0, ThumbnailWidth, ThumbnailHeight, _screen,
-            region.X, region.Y, region.Width, region.Height, SrcCopy | CaptureBlt);
+        if (region.IsEmpty || display.IsEmpty) return false;
+        // 屏幕 DC 表面按物理像素，虚拟屏指标可能受 DPI 虚拟化影响，按比例映射后再裁剪。
+        int surfaceW = _surfaceWidth > 0 ? _surfaceWidth : display.Width;
+        int surfaceH = _surfaceHeight > 0 ? _surfaceHeight : display.Height;
+        int x = (int)Math.Round((region.X - display.X) * (double)surfaceW / display.Width);
+        int y = (int)Math.Round((region.Y - display.Y) * (double)surfaceH / display.Height);
+        int w = Math.Max(1, (int)Math.Round(region.Width * (double)surfaceW / display.Width));
+        int h = Math.Max(1, (int)Math.Round(region.Height * (double)surfaceH / display.Height));
+        x = Math.Clamp(x, 0, Math.Max(0, surfaceW - 1));
+        y = Math.Clamp(y, 0, Math.Max(0, surfaceH - 1));
+        w = Math.Clamp(w, 1, surfaceW - x);
+        h = Math.Clamp(h, 1, surfaceH - y);
+        return StretchBlt(_memory, 0, 0, ThumbnailWidth, ThumbnailHeight, _screen, x, y, w, h, SrcCopy | CaptureBlt);
     }
 
     private void HandleTargetLost(ScreenTargetFailure failure)

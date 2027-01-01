@@ -66,6 +66,114 @@
   });
   const fx = $derived(store.effectOf(layer?.fxId));
   const schema = $derived(filterSchemaForCap(fx, caps?.primary));
+  const isSystemStatus = $derived(layer?.fxId === 'system-status');
+  const SYS_ROWS = ['row1', 'row2', 'row3', 'row4'] as const;
+  const SYS_COLOR_DEFS: { key: string; label: string }[] = [
+    { key: 'colorNormal', label: '常规' },
+    { key: 'colorWarn', label: '警告' },
+    { key: 'colorCritical', label: '高危' },
+    { key: 'colorAc', label: '插电' },
+  ];
+  type SysAdvRow =
+    | { kind: 'slider'; key: string; min: number; max: number; step: number }
+    | { kind: 'bool'; key: string };
+  const SYS_ADV_ROWS: SysAdvRow[] = [
+    { kind: 'slider', key: 'min', min: 0, max: 1000, step: 1 },
+    { kind: 'slider', key: 'max', min: 0, max: 1000, step: 1 },
+    { kind: 'slider', key: 'warnAt', min: 0, max: 100, step: 1 },
+    { kind: 'slider', key: 'criticalAt', min: 0, max: 100, step: 1 },
+    { kind: 'bool', key: 'smooth' },
+    { kind: 'bool', key: 'reverse' },
+    { kind: 'bool', key: 'chargeBreath' },
+    { kind: 'slider', key: 'dim', min: 0, max: 1, step: 0.01 },
+    { kind: 'slider', key: 'fadeMs', min: 0, max: 1000, step: 10 },
+    { kind: 'slider', key: 'pollMs', min: 250, max: 5000, step: 50 },
+  ];
+  function sysDef(key: string): ParamDef | null {
+    return schema.find((d) => d.key === key) ?? null;
+  }
+  function sysParam(key: string): string {
+    const raw = layer?.params?.[key];
+    if (raw === undefined || raw === null) return String(sysDef(key)?.default ?? '');
+    return String(raw);
+  }
+  function sysLabel(key: string): string {
+    return store.tt(sysDef(key)?.label ?? key, 'system-status', key);
+  }
+  function sysNum(key: string): number {
+    const n = parseFloat(sysParam(key));
+    return Number.isFinite(n) ? n : 0;
+  }
+  function setSysParams(patch: Record<string, string>): void {
+    if (!layer || !store.canEditActive) return;
+    for (const [k, v] of Object.entries(patch)) layer.params[k] = v;
+  }
+  const sysMode = $derived(sysParam('mode') === 'dashboard' || sysParam('mode') === 'metric-dashboard' ? 'dashboard' : 'bar');
+  const sysPositionValue = $derived.by(() => {
+    const pos = sysParam('position');
+    const gid = sysParam('group');
+    if (pos === 'group' && gid) return `group:${gid}`;
+    return ['digits', 'top', 'home', 'bottom'].includes(pos) ? pos : 'digits';
+  });
+  const sysHasBattery = $derived.by(() => {
+    if (sysMode === 'bar') {
+      const id = sysParam('metric');
+      return id === 'battery' || id.startsWith('system.battery');
+    }
+    return SYS_ROWS.some((k) => {
+      const id = sysParam(k);
+      return id === 'battery' || id.startsWith('system.battery');
+    });
+  });
+  const sysRangeUnit = $derived.by(() => {
+    const ids = sysMode === 'bar' ? [sysParam('metric')] : SYS_ROWS.map((k) => sysParam(k));
+    for (const id of ids) {
+      const m = store.metrics.find((x) => x.id === id);
+      if (m?.unit) return m.unit;
+    }
+    return '';
+  });
+  function groupedMetricOptions(extra: string[] = [], emptyOption = false): { value: string; label: string; group?: string }[] {
+    const out: { value: string; label: string; group?: string }[] = [];
+    if (emptyOption) out.push({ value: '', label: store.t('sysStatusRowEmpty') });
+    const ids = new Set<string>();
+    for (const m of store.metrics) {
+      ids.add(m.id);
+      out.push({ value: m.id, label: store.tt(m.label, 'system-status', 'metric'), group: m.group ? store.tt(m.group, 'system-status', 'group') : undefined });
+    }
+    for (const id of extra) {
+      if (id && !ids.has(id)) {
+        ids.add(id);
+        out.push({ value: id, label: id });
+      }
+    }
+    return out;
+  }
+  function positionOptions(cur: string): { value: string; label: string; group?: string }[] {
+    const out: { value: string; label: string; group?: string }[] = [
+      { value: 'digits', label: '1–0' },
+      { value: 'top', label: 'Q–P' },
+      { value: 'home', label: 'A–;' },
+      { value: 'bottom', label: 'Z–/' },
+    ];
+    for (const g of store.resolvedKeyGroups.filter((x) => !x.builtIn)) {
+      out.push({ value: `group:${g.id}`, label: g.name, group: store.t('kgTitle') });
+    }
+    if (cur.startsWith('group:') && !out.some((o) => o.value === cur)) {
+      out.push({ value: cur, label: cur.slice(6), group: store.t('kgTitle') });
+    }
+    return out;
+  }
+  function setSysPosition(value: string): void {
+    if (value.startsWith('group:')) setSysParams({ position: 'group', group: value.slice(6) });
+    else setSysParams({ position: value, group: '' });
+  }
+  function sysSliderText(key: string, v: number): string {
+    if (key === 'min' || key === 'max') return `${fmtNum(v, 1)}${sysRangeUnit}`;
+    if (key === 'warnAt' || key === 'criticalAt' || key === 'dim') return `${Math.round(key === 'dim' ? v * 100 : v)}%`;
+    if (key === 'fadeMs' || key === 'pollMs') return `${Math.round(v)}ms`;
+    return String(v);
+  }
   function allowedByCaps(p: ParamDef): boolean {
     if (!activeFxSupport) return true;
     if ((p.kind === 'color' || p.kind === 'palette') && activeFxSupport.color === 'none') return false;
@@ -367,7 +475,7 @@
         <div class="insp-head">
           <div>
             <h3 class="insp-title">{isNative ? store.nativeEffectLabel(layer.fxId) : fx ? (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name) : layer.fxId}</h3>
-            {#if !isNative}<p class="insp-sub">{roleText}{styleText ? ` · ${styleText}` : ''}</p>{/if}
+            {#if !isNative}<p class="insp-sub">{isSystemStatus ? store.t('sysStatusLive') : `${roleText}${styleText ? ` · ${styleText}` : ''}`}</p>{/if}
           </div>
           {#if !isNative}
             <button type="button" class="btn-text" onclick={() => store.resetLayer(layer)}>
@@ -408,6 +516,98 @@
               </div>
             </section>
           {/if}
+        {:else if isSystemStatus}
+          <section class="insp-sec span-full">
+            {#if sysDef('mode')}
+              <ParamRow def={sysDef('mode')!} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+            {/if}
+            {#if sysMode === 'bar'}
+              <div class="insp-row stack">
+                <span class="insp-label">{sysLabel('metric')}</span>
+                <CustomSelect
+                  compact
+                  value={sysParam('metric')}
+                  disabled={!store.canEditActive}
+                  ariaLabel={sysLabel('metric')}
+                  options={groupedMetricOptions([sysParam('metric')])}
+                  onchange={(v) => setParam('metric', v)}
+                />
+              </div>
+              <div class="insp-row stack">
+                <span class="insp-label">{sysLabel('position')}</span>
+                <CustomSelect
+                  compact
+                  value={sysPositionValue}
+                  disabled={!store.canEditActive}
+                  ariaLabel={sysLabel('position')}
+                  options={positionOptions(sysPositionValue)}
+                  onchange={setSysPosition}
+                />
+              </div>
+            {:else}
+              {#each SYS_ROWS as rowKey (rowKey)}
+                <div class="insp-row stack">
+                  <span class="insp-label">{sysLabel(rowKey)}</span>
+                  <CustomSelect
+                    compact
+                    value={sysParam(rowKey)}
+                    disabled={!store.canEditActive}
+                    ariaLabel={sysLabel(rowKey)}
+                    options={groupedMetricOptions([sysParam(rowKey)], true)}
+                    onchange={(v) => setParam(rowKey, v)}
+                  />
+                </div>
+              {/each}
+            {/if}
+            {#if sysDef('style')}
+              <ParamRow def={sysDef('style')!} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+            {/if}
+            <h4 class="has-top">{store.t('secColor')}</h4>
+            {#each SYS_COLOR_DEFS.filter((c) => c.key !== 'colorAc' || sysHasBattery) as c (c.key)}
+              <div class="insp-row">
+                <span class="insp-label">{sysLabel(c.key)}</span>
+                <div class="insp-control">
+                  <ColorField value={sysParam(c.key)} label={sysLabel(c.key)} onchange={(hex) => setParam(c.key, hex)} />
+                </div>
+              </div>
+            {/each}
+
+            <details class="insp-fold sys-adv">
+              <summary>
+                <span>{store.t('sysStatusAdvanced')}</span>
+                <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></svg>
+              </summary>
+              <div class="insp-fold-body">
+                {#each SYS_ADV_ROWS as row (row.key)}
+                  {#if row.kind === 'bool'}
+                    {@const def = sysDef(row.key)}
+                    {#if def}
+                      <ParamRow def={def} {layer} {fx} support={activeFxSupport} editable={store.canEditActive} onchange={setParam} />
+                    {/if}
+                  {:else}
+                    <div class="insp-row">
+                      <span class="insp-label">{sysLabel(row.key)}</span>
+                      <div class="slider-wrap">
+                        <input
+                          type="range"
+                          class="md-slider"
+                          min={row.min}
+                          max={row.max}
+                          step={row.step}
+                          value={sysNum(row.key)}
+                          disabled={!store.canEditActive}
+                          style={pctFill(sysNum(row.key), row.min, row.max)}
+                          aria-label={sysLabel(row.key)}
+                          oninput={(e) => setParam(row.key, (e.currentTarget as HTMLInputElement).value)}
+                        />
+                        <span class="slider-val">{sysSliderText(row.key, sysNum(row.key))}</span>
+                      </div>
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            </details>
+          </section>
         {:else}
         <div class="insp-param-pair">
           {#if motionDefs.length}

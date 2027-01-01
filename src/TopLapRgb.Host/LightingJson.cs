@@ -26,6 +26,7 @@ internal sealed class DeviceIdleBehaviorConverter : JsonConverter<DeviceIdleBeha
 internal sealed class CamelCaseHotkeyActionConverter() : JsonStringEnumConverter<HotkeyAction>(JsonNamingPolicy.CamelCase);
 
 internal sealed record VersionPayload(string Version);
+internal sealed record SystemStatusPayload(bool PeekActive);
 internal sealed record LogDirectoryPayload(bool Ok, string Directory);
 internal sealed record StartupPayload(bool Supported, bool Enabled);
 internal sealed record StartupRequest(bool Enabled);
@@ -79,9 +80,11 @@ internal sealed record DeviceStateEventPayload(string Type, string DeviceKey, bo
 internal sealed record NativeColorEventPayload(string Type, string DeviceKey, string Color, string? Effect);
 internal sealed record CalibrationStartRequest(string Mode, string? DeviceKey = null);
 internal sealed record CalibrationStepRequest(string Action, string? Mode = null, string? Label = null, int? Index = null, string? DeviceKey = null);
-internal sealed record CalibrationExportRequest(string? Note = null, string? DeviceKey = null);
+internal sealed record CalibrationExportRequest(string? Note = null, string? DeviceKey = null, bool IncludeDiagnostics = false);
 internal sealed record CalibrationStopRequest(string? DeviceKey = null);
-internal sealed record CalibrationExportResponse(string FileName, string Markdown, CalibrationDiff Diff, string LayoutPatch);
+internal sealed record CalibrationImportRequest(string? CalibrationJson = null, string? DeviceKey = null);
+internal sealed record CalibrationExportResponse(string FileName, string Markdown, CalibrationDiff Diff, string LayoutPatch, string CalibrationJson);
+internal sealed record CalibrationImportResponse(int ImportedCount, int TotalCount, CalibrationEventPayload Event);
 internal sealed record CalibrationLayoutSummaryPayload(string Id, string Name);
 internal sealed record CalibrationLayoutRequest(string? LayoutId = null, string? LayoutJson = null, string? DeviceKey = null);
 internal sealed record CalibrationLayoutResponse(LayoutPayload Layout, CalibrationEventPayload Event);
@@ -150,6 +153,11 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(List<KeyGroup>))]
 [JsonSerializable(typeof(SystemRule))]
 [JsonSerializable(typeof(List<SystemRule>))]
+[JsonSerializable(typeof(MetricDescriptor))]
+[JsonSerializable(typeof(MetricDescriptor[]))]
+[JsonSerializable(typeof(SignalEventDescriptor))]
+[JsonSerializable(typeof(SignalEventDescriptor[]))]
+[JsonSerializable(typeof(SystemStatusPayload))]
 [JsonSerializable(typeof(DeviceCapabilities))]
 [JsonSerializable(typeof(EffectParamSupport))]
 [JsonSerializable(typeof(Dictionary<string, EffectParamSupport>))]
@@ -201,7 +209,9 @@ internal sealed record CalibrationEventPayload(
 [JsonSerializable(typeof(CalibrationStepRequest))]
 [JsonSerializable(typeof(CalibrationExportRequest))]
 [JsonSerializable(typeof(CalibrationStopRequest))]
+[JsonSerializable(typeof(CalibrationImportRequest))]
 [JsonSerializable(typeof(CalibrationExportResponse))]
+[JsonSerializable(typeof(CalibrationImportResponse))]
 [JsonSerializable(typeof(CalibrationLayoutSummaryPayload))]
 [JsonSerializable(typeof(List<CalibrationLayoutSummaryPayload>))]
 [JsonSerializable(typeof(CalibrationLayoutRequest))]

@@ -20,7 +20,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
         _keyboard = keyboard;
         Key = key;
         _overrideStore = overrideStore ?? KeyOverrideStore.Default;
-        _keyOverrides = _overrideStore.Load(key);
+        _keyOverrides = TongfangKeyMap.SanitizeOverrides(_overrideStore.Load(key));
         _pipeline = new TongfangOutputPipeline(layout, capability, keyboard, keyOverrides: _keyOverrides);
         _profile = TongfangKeyMap.ForLayout(layout, _keyOverrides);
         Capabilities = new DeviceCapabilities(
@@ -112,7 +112,7 @@ public sealed class TongfangLightingDevice : ILightingDevice, IRawSlotTestable, 
 
     public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
     {
-        _keyOverrides = new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+        _keyOverrides = TongfangKeyMap.SanitizeOverrides(overrides);
         _profile = TongfangKeyMap.ForLayout(_layout, _keyOverrides);
         _pipeline.ReloadKeyOverrides(_keyOverrides);
     }

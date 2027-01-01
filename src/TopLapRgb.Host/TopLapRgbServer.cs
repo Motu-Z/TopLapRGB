@@ -53,6 +53,7 @@ public sealed class TopLapRgbServerOptions : TopLapRgbConsoleOptions
     public Func<string?, IReadOnlyList<RuntimeDeviceOptions>>? DeviceDiscoverer { get; init; }
     public Func<string, bool>? InterfacePathFilter { get; init; }
     public Func<LightingStateDocument, CancellationToken, Task>? StatePersistAsync { get; init; }
+    public KeyOverrideStore? KeyOverrideStore { get; init; }
 }
 
 /// <summary>未适配的外接 HID 键盘信息（VID/PID 为原始 USB 标识）。</summary>
@@ -164,6 +165,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
             DeviceDiscoverer = options.DeviceDiscoverer,
             InterfacePathFilter = options.InterfacePathFilter,
             StatePersistAsync = options.StatePersistAsync,
+            KeyOverrideStore = options.KeyOverrideStore,
         });
     }
 
@@ -334,6 +336,7 @@ public sealed partial class TopLapRgbServer : IAsyncDisposable
 
     public void ApplyState(LightingState state) => _runtime.ApplyState(state);
     public void SuspendOutput() => _runtime.SuspendOutput();
+    public void MarkPowerExit() => _runtime.MarkPowerExit();
     public bool ResumeOutput() => _runtime.ResumeOutput();
     public void DetachHardware() => _runtime.DetachHardware();
     public void AttachHardware(ILightingDevice? device) => _runtime.AttachHardware(device);

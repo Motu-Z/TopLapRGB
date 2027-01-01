@@ -288,32 +288,35 @@
 .set-input:focus { outline: none; border-color: var(--accent); }
 .set-input.port-input { width: 100px; text-align: center; font-variant-numeric: tabular-nums; }
 .set-control.shortcut-row { width: 100%; margin-left: 0; flex-wrap: nowrap; justify-content: space-between; }
-.sys-rule {
+.rule-head-actions { display: flex; align-items: center; gap: 8px; }
+.rule-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
   margin-top: 10px;
-  padding: 4px 14px 2px;
+  padding: 8px 12px;
   border-radius: var(--radius-card-sm);
   background: var(--surface-subtle);
 }
-.sys-rule-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 0 2px;
-}
-.sys-rule-title { font-size: var(--text-subtitle); font-weight: 600; color: var(--ink); }
-.sys-rule-del { margin-left: auto; }
-.sys-rule .set-row { border-top: 0; padding: 8px 0; }
-.sys-rule .set-control > .csel { width: 132px; }
-.sys-rule .set-control > .palette-row { width: 280px; }
-.sys-rule .set-input.sys-num {
-  width: 78px;
-  height: 32px;
-  padding: 0 8px;
+.rule-word { font-size: var(--text-meta); color: var(--muted); }
+.rule-cell { width: 96px; flex: none; }
+.rule-cell.wide { width: 132px; }
+.rule-cell.narrow { width: 78px; }
+.rule-cell.action { width: 148px; }
+.rule-cell .csel { width: 100%; }
+.rule-num { display: inline-flex; align-items: center; gap: 4px; }
+.rule-num .set-input.sys-num {
+  width: 56px;
+  height: 34px;
+  padding: 0 6px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-.sys-rule .sys-control { gap: 8px; }
-.sys-rule .sys-unit { font-size: var(--text-meta); color: var(--muted); }
+.rule-num .sys-unit { font-size: var(--text-meta); color: var(--muted); }
+.rule-arrow { color: var(--subtle); font-size: var(--text-meta); }
+.rule-offline { font-size: var(--text-meta); color: var(--subtle); }
+.rule-del { margin-left: auto; }
 .shortcut-row .shortcut-action { width: 240px; max-width: 100%; flex: 0 1 240px; }
 .shortcut-row .key-cap-btn { margin-left: auto; min-width: 140px; }
 .set-warn {

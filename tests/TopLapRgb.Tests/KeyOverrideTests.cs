@@ -1,4 +1,5 @@
 using TopLapRgb.Core;
+using TopLapRgb.Drivers.Langtu;
 using TopLapRgb.Drivers.Tongfang;
 using Xunit;
 
@@ -61,5 +62,33 @@ public class KeyOverrideTests
         encoder.EncodePerKey(pixels, frame);
         Assert.True(frame[509] > 0);
         Assert.Equal(0, frame[21]);
+    }
+
+    [Fact]
+    public void DriverOverrideSanitizers_RejectMisalignedAndOutOfRangeOffsets()
+    {
+        var tongfang = TongfangKeyMap.SanitizeOverrides(new Dictionary<string, int>
+        {
+            ["Esc"] = 22,
+            ["A"] = 513,
+            ["B"] = -1,
+            ["C"] = 61,
+        });
+        Assert.Single(tongfang);
+        Assert.Equal(61, tongfang["C"]);
+
+        var langtu = LangtuKeyMap.SanitizeOverrides(new Dictionary<string, int>
+        {
+            ["Esc"] = 1,
+            ["A"] = 312,
+            ["B"] = -3,
+            ["C"] = 6,
+        });
+        Assert.Single(langtu);
+        Assert.Equal(6, langtu["C"]);
+
+        var layout = TestLayouts.Generic();
+        Assert.Equal(57, TongfangKeyMap.BuildKeyMap(layout, new Dictionary<string, int> { ["A"] = 22 })["A"]);
+        Assert.Equal(45, LangtuKeyMap.BuildKeyMap(layout, new Dictionary<string, int> { ["Esc"] = 1 })["Esc"]);
     }
 }

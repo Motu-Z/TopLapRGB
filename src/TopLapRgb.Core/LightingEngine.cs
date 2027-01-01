@@ -35,6 +35,7 @@ public sealed class LightingEngine
     private readonly IAudioSpectrumSource? _audio;
     private readonly IScreenSampleSource? _screen;
     private readonly ITelemetryProvider? _telemetry;
+    private readonly ISignalReader? _signals;
     private List<CompiledLayer> _layers = new();
     private KeyGroupSet _keyGroups = KeyGroupSet.Empty;
 
@@ -70,9 +71,10 @@ public sealed class LightingEngine
 
     private double _lastTime;
     private double _worldTime;
+    private double _animTime;
     private double _lastActivity;
 
-    public LightingEngine(KeyboardLayout layout, IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null)
+    public LightingEngine(KeyboardLayout layout, IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null, ISignalReader? signals = null)
     {
         _layout = layout;
         _leds = layout.Leds;
@@ -86,6 +88,7 @@ public sealed class LightingEngine
         _audio = audio;
         _screen = screen;
         _telemetry = telemetry;
+        _signals = signals;
     }
 
     public KeyboardLayout Layout => _layout;
@@ -139,8 +142,11 @@ public sealed class LightingEngine
     private void BumpLayoutKey() => _layoutKey = unchecked(_layoutKey + 1);
     public KeyGroupSet KeyGroups => _keyGroups;
     public double WorldTime => _worldTime;
+    /// <summary>平滑动画时钟（限幅累计），与效果收到的 ctx.Time 同轴。</summary>
+    public double AnimTime => _animTime;
     public bool AudioConsumersActive { get; private set; }
     public bool ScreenConsumersActive { get; private set; }
+    public bool SignalConsumersActive { get; private set; }
     /// <summary>实时联动灯效（音频律动 / 屏幕同步）生效时不受省电压低帧率、亮度与速度。</summary>
     public bool RealtimeConsumersActive { get; private set; }
 
@@ -227,14 +233,17 @@ public sealed class LightingEngine
         _layers = next;
         bool audioConsumers = false;
         bool screenConsumers = false;
+        bool signalConsumers = false;
         foreach (var layer in next)
         {
             if (!layer.Visible || layer.Opacity <= 0f) continue;
             if (layer.Effect.RequiresAudio) audioConsumers = true;
             if (layer.Effect.RequiresScreen) screenConsumers = true;
+            if (layer.Effect.RequiresSignals) signalConsumers = true;
         }
         AudioConsumersActive = audioConsumers;
         ScreenConsumersActive = screenConsumers;
+        SignalConsumersActive = signalConsumers;
         RealtimeConsumersActive = audioConsumers || screenConsumers;
     }
 
@@ -345,7 +354,7 @@ public sealed class LightingEngine
     {
         MarkUserActivity(time);
         if ((uint)ledIndex >= (uint)_count) return;
-        double w = WorldTimeAt(time);
+        double w = AnimTimeAt(time);
         var point = _renderLeds[ledIndex];
         foreach (var layer in _layers)
             if (layer.Visible)
@@ -356,7 +365,7 @@ public sealed class LightingEngine
     {
         MarkUserActivity(time);
         if ((uint)ledIndex >= (uint)_count) return;
-        double w = WorldTimeAt(time);
+        double w = AnimTimeAt(time);
         foreach (var layer in _layers)
             if (layer.Visible)
                 layer.Effect.Release(ledIndex, w);
@@ -393,6 +402,10 @@ public sealed class LightingEngine
         if (!double.IsFinite(time)) time = _lastTime;
         double dt = time - _lastTime;
         if (!(dt > 0) || double.IsInfinity(dt)) dt = 0;
+        double realDt = dt;
+        // 恢复帧（唤醒 / 原生模式切回 / 长时间无渲染）的累计间隔不许一次性灌给积分型动画，动画时钟限幅到少量帧区间；收敛型效果用 Elapsed 取真实间隔。
+        double maxStep = 2.5 / EffectiveFpsAt(time);
+        if (dt > maxStep) dt = maxStep;
         _lastTime = time;
 
         bool ecoIdle = !forceOutput && IsEcoIdleAt(time);
@@ -425,9 +438,10 @@ public sealed class LightingEngine
         }
 
         float scale = SpeedScaleAt(time);
-        _worldTime += dt * scale;
+        _worldTime += realDt * scale;
+        _animTime += dt * scale;
         float scaledDt = (float)(dt * scale);
-        var ctx = new EffectContext(_worldTime, scaledDt, _renderLeds, _audio, _screen, _telemetry, _renderAspect);
+        var ctx = new EffectContext(_animTime, scaledDt, _renderLeds, _audio, _screen, _telemetry, _renderAspect, _signals, (float)(realDt * scale));
         bool dcOff = _powerEnv == PowerEnv.DC && _dcPolicy == DcPolicy.Off;
 
         _accum.AsSpan().Clear();
@@ -477,7 +491,8 @@ public sealed class LightingEngine
         }
     }
 
-    private double WorldTimeAt(double time) => _worldTime + Math.Max(0, time - _lastTime) * SpeedScaleAt(time);
+    /// <summary>预测 time 时刻的动画时钟，与 Render 传给效果的 ctx.Time 同轴，供 Trigger/Release 记录交互时间戳。</summary>
+    private double AnimTimeAt(double time) => _animTime + Math.Max(0, time - _lastTime) * SpeedScaleAt(time);
 
     private static void FillBlack(Span<RgbColor> output, Span<LinearRgba> linearOut, bool wantSrgb, bool wantLinear)
     {

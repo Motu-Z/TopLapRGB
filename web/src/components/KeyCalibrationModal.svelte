@@ -4,6 +4,7 @@
   import {
     exportCalibration,
     fetchCalibrationLayouts,
+    importCalibration,
     selectCalibrationLayout,
     startCalibration,
     stepCalibration,
@@ -35,6 +36,7 @@
   let layout = $state<Layout | null>(null);
   let layoutList = $state<CalibrationLayoutSummary[]>([]);
   let layoutImportInput = $state<HTMLInputElement>();
+  let calibrationImportInput = $state<HTMLInputElement>();
   let calDeviceKey = $state('');
 
   const cal = $derived(store.calibration);
@@ -225,6 +227,26 @@
     }
   }
 
+  async function importCalibrationFile(e: Event): Promise<void> {
+    const inp = e.currentTarget as HTMLInputElement;
+    const file = inp.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    inp.value = '';
+    if (busy) return;
+    busy = true;
+    errorMsg = '';
+    try {
+      const res = await importCalibration(text, calDeviceKey || undefined);
+      store.applyCalibrationEvent(res.event);
+      store.toast(store.t('calImportDone').replace('{count}', String(res.importedCount)));
+    } catch (err) {
+      errorMsg = err instanceof Error ? err.message : store.t('calErrorImport');
+    } finally {
+      busy = false;
+    }
+  }
+
   async function verifyById(keyId: string): Promise<void> {
     if (busy) return;
     errorMsg = '';
@@ -396,8 +418,8 @@
       const res = await ensureExport();
       if (!res) return;
       const name = res.fileName.replace(/\.md$/i, '.json');
-      downloadFile(res.layoutPatch, 'application/json;charset=utf-8', name);
-      store.toast(store.t('calPatchDownloaded'));
+      downloadFile(res.calibrationJson, 'application/json;charset=utf-8', name);
+      store.toast(store.t('calJsonDownloaded'));
     } finally {
       busy = false;
     }
@@ -534,6 +556,14 @@
           onclick={() => layoutImportInput?.click()}
         >{store.t('calLayoutImport')}</button>
         <input type="file" bind:this={layoutImportInput} accept="application/json,.json" hidden onchange={importLayoutFile} />
+        <button
+          type="button"
+          class="set-btn"
+          disabled={busy || !calDeviceKey}
+          onmousedown={preventFocus}
+          onclick={() => calibrationImportInput?.click()}
+        >{store.t('calImportJson')}</button>
+        <input type="file" bind:this={calibrationImportInput} accept="application/json,.json" hidden onchange={importCalibrationFile} />
       </div>
 
       {#if errorMsg}
@@ -918,7 +948,7 @@
           </div>
           <div class="cal-actions">
             <button type="button" class="set-btn" disabled={busy} onmousedown={preventFocus} onclick={() => void handleDownloadPatch()}>
-              {store.t('calExportPatch')}
+              {store.t('calExportJson')}
             </button>
             <button type="button" class="set-btn" disabled={busy} onmousedown={preventFocus} onclick={() => void handleCopyMarkdown()}>
               {copied ? store.t('calCopied') : store.t('calCopyMd')}

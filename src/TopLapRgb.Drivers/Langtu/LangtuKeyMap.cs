@@ -68,11 +68,12 @@ public static class LangtuKeyMap
     /// <summary>按布局 LED 顺序返回各自对应的 key_index；本机覆盖优先，未映射为 -1。</summary>
     public static int[] ForLayout(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
+        var clean = SanitizeOverrides(keyOverrides);
         var map = new int[layout.Leds.Length];
         for (int i = 0; i < map.Length; i++)
         {
             string id = layout.Leds[i].Id;
-            if (TryGetOverrideKeyIndex(keyOverrides, id, out int overridden))
+            if (TryGetOverrideKeyIndex(clean, id, out int overridden))
             {
                 map[i] = overridden;
                 continue;
@@ -85,10 +86,11 @@ public static class LangtuKeyMap
     /// <summary>按布局生成参考键表（含本机覆盖），值为字节偏移。</summary>
     public static IReadOnlyDictionary<string, int> BuildKeyMap(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
     {
+        var clean = SanitizeOverrides(keyOverrides);
         var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var led in layout.Leds)
         {
-            if (TryGetOverrideKeyIndex(keyOverrides, led.Id, out int overridden))
+            if (TryGetOverrideKeyIndex(clean, led.Id, out int overridden))
                 map[led.Id] = overridden * SlotStride;
             else if (TryGetSlotOffset(led.Id, out int offset))
                 map[led.Id] = offset;
@@ -96,14 +98,27 @@ public static class LangtuKeyMap
         return map;
     }
 
+    public static Dictionary<string, int> SanitizeOverrides(IReadOnlyDictionary<string, int>? keyOverrides)
+    {
+        var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (keyOverrides == null) return clean;
+        int frameSize = LangtuProtocol.KeySlotCount * SlotStride;
+        foreach (var (rawId, offset) in keyOverrides)
+        {
+            string id = rawId?.Trim() ?? string.Empty;
+            if (id.Length == 0) continue;
+            if (!KeySlotValidation.IsValidSlotOffset(offset, frameSize, SlotStride, 0)) continue;
+            clean[id] = offset;
+        }
+        return clean;
+    }
+
     private static bool TryGetOverrideKeyIndex(IReadOnlyDictionary<string, int>? keyOverrides, string keyId, out int keyIndex)
     {
         keyIndex = -1;
         if (keyOverrides == null || !keyOverrides.TryGetValue(keyId, out int offset)) return false;
-        if (offset < 0 || offset % SlotStride != 0) return false;
-        int index = offset / SlotStride;
-        if (index >= LangtuProtocol.KeySlotCount) return false;
-        keyIndex = index;
+        if (!KeySlotValidation.IsValidSlotOffset(offset, LangtuProtocol.KeySlotCount * SlotStride, SlotStride, 0)) return false;
+        keyIndex = offset / SlotStride;
         return true;
     }
 }

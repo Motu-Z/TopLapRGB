@@ -16,6 +16,8 @@ internal sealed class TrayApplicationContext : IDisposable
     private const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 
     private const uint WmDestroy = 0x0002;
+    private const uint WmQueryEndSession = 0x0011;
+    private const uint WmEndSession = 0x0016;
     private const uint WmTimer = 0x0113;
     private const uint WmSettingChange = 0x001A;
     private const uint WmDisplayChange = 0x007E;
@@ -63,6 +65,9 @@ internal sealed class TrayApplicationContext : IDisposable
     private bool _disposed;
     private WindowPlacementState? _lastRecordedPlacement;
 
+    /// <summary>系统关机/注销会话结束前回调（WM_QUERYENDSESSION 阶段触发，窗口有限时间内应完成熄灯）。</summary>
+    public Action? SessionEndingRequested { get; set; }
+
     public TrayApplicationContext(
         TopLapRgbServer server,
         string consoleUrl,
@@ -75,7 +80,6 @@ internal sealed class TrayApplicationContext : IDisposable
         _deviceMessage = deviceMessage;
         _leaseWarning = leaseWarning ?? "";
         _shutdownAsync = shutdownAsync;
-
         _wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         _hInstance = GetModuleHandleW(null);
         _className = "TopLapRgbTray_" + Environment.ProcessId + "_" + Interlocked.Increment(ref _classSequence);
@@ -204,6 +208,18 @@ internal sealed class TrayApplicationContext : IDisposable
         else if (msg == WmActivate)
         {
             RunUi(OpenConsole);
+            return IntPtr.Zero;
+        }
+        else if (msg == WmQueryEndSession)
+        {
+            try { SessionEndingRequested?.Invoke(); }
+            catch (Exception ex) { Log("会话结束熄灯异常：" + ex.Message); }
+            return new IntPtr(1);
+        }
+        else if (msg == WmEndSession)
+        {
+            try { SessionEndingRequested?.Invoke(); }
+            catch (Exception ex) { Log("会话结束熄灯异常：" + ex.Message); }
             return IntPtr.Zero;
         }
         else if (msg == WmExitTray)

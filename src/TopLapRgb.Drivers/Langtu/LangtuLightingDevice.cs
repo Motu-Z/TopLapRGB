@@ -31,7 +31,7 @@ public sealed class LangtuLightingDevice : ILightingDevice, IRawSlotTestable
         Key = key;
         _channel = channel;
         _layout = layout;
-        _keyOverrides = (overrideStore ?? KeyOverrideStore.Default).Load(key);
+        _keyOverrides = LangtuKeyMap.SanitizeOverrides((overrideStore ?? KeyOverrideStore.Default).Load(key));
         _ledToKeyIndex = LangtuKeyMap.ForLayout(layout, _keyOverrides);
         _report = new byte[Math.Max(outputReportLength, LangtuProtocol.ReportSize)];
         Capabilities = new DeviceCapabilities(
@@ -168,7 +168,7 @@ public sealed class LangtuLightingDevice : ILightingDevice, IRawSlotTestable
     {
         lock (_gate)
         {
-            _keyOverrides = new Dictionary<string, int>(overrides, StringComparer.OrdinalIgnoreCase);
+            _keyOverrides = LangtuKeyMap.SanitizeOverrides(overrides);
             var map = LangtuKeyMap.ForLayout(_layout, _keyOverrides);
             Array.Copy(map, _ledToKeyIndex, _ledToKeyIndex.Length);
         }

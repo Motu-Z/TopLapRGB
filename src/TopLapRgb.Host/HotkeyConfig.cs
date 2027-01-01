@@ -33,20 +33,33 @@ public sealed class GlobalHotkeyBinding
 public sealed class HotkeyConfig
 {
     public const int DefaultBrightnessStepPercent = 25;
-    public const int DefaultSystemPeekSeconds = 5;
+    public const int DefaultSystemPeekSeconds = 3;
+    public const double DefaultSystemPeekDim = 0.15;
 
     public bool Enabled { get; set; } = true;
     public int BrightnessStepPercent { get; set; } = DefaultBrightnessStepPercent;
     /// <summary>系统状态速览热键点按后的保持秒数。</summary>
     public int SystemPeekSeconds { get; set; } = DefaultSystemPeekSeconds;
+    /// <summary>速览内容：battery / cpu / memory / dashboard。</summary>
+    public string SystemPeekContent { get; set; } = "battery";
+    /// <summary>速览背景压暗度 0..1。</summary>
+    public double SystemPeekDim { get; set; } = DefaultSystemPeekDim;
     public List<HotkeyBinding>? Bindings { get; set; } = new();
     public List<GlobalHotkeyBinding>? GlobalBindings { get; set; } = new();
+
+    public static string NormalizePeekContent(string? value)
+    {
+        string v = (value ?? "").Trim().ToLowerInvariant();
+        return v is "battery" or "cpu" or "memory" or "dashboard" ? v : "battery";
+    }
 
     public static HotkeyConfig CreateDefault() => new()
     {
         Enabled = true,
         BrightnessStepPercent = DefaultBrightnessStepPercent,
         SystemPeekSeconds = DefaultSystemPeekSeconds,
+        SystemPeekContent = "battery",
+        SystemPeekDim = DefaultSystemPeekDim,
         Bindings = [],
         GlobalBindings = [],
     };
@@ -56,6 +69,8 @@ public sealed class HotkeyConfig
     {
         int step = BrightnessStepPercent is >= 1 and <= 100 ? BrightnessStepPercent : DefaultBrightnessStepPercent;
         int peekSeconds = SystemPeekSeconds is >= 1 and <= 60 ? SystemPeekSeconds : DefaultSystemPeekSeconds;
+        double peekDim = double.IsFinite(SystemPeekDim) ? Math.Clamp(SystemPeekDim, 0.0, 1.0) : DefaultSystemPeekDim;
+        string peekContent = NormalizePeekContent(SystemPeekContent);
         var seen = new HashSet<int>();
         var bindings = new List<HotkeyBinding>();
         foreach (var binding in Bindings ?? [])
@@ -91,6 +106,8 @@ public sealed class HotkeyConfig
             Enabled = Enabled,
             BrightnessStepPercent = step,
             SystemPeekSeconds = peekSeconds,
+            SystemPeekContent = peekContent,
+            SystemPeekDim = peekDim,
             Bindings = bindings,
             GlobalBindings = globalBindings,
         };

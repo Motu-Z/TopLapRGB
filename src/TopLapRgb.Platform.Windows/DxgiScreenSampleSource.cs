@@ -78,7 +78,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
         return copy;
     }
 
-    // 仅检查是否存在可枚举的 DXGI 输出，不创建 D3D 设备或桌面复制。
+    // 轻量探测：只枚举输出存在性。实际可用性以 TryCreate（按适配器创建 D3D 设备）为准。
     public static bool Probe(out string? error)
     {
         error = null;
@@ -132,17 +132,9 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
         error = null;
         try
         {
-            Result result = D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
-                [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0],
-                out _device, out _context);
-            if (result.Failure || _device == null || _context == null)
+            if (!TryCreateDuplication(out _duplication, out _outputRect, out string? dupError))
             {
-                error = "D3D11CreateDevice 失败：0x" + result.Code.ToString("X8");
-                return false;
-            }
-            if (!TryCreateDuplication(out _duplication, out _outputRect))
-            {
-                error = "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
+                error = dupError ?? "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
                 return false;
             }
             _thread = new Thread(CaptureLoop) { IsBackground = true, Name = "TopLapRgb.DxgiCapture" };
@@ -156,16 +148,29 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
         }
     }
 
-    private bool TryCreateDuplication(out IDXGIOutputDuplication? duplication, out ScreenRect desktop)
+    // 按输出所属适配器创建 D3D 设备再建立桌面复制，避免默认适配器与输出不在同一 GPU 时 DuplicateOutput 全部失败。
+    private bool TryCreateDuplication(out IDXGIOutputDuplication? duplication, out ScreenRect desktop, out string? error)
     {
         duplication = null;
         desktop = default;
+        error = null;
+        string? deviceError = null;
         using IDXGIFactory1 factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         for (uint ai = 0; ; ai++)
         {
             if (factory.EnumAdapters1(ai, out IDXGIAdapter1 adapter).Failure) break;
+            ID3D11Device? device = null;
+            ID3D11DeviceContext? context = null;
             try
             {
+                Result result = D3D11.D3D11CreateDevice(adapter, DriverType.Unknown, DeviceCreationFlags.BgraSupport,
+                    [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0, FeatureLevel.Level_10_1, FeatureLevel.Level_10_0],
+                    out device, out context);
+                if (result.Failure || device == null || context == null)
+                {
+                    deviceError = "D3D11CreateDevice 失败：0x" + result.Code.ToString("X8");
+                    continue;
+                }
                 for (uint oi = 0; ; oi++)
                 {
                     if (adapter.EnumOutputs(oi, out IDXGIOutput output).Failure) break;
@@ -173,9 +178,16 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
                     {
                         var bounds = output.Description.DesktopCoordinates;
                         using var output1 = output.QueryInterface<IDXGIOutput1>();
-                        duplication = output1.DuplicateOutput(_device!);
-                        if (duplication != null)
+                        var dup = output1.DuplicateOutput(device);
+                        if (dup != null)
                         {
+                            _device?.Dispose();
+                            _context?.Dispose();
+                            _device = device;
+                            _context = context;
+                            device = null;
+                            context = null;
+                            duplication = dup;
                             desktop = new ScreenRect(bounds.Left, bounds.Top, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
                             if (desktop.IsEmpty) desktop = ScreenTargetResolver.GetVirtualScreenRect();
                             return true;
@@ -192,9 +204,12 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
             }
             finally
             {
+                context?.Dispose();
+                device?.Dispose();
                 adapter.Dispose();
             }
         }
+        error = deviceError ?? "未找到可用的 DXGI 输出（Desktop Duplication 不可用）";
         return false;
     }
 
@@ -475,7 +490,7 @@ public sealed class DxgiScreenSampleSource : IScreenSampleSource, IScreenTargetC
             _staging = null;
             _stagingWidth = 0;
             _stagingHeight = 0;
-            if (!TryCreateDuplication(out var duplication, out var desktop) || duplication == null)
+            if (!TryCreateDuplication(out var duplication, out var desktop, out _) || duplication == null)
             {
                 ReportCaptureError("DXGI 输出丢失且重建失败，已停止屏幕取色");
                 return false;

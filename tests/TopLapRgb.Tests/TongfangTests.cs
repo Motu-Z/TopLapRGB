@@ -645,7 +645,17 @@ public class TongfangDeviceTests
     [Fact]
     public void FrameEncoder_MapsLayoutByIdToOffsetsAndMirrors()
     {
-        var layout = TestLayouts.Generic();
+        var sourceLayout = TestLayouts.Generic();
+        var layout = new KeyboardLayout
+        {
+            Id = sourceLayout.Id,
+            Name = sourceLayout.Name,
+            Width = sourceLayout.Width,
+            Height = sourceLayout.Height,
+            Zones = sourceLayout.Zones,
+            Leds = sourceLayout.Leds,
+            Mirrors = new Dictionary<int, int[]> { [5] = [29], [341] = [317] },
+        };
         var encoder = new TongfangFrameEncoder(layout);
         Assert.Equal(99, encoder.MappedKeyCount);
 

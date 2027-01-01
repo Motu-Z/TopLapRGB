@@ -772,6 +772,13 @@ a.set-btn.primary:hover {
   text-align: left;
   cursor: pointer;
 }
+.csel-group {
+  padding: 6px 10px 2px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--subtle);
+}
+.csel-group:first-child { padding-top: 2px; }
 .csel-option:hover:not(:disabled) {
   background: var(--surface-subtle);
 }

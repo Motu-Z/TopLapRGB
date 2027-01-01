@@ -27,6 +27,18 @@ public class IdleEcoTests
         Params = new Dictionary<string, string> { ["color"] = color },
     };
 
+    /// <summary>按帧率步进渲染到目标时刻；dt 已限幅到单帧区间，大步长跨帧需逐帧推进。</summary>
+    private static RgbColor[] RunTo(RenderHarness harness, ref double t, double seconds, double fps = 60)
+    {
+        RgbColor[] frame = harness.FrameAt(t);
+        while (t < seconds)
+        {
+            t = Math.Min(seconds, t + 1.0 / fps);
+            frame = harness.FrameAt(t);
+        }
+        return frame;
+    }
+
     [Fact]
     public void Engine_EcoIdle_CapsBrightnessAndSpeedWithoutBlackout()
     {
@@ -43,21 +55,23 @@ public class IdleEcoTests
             Layers = [StaticLayer("#ff0000")],
         };
         var harness = RenderHarness.Create(state);
+        double t = 0;
 
         Assert.Equal(255, harness.FrameAt(0)[0].R);
         Assert.Equal(60, harness.Engine.EffectiveFpsAt(0.5));
 
         Assert.Equal(1.0, harness.Engine.IdleFadeLevelAt(2), 6);
-        harness.FrameAt(0.5);
+        RunTo(harness, ref t, 0.5);
         Assert.Equal(20, harness.Engine.EffectiveFpsAt(1.5));
         Assert.Equal(0.5, harness.Engine.WorldTime, 6);
         int midDim = new LinearRgba(0.9f, 0f, 0f, 1f).ToOpaqueSrgb().R;
-        Assert.Equal(midDim, harness.FrameAt(1.5)[0].R);
+        Assert.Equal(midDim, RunTo(harness, ref t, 1.5)[0].R);
         Assert.Equal(20, harness.Engine.EffectiveFpsAt(3.0));
-        var dim = harness.FrameAt(3.0)[0];
+        var dim = RunTo(harness, ref t, 3.0)[0];
         Assert.Equal(new LinearRgba(0.6f, 0f, 0f, 1f).ToOpaqueSrgb().R, dim.R);
         Assert.True(dim.R > 0 && dim.R < midDim);
-        Assert.Equal(1.125, harness.Engine.WorldTime, 6);
+        // 0.5 常速 + 1.0→1.5 边界起 eco(0.25) + 1.5→3.0 eco(0.25)：未缩放应为 3.0。
+        Assert.InRange(harness.Engine.WorldTime, 1.4, 1.6);
 
         harness.Engine.NotifyUserActivity(3.1);
         Assert.Equal(60, harness.Engine.EffectiveFpsAt(3.2));
@@ -65,6 +79,22 @@ public class IdleEcoTests
         int mid = new LinearRgba(0.7f, 0f, 0f, 1f).ToOpaqueSrgb().R;
         Assert.Equal(mid, harness.FrameAt(3.6)[0].R);
         Assert.True(mid > dim.R && mid < 255);
+    }
+
+    [Fact]
+    public void Engine_LargeRenderGap_ClampsAnimClock()
+    {
+        var harness = RenderHarness.Create(new LightingState
+        {
+            TargetFps = 15,
+            Layers = [StaticLayer("#00ff00")],
+        });
+        harness.FrameAt(0);
+        // 模拟长时间无渲染后的恢复帧：WorldTime 按真实间隔累计，动画时钟只推进少量帧区间，动画不瞬移。
+        harness.FrameAt(30.0);
+        Assert.Equal(30.0, harness.Engine.WorldTime, 6);
+        double cap = 2.5 / 15.0;
+        Assert.True(harness.Engine.AnimTime <= cap + 1e-6, $"animTime={harness.Engine.AnimTime}");
     }
 
     [Fact]

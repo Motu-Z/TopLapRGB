@@ -26,6 +26,12 @@ public sealed partial class TopLapRgbServer
             case CalibrationOperationStatus.DeviceNotFound:
                 await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
                 break;
+            case CalibrationOperationStatus.InvalidInput:
+                await WriteControlErrorAsync(stream, 400, "calibration_invalid_input", error ?? "校准输入无效", cancellationToken).ConfigureAwait(false);
+                break;
+            case CalibrationOperationStatus.WriteFailed:
+                await WriteControlErrorAsync(stream, 409, "calibration_write_failed", error ?? "写入校准帧失败", cancellationToken).ConfigureAwait(false);
+                break;
             default:
                 await WriteControlErrorAsync(stream, fallbackStatus, fallbackError, error ?? fallbackMessage, cancellationToken).ConfigureAwait(false);
                 break;
@@ -96,7 +102,7 @@ public sealed partial class TopLapRgbServer
             try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationExportRequest); }
             catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
         }
-        if (!_runtime.TryExportCalibrationDetailed(request?.Note, request?.DeviceKey, out var result, out string? error) || result == null)
+        if (!_runtime.TryExportCalibrationDetailed(request?.Note, request?.DeviceKey, request?.IncludeDiagnostics == true, out var result, out string? error) || result == null)
         {
             if (!string.IsNullOrEmpty(request?.DeviceKey) && !_runtime.IsKnownDeviceKey(request.DeviceKey))
                 await WriteControlErrorAsync(stream, 404, "device_not_found", error ?? "未找到指定设备", cancellationToken).ConfigureAwait(false);
@@ -104,8 +110,35 @@ public sealed partial class TopLapRgbServer
                 await WriteControlErrorAsync(stream, 409, "calibration_unavailable", error ?? "无法导出校准结果", cancellationToken).ConfigureAwait(false);
             return;
         }
-        var resp = new CalibrationExportResponse(result.FileName, result.Markdown, result.Diff, result.LayoutPatchJson);
+        var resp = new CalibrationExportResponse(result.FileName, result.Markdown, result.Diff, result.LayoutPatchJson, result.CalibrationJson);
         await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationExportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task HandlePostCalibrationImportAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)
+    {
+        if (!Authorized(req)) { await WriteStatusAsync(stream, 403, cancellationToken).ConfigureAwait(false); return; }
+        var (body, errorStatus) = await TryReadBodyAsync(stream, req, MaxStateBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (errorStatus != 0) { await WriteStatusAsync(stream, errorStatus, cancellationToken).ConfigureAwait(false); return; }
+        if (body == null || body.Length == 0) { await WriteControlErrorAsync(stream, 400, "invalid_json", "缺少请求体", cancellationToken).ConfigureAwait(false); return; }
+        CalibrationImportRequest? request;
+        try { request = JsonSerializer.Deserialize(body, HostJsonContext.Default.CalibrationImportRequest); }
+        catch (JsonException) { await WriteControlErrorAsync(stream, 400, "invalid_json", "请求体 JSON 无效", cancellationToken).ConfigureAwait(false); return; }
+        if (request == null || string.IsNullOrWhiteSpace(request.CalibrationJson))
+        {
+            await WriteControlErrorAsync(stream, 400, "calibration_import_invalid", "缺少 calibrationJson 字段", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        if (!_runtime.TryImportCalibration(request.DeviceKey, request.CalibrationJson, out var outcome, out var status, out string? error) || outcome == null)
+        {
+            if (status == CalibrationOperationStatus.InvalidInput)
+                await WriteControlErrorAsync(stream, 400, "calibration_import_invalid", error ?? "校准 JSON 校验失败", cancellationToken).ConfigureAwait(false);
+            else
+                await WriteOperationErrorAsync(stream, status, error, 409, "calibration_unavailable", "导入校准失败", cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        var ev = ToCalibrationEventPayload(outcome.Snapshot, _runtime.CalibrationDeviceKey ?? request.DeviceKey);
+        var resp = new CalibrationImportResponse(outcome.ImportedCount, outcome.TotalCount, ev);
+        await WriteTextAsync(stream, 200, JsonSerializer.Serialize(resp, HostJsonContext.Default.CalibrationImportResponse), JsonContentType, null, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task HandlePostCalibrationLayoutAsync(NetworkStream stream, HttpRequestData req, CancellationToken cancellationToken)

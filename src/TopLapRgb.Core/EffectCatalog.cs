@@ -39,9 +39,10 @@ public static class EffectCatalog
         Add(BeamEffect.EffectId, () => new BeamEffect());
         Add(HeatmapEffect.EffectId, () => new HeatmapEffect());
 
-        // 联动类 (2)
+        // 联动类 (3)
         Add(AudioVizEffect.EffectId, () => new AudioVizEffect());
         Add(ScreenAmbientEffect.EffectId, () => new ScreenAmbientEffect());
+        Add(SystemStatusEffect.EffectId, () => new SystemStatusEffect());
 
         // 自定义类 (按需选用，无内置默认值)
         Add(CustomPaintEffect.EffectId, () => new CustomPaintEffect());

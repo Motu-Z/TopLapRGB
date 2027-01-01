@@ -51,6 +51,7 @@ export const EFFECT_GROUP: Record<string, string> = {
   heatmap: 'interactive',
   'audio-viz': 'linked',
   'screen-ambient': 'linked',
+  'system-status': 'linked',
   'custom-paint': 'custom',
 };
 
@@ -237,6 +238,7 @@ export const EFFECT_DESC: Record<string, { zh: string; en: string }> = {
   heatmap: { zh: '按使用频率着色', en: 'Colors by key usage' },
   'audio-viz': { zh: '随系统音频跳动', en: 'Reacts to audio' },
   'screen-ambient': { zh: '同步屏幕画面色彩', en: 'Syncs with screen' },
+  'system-status': { zh: '实时系统状态', en: 'Live system status' },
   'custom-paint': { zh: '手动逐键涂色', en: 'Paint keys by hand' },
 };
 
@@ -265,7 +267,13 @@ const TERM_EN: Record<string, string> = {
   按住常亮: 'Hold Pressed', 倾角: 'Tilt', 焰色阶: 'Flame Palette', '冷→暖色阶': 'Cool → Warm Palette',
   上升响应: 'Attack', 回落衰减: 'Release',
   主键区: 'Alpha', 功能区: 'Function', 功能键: 'Function', 方向键: 'Arrows', 小键盘: 'Numpad',
-  色相跨度: 'Hue Spread',
+  色相跨度: 'Hue Spread', 指标: 'Metric', 压暗: 'Dim',
+  常规: 'Normal', 警告: 'Warning', 高危: 'Critical', 插电: 'Plugged in',
+  显示位置: 'Position', 第一行: 'Row 1', 第二行: 'Row 2', 第三行: 'Row 3', 第四行: 'Row 4',
+  量程下限: 'Range min', 量程上限: 'Range max', 警告阈值: 'Warn at', 高危阈值: 'Critical at',
+  末格平滑: 'Smooth end', 反向填充: 'Reverse fill', 充电末格呼吸: 'Charge pulse',
+  背景压暗: 'Backdrop dim', 淡入淡出: 'Fade', 采样间隔: 'Poll interval', 进阶: 'Advanced',
+  电池电量: 'Battery', 'CPU 占用': 'CPU usage', 内存占用: 'Memory usage', 电源: 'Power', 性能: 'Performance', 电源切换: 'Power source',
 };
 
 export const EFFECT_NAME_EN: Record<string, string> = {
@@ -274,12 +282,27 @@ export const EFFECT_NAME_EN: Record<string, string> = {
   scan: 'Scan', marquee: 'Marquee', rain: 'Rain', sparkle: 'Sparkle',
   fire: 'Fire', lightning: 'Lightning',
   'reactive-key': 'Single Key', 'reactive-zone': 'Zone Reactive', ripple: 'Ripple', beam: 'Beam', heatmap: 'Heatmap',
-  'audio-viz': 'Audio Sync', 'screen-ambient': 'Screen Sync', 'custom-paint': 'Custom Paint',
+  'audio-viz': 'Audio Sync', 'screen-ambient': 'Screen Sync', 'system-status': 'System Status', 'custom-paint': 'Custom Paint',
 };
 
 // 英文 canonical 枚举 ID 的集中展示映射；同 ID 在不同参数下语义不同的用 TERM_CONTEXT 覆盖。
 const TERM_STABLE: Record<string, { zh: string; en: string }> = {
   single: { zh: '单色', en: 'Single' },
+  'metric-bar': { zh: '单指标条', en: 'Metric bar' },
+  'metric-dashboard': { zh: '四行总览', en: 'Dashboard' },
+  bar: { zh: '单条', en: 'Bar' },
+  dashboard: { zh: '多行总览', en: 'Dashboard' },
+  progress: { zh: '进度条', en: 'Progress' },
+  solid: { zh: '整段同色', en: 'Solid' },
+  breath: { zh: '呼吸', en: 'Breath' },
+  digits: { zh: '1–0', en: '1–0' },
+  top: { zh: 'Q–P', en: 'Q–P' },
+  home: { zh: 'A–;', en: 'A–;' },
+  bottom: { zh: 'Z–/', en: 'Z–/' },
+  battery: { zh: '电池', en: 'Battery' },
+  cpu: { zh: 'CPU', en: 'CPU' },
+  memory: { zh: '内存', en: 'Memory' },
+  gpu: { zh: 'GPU', en: 'GPU' },
   dual: { zh: '双色', en: 'Dual' },
   multi: { zh: '多彩', en: 'Multi' },
   linear: { zh: '线性', en: 'Linear' },

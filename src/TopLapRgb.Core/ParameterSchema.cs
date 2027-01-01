@@ -11,6 +11,7 @@ public enum ParamKind
     Bool,
     Palette,
     GroupColors,
+    Text,
 }
 
 public sealed record ParamVisibleWhen(string Key, string[] Values);
@@ -45,6 +46,18 @@ public sealed class ParamReader
     {
         if (_values != null && _values.TryGetValue(key, out var v) && !string.IsNullOrEmpty(v)) return v;
         return _defs.TryGetValue(key, out var d) ? d.Default : "";
+    }
+
+    /// <summary>参数键是否存在；value 为原始值（可能为空串）。缺失时 value 为空串。</summary>
+    public bool TryGetString(string key, out string value)
+    {
+        if (_values != null && _values.TryGetValue(key, out var v))
+        {
+            value = v;
+            return true;
+        }
+        value = "";
+        return false;
     }
 
     public float GetFloat(string key)

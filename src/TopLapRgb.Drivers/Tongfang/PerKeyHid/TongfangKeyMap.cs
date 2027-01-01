@@ -57,11 +57,8 @@ public static class TongfangKeyMap
         }
         if (keyOverrides != null)
         {
-            foreach (var (rawId, offset) in keyOverrides)
-            {
-                string id = rawId?.Trim() ?? string.Empty;
-                if (id.Length > 0 && offset >= 0) offsets[id] = offset;
-            }
+            foreach (var (rawId, offset) in SanitizeOverrides(keyOverrides))
+                offsets[rawId] = offset;
         }
         var unlit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (layout != null)
@@ -88,7 +85,7 @@ public static class TongfangKeyMap
         }
         if (keyOverrides != null)
         {
-            foreach (string rawId in keyOverrides.Keys)
+            foreach (string rawId in SanitizeOverrides(keyOverrides).Keys)
             {
                 string id = rawId.Trim();
                 if (id.Length > 0 && offsets.ContainsKey(id) && seen.Add(id)) ids.Add(id);
@@ -119,6 +116,20 @@ public static class TongfangKeyMap
         offset = 0;
         if (string.IsNullOrWhiteSpace(keyId)) return false;
         return BaselineOffsets.TryGetValue(keyId.Trim(), out offset);
+    }
+
+    public static Dictionary<string, int> SanitizeOverrides(IReadOnlyDictionary<string, int>? keyOverrides)
+    {
+        var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (keyOverrides == null) return clean;
+        foreach (var (rawId, offset) in keyOverrides)
+        {
+            string id = rawId?.Trim() ?? string.Empty;
+            if (id.Length == 0) continue;
+            if (!KeySlotValidation.IsValidSlotOffset(offset, TongfangIds.FrameSize, 4, 1)) continue;
+            clean[id] = offset;
+        }
+        return clean;
     }
 
     public static bool TryGetOffset(KeyboardLayout layout, string? keyId, out int offset) =>

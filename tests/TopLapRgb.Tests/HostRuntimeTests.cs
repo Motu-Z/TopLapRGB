@@ -494,6 +494,27 @@ public class HostRuntimeTests
     }
 
     [Fact]
+    public async Task Runtime_PowerExitStop_KeepsLightsOff()
+    {
+        using var marker = new TempMarkerScope();
+        var keyboard = CreateDevice();
+        int demand = 1;
+        var events = new List<bool>();
+        var logs = new List<string>();
+        await using var runtime = CreateRuntime(keyboard, () => Volatile.Read(ref demand) == 1, events, logs);
+        runtime.Start();
+        Assert.True(await WaitUntil(() => keyboard.SoftwareStreaming
+            && keyboard.LastSubmittedFrame is { Length: > 0 } lit
+            && lit.Any(p => p.R > 0f), 2000));
+
+        int handBacksBefore = keyboard.HandBackCalls;
+        runtime.MarkPowerExit();
+        runtime.SuspendOutput();
+        await runtime.StopAsync();
+        Assert.Equal(handBacksBefore, keyboard.HandBackCalls);
+    }
+
+    [Fact]
     public async Task Runtime_GlobalIdle_GatesSoftwareSlotOnly()
     {
         using var marker = new TempMarkerScope();
@@ -5142,6 +5163,334 @@ public class HostRuntimeTests
         await second.StartAsync();
         Assert.Equal(firstPort, second.Port);
         Assert.False(second.PortFallback);
+    }
+
+    private static string CalibrationPackageJson(string layoutId, params (string Key, int Offset)[] overrides)
+    {
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, offset) in overrides) map[key] = offset;
+        return CalibrationPackageCodec.Serialize(new CalibrationPackage
+        {
+            Format = CalibrationPackageFormat.Id,
+            Version = CalibrationPackageFormat.Version,
+            Source = CalibrationPackageFormat.Source,
+            Status = CalibrationPackageFormat.Status,
+            LayoutId = layoutId,
+            FrameSize = 512,
+            SlotStride = 4,
+            FirstSlotOffset = 1,
+            SlotOverrides = map,
+        });
+    }
+
+    [Fact]
+    public async Task Runtime_CalibrationImport_ValidatesAndAppliesToLocalStore()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-import-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = TestLayouts.Generic();
+            var state = StaticLayerState(30, 1);
+            var device = new FakeRecoveryLightingDevice();
+            var store = new KeyOverrideStore(dir);
+            await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+            {
+                State = DeviceDocument(state, layout, device),
+                Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+                Audio = new StubAudio(),
+                Screen = new StubScreen(),
+                Telemetry = new StubTelemetry(),
+                FrameDemand = () => true,
+                KeyOverrideStore = store,
+            });
+            runtime.Start();
+            Assert.True(await WaitUntil(() => device.SubmitCalls > 0, 2000));
+
+            string valid = CalibrationPackageJson(layout.Id, ("Esc", 21), ("A", 57));
+            Assert.True(runtime.TryImportCalibration(device.Key.Value, valid, out var outcome, out var status, out string? error), error);
+            Assert.Equal(CalibrationOperationStatus.Ok, status);
+            Assert.Equal(2, outcome!.ImportedCount);
+            Assert.Equal(2, outcome.TotalCount);
+            Assert.Equal(21, device.LastOverrides["Esc"]);
+            Assert.Equal(57, device.LastOverrides["A"]);
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+
+            int applyCalls = device.ApplyOverrideCalls;
+            string misaligned = CalibrationPackageJson(layout.Id, ("Esc", 22), ("A", 57));
+            Assert.False(runtime.TryImportCalibration(device.Key.Value, misaligned, out _, out status, out error));
+            Assert.Equal(CalibrationOperationStatus.InvalidInput, status);
+            Assert.Contains("未对齐或超出帧范围", error);
+            Assert.Equal(applyCalls, device.ApplyOverrideCalls);
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+
+            string duplicate = CalibrationPackageJson(layout.Id, ("W", 21));
+            Assert.False(runtime.TryImportCalibration(device.Key.Value, duplicate, out _, out status, out error));
+            Assert.Equal(CalibrationOperationStatus.InvalidInput, status);
+            Assert.Contains("重复绑定", error);
+            Assert.Equal(2, store.Load(device.Key).Count);
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+
+            Assert.False(runtime.TryImportCalibration(null, valid, out _, out status, out error));
+            Assert.Equal(CalibrationOperationStatus.InvalidInput, status);
+            Assert.False(runtime.TryImportCalibration("hid:UNKNOWN:0:0", valid, out _, out status, out error));
+            Assert.Equal(CalibrationOperationStatus.DeviceNotFound, status);
+            runtime.StopCalibration();
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Runtime_Calibration_FollowsActualRawInterfaceInsteadOfCapabilityFlag()
+    {
+        var layout = TestLayouts.Generic();
+        var nonRaw = new FakeLightingDevice(key: "hid:FAKE:0001:0:0")
+        {
+            Capabilities = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true),
+        };
+        var raw = new FakeRawDevice("hid:FAKE:0002:0:0",
+            new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: false));
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DocumentForDevices((nonRaw, layout), (raw, layout)),
+            Devices =
+            [
+                new RuntimeDeviceOptions { Device = nonRaw, Layout = layout },
+                new RuntimeDeviceOptions { Device = raw, Layout = layout },
+            ],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => nonRaw.SubmitCalls > 0 && raw.SubmitCalls > 0, 2000));
+
+        var views = runtime.GetDeviceViews();
+        Assert.False(views.Single(v => v.DeviceKey == nonRaw.Key.Value).Capabilities.SupportsCalibration);
+        Assert.True(views.Single(v => v.DeviceKey == raw.Key.Value).Capabilities.SupportsCalibration);
+        Assert.True(runtime.SupportsCalibration);
+        Assert.True(runtime.StartCalibration(KeyCalibrationMode.Check, out _, out string? error), error);
+        Assert.Equal(raw.Key.Value, runtime.CalibrationDeviceKey);
+        runtime.StopCalibration();
+
+        Assert.False(runtime.StartCalibration(nonRaw.Key.Value, KeyCalibrationMode.Check, out _, out var unsupported, out error));
+        Assert.Equal(CalibrationOperationStatus.Unsupported, unsupported);
+        string package = CalibrationPackageJson(layout.Id, ("Esc", 21));
+        Assert.False(runtime.TryImportCalibration(nonRaw.Key.Value, package, out _, out var importStatus, out error));
+        Assert.Equal(CalibrationOperationStatus.Unsupported, importStatus);
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_Calibration_RawWriteFailureSurfacesAsWriteFailed()
+    {
+        var layout = TestLayouts.Generic();
+        var state = StaticLayerState(30, 1);
+        var device = new FakeRecoveryLightingDevice();
+        await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+        {
+            State = DeviceDocument(state, layout, device),
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+            Audio = new StubAudio(),
+            Screen = new StubScreen(),
+            Telemetry = new StubTelemetry(),
+            FrameDemand = () => true,
+        });
+        runtime.Start();
+        Assert.True(await WaitUntil(() => device.SubmitCalls > 0, 2000));
+        Assert.True(runtime.StartCalibration(KeyCalibrationMode.Check, out _, out string? error), error);
+        Assert.True(runtime.StepCalibration(device.Key.Value, "to_sweep", "layout", null, null, out var sweep, out var stepStatus, out error), error);
+        Assert.Equal(CalibrationOperationStatus.Ok, stepStatus);
+        Assert.Equal(KeyCalibrationPhase.Sweep, sweep.Phase);
+
+        device.FailRawWrites = true;
+        Assert.False(runtime.StepCalibration(device.Key.Value, "flash", null, null, null, out _, out stepStatus, out error));
+        Assert.Equal(CalibrationOperationStatus.WriteFailed, stepStatus);
+        Assert.Contains("写入校准帧失败", error);
+
+        device.FailRawWrites = false;
+        runtime.StopCalibration();
+        await runtime.StopAsync();
+    }
+
+    [Fact]
+    public async Task Runtime_Calibration_DeviceKeyActionsAreIsolatedAndBusyChecked()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-calacts-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = TestLayouts.Generic();
+            var caps = new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true);
+            var a = new FakeRawDevice("hid:FAKE:0001:0:0", caps);
+            var b = new FakeRawDevice("hid:FAKE:0002:0:0", caps);
+            var store = new KeyOverrideStore(dir);
+            store.Save(a.Key, new Dictionary<string, int> { ["Esc"] = 21 });
+            store.Save(b.Key, new Dictionary<string, int> { ["Esc"] = 25 });
+            await using var runtime = new TopLapRgbRuntime(new TopLapRgbRuntimeOptions
+            {
+                State = DocumentForDevices((a, layout), (b, layout)),
+                Devices =
+                [
+                    new RuntimeDeviceOptions { Device = a, Layout = layout },
+                    new RuntimeDeviceOptions { Device = b, Layout = layout },
+                ],
+                Audio = new StubAudio(),
+                Screen = new StubScreen(),
+                Telemetry = new StubTelemetry(),
+                FrameDemand = () => true,
+                KeyOverrideStore = store,
+            });
+            runtime.Start();
+            Assert.True(await WaitUntil(() => a.SubmitCalls > 0 && b.SubmitCalls > 0, 2000));
+            Assert.True(runtime.StartCalibration(a.Key.Value, KeyCalibrationMode.Check, out _, out var startStatus, out string? error), error);
+            Assert.Equal(CalibrationOperationStatus.Ok, startStatus);
+
+            int bApply = b.OverrideApplyCalls;
+            Assert.False(runtime.ApplyCalibrationOverrides(b.Key.Value, out _, out error));
+            Assert.Contains("其他设备正在进行校准", error);
+            Assert.Equal(bApply, b.OverrideApplyCalls);
+            Assert.False(runtime.RestoreDefaultKeyMapping(b.Key.Value, out _, out error));
+            Assert.Contains("其他设备正在进行校准", error);
+            Assert.Equal(25, store.Load(b.Key)["Esc"]);
+            Assert.False(runtime.ApplyCalibrationOverrides("hid:UNKNOWN:0:0", out _, out error));
+            Assert.Contains("未找到指定设备", error);
+
+            Assert.True(runtime.ApplyCalibrationOverrides(a.Key.Value, out _, out error), error);
+            Assert.Equal(21, a.LastOverrides["Esc"]);
+            Assert.Equal(21, store.Load(a.Key)["Esc"]);
+            Assert.False(runtime.RestoreDefaultKeyMapping(b.Key.Value, out _, out error));
+            Assert.True(runtime.RestoreDefaultKeyMapping(a.Key.Value, out _, out error), error);
+            Assert.Empty(store.Load(a.Key));
+            Assert.Equal(25, store.Load(b.Key)["Esc"]);
+            Assert.Equal(bApply, b.OverrideApplyCalls);
+            runtime.StopCalibration();
+            await runtime.StopAsync();
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Server_CalibrationImport_ValidatesPersistsAndMapsErrors()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-srvimport-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var layout = TestLayouts.Generic();
+            var device = new FakeRawDevice("hid:FAKE:0001:0:0",
+                new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true));
+            var store = new KeyOverrideStore(dir);
+            await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+            {
+                State = DocumentForDevices((device, layout)),
+                Token = "test-token",
+                ServeEmbeddedUi = false,
+                Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+                KeyOverrideStore = store,
+            });
+            await server.StartAsync();
+            using var http = new HttpClient();
+            string url = server.Url + "/api/calibration/import";
+
+            string valid = CalibrationPackageJson(layout.Id, ("Esc", 21), ("A", 57));
+            string validBody = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["calibrationJson"] = valid,
+                ["deviceKey"] = device.Key.Value,
+            });
+            using (var resp = await PostJsonAsync(http, url, "test-token", validBody))
+            {
+                Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal(2, doc.RootElement.GetProperty("importedCount").GetInt32());
+                Assert.Equal(2, doc.RootElement.GetProperty("totalCount").GetInt32());
+                var ev = doc.RootElement.GetProperty("event");
+                Assert.Equal("cal_event", ev.GetProperty("type").GetString());
+                Assert.Equal(device.Key.Value, ev.GetProperty("deviceKey").GetString());
+            }
+            Assert.Equal(21, device.LastOverrides["Esc"]);
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+
+            string invalid = CalibrationPackageJson(layout.Id, ("Esc", 22));
+            string invalidBody = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["calibrationJson"] = invalid,
+                ["deviceKey"] = device.Key.Value,
+            });
+            using (var resp = await PostJsonAsync(http, url, "test-token", invalidBody))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+                using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal("calibration_import_invalid", err.RootElement.GetProperty("error").GetString());
+            }
+            Assert.Equal(21, store.Load(device.Key)["Esc"]);
+
+            using (var resp = await PostJsonAsync(http, url, "test-token", $"{{\"deviceKey\":\"{device.Key.Value}\"}}"))
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+                using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal("calibration_import_invalid", err.RootElement.GetProperty("error").GetString());
+            }
+
+            string unknownBody = JsonSerializer.Serialize(new Dictionary<string, object?>
+            {
+                ["calibrationJson"] = valid,
+                ["deviceKey"] = "hid:UNKNOWN:0:0",
+            });
+            using (var resp = await PostJsonAsync(http, url, "test-token", unknownBody))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, resp.StatusCode);
+                using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+                Assert.Equal("device_not_found", err.RootElement.GetProperty("error").GetString());
+            }
+            await server.StopAsync();
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task Server_Calibration_RawWriteFailureReturnsConflict()
+    {
+        var layout = TestLayouts.Generic();
+        var device = new FakeRawDevice("hid:FAKE:0001:0:0",
+            new DeviceCapabilities(HwCapability.PerKey, 0, DeviceFormFactor.Keyboard, SupportsCalibration: true));
+        await using var server = new TopLapRgbServer(new TopLapRgbServerOptions
+        {
+            State = DocumentForDevices((device, layout)),
+            Token = "test-token",
+            ServeEmbeddedUi = false,
+            Devices = [new RuntimeDeviceOptions { Device = device, Layout = layout }],
+        });
+        await server.StartAsync();
+        using var http = new HttpClient();
+        string key = device.Key.Value;
+        string startUrl = server.Url + "/api/calibration/start";
+        string stepUrl = server.Url + "/api/calibration/step";
+        using (var resp = await PostJsonAsync(http, startUrl, "test-token",
+            JsonSerializer.Serialize(new Dictionary<string, object?> { ["mode"] = "check", ["deviceKey"] = key })))
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        using (var resp = await PostJsonAsync(http, stepUrl, "test-token",
+            JsonSerializer.Serialize(new Dictionary<string, object?> { ["action"] = "to_sweep", ["mode"] = "layout", ["deviceKey"] = key })))
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        device.FailRawWrites = true;
+        using (var resp = await PostJsonAsync(http, stepUrl, "test-token",
+            JsonSerializer.Serialize(new Dictionary<string, object?> { ["action"] = "flash", ["deviceKey"] = key })))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, resp.StatusCode);
+            using var err = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            Assert.Equal("calibration_write_failed", err.RootElement.GetProperty("error").GetString());
+        }
+        await server.StopAsync();
     }
 
     private static LightingStateDocument DocumentForDevices(params (ILightingDevice Device, KeyboardLayout Layout)[] devices)

@@ -4,6 +4,7 @@
     label: string;
     disabled?: boolean;
     meta?: string;
+    group?: string;
   }
 
   interface Props {
@@ -93,7 +94,10 @@
 
   {#if open}
     <div class="csel-menu" role="listbox" aria-label={ariaLabel}>
-      {#each options as opt (opt.value)}
+      {#each options as opt, i (opt.value)}
+        {#if opt.group && (i === 0 || options[i - 1].group !== opt.group)}
+          <div class="csel-group" role="presentation">{opt.group}</div>
+        {/if}
         <button
           type="button"
           class="csel-option"

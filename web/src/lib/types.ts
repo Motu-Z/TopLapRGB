@@ -62,7 +62,7 @@ export interface ParamVisibleWhen {
 export interface ParamDef {
   key: string;
   label: string;
-  kind: 'color' | 'slider' | 'enum' | 'bool' | 'palette' | 'groupColors';
+  kind: 'color' | 'slider' | 'enum' | 'bool' | 'palette' | 'groupColors' | 'text';
   group: string;
   default: string;
   min?: number;
@@ -210,18 +210,48 @@ export interface KeyGroup {
   keyIds: string[];
 }
 
-export type SystemMetric = 'battery' | 'cpu' | 'memory';
+export type SystemRuleTrigger = 'metric' | 'event';
 export type SystemRuleOperator = 'lt' | 'gte';
+export type SystemRuleLifecycle = 'once' | 'hold' | 'toggle';
+export type SystemRuleComposition = 'replace' | 'overlay';
 
 export interface SystemRule {
   id: string;
   enabled: boolean;
-  metric: SystemMetric;
+  trigger: SystemRuleTrigger;
+  metric: string;
   operator: SystemRuleOperator;
   threshold: number;
   durationSeconds: number;
+  eventId: string;
+  eventValue: string;
   effectId: string;
   params?: Record<string, string> | null;
+  lifecycle: SystemRuleLifecycle;
+  actionSeconds: number;
+  composition: SystemRuleComposition;
+  dim: number;
+}
+
+export interface MetricDescriptor {
+  id: string;
+  source: string;
+  group: string;
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+}
+
+export interface SignalEventDescriptor {
+  id: string;
+  source: string;
+  group: string;
+  label: string;
+}
+
+export interface SystemStatusPayload {
+  peekActive: boolean;
 }
 
 export interface GlobalLightingState {
@@ -432,6 +462,13 @@ export interface CalibrationExportResponse {
     unlitKeys: CalibrationCapturedKey[];
   };
   layoutPatch: string;
+  calibrationJson: string;
+}
+
+export interface CalibrationImportResponse {
+  importedCount: number;
+  totalCount: number;
+  event: CalibrationEvent;
 }
 
 export type HotkeyAction = 'brightnessDown' | 'brightnessUp';
@@ -445,6 +482,8 @@ export interface HotkeyConfig {
   enabled: boolean;
   brightnessStepPercent: number;
   systemPeekSeconds?: number;
+  systemPeekContent?: string;
+  systemPeekDim?: number;
   bindings: HotkeyBinding[];
 }
 

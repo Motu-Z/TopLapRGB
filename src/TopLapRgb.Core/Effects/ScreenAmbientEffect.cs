@@ -141,7 +141,8 @@ public sealed class ScreenAmbientEffect : LightEffect
         var sg = _smoothG!;
         var sb = _smoothB!;
         var grid = _grid.AsSpan();
-        float a = ctx.Dt > 0f ? 1f - MathF.Exp(-ctx.Dt * (2f + (1f - _smoothing) * 18f)) : 1f;
+        float elapsed = ctx.Elapsed > 0f ? ctx.Elapsed : ctx.Dt;
+        float a = elapsed > 0f ? 1f - MathF.Exp(-elapsed * (2f + (1f - _smoothing) * 18f)) : 1f;
 
         if (_style == 0)
         {

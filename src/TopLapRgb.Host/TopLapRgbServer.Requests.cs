@@ -117,6 +117,24 @@ public sealed partial class TopLapRgbServer
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(config, HostJsonContext.Default.HotkeyConfig), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }
+            case "/api/metrics":
+            {
+                var metrics = _runtime.MetricDescriptors.ToArray();
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(metrics, HostJsonContext.Default.MetricDescriptorArray), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/signals":
+            {
+                var signals = _runtime.SignalEvents.ToArray();
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(signals, HostJsonContext.Default.SignalEventDescriptorArray), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            case "/api/system-status":
+            {
+                var status = new SystemStatusPayload(_runtime.IsSystemPeekActive);
+                await WriteTextAsync(stream, 200, JsonSerializer.Serialize(status, HostJsonContext.Default.SystemStatusPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             case "/api/screen/windows":
             {
                 ScreenWindowPayload[] windows;
@@ -213,6 +231,10 @@ public sealed partial class TopLapRgbServer
             case "/api/hotkeys":
                 await HandlePostHotkeysAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
+            case "/api/system-status/end-peek":
+                _runtime.EndSystemPeek();
+                await WriteStatusAsync(stream, 200, cancellationToken).ConfigureAwait(false);
+                return;
             case "/api/calibration/start":
                 await HandlePostCalibrationStartAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
@@ -221,6 +243,9 @@ public sealed partial class TopLapRgbServer
                 return;
             case "/api/calibration/export":
                 await HandlePostCalibrationExportAsync(stream, req, cancellationToken).ConfigureAwait(false);
+                return;
+            case "/api/calibration/import":
+                await HandlePostCalibrationImportAsync(stream, req, cancellationToken).ConfigureAwait(false);
                 return;
             case "/api/calibration/layout":
                 await HandlePostCalibrationLayoutAsync(stream, req, cancellationToken).ConfigureAwait(false);

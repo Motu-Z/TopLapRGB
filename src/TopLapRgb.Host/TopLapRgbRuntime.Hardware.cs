@@ -229,7 +229,7 @@ public sealed partial class TopLapRgbRuntime
                             replaced = slot.Device;
                             slot.Device = result.Device;
                             slot.Firmware = result.Device.Firmware ?? NullFirmwareController.Instance;
-                            slot.Capabilities = result.Device.Capabilities;
+                            slot.Capabilities = NormalizeCapabilities(result.Device.Capabilities, result.Device);
                             slot.DriverId = result.Device.DriverId;
                             slot.Faulted = false;
                             slot.StartFailLogged = false;
@@ -388,6 +388,11 @@ public sealed partial class TopLapRgbRuntime
         BumpOutputEpochLocked(slot);
         if (device != null && wasStreaming)
         {
+            if (handBack && _powerExitRequested)
+            {
+                // 关机/注销熄灯后不再交回，避免重放保存画面点亮键盘。
+                handBack = false;
+            }
             if (handBack && device.Faulted)
             {
                 AddReport(ref reports, "设备通道已失效，跳过交还固件写入");

@@ -420,8 +420,10 @@ internal static class Program
 
         var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         object handBackGate = new();
+        int powerExit = 0;
         void HandBackNow()
         {
+            if (Volatile.Read(ref powerExit) != 0) return;
             lock (handBackGate)
             {
                 ILightingDevice[] snapshot;
@@ -570,6 +572,12 @@ internal static class Program
             else
             {
                 using var tray = new TrayApplicationContext(server, server.Url, deviceMessage, leaseWarning, ShutdownAsync);
+                tray.SessionEndingRequested = () =>
+                {
+                    Volatile.Write(ref powerExit, 1);
+                    server.MarkPowerExit();
+                    OnSuspend();
+                };
                 Volatile.Write(ref trayContext, tray);
                 try { RunMessageLoop(); }
                 finally { Volatile.Write(ref trayContext, null); }

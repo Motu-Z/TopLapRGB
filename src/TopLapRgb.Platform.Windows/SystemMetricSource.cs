@@ -3,46 +3,59 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Platform.Windows;
 
-/// <summary>轻量系统指标源；仅在启用规则或速览期间按需读取，不持有后台线程。</summary>
-public interface ISystemMetricSource
+/// <summary>Windows 原生信号源：电源、系统时间差分 CPU、物理内存占用；无第三方依赖、无后台线程。</summary>
+public sealed class WindowsSystemMetricSource : ISignalSource
 {
-    bool TryRead(SystemMetric metric, out double value);
-}
+    private static readonly MetricDescriptor[] Descriptors =
+    [
+        new("system.battery.percent", "system", "电源", "电池电量", "%", 0, 100),
+        new("system.cpu.usage", "system", "性能", "CPU 占用", "%", 0, 100),
+        new("system.ram.usage", "system", "性能", "内存占用", "%", 0, 100),
+    ];
 
-/// <summary>Windows 原生指标：电源状态、系统时间差分 CPU、物理内存占用。无第三方依赖。</summary>
-public sealed class WindowsSystemMetricSource : ISystemMetricSource
-{
+    private static readonly SignalEventDescriptor[] EventDescriptors =
+    [
+        new("system.power", "system", "电源", "电源切换"),
+    ];
+
     private readonly object _gate = new();
     private ulong _prevIdle;
     private ulong _prevKernel;
     private ulong _prevUser;
     private bool _hasCpuSample;
 
-    public bool TryRead(SystemMetric metric, out double value)
+    public IReadOnlyList<MetricDescriptor> Metrics => Descriptors;
+    public IReadOnlyList<SignalEventDescriptor> Events => EventDescriptors;
+
+    public bool TryRead(string metricId, out MetricSample sample)
     {
-        value = 0;
-        return metric switch
+        sample = default;
+        if (!SignalNamespaces.IsValidId(metricId, "system")) return false;
+        return metricId switch
         {
-            SystemMetric.Battery => TryReadBattery(out value),
-            SystemMetric.Cpu => TryReadCpu(out value),
-            SystemMetric.Memory => TryReadMemory(out value),
+            "system.battery.percent" => TryReadBattery(out sample),
+            "system.cpu.usage" => TryReadCpu(out sample),
+            "system.ram.usage" => TryReadMemory(out sample),
             _ => false,
         };
     }
 
-    private static bool TryReadBattery(out double value)
+    private static bool TryReadBattery(out MetricSample sample)
     {
-        value = 0;
+        sample = default;
         if (!GetSystemPowerStatus(out var status)) return false;
         if ((status.BatteryFlag & 0x80) != 0 || status.BatteryFlag == 255) return false;
         if (status.BatteryLifePercent > 100) return false;
-        value = status.BatteryLifePercent;
+        string state = status.ACLineStatus == 1
+            ? ((status.BatteryFlag & 0x08) != 0 ? "charging" : "ac")
+            : "dc";
+        sample = new MetricSample("system.battery.percent", status.BatteryLifePercent, state);
         return true;
     }
 
-    private bool TryReadCpu(out double value)
+    private bool TryReadCpu(out MetricSample sample)
     {
-        value = 0;
+        sample = default;
         if (!GetSystemTimes(out var idleTime, out var kernelTime, out var userTime)) return false;
         ulong idle = ToUInt64(idleTime);
         ulong kernel = ToUInt64(kernelTime);
@@ -67,17 +80,17 @@ public sealed class WindowsSystemMetricSource : ISystemMetricSource
             ulong total = kernelDelta + userDelta;
             if (total == 0) return false;
             ulong busy = total > idleDelta ? total - idleDelta : 0;
-            value = Math.Clamp(100.0 * busy / total, 0.0, 100.0);
+            sample = new MetricSample("system.cpu.usage", Math.Clamp(100.0 * busy / total, 0.0, 100.0));
             return true;
         }
     }
 
-    private static bool TryReadMemory(out double value)
+    private static bool TryReadMemory(out MetricSample sample)
     {
-        value = 0;
+        sample = default;
         var status = new MemoryStatusEx { Length = (uint)Marshal.SizeOf<MemoryStatusEx>() };
         if (!GlobalMemoryStatusEx(ref status)) return false;
-        value = Math.Clamp((double)status.MemoryLoad, 0.0, 100.0);
+        sample = new MetricSample("system.ram.usage", Math.Clamp((double)status.MemoryLoad, 0.0, 100.0));
         return true;
     }
 

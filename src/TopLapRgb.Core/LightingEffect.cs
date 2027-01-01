@@ -6,7 +6,7 @@ public readonly ref struct EffectContext
 {
     public EffectContext(double time, float dt, ReadOnlySpan<LedPoint> leds,
         IAudioSpectrumSource? audio = null, IScreenSampleSource? screen = null, ITelemetryProvider? telemetry = null,
-        float aspect = 1f)
+        float aspect = 1f, ISignalReader? signals = null, float elapsed = 0f)
     {
         Time = time;
         Dt = dt;
@@ -15,16 +15,22 @@ public readonly ref struct EffectContext
         Screen = screen;
         Telemetry = telemetry;
         Aspect = aspect > 0f ? aspect : 1f;
+        Signals = signals;
+        Elapsed = elapsed;
     }
 
     public double Time { get; }
+    /// <summary>限幅后的动画步进（秒），防止恢复帧快进积分型动画。</summary>
     public float Dt { get; }
+    /// <summary>距上次渲染的真实间隔（秒），收敛型插值（如屏同步跟随）应使用它而非 Dt。</summary>
+    public float Elapsed { get; }
     public ReadOnlySpan<LedPoint> Leds { get; }
     public IAudioSpectrumSource? Audio { get; }
     public IScreenSampleSource? Screen { get; }
     public ITelemetryProvider? Telemetry { get; }
     /// <summary>物理宽高比（宽/高），用于把归一化坐标换算成等比例距离。</summary>
     public float Aspect { get; }
+    public ISignalReader? Signals { get; }
 }
 
 public abstract class LightEffect
@@ -35,6 +41,7 @@ public abstract class LightEffect
     public virtual bool RequiresAudio => false;
     public virtual bool RequiresScreen => false;
     public virtual bool RequiresTelemetry => false;
+    public virtual bool RequiresSignals => false;
     public virtual bool IsStatic => false;
     /// <summary>灯效是否仍需逐帧推进；数据源无新帧且平滑已收敛时可返回 false 以配合静态保持跳过重算。</summary>
     public virtual bool NeedsContinuousFrameUpdate(IAudioSpectrumSource? audio, IScreenSampleSource? screen) => !IsStatic;

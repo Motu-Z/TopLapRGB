@@ -4,16 +4,13 @@
   import MultiDeviceCanvas from './MultiDeviceCanvas.svelte';
   import KeyCalibrationModal from './KeyCalibrationModal.svelte';
   import { fetchCalibrationLayouts, fetchStartupState, setStartupEnabled } from '../lib/api';
-  import { FPS_PRESETS, pctFill } from '../lib/meta';
+  import { EFFECT_NAME_EN, FPS_PRESETS, pctFill } from '../lib/meta';
   import { IDLE_SLIDER_MAX, formatIdleSec, idleSecToSlider, idleSliderToSec } from '../lib/idleTime';
   import AboutSettingsTab from './AboutSettingsTab.svelte';
-  import ColorField from './ColorField.svelte';
   import DiagnosticsCard from './DiagnosticsCard.svelte';
   import FirmwareSettingsTab from './FirmwareSettingsTab.svelte';
-  import { effectDefaultsPalette, parsePalette } from '../lib/effects';
-  import { store, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
-  import { EFFECT_NAME_EN, PALETTE_FALLBACK, PALETTE_MAX } from '../lib/meta';
-  import type { CalibrationLayoutSummary, DeviceIdleBehavior, DeviceIdleOverride, HotkeyBinding, HotkeyConfig, ParamDef, QuickMenuItemId, SystemMetric, SystemRule, SystemRuleOperator, ThemePref } from '../lib/types';
+  import { store, type CustomPreset, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
+  import type { CalibrationLayoutSummary, DeviceIdleBehavior, DeviceIdleOverride, EffectDef, HotkeyBinding, HotkeyConfig, ParamDef, QuickMenuItemId, SystemRule, SystemRuleComposition, SystemRuleLifecycle, SystemRuleOperator, ThemePref } from '../lib/types';
 
   type DeviceUi = (typeof store.devices)[number];
 
@@ -40,27 +37,136 @@
     toggleSystemRule: 'setActToggleSystemRule',
   };
 
-  const METRIC_OPTIONS: { value: SystemMetric; labelKey: string }[] = [
-    { value: 'battery', labelKey: 'setRuleMetricBattery' },
-    { value: 'cpu', labelKey: 'setRuleMetricCpu' },
-    { value: 'memory', labelKey: 'setRuleMetricMemory' },
-  ];
   const OPERATOR_OPTIONS: { value: SystemRuleOperator; labelKey: string }[] = [
     { value: 'lt', labelKey: 'setRuleOperatorLt' },
     { value: 'gte', labelKey: 'setRuleOperatorGte' },
   ];
-  const PEEK_SECONDS_OPTIONS = [3, 5, 8, 10, 15, 30];
-  const effectOptions = $derived(store.effects.map((e) => ({
-    value: e.id,
-    label: store.lang === 'en' ? EFFECT_NAME_EN[e.id] || e.name : e.name,
-  })));
-  const peekSeconds = $derived(store.hotkeys.systemPeekSeconds ?? 5);
+  const RULE_TRIGGER_OPTIONS = [
+    { value: 'metric', labelKey: 'setRuleTriggerMetric' },
+    { value: 'event', labelKey: 'setRuleTriggerEvent' },
+  ];
+  const RULE_COMPOSE_OPTIONS = [
+    { value: 'replace', labelKey: 'setRuleComposeReplace' },
+    { value: 'overlay', labelKey: 'setRuleComposeOverlay' },
+  ];
+  const RULE_LIFECYCLE_OPTIONS = [
+    { value: 'once', labelKey: 'setRuleLifecycleOnce' },
+    { value: 'hold', labelKey: 'setRuleLifecycleHold' },
+    { value: 'toggle', labelKey: 'setRuleLifecycleToggle' },
+  ];
+  const EVENT_VALUE_LABELS: Record<string, { value: string; labelKey: string }[]> = {
+    'system.power': [
+      { value: '', labelKey: 'setRuleEventAny' },
+      { value: 'ac', labelKey: 'setRuleEventAc' },
+      { value: 'dc', labelKey: 'setRuleEventDc' },
+    ],
+  };
+
+  type CustomPresetLike = CustomPreset;
+
+  function ruleMetricLabel(id: string): string {
+    const m = store.metrics.find((x) => x.id === id);
+    return m ? store.tt(m.label, 'system-status', 'metric') : id;
+  }
+
+  function ruleMetricOptions(cur: string): { value: string; label: string; group?: string }[] {
+    const out: { value: string; label: string; group?: string }[] = [];
+    const seen = new Set<string>();
+    for (const m of store.metrics) {
+      seen.add(m.id);
+      out.push({ value: m.id, label: ruleMetricLabel(m.id), group: m.group ? store.tt(m.group, 'system-status', 'group') : undefined });
+    }
+    if (cur && !seen.has(cur)) out.push({ value: cur, label: cur });
+    return out;
+  }
+
+  function ruleMetricOffline(id: string): boolean {
+    return store.metrics.length > 0 && !!id && !store.metrics.some((m) => m.id === id);
+  }
+
+  function ruleEventOptions(cur: string): { value: string; label: string }[] {
+    const out = store.signals.map((s) => ({ value: s.id, label: store.tt(s.label, 'system-status', 'event') }));
+    if (cur && !out.some((o) => o.value === cur)) out.push({ value: cur, label: cur });
+    if (!out.length) out.push({ value: '', label: '—' });
+    return out;
+  }
+
+  function ruleEventValueOptions(eventId: string, cur: string): { value: string; label: string }[] {
+    const presets = EVENT_VALUE_LABELS[eventId] || [{ value: '', labelKey: 'setRuleEventAny' }];
+    const out = presets.map((o) => ({ value: o.value, label: store.t(o.labelKey) }));
+    if (cur && !out.some((o) => o.value === cur)) out.push({ value: cur, label: cur });
+    return out;
+  }
+
+  function sameParams(a?: Record<string, string> | null, b?: Record<string, string> | null): boolean {
+    const ao = Object.entries(a || {}).filter(([, v]) => typeof v === 'string');
+    const bo = b || {};
+    if (ao.length !== Object.keys(bo).length) return false;
+    return ao.every(([k, v]) => bo[k] === v);
+  }
+
+  function presetLayer(p: CustomPresetLike): CustomPresetLike['layers'][number] | null {
+    return p.layers.find((l) => l.enabled) || p.layers[0] || null;
+  }
+
+  function ruleActionValue(rule: SystemRule): string {
+    const match = store.customPresets.find((p) => {
+      const l = presetLayer(p);
+      return !!l && l.fxId === rule.effectId && sameParams(l.params, rule.params);
+    });
+    return match ? `preset:${match.id}` : `fx:${rule.effectId}`;
+  }
+
+  function ruleActionOptions(rule: SystemRule): { value: string; label: string; group?: string }[] {
+    const out: { value: string; label: string; group?: string }[] = [];
+    for (const p of store.customPresets) out.push({ value: `preset:${p.id}`, label: p.name, group: store.t('setRulePresetGroup') });
+    const fxLabel = (fx: EffectDef) => (store.lang === 'en' ? EFFECT_NAME_EN[fx.id] || fx.name : fx.name);
+    const seen = new Set<string>();
+    for (const fx of store.effects) {
+      seen.add(fx.id);
+      out.push({ value: `fx:${fx.id}`, label: fxLabel(fx), group: store.t('setRuleQuickGroup') });
+    }
+    if (!seen.has(rule.effectId)) out.push({ value: `fx:${rule.effectId}`, label: rule.effectId, group: store.t('setRuleQuickGroup') });
+    return out;
+  }
+
+  function setRuleTrigger(rule: SystemRule, trigger: string): void {
+    if (trigger === 'event') {
+      store.updateSystemRule(rule.id, { trigger: 'event', eventId: rule.eventId || store.signals[0]?.id || 'system.power' });
+    } else {
+      store.updateSystemRule(rule.id, { trigger: 'metric' });
+    }
+  }
+
+  function setRuleAction(rule: SystemRule, value: string): void {
+    if (value.startsWith('preset:')) {
+      const p = store.customPresets.find((x) => x.id === value.slice(7));
+      const l = p ? presetLayer(p) : null;
+      if (l) store.updateSystemRule(rule.id, { effectId: l.fxId, params: { ...l.params } });
+      return;
+    }
+    const effectId = value.startsWith('fx:') ? value.slice(3) : value;
+    store.updateSystemRule(rule.id, { effectId });
+  }
+
+  function setRuleNumber(rule: SystemRule, field: 'threshold' | 'durationSeconds' | 'actionSeconds', e: Event): void {
+    const raw = Number((e.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(raw)) return;
+    store.updateSystemRule(rule.id, { [field]: raw });
+  }
+
+  function setRuleDimPct(rule: SystemRule, e: Event): void {
+    const raw = Number((e.currentTarget as HTMLInputElement).value);
+    if (!Number.isFinite(raw)) return;
+    store.updateSystemRule(rule.id, { dim: Math.max(0, Math.min(1, raw / 100)) });
+  }
 
   const TABS: { id: SettingsTab; labelKey: string; icon: string }[] = [
     { id: 'general', labelKey: 'setTabGeneral', icon: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>' },
     { id: 'output', labelKey: 'setTabOutput', icon: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>' },
     { id: 'devices', labelKey: 'setTabDevices', icon: '<rect x="3" y="6" width="18" height="11" rx="2"/><path d="M8 21h8M12 17v4"/>' },
     { id: 'input', labelKey: 'setTabInput', icon: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 11h.01M11 11h.01M15 11h2M7 14h10"/>' },
+    { id: 'rules', labelKey: 'setTabRules', icon: '<path d="M6 4v6m0 4v6M12 4v10m0 4v2M18 4v2m0 4v10"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="16" r="2"/><circle cx="18" cy="8" r="2"/>' },
     { id: 'sources', labelKey: 'setTabSources', icon: '<path d="M3 12h4l3-7 4 14 3-7h4"/>' },
     { id: 'firmware', labelKey: 'setTabFirmware', icon: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><path d="M9.5 3v3.5M14.5 3v3.5M9.5 17.5V21M14.5 17.5V21M3 9.5h3.5M3 14.5h3.5M17.5 9.5H21M17.5 14.5H21"/>' },
     { id: 'config', labelKey: 'setTabConfig', icon: '<path d="M4 20h16M7 16V8m5 8V4m5 12v-5"/>' },
@@ -86,6 +192,13 @@
   });
   $effect(() => {
     if (store.settingsTab === 'general') void loadAutoStart();
+  });
+  $effect(() => {
+    if (store.settingsTab !== 'rules') return;
+    void store.refreshSignals();
+    void store.refreshSystemStatus();
+    const timer = setInterval(() => { void store.refreshSystemStatus(); }, 1500);
+    return () => clearInterval(timer);
   });
   const caps = $derived(store.capabilities);
   const hotkeyBindings = $derived(store.hotkeys.bindings ?? []);
@@ -298,39 +411,6 @@
     } finally {
       autoStartBusy = false;
     }
-  }
-
-  const systemRuleFx = (rule: SystemRule) => store.effects.find((e) => e.id === rule.effectId) ?? null;
-
-  function systemRuleColorDef(rule: SystemRule): ParamDef | null {
-    const fx = systemRuleFx(rule);
-    if (!fx) return null;
-    return fx.schema.find((p) => p.kind === 'palette') || fx.schema.find((p) => p.kind === 'color') || null;
-  }
-
-  function systemRulePalette(rule: SystemRule, def: ParamDef): string[] {
-    return parsePalette(String(rule.params?.[def.key] ?? def.default ?? ''), effectDefaultsPalette(systemRuleFx(rule)));
-  }
-
-  function systemRuleSingleColor(rule: SystemRule, def: ParamDef): string {
-    return parsePalette(String(rule.params?.[def.key] ?? def.default ?? ''), effectDefaultsPalette(systemRuleFx(rule)))[0] || '#ffffff';
-  }
-
-  function setSystemRulePalette(rule: SystemRule, def: ParamDef, next: string[]) {
-    store.setSystemRuleParam(rule.id, def.key, next.join(','));
-  }
-
-  function setSystemRuleNumber(rule: SystemRule, field: 'threshold' | 'durationSeconds', e: Event) {
-    const raw = Number((e.currentTarget as HTMLInputElement).value);
-    if (!Number.isFinite(raw)) return;
-    store.updateSystemRule(rule.id, field === 'threshold' ? { threshold: raw } : { durationSeconds: raw });
-  }
-
-  function setSystemPeekSeconds(value: string) {
-    const next = Number(value);
-    if (!Number.isFinite(next) || next < 1 || next > 60) return;
-    if (next === peekSeconds) return;
-    void commitHotkeys({ ...store.hotkeys, bindings: hotkeyBindings, systemPeekSeconds: next });
   }
 
   function askReset() {
@@ -1085,51 +1165,73 @@
               {#if globalHotkeyMsg}<p class="settings-inline-status">{globalHotkeyMsg}</p>{/if}
             </div>
 
+          {:else if store.settingsTab === 'rules'}
             <div class="card set-card">
               <div class="set-sec-head">
-                <h2>{store.t('setSecSystemRules')}</h2>
-                <button type="button" class="set-btn" onclick={() => store.addSystemRule()}>{store.t('setRuleAdd')}</button>
-              </div>
-              <div class="set-row">
-                <span class="set-label">{store.t('setRulePeekSeconds')}</span>
-                <div class="set-control">
-                  <CustomSelect
-                    compact
-                    value={String(peekSeconds)}
-                    ariaLabel={store.t('setRulePeekSeconds')}
-                    options={(PEEK_SECONDS_OPTIONS.includes(peekSeconds) ? PEEK_SECONDS_OPTIONS : [...PEEK_SECONDS_OPTIONS, peekSeconds].sort((a, b) => a - b)).map((s) => ({ value: String(s), label: `${s} ${store.t('setRuleSeconds')}` }))}
-                    onchange={setSystemPeekSeconds}
-                  />
+                <h2>{store.t('setTabRules')}</h2>
+                <div class="rule-head-actions">
+                  {#if store.peekActive}
+                    <button type="button" class="set-btn" onclick={() => void store.endSystemPeek()}>{store.t('setRuleEndPeek')}</button>
+                  {/if}
+                  <button type="button" class="set-btn" onclick={() => store.addSystemRule()}>{store.t('setRuleAdd')}</button>
                 </div>
               </div>
               {#if store.systemRules.length === 0}
                 <div class="set-sub">{store.t('setRuleEmpty')}</div>
               {:else}
                 {#each store.systemRules as rule, idx (rule.id)}
-                  {@const colorDef = systemRuleColorDef(rule)}
-                  <div class="sys-rule">
-                    <div class="sys-rule-head">
-                      <button
-                        type="button"
-                        class="md-switch"
-                        role="switch"
-                        aria-checked={rule.enabled}
-                        aria-label={`${store.t('setRuleTitle')} ${idx + 1}`}
-                        onclick={() => store.updateSystemRule(rule.id, { enabled: !rule.enabled })}
-                      ></button>
-                      <span class="sys-rule-title">{store.t('setRuleTitle')} {idx + 1}</span>
-                      <button type="button" class="btn-text sys-rule-del" onclick={() => store.removeSystemRule(rule.id)}>{store.t('setRuleRemove')}</button>
+                  <div class="rule-row">
+                    <button
+                      type="button"
+                      class="md-switch"
+                      role="switch"
+                      aria-checked={rule.enabled}
+                      aria-label={`${store.t('setRuleTitle')} ${idx + 1}`}
+                      onclick={() => store.updateSystemRule(rule.id, { enabled: !rule.enabled })}
+                    ></button>
+                    <span class="rule-word">{store.t('setRuleWhen')}</span>
+                    <div class="rule-cell">
+                      <CustomSelect
+                        compact
+                        value={rule.trigger}
+                        ariaLabel={store.t('setRuleCondition')}
+                        options={RULE_TRIGGER_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
+                        onchange={(v) => setRuleTrigger(rule, v)}
+                      />
                     </div>
-                    <div class="set-row sys-row">
-                      <span class="set-label">{store.t('setRuleCondition')}</span>
-                      <div class="set-control sys-control">
+                    {#if rule.trigger === 'event'}
+                      <div class="rule-cell wide">
+                        <CustomSelect
+                          compact
+                          value={rule.eventId}
+                          ariaLabel={store.t('setRuleTriggerEvent')}
+                          options={ruleEventOptions(rule.eventId)}
+                          onchange={(v) => store.updateSystemRule(rule.id, { eventId: v, eventValue: '' })}
+                        />
+                      </div>
+                      <div class="rule-cell">
+                        <CustomSelect
+                          compact
+                          value={rule.eventValue}
+                          ariaLabel={store.t('setRuleTriggerEvent')}
+                          options={ruleEventValueOptions(rule.eventId, rule.eventValue)}
+                          onchange={(v) => store.updateSystemRule(rule.id, { eventValue: v })}
+                        />
+                      </div>
+                    {:else}
+                      <div class="rule-cell wide">
                         <CustomSelect
                           compact
                           value={rule.metric}
                           ariaLabel={store.t('setRuleCondition')}
-                          options={METRIC_OPTIONS.map((m) => ({ value: m.value, label: store.t(m.labelKey) }))}
-                          onchange={(v) => store.updateSystemRule(rule.id, { metric: v as SystemMetric })}
+                          options={ruleMetricOptions(rule.metric)}
+                          onchange={(v) => store.updateSystemRule(rule.id, { metric: v })}
                         />
+                      </div>
+                      {#if ruleMetricOffline(rule.metric)}
+                        <span class="rule-offline">{store.t('setRuleOffline')}</span>
+                      {/if}
+                      <div class="rule-cell narrow">
                         <CustomSelect
                           compact
                           value={rule.operator}
@@ -1137,6 +1239,8 @@
                           options={OPERATOR_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
                           onchange={(v) => store.updateSystemRule(rule.id, { operator: v as SystemRuleOperator })}
                         />
+                      </div>
+                      <span class="rule-num">
                         <input
                           type="number"
                           class="set-input sys-num"
@@ -1145,14 +1249,11 @@
                           step="1"
                           value={rule.threshold}
                           aria-label={store.t('setRuleThreshold')}
-                          onchange={(e) => setSystemRuleNumber(rule, 'threshold', e)}
+                          onchange={(e) => setRuleNumber(rule, 'threshold', e)}
                         />
                         <span class="sys-unit">%</span>
-                      </div>
-                    </div>
-                    <div class="set-row sys-row">
-                      <span class="set-label">{store.t('setRuleDuration')}</span>
-                      <div class="set-control sys-control">
+                      </span>
+                      <span class="rule-num">
                         <input
                           type="number"
                           class="set-input sys-num"
@@ -1160,76 +1261,74 @@
                           max="3600"
                           step="1"
                           value={rule.durationSeconds}
-                          aria-label={store.t('setRuleDuration')}
-                          onchange={(e) => setSystemRuleNumber(rule, 'durationSeconds', e)}
+                          aria-label={store.t('setRuleDurationAria')}
+                          onchange={(e) => setRuleNumber(rule, 'durationSeconds', e)}
                         />
                         <span class="sys-unit">{store.t('setRuleSeconds')}</span>
-                      </div>
-                    </div>
-                    <div class="set-row sys-row">
-                      <span class="set-label">{store.t('setRuleEffect')}</span>
-                      <div class="set-control">
-                        <CustomSelect
-                          compact
-                          value={rule.effectId}
-                          ariaLabel={store.t('setRuleEffect')}
-                          options={effectOptions}
-                          onchange={(v) => store.updateSystemRule(rule.id, { effectId: v, params: null })}
-                        />
-                      </div>
-                    </div>
-                    {#if colorDef}
-                      {@const palette = colorDef.kind === 'palette' ? systemRulePalette(rule, colorDef) : []}
-                      <div class="set-row sys-row">
-                        <span class="set-label">{store.t('setRuleColor')}</span>
-                        <div class="set-control">
-                          {#if colorDef.kind === 'palette'}
-                            <div class="palette-row">
-                              {#each palette as c, ci (ci)}
-                                <span class="swatch-chip">
-                                  <ColorField
-                                    value={c}
-                                    compact
-                                    label={`${store.t('setRuleColor')} ${ci + 1}`}
-                                    onchange={(hex) => {
-                                      const next = [...palette];
-                                      next[ci] = hex;
-                                      setSystemRulePalette(rule, colorDef, next);
-                                    }}
-                                  />
-                                  {#if palette.length > 1}
-                                    <button
-                                      type="button"
-                                      class="swatch-remove"
-                                      aria-label={store.t('removeColor')}
-                                      onclick={() => setSystemRulePalette(rule, colorDef, palette.filter((_, i) => i !== ci))}
-                                    >×</button>
-                                  {/if}
-                                </span>
-                              {/each}
-                              {#if palette.length < PALETTE_MAX}
-                                <button
-                                  type="button"
-                                  class="icon-btn"
-                                  title={store.t('addColor')}
-                                  aria-label={store.t('addColor')}
-                                  onclick={() => setSystemRulePalette(rule, colorDef, [...palette, PALETTE_FALLBACK[palette.length % PALETTE_FALLBACK.length]])}
-                                >
-                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-                                </button>
-                              {/if}
-                            </div>
-                          {:else}
-                            <ColorField
-                              value={systemRuleSingleColor(rule, colorDef)}
-                              compact
-                              label={store.t('setRuleColor')}
-                              onchange={(hex) => store.setSystemRuleParam(rule.id, colorDef.key, hex)}
-                            />
-                          {/if}
-                        </div>
-                      </div>
+                      </span>
                     {/if}
+                    <span class="rule-arrow" aria-hidden="true">→</span>
+                    <div class="rule-cell">
+                      <CustomSelect
+                        compact
+                        value={rule.composition}
+                        ariaLabel={store.t('setRulePlay')}
+                        options={RULE_COMPOSE_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
+                        onchange={(v) => store.updateSystemRule(rule.id, { composition: v as SystemRuleComposition })}
+                      />
+                    </div>
+                    {#if rule.composition === 'overlay'}
+                      <span class="rule-num">
+                        <input
+                          type="number"
+                          class="set-input sys-num"
+                          min="0"
+                          max="100"
+                          step="5"
+                          value={Math.round(rule.dim * 100)}
+                          aria-label={store.t('setRuleDimAria')}
+                          onchange={(e) => setRuleDimPct(rule, e)}
+                        />
+                        <span class="sys-unit">%</span>
+                      </span>
+                    {/if}
+                    <span class="rule-arrow" aria-hidden="true">→</span>
+                    <span class="rule-word">{store.t('setRulePlay')}</span>
+                    <div class="rule-cell action">
+                      <CustomSelect
+                        compact
+                        value={ruleActionValue(rule)}
+                        ariaLabel={store.t('setRulePlay')}
+                        options={ruleActionOptions(rule)}
+                        onchange={(v) => setRuleAction(rule, v)}
+                      />
+                    </div>
+                    <span class="rule-arrow" aria-hidden="true">→</span>
+                    <div class="rule-cell">
+                      <CustomSelect
+                        compact
+                        value={rule.lifecycle}
+                        ariaLabel={store.t('setRuleTitle')}
+                        options={RULE_LIFECYCLE_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
+                        onchange={(v) => store.updateSystemRule(rule.id, { lifecycle: v as SystemRuleLifecycle })}
+                      />
+                    </div>
+                    {#if rule.lifecycle === 'once'}
+                      <span class="rule-num">
+                        <input
+                          type="number"
+                          class="set-input sys-num"
+                          min="1"
+                          max="30"
+                          step="1"
+                          value={rule.actionSeconds}
+                          aria-label={store.t('setRuleActionSecondsAria')}
+                          onchange={(e) => setRuleNumber(rule, 'actionSeconds', e)}
+                        />
+                        <span class="sys-unit">{store.t('setRuleSeconds')}</span>
+                      </span>
+                    {/if}
+                    <button type="button" class="btn-text rule-del" onclick={() => store.removeSystemRule(rule.id)}>{store.t('setRuleRemove')}</button>
                   </div>
                 {/each}
               {/if}

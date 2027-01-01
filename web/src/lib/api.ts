@@ -2,6 +2,7 @@ import type {
   Bootstrap,
   CalibrationEvent,
   CalibrationExportResponse,
+  CalibrationImportResponse,
   CalibrationLayoutRequest,
   CalibrationLayoutResponse,
   CalibrationLayoutSummary,
@@ -11,7 +12,10 @@ import type {
   EffectPackValidationResult,
   GlobalLightingState,
   HotkeyConfig,
+  MetricDescriptor,
   ScreenWindow,
+  SignalEventDescriptor,
+  SystemStatusPayload,
 } from './types';
 import { parseWsMessage } from './frame';
 
@@ -151,6 +155,34 @@ export async function postHardwareReconnect(deviceKey?: string): Promise<void> {
   if (!res.ok) throw new Error(await errorMessage(res));
 }
 
+export async function endSystemPeek(): Promise<void> {
+  const res = await fetch('/api/system-status/end-peek', {
+    method: 'POST',
+    headers: { 'X-Token': token },
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+}
+
+export async function fetchMetrics(): Promise<MetricDescriptor[]> {
+  const res = await fetch('/api/metrics', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  const data = (await res.json()) as unknown;
+  return Array.isArray(data) ? (data as MetricDescriptor[]) : [];
+}
+
+export async function fetchSignals(): Promise<SignalEventDescriptor[]> {
+  const res = await fetch('/api/signals', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  const data = (await res.json()) as unknown;
+  return Array.isArray(data) ? (data as SignalEventDescriptor[]) : [];
+}
+
+export async function fetchSystemStatus(): Promise<SystemStatusPayload> {
+  const res = await fetch('/api/system-status', { cache: 'no-store' });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<SystemStatusPayload>;
+}
+
 export async function fetchHotkeys(): Promise<HotkeyConfig> {
   const res = await fetch('/api/hotkeys', { cache: 'no-store' });
   if (!res.ok) throw new Error(await errorMessage(res));
@@ -216,14 +248,24 @@ export async function stepCalibration(payload: CalibrationStepPayload, deviceKey
   return res.json() as Promise<CalibrationEvent>;
 }
 
-export async function exportCalibration(note?: string, deviceKey?: string): Promise<CalibrationExportResponse> {
+export async function exportCalibration(note?: string, deviceKey?: string, includeDiagnostics = false): Promise<CalibrationExportResponse> {
   const res = await fetch('/api/calibration/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Token': token },
-    body: JSON.stringify({ note, deviceKey }),
+    body: JSON.stringify({ note, deviceKey, includeDiagnostics }),
   });
   if (!res.ok) throw new Error(await errorMessage(res));
   return res.json() as Promise<CalibrationExportResponse>;
+}
+
+export async function importCalibration(calibrationJson: string, deviceKey?: string): Promise<CalibrationImportResponse> {
+  const res = await fetch('/api/calibration/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Token': token },
+    body: JSON.stringify({ calibrationJson, deviceKey }),
+  });
+  if (!res.ok) throw new Error(await errorMessage(res));
+  return res.json() as Promise<CalibrationImportResponse>;
 }
 
 export async function fetchCalibrationLayouts(): Promise<CalibrationLayoutSummary[]> {

@@ -263,9 +263,12 @@ public class KeyCalibrationTests
         session.Skip(); // offset 13 未映射
         Assert.True(session.HandleRawKeyDown(0x43, false, 0x2E, out _)); // 未亮键 C
 
-        var ctx = new CalibrationDeviceContext("MECHREVO CANGLONG Series-X6xR55xY", null, "N.1.07", "048D:600B", "FF03", "0x22");
+        var ctx = new CalibrationDeviceContext("MECHREVO CANGLONG Series-X6xR55xY", "Model-X", "N.1.07", "048D:600B", "FF03", "0x22");
         var (fileName, md, diff) = session.ExportReport(ctx, null);
-        Assert.Equal("TopLapRgb-KeySlots-MECHREVO_CANGLONG_Series-X6xR55xY-048D_600B.md", fileName);
+        Assert.Equal("TopLapRgb-KeySlots-Unknown-048D_600B.md", fileName);
+        Assert.DoesNotContain("MECHREVO CANGLONG", md);
+        Assert.DoesNotContain("Model-X", md);
+        Assert.DoesNotContain("N.1.07", md);
         Assert.Single(diff.Added);
         Assert.Equal(9, diff.Added[0].Offset);
         Assert.Empty(diff.Remapped);
@@ -277,13 +280,167 @@ public class KeyCalibrationTests
         Assert.True(end > start);
         using var document = System.Text.Json.JsonDocument.Parse(md[start..end]);
         var root = document.RootElement;
-        Assert.Equal("MECHREVO CANGLONG Series-X6xR55xY", root.GetProperty("dmi_board").GetString());
-        Assert.Equal("N.1.07", root.GetProperty("bios_version").GetString());
+        Assert.False(root.TryGetProperty("dmi_board", out _));
+        Assert.False(root.TryGetProperty("bios_version", out _));
         Assert.Equal("048D:600B", root.GetProperty("vid_pid").GetString());
         Assert.Equal(9, root.GetProperty("slot_overrides").GetProperty("B").GetInt32());
         Assert.Equal(5, root.GetProperty("mirrors").GetProperty("1").GetInt32());
         Assert.Equal([13], root.GetProperty("unmapped_slots").EnumerateArray().Select(e => e.GetInt32()).ToArray());
         Assert.Equal(["C"], root.GetProperty("unlit_keys").EnumerateArray().Select(e => e.GetString() ?? string.Empty).ToArray());
+    }
+
+    [Fact]
+    public void ExportReportDetailed_CalibrationPackageSanitizedByDefaultAndDiagnosticsOptional()
+    {
+        var layout = MiniLayout();
+        var refMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Q"] = 61, ["W"] = 65 };
+        var session = new KeyCalibrationSession();
+        session.StartForTest(KeyCalibrationMode.Check, refMap, new HashSet<int>(), rawFrameSize: 512, layout: layout);
+        session.TransitionToSweep(KeyCalibrationMode.Layout);
+        session.ConfirmLayoutKey();
+        session.RecordLayoutWrong("W");
+        session.RecordLayoutUnlit();
+        session.ConfirmLayoutKey();
+
+        var ctx = new CalibrationDeviceContext("Board-X", "Model-X", "BIOS-X", "048D:600B", "FF03", "0x22");
+        var sanitized = session.ExportReportDetailed(ctx, "note");
+        Assert.Equal("TopLapRgb-KeySlots-mini-048D_600B.md", sanitized.FileName);
+        Assert.DoesNotContain("Board-X", sanitized.Markdown);
+        Assert.DoesNotContain("Model-X", sanitized.Markdown);
+        Assert.DoesNotContain("BIOS-X", sanitized.Markdown);
+        Assert.DoesNotContain("Board-X", sanitized.CalibrationJson);
+        using (var doc = System.Text.Json.JsonDocument.Parse(sanitized.CalibrationJson))
+        {
+            var root = doc.RootElement;
+            Assert.Equal("toplaprgb.calibration", root.GetProperty("format").GetString());
+            Assert.Equal(1, root.GetProperty("version").GetInt32());
+            Assert.Equal("calibration", root.GetProperty("source").GetString());
+            Assert.Equal("experimental", root.GetProperty("status").GetString());
+            Assert.Equal("mini", root.GetProperty("layout_id").GetString());
+            Assert.Equal(512, root.GetProperty("frame_size").GetInt32());
+            Assert.Equal(4, root.GetProperty("slot_stride").GetInt32());
+            Assert.Equal(1, root.GetProperty("first_slot_offset").GetInt32());
+            Assert.Equal(65, root.GetProperty("slot_overrides").GetProperty("W").GetInt32());
+            Assert.Contains("Insert", root.GetProperty("unlit_keys").EnumerateArray().Select(e => e.GetString() ?? string.Empty));
+            Assert.False(root.TryGetProperty("diagnostics", out _));
+        }
+
+        var withDiagnostics = session.ExportReportDetailed(ctx, null, includeDiagnostics: true);
+        Assert.Equal("TopLapRgb-KeySlots-Board-X-048D_600B.md", withDiagnostics.FileName);
+        Assert.Contains("Board-X", withDiagnostics.Markdown);
+        using (var doc = System.Text.Json.JsonDocument.Parse(withDiagnostics.CalibrationJson))
+        {
+            var diag = doc.RootElement.GetProperty("diagnostics");
+            Assert.Equal("Board-X", diag.GetProperty("dmi_board").GetString());
+            Assert.Equal("Model-X", diag.GetProperty("system_model").GetString());
+            Assert.Equal("BIOS-X", diag.GetProperty("bios_version").GetString());
+        }
+    }
+
+    [Fact]
+    public void CalibrationPackageCodec_ValidatesFormatFrameLayoutKeysAlignmentAndDuplicates()
+    {
+        var layout = MiniLayout();
+        static CalibrationPackage Package(
+            Dictionary<string, int>? overrides,
+            string layoutId = "mini",
+            int frameSize = 512,
+            int slotStride = 4,
+            int firstSlotOffset = 1,
+            int version = 1,
+            string format = "toplaprgb.calibration",
+            string source = "calibration",
+            string status = "experimental",
+            string[]? unlit = null) => new()
+            {
+                Format = format,
+                Version = version,
+                Source = source,
+                Status = status,
+                LayoutId = layoutId,
+                FrameSize = frameSize,
+                SlotStride = slotStride,
+                FirstSlotOffset = firstSlotOffset,
+                SlotOverrides = overrides,
+                UnlitKeys = unlit,
+            };
+
+        static string Json(CalibrationPackage package) => CalibrationPackageCodec.Serialize(package);
+
+        var valid = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61, ["W"] = 65 })),
+            layout, 512, 4, 1);
+        Assert.True(valid.Ok, valid.ErrorText);
+        Assert.Equal(2, valid.SlotOverrides!.Count);
+        Assert.Equal(61, valid.MergedOverrides!["Q"]);
+
+        var unknownKey = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61, ["Nope"] = 69 })),
+            layout, 512, 4, 1);
+        Assert.False(unknownKey.Ok);
+        Assert.Contains("不存在按键", unknownKey.ErrorText);
+
+        var misaligned = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 62 })),
+            layout, 512, 4, 1);
+        Assert.False(misaligned.Ok);
+        Assert.Contains("未对齐或超出帧范围", misaligned.ErrorText);
+
+        var outOfRange = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 513 })),
+            layout, 512, 4, 1);
+        Assert.False(outOfRange.Ok);
+        Assert.Contains("未对齐或超出帧范围", outOfRange.ErrorText);
+
+        var wrongLayout = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61 }, layoutId: "other")),
+            layout, 512, 4, 1);
+        Assert.False(wrongLayout.Ok);
+        Assert.Contains("布局不匹配", wrongLayout.ErrorText);
+
+        var wrongFrame = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61 }, frameSize: 256, slotStride: 2)),
+            layout, 512, 4, 1);
+        Assert.False(wrongFrame.Ok);
+        Assert.Contains("帧参数不匹配", wrongFrame.ErrorText);
+
+        var wrongHeader = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61 }, version: 2, format: "x", source: "y", status: "z")),
+            layout, 512, 4, 1);
+        Assert.False(wrongHeader.Ok);
+        Assert.Contains("format 必须为", wrongHeader.ErrorText);
+        Assert.Contains("不支持的校准 JSON 版本", wrongHeader.ErrorText);
+        Assert.Contains("source 必须为", wrongHeader.ErrorText);
+        Assert.Contains("status 必须为", wrongHeader.ErrorText);
+
+        var duplicateInFile = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61, ["W"] = 61 })),
+            layout, 512, 4, 1);
+        Assert.False(duplicateInFile.Ok);
+        Assert.Contains("重复绑定", duplicateInFile.ErrorText);
+
+        var duplicateWithExisting = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61 })),
+            layout, 512, 4, 1,
+            new Dictionary<string, int> { ["W"] = 61 });
+        Assert.False(duplicateWithExisting.Ok);
+        Assert.Contains("重复绑定", duplicateWithExisting.ErrorText);
+
+        var unknownUnlit = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int> { ["Q"] = 61 }, unlit: ["Nope"])),
+            layout, 512, 4, 1);
+        Assert.False(unknownUnlit.Ok);
+        Assert.Contains("unlit_keys", unknownUnlit.ErrorText);
+
+        var empty = CalibrationPackageCodec.Validate(
+            Json(Package(new Dictionary<string, int>())),
+            layout, 512, 4, 1);
+        Assert.False(empty.Ok);
+        Assert.Contains("没有可导入的键位", empty.ErrorText);
+
+        var malformed = CalibrationPackageCodec.Validate("{broken", layout, 512, 4, 1);
+        Assert.False(malformed.Ok);
+        Assert.Contains("语法错误", malformed.ErrorText);
     }
 
     private static KeyboardLayout MiniLayout() => KeyboardLayout.FromJson("""

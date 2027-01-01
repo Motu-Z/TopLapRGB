@@ -198,6 +198,20 @@
       <span class="zone-empty-hint">{store.t('kgEmptyHint')}</span>
     {/if}
   </div>
+{:else if def.kind === 'text'}
+  <div class="insp-row">
+    <span class="insp-label">{label}</span>
+    <div class="insp-control">
+      <input
+        type="text"
+        class="set-input"
+        value={val}
+        disabled={!editable}
+        aria-label={label}
+        onchange={(e) => onchange(def.key, (e.currentTarget as HTMLInputElement).value)}
+      />
+    </div>
+  </div>
 {:else}
   {@const numV = parseFloat(val) || 0}
   {@const min = def.min ?? 0}

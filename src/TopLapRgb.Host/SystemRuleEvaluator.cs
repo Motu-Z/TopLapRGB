@@ -2,7 +2,7 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Host;
 
-/// <summary>阈值 + 持续时间防抖：条件连续满足达到时长才触发，瞬时毛刺重置计时。</summary>
+/// <summary>Metric 阈值 + 持续时间防抖：条件连续满足达到时长才触发，瞬时毛刺重置计时。</summary>
 internal sealed class SystemRuleEvaluator
 {
     private readonly Dictionary<string, double> _candidateSince = new(StringComparer.Ordinal);
@@ -10,7 +10,7 @@ internal sealed class SystemRuleEvaluator
 
     internal string? ActiveRuleId => _activeRuleId;
 
-    internal SystemRuleTarget? Observe(IReadOnlyList<SystemRule>? rules, Func<SystemMetric, double?> readMetric, double nowSeconds)
+    internal SystemRuleTarget? Observe(IReadOnlyList<SystemRule>? rules, Func<string, MetricSample?> readMetric, double nowSeconds)
     {
         if (rules == null || rules.Count == 0)
         {
@@ -22,9 +22,10 @@ internal sealed class SystemRuleEvaluator
         foreach (SystemRule rule in rules)
         {
             if (rule == null || !rule.Enabled) continue;
+            if (string.Equals(rule.Trigger, SystemRuleOptions.TriggerEvent, StringComparison.Ordinal)) continue;
             enabled.Add(rule.Id);
-            bool met = readMetric(MetricOf(rule.Metric)) is { } value
-                && SystemRuleOptions.Matches(rule.Operator, value, rule.Threshold);
+            MetricSample? sample = readMetric(SystemRuleOptions.NormalizeMetric(rule.Metric));
+            bool met = sample.HasValue && SystemRuleOptions.Matches(rule.Operator, sample.Value.Value, rule.Threshold);
             if (!met)
             {
                 _candidateSince.Remove(rule.Id);
@@ -52,12 +53,4 @@ internal sealed class SystemRuleEvaluator
         _candidateSince.Clear();
         _activeRuleId = null;
     }
-
-    private static SystemMetric MetricOf(string? metric) =>
-        SystemRuleOptions.NormalizeMetric(metric) switch
-        {
-            SystemRuleOptions.MetricCpu => SystemMetric.Cpu,
-            SystemRuleOptions.MetricMemory => SystemMetric.Memory,
-            _ => SystemMetric.Battery,
-        };
 }

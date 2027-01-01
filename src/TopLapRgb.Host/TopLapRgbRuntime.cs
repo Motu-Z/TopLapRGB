@@ -42,8 +42,8 @@ public sealed class TopLapRgbRuntimeOptions
     public IReadOnlyList<int>? AcpiKeys { get; init; }
     public IGlobalHotkeySource? GlobalHotkeyEvents { get; init; }
     public HotkeyConfig? Hotkeys { get; init; }
-    /// <summary>系统状态指标源；缺省使用 Windows 原生轻量实现。</summary>
-    public ISystemMetricSource? SystemMetrics { get; init; }
+    /// <summary>信号源（指标 + 事件）；缺省使用 Windows 原生轻量实现。</summary>
+    public ISignalSource? SignalSource { get; init; }
     public Action<string>? Log { get; init; }
     /// <summary>global.logLevel 变化时回调（构造时不触发）。</summary>
     public Action<string>? LogLevelChanged { get; init; }
@@ -186,7 +186,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private readonly object _firmwareGate = new();
     private readonly RuntimeStatePersistWriter? _statePersist;
     private readonly object _gate = new(); // 仅内存态：状态文档、槽位列表、引擎、帧调度标志
-    private readonly object _calibrationFlashGate = new();
     private readonly PrecisionWaiter _wake = new();
     private readonly CancellationTokenSource _loopCts = new();
     private readonly FrameBudgetSampler _frameBudget = new();
@@ -194,7 +193,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private bool _inputBlocked;
     private readonly KeyCalibrationSession _calibration = new();
     private int _calibrationGeneration;
-    private Task? _calibrationFlashTask;
     private DeviceSlot? _calibrationSlot; // _gate
 
     private readonly List<DeviceSlot> _slots = new(); // _gate
@@ -221,6 +219,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
     private int _diagGc2;
     private double _nextFrame; // _gate
     private volatile bool _hardwareSuspended; // 由全局生命周期方法在 _gate 内设置；硬件路径只读
+    private volatile bool _powerExitRequested; // 关机/注销熄灯后跳过交回，避免重放保存画面点亮键盘
     private int _frameNowRequested;
     private bool _forceFrameAll; // _gate
     private bool _staticHoldActive; // _gate
@@ -260,7 +259,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
         _power = options.Power;
         _idle = options.Idle;
-        _systemMetrics = options.SystemMetrics ?? new WindowsSystemMetricSource();
+        _signalSource = options.SignalSource ?? new WindowsSystemMetricSource();
         if (options.Log != null) Log += options.Log;
         var weakSelf = new WeakReference<TopLapRgbRuntime>(this);
         EffectCatalog.OnUnknownEffect = msg =>
@@ -422,6 +421,16 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         lock (_gate) return _slots.Any(s => string.Equals(s.Key, deviceKey, StringComparison.Ordinal));
     }
 
+    private static DeviceCapabilities NormalizeCapabilities(DeviceCapabilities capabilities, ILightingDevice? device)
+    {
+        bool rawSupported = device is IRawSlotTestable;
+        return capabilities.SupportsCalibration == rawSupported
+            ? capabilities
+            : capabilities with { SupportsCalibration = rawSupported };
+    }
+
+    private static readonly object _calibrationGateUnused = new();
+
     public IReadOnlyList<RuntimeDeviceView> GetDeviceViews()
     {
         // 锁顺序：先 _gate 快照，释放后再逐槽取 HwGate。
@@ -448,7 +457,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 attached = s.Slot.Device != null;
                 faulted = s.Slot.Faulted;
-                capabilities = s.Slot.Capabilities;
+                capabilities = NormalizeCapabilities(s.Slot.Capabilities, s.Slot.Device);
                 driverId = s.Slot.DriverId;
                 if (s.Slot.Device is INativeEffectDevice && s.Slot.LastNativeRequest is { } native)
                 {
@@ -506,10 +515,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             Layout = layout,
             CalibrationLayout = layout,
             Firmware = option.Firmware ?? device?.Firmware ?? NullFirmwareController.Instance,
-            Capabilities = device?.Capabilities ?? new DeviceCapabilities(HwCapability.None, 0, DeviceFormFactor.Other),
+            Capabilities = NormalizeCapabilities(device?.Capabilities ?? new DeviceCapabilities(HwCapability.None, 0, DeviceFormFactor.Other), device),
             DriverId = device?.DriverId ?? "",
             LeaseWarning = option.LeaseWarning ?? "",
-            Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry),
+            Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry, _signalBus),
         };
         int count = Math.Max(0, layout.Leds.Length);
         slot.Frame = new RgbColor[count];
@@ -772,15 +781,24 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
 
     private List<LayerState> ResolveLayersLocked(DeviceSlot slot)
     {
-        if (_arbiterLayers != null) return _arbiterLayers;
         var own = slot.State;
+        List<LayerState> baseLayers;
         if (IsLinkedToPrimaryLocked(slot))
         {
             var primary = FindSlotByKeyLocked(_document.Global.PrimaryDeviceKey);
-            if (primary != null)
-                return StripLayoutLayers(primary.State.Layers);
+            baseLayers = primary != null ? StripLayoutLayers(primary.State.Layers) : own.Layers;
         }
-        return own.Layers;
+        else
+        {
+            baseLayers = own.Layers;
+        }
+        if (_arbiterLayers == null) return baseLayers;
+        if (_arbiterReplace) return _arbiterLayers;
+        if (_arbiterLayers.Count == 0) return baseLayers;
+        var combined = new List<LayerState>(baseLayers.Count + _arbiterLayers.Count);
+        combined.AddRange(baseLayers);
+        combined.AddRange(_arbiterLayers);
+        return combined;
     }
 
     // 联动只共享效果与参数；mask/keyColors 绑定源设备 layout 索引，跨形态设备不携带。
@@ -1366,9 +1384,10 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             {
                 _systemRuleEvaluator.Reset();
                 _systemRuleArbiter.SetThresholdRule(null);
-                _nextSystemRulePoll = 0;
+                _nextSignalPoll = 0;
             }
-            SyncSystemOverlayLocked(_clock.Elapsed.TotalSeconds);
+            bool overlayContinuous = false;
+            SyncSystemOverlayLocked(_clock.Elapsed.TotalSeconds, ref overlayContinuous);
             foreach (var s in _slots)
             {
                 ApplyEngineToSlotLocked(s);
@@ -1649,11 +1668,13 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         }
     }
 
+    /// <summary>标记系统关机/注销退出：后续停止时熄灯保持，不再交回固件。</summary>
+    public void MarkPowerExit() => _powerExitRequested = true;
+
     public void SuspendOutput()
     {
         List<string>? reports = null;
-        _rawInput?.ClearPressed();
-        var stoppedCalibration = StopCalibrationSession();
+        _rawInput?.ClearPressed();        var stoppedCalibration = StopCalibrationSession();
         lock (_gate) _hardwareSuspended = true;
         foreach (var slot in SnapshotSlots())
         {
@@ -1865,7 +1886,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
                 StopHardwareLocked(old, handBack: true, ref reports);
                 old.Device = device;
                 old.Firmware = device.Firmware ?? NullFirmwareController.Instance;
-                old.Capabilities = device.Capabilities;
+                old.Capabilities = NormalizeCapabilities(device.Capabilities, device);
                 old.DriverId = device.DriverId;
                 old.LeaseWarning = leaseWarning ?? "";
                 old.Layout = layout;
@@ -1883,7 +1904,7 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             lock (_gate)
             {
-                old.Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry);
+                old.Engine = new LightingEngine(layout, _audioCache, _screenCache, _telemetry, _signalBus);
                 old.State = AssignStateLocked(old);
                 EnsurePrimaryDeviceKeyLocked();
                 ApplyEngineToSlotLocked(old);
@@ -2066,13 +2087,11 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             if (_power != null) _power.Poll();
             LightingStateDocument? polledState = null;
             bool powerEdge = false;
-            bool systemRuleChanged = false;
             lock (_gate)
             {
                 if (_stopping) return false;
                 if (activity)
                     foreach (var slot in _slots) slot.Engine.NotifyUserActivity(now);
-                StepSystemRulesLocked(now, ref systemRuleChanged);
                 if (_power != null)
                 {
                     var applied = _powerDebounce.Observe(_power.Current, _powerEnv, now);
@@ -2094,12 +2113,22 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
             }
             now = _clock.Elapsed.TotalSeconds;
             if (powerEdge) NotifyDevicePowerSourceChanged();
-            if (systemRuleChanged)
-            {
-                SyncSignalSources();
-                SyncNativeDevices();
-                RequestFrameNow();
-            }
+        }
+
+        bool systemRuleChanged = false;
+        bool overlayContinuous = false;
+        double systemNow = _clock.Elapsed.TotalSeconds;
+        lock (_gate)
+        {
+            if (_stopping) return false;
+            StepSystemRulesLocked(systemNow, ref systemRuleChanged, ref overlayContinuous);
+            if (overlayContinuous) _forceFrameAll = true;
+        }
+        if (systemRuleChanged)
+        {
+            SyncSignalSources();
+            SyncNativeDevices();
+            RequestFrameNow();
         }
 
         bool demand = IsFrameDemanded();
@@ -2381,7 +2410,6 @@ public sealed partial class TopLapRgbRuntime : IAsyncDisposable
         if (_calibration.CheckTimeout(out var expiredCal) && expiredCal != null)
         {
             InvalidateCalibrationWrites();
-            WaitCalibrationFlash();
             RestoreAfterCalibration();
             CalibrationChanged?.Invoke(expiredCal);
             Report("键位校准已超过 5 分钟无操作，已自动退出并恢复灯效");

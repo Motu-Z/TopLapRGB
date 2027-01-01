@@ -5,7 +5,7 @@ import {
 } from './meta';
 import { I18N } from './i18n';
 import { buildKeys } from './keyboard';
-import { createSocket, fetchBootstrap, fetchHotkeys, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHardwareReconnect, postHotkeys, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
+import { createSocket, fetchBootstrap, fetchHotkeys, fetchMetrics, fetchSignals, fetchSystemStatus, fetchVersion, initToken, postDeviceState, postFirmwarePreset, postFirmwareSave, postGlobalState, postHardwareReconnect, postHotkeys, endSystemPeek as apiEndSystemPeek, releaseAll as apiReleaseAll, selectCalibrationLayout, trigger as apiTrigger, type FirmwarePresetOptions } from './api';
 import { setExpectedEpoch, setFrame } from './frame';
 import { comboToWire, wireToCombo, type HotkeyConfigWithGlobal, type WireGlobalBinding } from './hotkey-wire';
 import {
@@ -19,7 +19,7 @@ import type {
   AppLifecycle, BatteryMode, BlendMode, BoardMode, Bootstrap, CalibrationEvent, Capabilities, CoordRect, DetectedInfo,
   DeviceCapabilities, DeviceControlSource, DeviceIdleBehavior, DeviceIdleOverride, DeviceInfo, DeviceLightingState, DeviceStateResponse, DcPolicy, EffectDef, EffectPack, FirmwareState,
   GlobalLightingState, GlobalState, HardwareCap, HotkeyConfig, HwCap, KeyGeom, KeyGroup, Lang, LayerState, Layout, LightingState, PowerEnv,
-  PowerSource, ScreenRoi, ScreenSettings, ScreenTargetMode, SystemCapabilities, SystemRule, SystemMetric, SystemRuleOperator, SyncMode, ThemePref, UnadaptedDevice, ViewId,
+  MetricDescriptor, PowerSource, ScreenRoi, ScreenSettings, ScreenTargetMode, SignalEventDescriptor, SystemCapabilities, SystemRule, SystemRuleComposition, SystemRuleLifecycle, SystemRuleOperator, SystemRuleTrigger, SyncMode, ThemePref, UnadaptedDevice, ViewId,
   WireLayerState, QuickMenuMode, QuickMenuItemId, IdleAction, ScreenBackendPref, LogLevel } from './types';
 
 export interface ResolvedKeyGroup {
@@ -172,7 +172,7 @@ export interface PresetSeed {
   keyColors?: Record<string, string>;
 }
 
-export type SettingsTab = 'general' | 'output' | 'devices' | 'input' | 'sources' | 'firmware' | 'config' | 'about';
+export type SettingsTab = 'general' | 'output' | 'devices' | 'input' | 'rules' | 'sources' | 'firmware' | 'config' | 'about';
 class AppStore {
   ready = $state(false);
   error = $state('');
@@ -202,6 +202,9 @@ class AppStore {
   })());
   keyGroups = $state<KeyGroup[]>([]);
   systemRules = $state<SystemRule[]>([]);
+  metrics = $state<MetricDescriptor[]>([]);
+  signals = $state<SignalEventDescriptor[]>([]);
+  peekActive = $state(false);
   hiddenBuiltinZones = $state<number[]>([]);
   globalBindings = $state<GlobalHotkeyBinding[]>(DEFAULT_GLOBAL_BINDINGS.map((b) => ({ ...b })));
   paintSessionActive = $state(false);
@@ -257,7 +260,9 @@ class AppStore {
   hotkeys = $state<HotkeyConfig>({
     enabled: true,
     brightnessStepPercent: 25,
-    systemPeekSeconds: 5,
+    systemPeekSeconds: 3,
+    systemPeekContent: 'battery',
+    systemPeekDim: 0.15,
     bindings: [],
   });
   customPresets = $state<CustomPreset[]>([]);
@@ -616,7 +621,8 @@ class AppStore {
     for (const k in w.params || {}) {
       if (!(k in params)) continue;
       const v = w.params![k];
-      if (v !== undefined && v !== null && v !== '') params[k] = normalizeParamValue(fx, k, String(v), cap);
+      const allowEmpty = fxId === 'system-status' && (k === 'row1' || k === 'row2' || k === 'row3' || k === 'row4');
+      if (v !== undefined && v !== null && (v !== '' || allowEmpty)) params[k] = normalizeParamValue(fx, k, String(v), cap);
     }
     return {
       id: nextLayerId++,
@@ -716,12 +722,19 @@ class AppStore {
       systemRules: this.systemRules.map((r) => ({
         id: r.id,
         enabled: r.enabled !== false,
+        trigger: r.trigger === 'event' ? 'event' : 'metric',
         metric: r.metric,
-        operator: r.operator,
+        operator: r.operator === 'gte' ? 'gte' : 'lt',
         threshold: clamp(Number(r.threshold) || 0, 0, 100),
         durationSeconds: clamp(Math.round(Number(r.durationSeconds) || 0), 0, 3600),
+        eventId: r.eventId || '',
+        eventValue: r.eventValue || '',
         effectId: r.effectId,
         params: r.params ? { ...r.params } : null,
+        lifecycle: r.lifecycle,
+        actionSeconds: clamp(Math.round(Number(r.actionSeconds) || 5), 1, 30),
+        composition: r.composition === 'overlay' ? 'overlay' : 'replace',
+        dim: clamp(Number(r.dim) || 0, 0, 1),
       })),
     };
   }
@@ -1190,11 +1203,26 @@ class AppStore {
     return defaultParamsForCap(fx, this.active?.capabilities.primary ?? ('PerKey' as never));
   }
 
+  private sanitizeMetricId(raw: unknown): string {
+    const v = String(raw ?? '').trim().toLowerCase();
+    if (v === 'battery') return 'system.battery.percent';
+    if (v === 'cpu') return 'system.cpu.usage';
+    if (v === 'memory' || v === 'ram') return 'system.ram.usage';
+    if (v === 'gpu') return 'system.gpu.usage';
+    if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/.test(v)) return v;
+    return 'system.battery.percent';
+  }
+
   private sanitizeSystemRule(raw: Partial<SystemRule>, index: number): SystemRule {
-    const metric: SystemMetric = raw.metric === 'cpu' || raw.metric === 'memory' ? raw.metric : 'battery';
+    const trigger: SystemRuleTrigger = raw.trigger === 'event' ? 'event' : 'metric';
     const operator: SystemRuleOperator = raw.operator === 'gte' ? 'gte' : 'lt';
     const thresholdNum = Number(raw.threshold);
     const durationNum = Number(raw.durationSeconds);
+    const actionNum = Number(raw.actionSeconds);
+    const dimNum = Number(raw.dim);
+    const lifecycle: SystemRuleLifecycle =
+      raw.lifecycle === 'once' || raw.lifecycle === 'toggle' || raw.lifecycle === 'hold' ? raw.lifecycle : 'hold';
+    const composition: SystemRuleComposition = raw.composition === 'overlay' ? 'overlay' : 'replace';
     const params: Record<string, string> = {};
     if (raw.params && typeof raw.params === 'object') {
       for (const [k, v] of Object.entries(raw.params)) if (typeof v === 'string') params[k] = v;
@@ -1202,30 +1230,44 @@ class AppStore {
     return {
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `rule-${index + 1}`,
       enabled: raw.enabled !== false,
-      metric,
+      trigger,
+      metric: this.sanitizeMetricId(raw.metric),
       operator,
       threshold: Number.isFinite(thresholdNum) ? clamp(thresholdNum, 0, 100) : 20,
       durationSeconds: Number.isFinite(durationNum) ? clamp(Math.round(durationNum), 0, 3600) : 3,
+      eventId: trigger === 'event' ? String(raw.eventId ?? '').trim().toLowerCase() : '',
+      eventValue: trigger === 'event' ? String(raw.eventValue ?? '').trim() : '',
       effectId: typeof raw.effectId === 'string' && raw.effectId ? raw.effectId : 'breathing',
       params,
+      lifecycle,
+      actionSeconds: Number.isFinite(actionNum) ? clamp(Math.round(actionNum), 1, 30) : 5,
+      composition,
+      dim: Number.isFinite(dimNum) ? clamp(dimNum, 0, 1) : 0.15,
     };
   }
 
   addSystemRule(): string {
     if (this.systemRules.length >= 16) return '';
-    const preferred = this.effects.some((e) => e.id === 'breathing') ? 'breathing' : (this.effects[0]?.id || 'static-solid');
+    const preferred = this.effects.some((e) => e.id === 'system-status') ? 'system-status' : (this.effects.some((e) => e.id === 'breathing') ? 'breathing' : (this.effects[0]?.id || 'static-solid'));
     let n = 1;
     while (this.systemRules.some((r) => r.id === `rule-${n}`)) n++;
     const id = `rule-${n}`;
     this.systemRules.push({
       id,
       enabled: true,
-      metric: 'battery',
+      trigger: 'metric',
+      metric: 'system.battery.percent',
       operator: 'lt',
       threshold: 20,
       durationSeconds: 3,
+      eventId: '',
+      eventValue: '',
       effectId: preferred,
       params: this.defaultRuleParams(preferred),
+      lifecycle: 'hold',
+      actionSeconds: 5,
+      composition: 'replace',
+      dim: 0.15,
     });
     this.scheduleSave();
     return id;
@@ -1234,10 +1276,11 @@ class AppStore {
   updateSystemRule(id: string, patch: Partial<SystemRule>): void {
     const rule = this.systemRules.find((r) => r.id === id);
     if (!rule) return;
+    const index = this.systemRules.indexOf(rule);
     const effectChanged = typeof patch.effectId === 'string' && patch.effectId !== rule.effectId;
-    const merged = this.sanitizeSystemRule({ ...rule, ...patch }, this.systemRules.indexOf(rule));
-    if (effectChanged) merged.params = this.defaultRuleParams(merged.effectId);
-    this.systemRules[this.systemRules.indexOf(rule)] = merged;
+    const merged = this.sanitizeSystemRule({ ...rule, ...patch }, index);
+    if (effectChanged && patch.params == null) merged.params = this.defaultRuleParams(merged.effectId);
+    this.systemRules[index] = merged;
     this.scheduleSave();
   }
 
@@ -1253,6 +1296,34 @@ class AppStore {
     if (i < 0) return;
     this.systemRules.splice(i, 1);
     this.scheduleSave();
+  }
+
+  async refreshSignals(): Promise<void> {
+    try {
+      const [metrics, signals] = await Promise.all([fetchMetrics(), fetchSignals()]);
+      this.metrics = Array.isArray(metrics) ? metrics : [];
+      this.signals = Array.isArray(signals) ? signals : [];
+    } catch {
+      /* 保留已有列表 */
+    }
+  }
+
+  async refreshSystemStatus(): Promise<void> {
+    try {
+      const status = await fetchSystemStatus();
+      this.peekActive = !!status?.peekActive;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async endSystemPeek(): Promise<void> {
+    try {
+      await apiEndSystemPeek();
+      this.peekActive = false;
+    } catch {
+      /* ignore */
+    }
   }
 
   /* ---------- boot & persistence ---------- */
@@ -1294,6 +1365,7 @@ class AppStore {
       this.connectSocket();
       void this.refreshHotkeys();
       void this.refreshVersion();
+      void this.refreshSignals();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       this.error = msg;
