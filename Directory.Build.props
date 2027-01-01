@@ -10,6 +10,15 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
+  <!-- AssemblyVersion 不接受预发布后缀，后缀仅保留在 InformationalVersion；Target 内赋值以覆盖 -p:Version 全局属性。 -->
+  <Target Name="NormalizePrereleaseVersion" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo">
+    <PropertyGroup Condition="$(Version.Contains('-'))">
+      <_RawVersion>$(Version)</_RawVersion>
+      <Version>$([System.String]::Copy('$(Version)').Split('-')[0])</Version>
+      <InformationalVersion>$(_RawVersion)</InformationalVersion>
+    </PropertyGroup>
+  </Target>
+
   <Target Name="LocalVersionFromGit" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo" Condition="'$(VersionFromGit)' != 'false'">
     <Exec Command="git describe --tags --abbrev=0 2&gt;nul" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_GitTag" />
@@ -19,6 +28,7 @@
     </Exec>
     <PropertyGroup Condition="'$(_GitSha)' != ''">
       <_TagVersion>$([System.String]::Copy('$(_GitTag)').TrimStart('v'))</_TagVersion>
+      <_TagVersion Condition="$(_TagVersion.Contains('-'))">$([System.String]::Copy('$(_TagVersion)').Split('-')[0])</_TagVersion>
       <_LocalVersion>$(Version)</_LocalVersion>
       <_LocalVersion Condition="'$(_TagVersion)' != '' and $([System.Version]::Parse('$(_TagVersion)')) &gt; $([System.Version]::Parse('$(Version)'))">$(_TagVersion)</_LocalVersion>
       <Version>$(_LocalVersion)+dev.$(_GitSha)</Version>

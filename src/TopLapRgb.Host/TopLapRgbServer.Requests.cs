@@ -65,6 +65,9 @@ public sealed partial class TopLapRgbServer
             {
                 var version = typeof(TopLapRgbServer).Assembly
                     .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+                // 构建元数据（+dev.sha）仅用于溯源，不对外展示。
+                int meta = version.IndexOf('+');
+                if (meta >= 0) version = version[..meta];
                 await WriteTextAsync(stream, 200, JsonSerializer.Serialize(new VersionPayload(version), HostJsonContext.Default.VersionPayload), JsonContentType, null, cancellationToken).ConfigureAwait(false);
                 return;
             }

@@ -64,8 +64,10 @@ jobs:
         if: steps.changes.outputs.diag_changed == 'true'
         shell: pwsh
         run: |
+          $ver = "$($env:GITHUB_REF_NAME)".TrimStart('v')
           dotnet publish tools/TopLapRgb.Diag/TopLapRgb.Diag.csproj `
             -c Release -r win-x64 --self-contained true `
+            -p:Version=$ver -p:VersionFromGit=false `
             -p:DebugType=None -p:DebugSymbols=false `
             -p:PublishDocumentationFiles=false `
             -p:SatelliteResourceLanguages=zh-Hans%3Ben `
