@@ -40,8 +40,8 @@ Windows x64 only for now. Grab what you need from [Releases](https://github.com/
 
 | Status           | Devices                                                                                       |
 | ---------------- | --------------------------------------------------------------------------------------------- |
-| **Verified**     | Select Tongfang-based per-key HID keyboards, `0x1A` EC Logo, `048D:7001` ITE light bar / Logo |
-| **Experimental** | Standard HID LampArray, LANGTU T98, RK R98 RGB 2.0 (wired / 2.4G)                             |
+| **Verified**     | Select Tongfang-based per-key HID keyboards, `0x1A` EC Logo, `048D:7001` ITE light bar / Logo, AULA WIN 60 SE |
+| **Experimental** | Standard HID LampArray, LANGTU T98, RK R98 RGB 2.0 (wired / 2.4G)                              |
 
 See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for hardware IDs, DMI matching rules, and known limits.
 

@@ -1,0 +1,20 @@
+{
+  "format": "toplaprgb.layout",
+  "version": 2,
+  "id": "aula-win60se-split",
+  "name": "AULA WIN 60 SE (ANSI, 65-LED)",
+  "category": "keyboard",
+  "template": "ansi-60",
+  "overrides": {
+    "remove": [
+      "Space"
+    ],
+    "add": [
+      { "id": "SpaceL2", "label": "Space", "x": 3.75, "y": 4, "w": 1.25, "h": 1, "zone": 0 },
+      { "id": "SpaceL1", "label": "Space", "x": 5, "y": 4, "w": 1.25, "h": 1, "zone": 0 },
+      { "id": "Space", "label": "Space", "x": 6.25, "y": 4, "w": 1.25, "h": 1, "zone": 0 },
+      { "id": "SpaceR1", "label": "Space", "x": 7.5, "y": 4, "w": 1.25, "h": 1, "zone": 0 },
+      { "id": "SpaceR2", "label": "Space", "x": 8.75, "y": 4, "w": 1.25, "h": 1, "zone": 0 }
+    ]
+  }
+}

@@ -19,10 +19,10 @@
 | 类别 | `category` | 命名格式 | 示例 |
 | --- | --- | --- | --- |
 | 笔记本内置键盘 | `laptop` | `<厂商>-<模具/配列>-<键数>[-<变体>]` | `tongfang-gm5-ansi-85`、`tongfang-ansi-101` |
-| 外接键盘 | `keyboard` | `<品牌>-<型号>[-<变体/配列>]` | `langtu-t98`、`rk-r98-ansi` |
+| 外接键盘 | `keyboard` | `<品牌>-<型号>[-<变体/配列>]` | `langtu-t98`、`rk-r98-ansi`、`aula-win60se-split` |
 | 通用回退布局 | `keyboard` | `generic-<配列>-<键数>` | `generic-ansi-87`、`generic-ansi-104` |
 
-模板 id 按配列族命名，例如 `ansi-104`、`ansi-87`、`ansi-98`、`laptop-ansi-101`、`laptop-ansi-85`。`ansi-98` 对应市售 98 键紧凑配列族；RK R98 实际有 99 个物理键（功能行含 `Insert`），因此模板展示名按实际键数标为 99 键，id 仍沿用配列族名。
+模板 id 按配列族命名，例如 `ansi-104`、`ansi-87`、`ansi-98`、`ansi-60`、`laptop-ansi-101`、`laptop-ansi-85`。`ansi-98` 对应市售 98 键紧凑配列族；RK R98 实际有 99 个物理键（功能行含 `Insert`），因此模板展示名按实际键数标为 99 键，id 仍沿用配列族名。
 
 配列标识符含义：
 

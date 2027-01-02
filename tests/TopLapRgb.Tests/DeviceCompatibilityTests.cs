@@ -32,6 +32,27 @@ public sealed class DeviceCompatibilityTests
     }
 
     [Fact]
+    public void DeviceLayoutMap_UnconstrainedEntryRequiresDeviceIdentity()
+    {
+        const string json = """
+        {
+          "version": 1,
+          "devices": [
+            { "vid": "38A6", "pid": "291A", "usage_page": "FF00", "interface_number": 2, "profile": "aula-win60se-split.json", "status": "experimental" }
+          ]
+        }
+        """;
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, "MECHREVO UMI PRO3", _ => true));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, null, _ => true));
+        Assert.Equal("aula-win60se-split.json", DeviceLayoutMap.ResolveProfile(json, 0x38A6, 0x291A, 0xFF00,
+            null, null, _ => true, 2));
+        Assert.Equal("aula-win60se-split.json", DeviceLayoutMap.ResolveProfile(json, 0x38A6, 0x291A, 0xFF00,
+            "MECHREVO UMI PRO3", null, _ => true, 2));
+        Assert.Null(DeviceLayoutMap.ResolveProfile(json, 0x38A6, 0x291A, 0xFF00,
+            null, null, _ => true, 1));
+    }
+
+    [Fact]
     public void DeviceLayoutMap_MissingInterfaceNumberIsWildcard()
     {
         const string json = """

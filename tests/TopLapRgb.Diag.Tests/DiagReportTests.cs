@@ -52,7 +52,15 @@ public class DiagReportTests
         string root = FindRoot();
         var registry = DeviceRegistry.Load(Path.Combine(root, "devices"));
         Assert.True(registry.Configured, registry.Error);
-        Assert.Equal(2, registry.Devices.Count);
+        Assert.Equal(3, registry.Devices.Count);
+
+        var aulaDesc = new HidDeviceDescriptor(0x38A6, 0x291A, 0xFF00, 0x0001, 2, 65, 0,
+            @"\\?\hid#vid_38a6&pid_291a&mi_02#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");
+        var aulaMatch = registry.Match(aulaDesc, "MECHREVO CANGLONG Series-X6xR55xY");
+        Assert.NotNull(aulaMatch);
+        Assert.Equal("aula-win60se-split", aulaMatch!.Profile);
+        Assert.Equal(DeviceRegistry.StatusVerified, aulaMatch.Status);
+        Assert.Equal("aula-win60se-split", registry.Match(aulaDesc, null)?.Profile);
 
         var canglongDesc = new HidDeviceDescriptor(0x048D, 0x600B, 0xFF03, 0x0001, 1, 65, 9,
             @"\?\hid#vid_048d&pid_600b&mi_01#7&0000&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}");

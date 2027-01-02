@@ -40,8 +40,8 @@
 
 | 状态       | 设备                                                                 |
 | ---------- | -------------------------------------------------------------------- |
-| **已验证** | 同方系部分逐键 HID 键盘、`0x1A` EC Logo、`048D:7001` ITE 灯带 / Logo |
-| **实验性** | 标准 HID LampArray、LANGTU T98、RK R98 RGB 2.0（有线 / 2.4G）        |
+| **已验证** | 同方系部分逐键 HID 键盘、`0x1A` EC Logo、`048D:7001` ITE 灯带 / Logo、AULA WIN 60 SE |
+| **实验性** | 标准 HID LampArray、LANGTU T98、RK R98 RGB 2.0（有线 / 2.4G） |
 
 具体标识、DMI 匹配规则与已知限制见 [兼容矩阵](docs/COMPATIBILITY_MATRIX.md)。
 
