@@ -1,6 +1,6 @@
 # AULA WIN 60 SE（PhotonLink）协议要点
 
-本文记录外接键盘 AULA WIN 60 SE 的已实测协议事实，供驱动实现与后续维护对照。当前驱动状态为 `experimental`，验证范围见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
+本文记录外接键盘 AULA WIN 60 SE 的已实测协议事实，供驱动实现与后续维护对照。当前驱动状态为 `verified`，验证范围见 [`COMPATIBILITY_MATRIX.md`](./COMPATIBILITY_MATRIX.md)。
 
 ## 1. 设备与接口
 
