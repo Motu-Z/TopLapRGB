@@ -26,12 +26,17 @@
     <Exec Command="git rev-parse --short=7 HEAD 2&gt;nul" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="_GitSha" />
     </Exec>
+    <Exec Command="git rev-list --count $(_GitTag)..HEAD 2&gt;nul" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_GitDistance" />
+    </Exec>
     <PropertyGroup Condition="'$(_GitSha)' != ''">
       <_TagVersion>$([System.String]::Copy('$(_GitTag)').TrimStart('v'))</_TagVersion>
       <_TagVersion Condition="$(_TagVersion.Contains('-'))">$([System.String]::Copy('$(_TagVersion)').Split('-')[0])</_TagVersion>
       <_LocalVersion>$(Version)</_LocalVersion>
       <_LocalVersion Condition="'$(_TagVersion)' != '' and $([System.Version]::Parse('$(_TagVersion)')) &gt; $([System.Version]::Parse('$(Version)'))">$(_TagVersion)</_LocalVersion>
-      <Version>$(_LocalVersion)+dev.$(_GitSha)</Version>
+      <!-- 恰好构建于最新标签上即视为正式出包，版本号保持干净；标签之后的开发构建保留 dev 哈希溯源。 -->
+      <Version Condition="$([System.String]::Copy('$(_GitDistance)').Trim()) == '0'">$(_LocalVersion)</Version>
+      <Version Condition="$([System.String]::Copy('$(_GitDistance)').Trim()) != '0'">$(_LocalVersion)+dev.$(_GitSha)</Version>
     </PropertyGroup>
   </Target>
 </Project>
