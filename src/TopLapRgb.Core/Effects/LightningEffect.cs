@@ -85,6 +85,8 @@ public sealed class LightningEffect : LightEffect
                 else if (local < 0.12f) flash = 0.28f;
                 else if (local < 0.20f) flash = 0.72f;
                 else flash = 0.72f * MathF.Exp(-(local - 0.20f) * 8.5f);
+                // 槽位在 0.48 截止，衰减尾巴先平滑收到零，避免余光瞬间熄灭。
+                if (local > 0.42f) flash *= Math.Clamp((0.48f - local) / 0.06f, 0f, 1f);
                 if (flash < 0.01f) continue;
 
                 float cx = 0.15f + Fx.Hash(cyc * 193 + s * 977 + 5) * 0.7f;
@@ -131,6 +133,7 @@ public sealed class LightningEffect : LightEffect
             if (_skyFlash > 0f && Fx.Hash(cyc * 547 + s * 223 + 19) < 0.30f)
             {
                 float skyFlash = local < 0.05f ? 1f : local < 0.09f ? 0.22f : local < 0.14f ? 0.68f : 0.68f * MathF.Exp(-(local - 0.14f) * 16f);
+                if (local > 0.30f) skyFlash *= Math.Clamp((0.36f - local) / 0.06f, 0f, 1f);
                 float skyLevel = skyFlash * _skyFlash * 0.45f;
                 if (skyLevel > 0.01f)
                 {
@@ -151,6 +154,8 @@ public sealed class LightningEffect : LightEffect
             else if (local < 0.11f) peak = 0.12f;
             else if (local < 0.17f) peak = 0.85f;
             else peak = 0.85f * MathF.Exp(-(local - 0.17f) * 12f);
+            // 槽位在 0.36 截止，电弧余晖先平滑收到零再重掷下一轮位置。
+            if (local > 0.30f) peak *= Math.Clamp((0.36f - local) / 0.06f, 0f, 1f);
             if (peak < 0.01f) continue;
 
             float slant = (Fx.Hash(cyc * 733 + s * 311 + 3) - 0.5f) * 0.22f;

@@ -151,8 +151,8 @@ public sealed class ScanEffect : LightEffect
         const float trail = 0.18f; // 约 4 键长拖尾
         double td = ctx.Time * Fx.Rate(_speed, 0.8f);
         float cycle = Fx.Frac((float)td);
-        bool activeNow = cycle < active;
-        float headR = activeNow ? _fanMaxR * (cycle / active) : 0f;
+        // 头部半径在整个周期内持续外推：休息段拖尾继续渐出，不打断在边缘亮起的一环。
+        float headR = _fanMaxR * (cycle / active);
         float beamHalfW = Math.Clamp(_width * 0.28f, 0.004f, 0.07f);
         float rad = _dir * (MathF.PI / 180f);
         float step = 2f * fanHalf / (_beams - 1);
@@ -163,7 +163,7 @@ public sealed class ScanEffect : LightEffect
             float dx = leds[i].X - _fanOx;
             float dy = leds[i].Y - _fanOy;
             float r = MathF.Sqrt(dx * dx + dy * dy);
-            if (!activeNow || r <= 0.0001f || r > headR)
+            if (r <= 0.0001f || r > headR)
             {
                 frame[i] = Fx.Lit(_c, _c.C1, 0f);
                 continue;

@@ -195,7 +195,9 @@ public sealed class RainEffect : LightEffect
             float step = dt > 0f ? dt : (float)(time - _lastTime);
             float frameUnits = Math.Clamp(step * 60f, 0f, 8f);
             float rate = Fx.Rate(_speed, 1.3f);
-            float limit = Math.Max(10f, _rows + 4f);
+            // 重置阈值必须盖过末行键位加整条尾迹，否则底部长尾迹的余晖会被硬切。
+            float limit = MathF.Max(MathF.Max(10f, _rows + 4f),
+                (_rows - 1) + MathF.Max(0.5f, _trailKeyUnits) + 0.5f);
             for (int c = 0; c < MaxCols; c++)
             {
                 _dropRow[c] += _dropSpeed[c] * frameUnits * rate * speedMul;
