@@ -40,6 +40,8 @@ public static class DeviceLayoutMap
         int? interfaceNumber = null)
     {
         if (devicesJsons == null || devicesJsons.Count == 0) return null;
+        // 仅按 DMI 解析时（未提供设备标识），无主板/BIOS 约束的条目只属于按设备标识匹配的外接设备，不得作为全局兜底。
+        bool hasDeviceIdentity = vid.HasValue || pid.HasValue || usagePage.HasValue;
         string? bestProfile = null;
         int bestScore = -1;
         foreach (string? devicesJson in devicesJsons)
@@ -67,6 +69,7 @@ public static class DeviceLayoutMap
                     }
                     int score = MatchPriority(entry, dmiBoard, biosVersion);
                     if (score < 0 || score <= bestScore) continue;
+                    if (!hasDeviceIdentity && score == 0) continue;
                     string? profile = ReadString(entry, "profile");
                     if (string.IsNullOrEmpty(profile)) continue;
                     profile = Path.GetFileName(profile);

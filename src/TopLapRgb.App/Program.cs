@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using TopLapRgb.Core;
+using TopLapRgb.Drivers.Aula;
 using TopLapRgb.Drivers.Langtu;
 using TopLapRgb.Drivers.Rk;
 using TopLapRgb.Drivers.Tongfang;
@@ -180,7 +181,7 @@ internal static class Program
         bool consoleMode = args.Contains("--console");
         bool autostart = args.Contains(StartupArgument);
 
-        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new EcSingleZoneKeyboardDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new EcLightbarDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry(), new RkDriverEntry()];
+        IDeviceDriverEntry[] drivers = [new TongfangDriverEntry(FirmwareLog), new EcLogoDriverEntry(), new EcSingleZoneKeyboardDriverEntry(), new IteAuxDriverEntry(FirmwareLog), new EcLightbarDriverEntry(), new LampArrayDriverEntry(), new LangtuDriverEntry(), new RkDriverEntry(), new AulaDriverEntry()];
         var layout = KeyboardLayout.LoadFile(FindLayoutFile(args, drivers));
 
         WasapiLoopbackAudioSource.TryCreate(out var audioSource, out string? audioError);

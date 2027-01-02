@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\TopLapRgb.Core\TopLapRgb.Core.csproj" />
+    <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Aula\TopLapRgb.Drivers.Aula.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Langtu\TopLapRgb.Drivers.Langtu.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Rk\TopLapRgb.Drivers.Rk.csproj" />
     <ProjectReference Include="..\..\src\TopLapRgb.Drivers\Tongfang\TopLapRgb.Drivers.Tongfang.csproj" />

@@ -1,0 +1,18 @@
+{
+  "format": "toplaprgb.devices",
+  "version": 1,
+  "vendor": "aula",
+  "devices": [
+    {
+      "vid": "38A6",
+      "pid": "291A",
+      "usage_page": "FF00",
+      "interface_number": 2,
+      "protocol": "photonlink_hid_65",
+      "dmi_board": null,
+      "dmi_boards": [],
+      "profile": "aula-win60se-split",
+      "status": "verified"
+    }
+  ]
+}

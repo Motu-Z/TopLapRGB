@@ -8,7 +8,7 @@
 | `experimental` | 代码已接通或仅完成单元测试，尚无完整真机验收   | 区分已确认与待验收，不写成已支持 / 已验证 |
 | `planned`      | 仅接口预留，尚未实现               | 写明所需的社区设备信息            |
 
-同方逐键 HID 键盘（ANSI-101 / GM5）、`0x1A` EC Logo 与 `048D:7001` ITE 灯带 / Logo 已真机确认可用；新迁入的 `0x19` EC Logo、ITE 铰链灯、EC 直控灯带与 EC 单区 RGB 键盘仍为 `experimental`，待真机确认；标准 HID LampArray、狼途 T98 与 RK R98 为 `experimental`，4 区键盘为 `planned`。其他文档只引用本文件，不另行列举机型、DMI 标识或验证结论。
+同方逐键 HID 键盘（ANSI-101 / GM5）、`0x1A` EC Logo、`048D:7001` ITE 灯带 / Logo 与 AULA WIN 60 SE 已真机确认可用；新迁入的 `0x19` EC Logo、ITE 铰链灯、EC 直控灯带与 EC 单区 RGB 键盘仍为 `experimental`，待真机确认；标准 HID LampArray、狼途 T98 与 RK R98 为 `experimental`，4 区键盘为 `planned`。其他文档只引用本文件，不另行列举机型、DMI 标识或验证结论。
 
 ## 支持总览
 
@@ -24,6 +24,7 @@
 | 标准 HID LampArray            | 任意（Usage Page `0x59`）                                                      | 逐灯 / 分区                                             | `experimental` | 仅单元测试，待真机样本确认                                            |
 | 狼途 T98 外接键盘（LANGTU）         | `1A2C:8FFF`（2.4G 接收器）/ `1A2C:A047`（有线）                                     | 逐键 RGB（102 键）                                       | `experimental` | 灯光写入已真机确认，键位映射待校准                                        |
 | RK R98 RGB 2.0 外接键盘         | `258A:0143`（有线）/ `3554:FA09`（2.4G 接收器）                                     | 逐键 RGB（98 键 ANSI + Fn）+ 固件内置灯效（亮度 / 速度 / 颜色 / 混色可调） | `experimental` | 有线已真机确认逐键写入、内置灯效调参与交还恢复；2.4G 长时间稳定性待验收                   |
+| AULA WIN 60 SE 外接键盘（PhotonLink） | `38A6:291A`（`FF00` 接口 2）                                                  | 逐键 RGB（61 键 ANSI，65 颗 LED；空格五段独立灯位）          | `verified` | 已真机确认只读握手、61 键逐键点亮、空格五段独立上色、亮度与图案切换、软件逐帧写入、交还恢复原灯效与 GLOBAL / BASE_LAYER、USB 重插、睡眠唤醒、重开 TLR、内置键盘同灯效同步及输出增益校准；固件内置灯效未暴露控制 |
 
 ## 布局与 DMI 匹配
 
@@ -33,6 +34,7 @@
 | -------------------------- | ---------------------------------- | ------------------------ | -------------------------- |
 | 同方逐键 HID 键盘（ANSI-101）      | `MECHREVO * Series-X6*`（通配符）       | `tongfang-ansi-101`      | 覆盖苍龙 / 耀世 X6 系列主板，同系列共用该布局 |
 | 同方逐键 HID 键盘（GM5 / ANSI-85） | `Intel Corporation LAPKC71F`（精确匹配） | `tongfang-gm5-ansi-85`   | 不套用到同模具其他机型                |
+| AULA WIN 60 SE 外接键盘           | —（按 VID / PID / Usage Page / 接口匹配）    | `aula-win60se-split`     | 外接键盘按驱动固定布局加载，无 DMI 约束；空格五段为独立灯位 |
 | 未匹配设备                      | —                                  | `generic-ansi-104`（通用回退） | 由驱动默认布局或通用回退布局承担           |
 
 ## 协议与实现要点
@@ -45,6 +47,7 @@
 - **标准 HID LampArray**：Usage Page `0x59`，按报告描述符解析灯位与报告长度，通过 Feature 报告写入颜色。
 - **狼途 T98 外接键盘（LANGTU）**：私有 HID `0xFF02/0x02` 通道，64 字节定长帧，按 `layouts/langtu-t98.json` 映射 102 键；挂载前按设备键申请跨进程单写者租约，占用时跳过挂载；协议只写不答、无回读通道，交还时发重载灯光指令恢复原厂效果，写入失败立即报错停止；支持键位校准与原始槽位盲测（实验性，待真机验证）。
 - **RK R98 RGB 2.0**：私有 HID 协议。挂载前按设备键申请跨进程单写者租约（有线与 2.4G 各自独立）。有线 `258A:0143` 走 `0x208` 字节 Feature Report（`0x84` 回读配置块、`0x04` 切入自定义逐键、`0x06` 写入 3×126 字节颜色平面）；2.4G `3554:FA09` 走 `0xFF02/0x0002` 的 20 字节报告，逐包 ACK 重试。交还固件写回配置快照后按 `0x84`（有线）/ `0x44`（2.4G）回读比对，不符时如实报错并可重试。键位校准用虚拟交错槽位模型（每槽 RGB 三字节，写入前转换为协议的平面负载），待真机验证。支持 17 个固件内置灯效切换与亮度 / 速度 / 颜色 / 混色调参；`layouts/rk-r98-ansi.json` 映射 99 个键位。
+- **AULA WIN 60 SE（PhotonLink）**：`38A6:291A` 的 `FF00` 接口 2 使用 65 字节 HID 报告（Report ID 0 + 64 字节载荷）。打开时只读握手读取系统信息、灯区、逐行物理布局与原始 GLOBAL / BASE_LAYER；软件推流时置 `powerSwitch1`、切静态基础层并逐颗写入单灯报文（实测固件每条 `SINGLE_LED` 仅应用首组条目，纯黑 `(0,0,0)` 会回落到基础层静态色，熄灭像素改发 `(1,1,1)`；`ToPwm()` 后对非零通道乘 2.8 固定输出增益校准亮度并钳制），交还时先以 `(0,0,0)` 清空逐键覆盖，再按 GLOBAL → BASE_LAYER 写回原始值；挂载前按设备键申请跨进程单写者租约，写入失败即故障闭锁。物理布局回读共 65 颗 LED，对应 61 键 ANSI 布局；`layouts/aula-win60se-split.json` 把空格五颗灯珠拆成 `SpaceL2`/`SpaceL1`/`Space`/`SpaceR1`/`SpaceR2` 五个独立灯位；协议细节见 [`AULA_WIN60SE_PROTOCOL.md`](./AULA_WIN60SE_PROTOCOL.md)。
 
 ## 提交新机型信息
 
