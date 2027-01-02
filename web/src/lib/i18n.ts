@@ -189,6 +189,9 @@ export const I18N: Record<Lang, Record<string, string>> = {
     setRuleOffline: '离线', setRuleEventAny: '任意', setRuleEventAc: '接通电源', setRuleEventDc: '使用电池',
     setRulePresetGroup: '已保存预设', setRuleQuickGroup: '快捷项',
     setRuleDurationAria: '持续时间', setRuleActionSecondsAria: '持续时长', setRuleDimAria: '压暗比例',
+    setRuleTriggerTypeAria: '触发类型', setRuleMetricAria: '指标', setRuleOperatorAria: '比较方式',
+    setRuleEventValueAria: '事件值', setRuleCompositionAria: '组合方式', setRuleActionAria: '播放动作', setRuleLifecycleAria: '生效方式',
+    setRuleThreshold: '阈值',
 
     setSecGlobalShortcuts: '应用级全局快捷键',
     setShortcutsTooltip: '点击键位即可录制新组合键（Esc 取消）。默认映射：开关灯效 Ctrl+Alt+F9、下一灯效 Ctrl+Alt+F10、恢复软件控制 Ctrl+Shift+F6、恢复控制并切换灯效 Ctrl+Shift+F7；录制或恢复默认后写入后端配置。',
@@ -447,6 +450,9 @@ export const I18N: Record<Lang, Record<string, string>> = {
     setRuleOffline: 'Offline', setRuleEventAny: 'Any', setRuleEventAc: 'Plugged in', setRuleEventDc: 'On battery',
     setRulePresetGroup: 'Saved presets', setRuleQuickGroup: 'Quick items',
     setRuleDurationAria: 'Duration', setRuleActionSecondsAria: 'Action duration', setRuleDimAria: 'Dim amount',
+    setRuleTriggerTypeAria: 'Trigger type', setRuleMetricAria: 'Metric', setRuleOperatorAria: 'Comparison',
+    setRuleEventValueAria: 'Event value', setRuleCompositionAria: 'Composition', setRuleActionAria: 'Playback action', setRuleLifecycleAria: 'Lifecycle',
+    setRuleThreshold: 'Threshold',
 
     setSecGlobalShortcuts: 'Global Shortcuts',
     setShortcutsTooltip: 'Click a shortcut button and press the desired key combination (Esc cancels). Defaults: Toggle lighting Ctrl+Alt+F9, Next effect Ctrl+Alt+F10, Back to software Ctrl+Shift+F6, Back to software & next effect Ctrl+Shift+F7. Recorded changes and Reset are saved to the backend config.',

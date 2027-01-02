@@ -295,7 +295,8 @@ class AppStore {
   dcSpeedScale = $state(0.8);
   syncCanvasAspect = $state(16 / 9);
 
-  _fpsCustom = $state(false);
+  _fpsCustomKeys = $state<Record<string, boolean>>({});
+  _devIdleCustomKeys = $state<Record<string, boolean>>({});
   _idleCustom = $state(false);
   _idleFadeCustom = $state(false);
   _wakeFadeCustom = $state(false);
@@ -311,6 +312,8 @@ class AppStore {
   private saveSeq = 0;
   private pullSeq = 0;
   private chain: Promise<void> = Promise.resolve();
+  private saveInFlight = false;
+  private pendingRefresh = false;
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private effectParamCache: Record<string, Record<string, string>> = {};
   private confirmedGlobalJson = '';
@@ -417,8 +420,29 @@ class AppStore {
     const a = this.active;
     if (a) a.targetFps = clamp(Math.round(Number(v) || 15), 1, this.maxFpsOf(a));
   }
-  get fpsCustom(): boolean { return this._fpsCustom || !FPS_PRESETS.includes(this.targetFps); }
-  set fpsCustom(v: boolean) { this._fpsCustom = !!v; }
+  isFpsCustom(d: DeviceUi | undefined | null): boolean {
+    if (!d) return false;
+    return !!this._fpsCustomKeys[d.deviceKey] || !FPS_PRESETS.includes(d.targetFps);
+  }
+  enterFpsCustom(d: DeviceUi): void {
+    this._fpsCustomKeys[d.deviceKey] = true;
+  }
+  selectFpsPreset(d: DeviceUi, fps: number): void {
+    this._fpsCustomKeys[d.deviceKey] = false;
+    this.setDeviceTargetFps(d.deviceKey, fps);
+  }
+  isIdleTimeoutCustom(d: DeviceUi): boolean {
+    const t = d.idleOverride?.timeoutSeconds;
+    return !!this._devIdleCustomKeys[d.deviceKey] || (t !== undefined && t !== 0 && t !== 10 && t !== 180);
+  }
+  enterIdleTimeoutCustom(d: DeviceUi): void {
+    this._devIdleCustomKeys[d.deviceKey] = true;
+  }
+  selectIdleTimeoutPreset(d: DeviceUi, sec: number): void {
+    this._devIdleCustomKeys[d.deviceKey] = false;
+    if (!d.idleOverride) return;
+    this.setDeviceIdleOverride(d.deviceKey, { ...d.idleOverride, timeoutSeconds: sec });
+  }
   get devIdx(): number { return this.active?.devIdx ?? 0; }
   get layout(): Layout | null { return this.active?.layout ?? null; }
   get keys(): KeyGeom[] { return this.active?.keys ?? []; }
@@ -798,7 +822,7 @@ class AppStore {
       if (st.runMode === 'ActiveSoftware') a.controlSource = 'Software';
       else if (st.runMode === 'FirmwareNative' && !this.isNativeEffectDevice(a)) a.controlSource = 'Firmware';
       if (typeof st.targetFps === 'number' && Number.isFinite(st.targetFps)) a.targetFps = clamp(Math.round(st.targetFps) || 15, 1, this.maxFpsOf(a));
-      this._fpsCustom = !FPS_PRESETS.includes(a.targetFps);
+      delete this._fpsCustomKeys[a.deviceKey];
       const wireLayers = Array.isArray(st.layers) ? st.layers.filter((w) => w && typeof w === 'object') : [];
       const ui = [...wireLayers].reverse().map((w) => this.fromWireLayer(w, this.active?.capabilities.primary));
       if (!ui.length) ui.push(this.chooseDefaultLayer(a));
@@ -907,8 +931,9 @@ class AppStore {
     } else {
       device.selectedId = ui[ui.length - 1].id;
     }
+    delete this._fpsCustomKeys[device.deviceKey];
+    delete this._devIdleCustomKeys[device.deviceKey];
     if (device === this.active) {
-      this._fpsCustom = !FPS_PRESETS.includes(device.targetFps);
       this.paintVersion++;
       this.normalizeBoardMode();
     }
@@ -1043,6 +1068,8 @@ class AppStore {
       next.push(existing);
     }
     for (const key of [...this.confirmedDeviceJson.keys()]) if (!seen.has(key)) this.confirmedDeviceJson.delete(key);
+    for (const key of Object.keys(this._fpsCustomKeys)) if (!seen.has(key)) delete this._fpsCustomKeys[key];
+    for (const key of Object.keys(this._devIdleCustomKeys)) if (!seen.has(key)) delete this._devIdleCustomKeys[key];
     this.devices = next;
     this.unadaptedDevices = Array.isArray(b.unadaptedDevices)
       ? b.unadaptedDevices.filter((d) => d && typeof d.name === 'string' && typeof d.vendorId === 'string' && typeof d.productId === 'string')
@@ -1510,8 +1537,25 @@ class AppStore {
     await this.pullState();
   }
 
+  private hasUnsavedWork(): boolean {
+    return this.saveTimer !== undefined || this.pendingGlobalJson !== '' || this.pendingDeviceJsons.size > 0 || this.saveInFlight;
+  }
+
+  private flushPendingRefresh(): void {
+    if (!this.pendingRefresh || this.hasUnsavedWork()) return;
+    this.pendingRefresh = false;
+    void this.pullState();
+  }
+
   private async pullState(): Promise<void> {
     if (!this.ready) return;
+    // 本地还有未落盘的修改时暂不拉取，等保存链走完再刷新，避免服务端旧状态把刚改的值覆盖回去
+    if (this.hasUnsavedWork()) {
+      this.pendingRefresh = true;
+      this.chain.then(() => this.flushPendingRefresh());
+      return;
+    }
+    this.pendingRefresh = false;
     const seq = ++this.pullSeq;
     try {
       const b = await fetchBootstrap();
@@ -1696,6 +1740,8 @@ class AppStore {
     const seq = ++this.saveSeq;
     const globalJson = this.pendingGlobalJson || JSON.stringify(this.serializeGlobal());
     const deviceSnapshots = new Map(this.pendingDeviceJsons);
+    this.pendingGlobalJson = '';
+    this.pendingDeviceJsons.clear();
     const sendGlobal = globalJson !== this.confirmedGlobalJson;
     const sendDevices = [...deviceSnapshots.entries()].filter(([k, j]) => j !== (this.confirmedDeviceJson.get(k) ?? ''));
     if (!sendGlobal && !sendDevices.length) {
@@ -1703,23 +1749,27 @@ class AppStore {
         this.sync = 'ok';
         this.syncError = '';
       }
+      this.flushPendingRefresh();
       return;
     }
     this.sync = 'saving';
+    this.saveInFlight = true;
     this.chain = this.chain.then(async () => {
       try {
         if (sendGlobal) {
           await postGlobalState(JSON.parse(globalJson) as GlobalLightingState);
-          this.confirmedGlobalJson = globalJson;
+          // 已有更新序号在途时不回写确认快照，避免旧内容污染 confirmed 基线
+          if (seq === this.saveSeq) this.confirmedGlobalJson = globalJson;
         }
         for (const [key, json] of sendDevices) {
           await postDeviceState(key, JSON.parse(json) as DeviceLightingState);
-          this.confirmedDeviceJson.set(key, json);
+          if (seq === this.saveSeq) this.confirmedDeviceJson.set(key, json);
         }
         if (seq === this.saveSeq) {
           this.sync = 'ok';
           this.syncError = '';
         }
+        this.flushPendingRefresh();
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         if (seq === this.saveSeq) {
@@ -1727,6 +1777,8 @@ class AppStore {
           this.syncError = msg;
         }
         this.toast(this.t('saveFail') + msg);
+      } finally {
+        this.saveInFlight = false;
       }
     });
   }

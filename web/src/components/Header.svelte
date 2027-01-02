@@ -342,25 +342,23 @@
                 </div>
               </div>
               {#if qfpsOk}
-              {@const isCustomFps = !FPS_PRESETS.includes(quickDevice.targetFps)}
               <div class="g-row stack">
                 <span class="insp-label">{store.t('gDeviceFps')}</span>
-                <div class="segmented" data-cols="4">
-                  {#each FPS_PRESETS as f}
-                    <button type="button" class="seg-pill" class:is-current={!isCustomFps && quickDevice.targetFps === f} onclick={() => store.setDeviceTargetFps(quickDevice.deviceKey, f)}>{f}</button>
-                  {/each}
-                  <button type="button" class="seg-pill" class:is-current={isCustomFps} onclick={() => store.setDeviceTargetFps(quickDevice.deviceKey, [20, 12, 10].find((v) => v <= qmax && !FPS_PRESETS.includes(v)) ?? Math.max(1, qmax - 1))}>{store.t('custom')}</button>
+                <div class="inline-picker">
+                  <div class="segmented" data-cols="4">
+                    {#each FPS_PRESETS as f}
+                      <button type="button" class="seg-pill" class:is-current={!store.isFpsCustom(quickDevice) && quickDevice.targetFps === f} onclick={() => store.selectFpsPreset(quickDevice, f)}>{f}</button>
+                    {/each}
+                    <button type="button" class="seg-pill" class:is-current={store.isFpsCustom(quickDevice)} onclick={() => store.enterFpsCustom(quickDevice)}>{store.t('custom')}</button>
+                  </div>
+                  {#if store.isFpsCustom(quickDevice)}
+                    <div class="slider-wrap">
+                      <input type="range" class="md-slider" min="1" max={qmax} step="1" value={quickDevice.targetFps} style={pctFill(quickDevice.targetFps, 1, qmax)} aria-label={store.t('gCustomFps')} oninput={(e) => store.setDeviceTargetFps(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
+                      <span class="slider-val">{quickDevice.targetFps}</span>
+                    </div>
+                  {/if}
                 </div>
               </div>
-              {#if isCustomFps}
-              <div class="g-row">
-                <span class="insp-label">{store.t('gCustomFps')}</span>
-                <div class="slider-wrap">
-                  <input type="range" class="md-slider" min="1" max={qmax} step="1" value={quickDevice.targetFps} style={pctFill(quickDevice.targetFps, 1, qmax)} aria-label={store.t('gCustomFps')} oninput={(e) => store.setDeviceTargetFps(quickDevice.deviceKey, Number((e.currentTarget as HTMLInputElement).value))} />
-                  <span class="slider-val">{quickDevice.targetFps}</span>
-                </div>
-              </div>
-              {/if}
               {/if}
             </div>
           {:else if quickDevice}

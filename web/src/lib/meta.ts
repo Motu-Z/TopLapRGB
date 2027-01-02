@@ -391,8 +391,12 @@ export function localizeTerm(text: string, lang: 'zh' | 'en', fxId?: string | nu
   return TERM_EN[text] || text;
 }
 
+// system-status 多行总览的行位支持显式留空（空串），不属于未知枚举值。
+const SYS_STATUS_EMPTY_KEYS = new Set(['row1', 'row2', 'row3', 'row4']);
+
 /** 未知枚举值回落到该参数默认值（非 per-key 下同时校验过滤后的 style 选项）。 */
 export function normalizeParamValue(fx: EffectDef | null | undefined, key: string, value: string, cap?: string | null): string {
+  if (value === '' && fx?.id === 'system-status' && SYS_STATUS_EMPTY_KEYS.has(key)) return value;
   const def = filterSchemaForCap(fx, cap).find((p) => p.key === key);
   if (def?.kind === 'enum' && def.options?.length && !def.options.includes(value)) {
     const d = String(def.default ?? '');

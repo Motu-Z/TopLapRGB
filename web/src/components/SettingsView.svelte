@@ -10,7 +10,7 @@
   import DiagnosticsCard from './DiagnosticsCard.svelte';
   import FirmwareSettingsTab from './FirmwareSettingsTab.svelte';
   import { store, type CustomPreset, type GlobalHotkeyAction, type SettingsTab } from '../lib/store.svelte';
-  import type { CalibrationLayoutSummary, DeviceIdleBehavior, DeviceIdleOverride, EffectDef, HotkeyBinding, HotkeyConfig, ParamDef, QuickMenuItemId, SystemRule, SystemRuleComposition, SystemRuleLifecycle, SystemRuleOperator, ThemePref } from '../lib/types';
+  import type { CalibrationLayoutSummary, DeviceIdleBehavior, DeviceIdleOverride, EffectDef, HotkeyBinding, HotkeyConfig, MetricDescriptor, ParamDef, QuickMenuItemId, SystemRule, SystemRuleComposition, SystemRuleLifecycle, SystemRuleOperator, ThemePref } from '../lib/types';
 
   type DeviceUi = (typeof store.devices)[number];
 
@@ -138,6 +138,10 @@
     }
   }
 
+  function ruleMetricOf(id: string): MetricDescriptor | null {
+    return store.metrics.find((m) => m.id === id) ?? null;
+  }
+
   function setRuleAction(rule: SystemRule, value: string): void {
     if (value.startsWith('preset:')) {
       const p = store.customPresets.find((x) => x.id === value.slice(7));
@@ -220,10 +224,6 @@
     return opts;
   });
   const primaryCandidates = $derived(store.primaryCandidates);
-  function customFpsFor(d: DeviceUi): number {
-    const max = store.maxFpsOf(d);
-    return [20, 12, 10].find((v) => v <= max && !FPS_PRESETS.includes(v)) ?? Math.max(1, max - 1);
-  }
   const layoutOptions = $derived.by(() => {
     const curId = store.layout?.id ?? '';
     const list = layoutList.map((l) => ({
@@ -276,6 +276,7 @@
   }
 
   function enableCustomIdle(d: DeviceUi): void {
+    store.enterIdleTimeoutCustom(d);
     if (d.idleOverride) return;
     store.setDeviceIdleOverride(d.deviceKey, {
       timeoutSeconds: store.idleTimeoutSeconds > 0 ? store.idleTimeoutSeconds : 10,
@@ -807,35 +808,32 @@
                       <div class="set-row">
                         <span class="set-label">{store.t('gDeviceFps')}</span>
                         <div class="set-control">
-                          <div class="segmented" data-cols="4">
-                            {#each FPS_PRESETS as f}
-                              <button type="button" class="seg-pill" class:is-current={d.targetFps === f} onclick={() => store.setDeviceTargetFps(d.deviceKey, f)}>{f}</button>
-                            {/each}
-                            <button type="button" class="seg-pill" class:is-current={!FPS_PRESETS.includes(d.targetFps)} onclick={() => store.setDeviceTargetFps(d.deviceKey, customFpsFor(d))}>{store.t('custom')}</button>
+                          <div class="inline-picker">
+                            <div class="segmented" data-cols="4">
+                              {#each FPS_PRESETS as f}
+                                <button type="button" class="seg-pill" class:is-current={!store.isFpsCustom(d) && d.targetFps === f} onclick={() => store.selectFpsPreset(d, f)}>{f}</button>
+                              {/each}
+                              <button type="button" class="seg-pill" class:is-current={store.isFpsCustom(d)} onclick={() => store.enterFpsCustom(d)}>{store.t('custom')}</button>
+                            </div>
+                            {#if store.isFpsCustom(d)}
+                              <div class="slider-wrap">
+                                <input
+                                  type="range"
+                                  class="md-slider"
+                                  min="1"
+                                  max={store.maxFpsOf(d)}
+                                  step="1"
+                                  value={d.targetFps}
+                                  style={pctFill(d.targetFps, 1, store.maxFpsOf(d))}
+                                  aria-label={`${store.deviceLabel(d)} · ${store.t('gCustomFps')}`}
+                                  oninput={(e) => store.setDeviceTargetFps(d.deviceKey, num(e))}
+                                />
+                                <span class="slider-val">{d.targetFps}</span>
+                              </div>
+                            {/if}
                           </div>
                         </div>
                       </div>
-                      {#if !FPS_PRESETS.includes(d.targetFps)}
-                        <div class="set-row">
-                          <span class="set-label">{store.t('gCustomFps')}</span>
-                          <div class="set-control">
-                            <div class="slider-wrap">
-                              <input
-                                type="range"
-                                class="md-slider"
-                                min="1"
-                                max={store.maxFpsOf(d)}
-                                step="1"
-                                value={d.targetFps}
-                                style={pctFill(d.targetFps, 1, store.maxFpsOf(d))}
-                                aria-label={`${store.deviceLabel(d)} · ${store.t('gCustomFps')}`}
-                                oninput={(e) => store.setDeviceTargetFps(d.deviceKey, num(e))}
-                              />
-                              <span class="slider-val">{d.targetFps}</span>
-                            </div>
-                          </div>
-                        </div>
-                      {/if}
                     {/if}
                     {#if d.controlSource === 'Firmware'}
                       <div class="set-row">
@@ -856,48 +854,41 @@
                       </div>
                       {#if d.idleOverride}
                         <div class="set-subgroup">
-                          <div class="set-row">
-                            <span class="set-label">{store.t('devIdleTimeout')}</span>
-                            <div class="set-control">
-                              <div class="segmented" data-cols="4">
-                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 0} onclick={() => setIdleTimeout(d, 0)}>{store.t('idleOff')}</button>
-                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 10} onclick={() => setIdleTimeout(d, 10)}>10s</button>
-                                <button type="button" class="seg-pill" class:is-current={d.idleOverride.timeoutSeconds === 180} onclick={() => setIdleTimeout(d, 180)}>3m</button>
-                                <button
-                                  type="button"
-                                  class="seg-pill"
-                                  class:is-current={d.idleOverride.timeoutSeconds !== 0 && d.idleOverride.timeoutSeconds !== 10 && d.idleOverride.timeoutSeconds !== 180}
-                                  onclick={() => {
-                                    if (!d.idleOverride) return;
-                                    const t = d.idleOverride.timeoutSeconds;
-                                    if (t === 0 || t === 10 || t === 180) setIdleTimeout(d, 60);
-                                  }}
-                                >{store.t('custom')}</button>
-                              </div>
+                      <div class="set-row">
+                        <span class="set-label">{store.t('devIdleTimeout')}</span>
+                        <div class="set-control">
+                          <div class="inline-picker">
+                            <div class="segmented" data-cols="4">
+                              <button type="button" class="seg-pill" class:is-current={!store.isIdleTimeoutCustom(d) && d.idleOverride.timeoutSeconds === 0} onclick={() => store.selectIdleTimeoutPreset(d, 0)}>{store.t('idleOff')}</button>
+                              <button type="button" class="seg-pill" class:is-current={!store.isIdleTimeoutCustom(d) && d.idleOverride.timeoutSeconds === 10} onclick={() => store.selectIdleTimeoutPreset(d, 10)}>10s</button>
+                              <button type="button" class="seg-pill" class:is-current={!store.isIdleTimeoutCustom(d) && d.idleOverride.timeoutSeconds === 180} onclick={() => store.selectIdleTimeoutPreset(d, 180)}>3m</button>
+                              <button
+                                type="button"
+                                class="seg-pill"
+                                class:is-current={store.isIdleTimeoutCustom(d)}
+                                onclick={() => store.enterIdleTimeoutCustom(d)}
+                              >{store.t('custom')}</button>
                             </div>
+                            {#if store.isIdleTimeoutCustom(d)}
+                              <div class="slider-wrap">
+                                <input
+                                  type="range"
+                                  class="md-slider"
+                                  min="0"
+                                  max={IDLE_SLIDER_MAX}
+                                  step="1"
+                                  value={idleSecToSlider(d.idleOverride.timeoutSeconds)}
+                                  style={pctFill(idleSecToSlider(d.idleOverride.timeoutSeconds), 0, IDLE_SLIDER_MAX)}
+                                  aria-label={`${store.deviceLabel(d)} · ${store.t('devIdleTimeout')}`}
+                                  oninput={(e) => setIdleTimeout(d, idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))}
+                                />
+                                <span class="slider-val">{formatIdleSec(d.idleOverride.timeoutSeconds)}</span>
+                              </div>
+                            {/if}
                           </div>
-                          {#if d.idleOverride.timeoutSeconds !== 0 && d.idleOverride.timeoutSeconds !== 10 && d.idleOverride.timeoutSeconds !== 180}
-                            <div class="set-row">
-                              <span class="set-label">{store.t('gCustomIdle')}</span>
-                              <div class="set-control">
-                                <div class="slider-wrap">
-                                  <input
-                                    type="range"
-                                    class="md-slider"
-                                    min="0"
-                                    max={IDLE_SLIDER_MAX}
-                                    step="1"
-                                    value={idleSecToSlider(d.idleOverride.timeoutSeconds)}
-                                    style={pctFill(idleSecToSlider(d.idleOverride.timeoutSeconds), 0, IDLE_SLIDER_MAX)}
-                                    aria-label={`${store.deviceLabel(d)} · ${store.t('devIdleTimeout')}`}
-                                    oninput={(e) => setIdleTimeout(d, idleSliderToSec(Number((e.currentTarget as HTMLInputElement).value)))}
-                                  />
-                                  <span class="slider-val">{formatIdleSec(d.idleOverride.timeoutSeconds)}</span>
-                                </div>
-                              </div>
-                            </div>
-                          {/if}
-                          {#if d.idleOverride.timeoutSeconds > 0}
+                        </div>
+                      </div>
+                      {#if d.idleOverride.timeoutSeconds > 0}
                             <div class="set-row">
                               <span class="set-label">{store.t('gIdleBehavior')}</span>
                               <div class="set-control">
@@ -1194,7 +1185,7 @@
                       <CustomSelect
                         compact
                         value={rule.trigger}
-                        ariaLabel={store.t('setRuleCondition')}
+                        ariaLabel={store.t('setRuleTriggerTypeAria')}
                         options={RULE_TRIGGER_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
                         onchange={(v) => setRuleTrigger(rule, v)}
                       />
@@ -1213,7 +1204,7 @@
                         <CustomSelect
                           compact
                           value={rule.eventValue}
-                          ariaLabel={store.t('setRuleTriggerEvent')}
+                          ariaLabel={store.t('setRuleEventValueAria')}
                           options={ruleEventValueOptions(rule.eventId, rule.eventValue)}
                           onchange={(v) => store.updateSystemRule(rule.id, { eventValue: v })}
                         />
@@ -1223,7 +1214,7 @@
                         <CustomSelect
                           compact
                           value={rule.metric}
-                          ariaLabel={store.t('setRuleCondition')}
+                          ariaLabel={store.t('setRuleMetricAria')}
                           options={ruleMetricOptions(rule.metric)}
                           onchange={(v) => store.updateSystemRule(rule.id, { metric: v })}
                         />
@@ -1235,23 +1226,24 @@
                         <CustomSelect
                           compact
                           value={rule.operator}
-                          ariaLabel={store.t('setRuleCondition')}
+                          ariaLabel={store.t('setRuleOperatorAria')}
                           options={OPERATOR_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
                           onchange={(v) => store.updateSystemRule(rule.id, { operator: v as SystemRuleOperator })}
                         />
                       </div>
+                      {@const metric = ruleMetricOf(rule.metric)}
                       <span class="rule-num">
                         <input
                           type="number"
                           class="set-input sys-num"
-                          min="0"
-                          max="100"
+                          min={metric?.min ?? 0}
+                          max={metric?.max ?? 100}
                           step="1"
                           value={rule.threshold}
                           aria-label={store.t('setRuleThreshold')}
                           onchange={(e) => setRuleNumber(rule, 'threshold', e)}
                         />
-                        <span class="sys-unit">%</span>
+                        <span class="sys-unit">{metric?.unit || '%'}</span>
                       </span>
                       <span class="rule-num">
                         <input
@@ -1272,7 +1264,7 @@
                       <CustomSelect
                         compact
                         value={rule.composition}
-                        ariaLabel={store.t('setRulePlay')}
+                        ariaLabel={store.t('setRuleCompositionAria')}
                         options={RULE_COMPOSE_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
                         onchange={(v) => store.updateSystemRule(rule.id, { composition: v as SystemRuleComposition })}
                       />
@@ -1298,7 +1290,7 @@
                       <CustomSelect
                         compact
                         value={ruleActionValue(rule)}
-                        ariaLabel={store.t('setRulePlay')}
+                        ariaLabel={store.t('setRuleActionAria')}
                         options={ruleActionOptions(rule)}
                         onchange={(v) => setRuleAction(rule, v)}
                       />
@@ -1308,7 +1300,7 @@
                       <CustomSelect
                         compact
                         value={rule.lifecycle}
-                        ariaLabel={store.t('setRuleTitle')}
+                        ariaLabel={store.t('setRuleLifecycleAria')}
                         options={RULE_LIFECYCLE_OPTIONS.map((o) => ({ value: o.value, label: store.t(o.labelKey) }))}
                         onchange={(v) => store.updateSystemRule(rule.id, { lifecycle: v as SystemRuleLifecycle })}
                       />
