@@ -37,6 +37,8 @@
 
 信号源类输入均可空；不可用时对应灯效静默退化，不影响运行时启动与控制台访问。宿主负责创建、启动与释放这些平台对象。
 
+`/api/signals` 目前只读，返回宿主内部采集的信号；外部软件上报信号的能力还在规划中，没有 `POST` 上报接口。
+
 挂载外部运行时使用 `TopLapRgbRuntimeOptions` 创建 Runtime，`HardwareRecoverer`、`DeviceDiscoverer`、`InterfacePathFilter`、`ScreenBackend`、`StatePersistAsync`、`Log`、`LogLevelChanged` 等均在该处提供；`/api/state` 的能力与屏幕后端直接读取 Runtime 当前状态。
 
 ## 2. 生命周期
