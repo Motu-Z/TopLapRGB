@@ -4,7 +4,7 @@ using TopLapRgb.Platform.Windows.Hid;
 namespace TopLapRgb.Drivers.Rk;
 
 /// <summary>RK R98 RGB 2.0 外接键盘：逐键流写入 Gaoshou 自定义模式，并暴露固件内置灯效预设。</summary>
-public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
+public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy, IRawSlotTestable
 {
     public const string Id = "rk-r98-ansi";
     // 配置块连续写入需 ≥60 ms，25 ms 时第二次写入会被固件丢弃。
@@ -15,8 +15,11 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
     internal const int WirelessFrameTolerance = 4;
     internal const int WirelessHeartbeatSeconds = 4;
     private readonly bool _wireless;
+    private readonly KeyboardLayout _layout;
     private const int BrightnessMax = RkProtocol.ModeParamBrightnessMax;
     private const int SpeedMax = RkProtocol.ModeParamSpeedMax;
+
+    private static readonly IReadOnlySet<int> NoMirrorOffsets = new HashSet<int>();
 
     private readonly IHidChannel _channel;
     private readonly IRkTransport _transport;
@@ -25,6 +28,7 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
     private readonly RkFirmwareController _firmware;
     private readonly object _gate = new();
     private readonly byte[] _baseProfile = new byte[RkProtocol.LedProfileSize];
+    private IReadOnlyDictionary<string, int> _keyOverrides;
     private bool _initialized;
     private bool _hasProfileSnapshot;
     private bool _profileModified;
@@ -33,25 +37,27 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
     private bool _faulted;
     private bool _disposed;
 
-    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, int featureReportLength, string? deviceName = null)
-        : this(key, channel, layout, new RkFeatureTransport(channel, featureReportLength), deviceName)
+    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, int featureReportLength, string? deviceName = null, KeyOverrideStore? overrideStore = null)
+        : this(key, channel, layout, new RkFeatureTransport(channel, featureReportLength), deviceName, overrideStore: overrideStore)
     {
     }
 
-    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null, int? maxFps = null, bool wireless = false)
+    internal RkLightingDevice(DeviceKey key, IHidChannel channel, KeyboardLayout layout, IRkTransport transport, string? deviceName = null, int? maxFps = null, bool wireless = false, KeyOverrideStore? overrideStore = null)
     {
         Key = key;
         _wireless = wireless;
+        _layout = layout;
         _channel = channel;
         _transport = transport;
-        _ledToSlot = RkKeyMap.ForLayout(layout);
+        _keyOverrides = RkKeyMap.SanitizeOverrides((overrideStore ?? KeyOverrideStore.Default).Load(key));
+        _ledToSlot = RkKeyMap.ForLayout(layout, _keyOverrides);
         _firmware = new RkFirmwareController(this);
         Capabilities = new DeviceCapabilities(
             HwCapability.PerKey,
             0,
             DeviceFormFactor.Keyboard,
             IsBuiltIn: false,
-            SupportsCalibration: false,
+            SupportsCalibration: true,
             SupportsFirmwareRead: false,
             SupportsFirmwarePersist: false,
             SupportsIdleControl: false,
@@ -95,22 +101,7 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
             if (_disposed || _faulted) return false;
             if (!_customMode)
             {
-                if (!EnsureInitializedLocked()) { FaultLocked(); return false; }
-                if (RkProtocol.HasValidSignature(_baseProfile))
-                {
-                    byte[] custom = (byte[])_baseProfile.Clone();
-                    custom[RkProtocol.ProfileGaoshouOffset] = RkProtocol.GaoshouEnabled;
-                    custom[RkProtocol.ProfileModeOffset] = RkProtocol.GaoshouModeCode;
-                    if (!_transport.WriteProfile(custom, ProfileIoDelayMs))
-                    {
-                        FaultLocked();
-                        return false;
-                    }
-                    _profileModified = true;
-                }
-                _customMode = true;
-                _firmware.SetActivePreset(null);
-                SyncFirmwareParamsLocked();
+                if (!EnterCustomModeLocked()) return false;
             }
             _streaming = true;
             return true;
@@ -126,12 +117,12 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
 
     public bool HandBackToFirmware()
     {
-        lock (_gate) return RestoreProfileLocked(ProfileIoDelayMs);
+        lock (_gate) return RestoreProfileLocked(ProfileIoDelayMs, verify: true);
     }
 
     public bool HandBackBestEffort()
     {
-        lock (_gate) return RestoreProfileLocked(0);
+        lock (_gate) return RestoreProfileLocked(0, verify: false);
     }
 
     public bool SubmitFrame(ReadOnlySpan<LinearRgba> frame)
@@ -380,6 +371,58 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
 
     public bool SaveStaticFrame(ReadOnlySpan<LinearRgba> frame, bool persist) => false;
 
+    // 校准与键位覆盖使用虚拟交错槽位模型（每槽 RGB 三字节）；写入前按平面布局转换成协议负载。
+    public int RawFrameSize => RkProtocol.GameColorPayloadSize;
+    public int RawSlotStride => 3;
+    public int RawFirstSlotOffset => 0;
+
+    public bool TryWriteRawSlotFrame(ReadOnlySpan<byte> rawFrame)
+    {
+        if (rawFrame.Length != RawFrameSize) return false;
+        Span<byte> payload = stackalloc byte[RkProtocol.GameColorPayloadSize];
+        payload.Clear();
+        for (int slot = 0; slot < RkProtocol.MaxLedSlots; slot++)
+        {
+            payload[RkProtocol.ColorPlaneRed * RkProtocol.MaxLedSlots + slot] = rawFrame[slot * 3];
+            payload[RkProtocol.ColorPlaneGreen * RkProtocol.MaxLedSlots + slot] = rawFrame[slot * 3 + 1];
+            payload[RkProtocol.ColorPlaneBlue * RkProtocol.MaxLedSlots + slot] = rawFrame[slot * 3 + 2];
+        }
+        lock (_gate)
+        {
+            if (_disposed || _faulted) return false;
+            if (!_customMode && !EnterCustomModeLocked()) return false;
+            if (!_transport.SendColors(payload, FrameDelayMs))
+            {
+                FaultLocked();
+                return false;
+            }
+            return true;
+        }
+    }
+
+    public IReadOnlyDictionary<string, int> GetReferenceKeyMap() => RkKeyMap.BuildReferenceSlotMap();
+
+    public IReadOnlySet<int> GetReferenceMirrorOffsets() => NoMirrorOffsets;
+
+    public IReadOnlyDictionary<string, int> GetKeyMapForLayout(KeyboardLayout layout)
+    {
+        IReadOnlyDictionary<string, int> overrides;
+        lock (_gate) overrides = new Dictionary<string, int>(_keyOverrides, StringComparer.OrdinalIgnoreCase);
+        return RkKeyMap.BuildKeyMap(layout, overrides);
+    }
+
+    public IReadOnlySet<int> GetMirrorOffsetsForLayout(KeyboardLayout layout) => GetReferenceMirrorOffsets();
+
+    public void ApplyKeyOverrides(IReadOnlyDictionary<string, int> overrides)
+    {
+        lock (_gate)
+        {
+            _keyOverrides = RkKeyMap.SanitizeOverrides(overrides);
+            var map = RkKeyMap.ForLayout(_layout, _keyOverrides);
+            Array.Copy(map, _ledToSlot, _ledToSlot.Length);
+        }
+    }
+
     public void Dispose()
     {
         lock (_gate)
@@ -392,7 +435,7 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
         }
     }
 
-    private bool RestoreProfileLocked(int delayMs)
+    private bool RestoreProfileLocked(int delayMs, bool verify)
     {
         if (_disposed) return false;
         _streaming = false;
@@ -401,6 +444,12 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
         if (_profileModified && _hasProfileSnapshot)
         {
             ok = _transport.WriteProfile(_baseProfile, delayMs);
+            // 交回固件后按同一命令回读配置块比对；等固件落盘再读，回读不符一律 fail-closed。
+            if (ok && verify)
+            {
+                Thread.Sleep(delayMs);
+                ok = VerifyProfileRestoredLocked();
+            }
             if (ok) _firmware.SetActivePreset(ActivePresetFromProfile(_baseProfile));
         }
         if (!ok) return false;
@@ -408,6 +457,13 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
         _profileModified = false;
         SyncFirmwareParamsLocked();
         return true;
+    }
+
+    private bool VerifyProfileRestoredLocked()
+    {
+        byte[] readback = new byte[RkProtocol.LedProfileSize];
+        if (!_transport.ReadProfile(readback)) return false;
+        return readback.AsSpan().SequenceEqual(_baseProfile);
     }
 
     private static string? ActivePresetFromProfile(ReadOnlySpan<byte> profile) =>
@@ -420,6 +476,27 @@ public sealed class RkLightingDevice : ILightingDevice, IFrameWritePolicy
         _faulted = true;
         _streaming = false;
         _firmware.SetCurrentParams(null);
+    }
+
+    private bool EnterCustomModeLocked()
+    {
+        if (!EnsureInitializedLocked()) { FaultLocked(); return false; }
+        if (RkProtocol.HasValidSignature(_baseProfile))
+        {
+            byte[] custom = (byte[])_baseProfile.Clone();
+            custom[RkProtocol.ProfileGaoshouOffset] = RkProtocol.GaoshouEnabled;
+            custom[RkProtocol.ProfileModeOffset] = RkProtocol.GaoshouModeCode;
+            if (!_transport.WriteProfile(custom, ProfileIoDelayMs))
+            {
+                FaultLocked();
+                return false;
+            }
+            _profileModified = true;
+        }
+        _customMode = true;
+        _firmware.SetActivePreset(null);
+        SyncFirmwareParamsLocked();
+        return true;
     }
 
     private bool EnsureInitializedLocked()

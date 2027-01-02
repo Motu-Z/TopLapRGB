@@ -2,9 +2,11 @@ using TopLapRgb.Core;
 
 namespace TopLapRgb.Drivers.Rk;
 
-/// <summary>布局键 id → R98 RGB 2.0 灯位编号（0..112）。</summary>
+/// <summary>布局键 id → R98 RGB 2.0 灯位编号（0..112）；校准覆盖以虚拟交错槽位的字节偏移（slot * 3）表示。</summary>
 public static class RkKeyMap
 {
+    public const int SlotStride = 3;
+    private const int FrameSize = RkProtocol.GameColorPayloadSize;
     private static readonly (string Id, int LedSlot)[] Entries =
     [
         ("Esc", 0), ("F1", 6), ("F2", 12), ("F3", 18), ("F4", 24), ("F5", 30), ("F6", 36),
@@ -44,11 +46,74 @@ public static class RkKeyMap
         return ById.TryGetValue(keyId.Trim(), out ledSlot);
     }
 
-    public static int[] ForLayout(KeyboardLayout layout)
+    /// <summary>灯位在虚拟交错原始帧中的字节偏移（slot * 3）。</summary>
+    public static bool TryGetSlotOffset(string? keyId, out int offset)
     {
+        offset = -1;
+        if (!TryGetLedSlot(keyId, out int slot)) return false;
+        offset = slot * SlotStride;
+        return true;
+    }
+
+    /// <summary>参考键表：布局键 id → 虚拟交错槽位字节偏移。</summary>
+    public static IReadOnlyDictionary<string, int> BuildReferenceSlotMap()
+    {
+        var map = new Dictionary<string, int>(Entries.Length, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, slot) in Entries) map[id] = slot * SlotStride;
+        return map;
+    }
+
+    public static int[] ForLayout(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
+    {
+        var clean = SanitizeOverrides(keyOverrides);
         var map = new int[layout.Leds.Length];
         for (int i = 0; i < map.Length; i++)
+        {
+            if (TryGetOverrideSlot(clean, layout.Leds[i].Id, out int overridden))
+            {
+                map[i] = overridden;
+                continue;
+            }
             map[i] = TryGetLedSlot(layout.Leds[i].Id, out int slot) ? slot : -1;
+        }
         return map;
+    }
+
+    /// <summary>按布局生成参考键表（含校准覆盖），值为字节偏移。</summary>
+    public static IReadOnlyDictionary<string, int> BuildKeyMap(KeyboardLayout layout, IReadOnlyDictionary<string, int>? keyOverrides = null)
+    {
+        var clean = SanitizeOverrides(keyOverrides);
+        var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var led in layout.Leds)
+        {
+            if (TryGetOverrideSlot(clean, led.Id, out int overridden))
+                map[led.Id] = overridden * SlotStride;
+            else if (TryGetSlotOffset(led.Id, out int offset))
+                map[led.Id] = offset;
+        }
+        return map;
+    }
+
+    public static Dictionary<string, int> SanitizeOverrides(IReadOnlyDictionary<string, int>? keyOverrides)
+    {
+        var clean = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (keyOverrides == null) return clean;
+        foreach (var (rawId, offset) in keyOverrides)
+        {
+            string id = rawId?.Trim() ?? string.Empty;
+            if (id.Length == 0) continue;
+            if (!KeySlotValidation.IsValidSlotOffset(offset, FrameSize, SlotStride, 0)) continue;
+            clean[id] = offset;
+        }
+        return clean;
+    }
+
+    private static bool TryGetOverrideSlot(IReadOnlyDictionary<string, int>? keyOverrides, string keyId, out int slot)
+    {
+        slot = -1;
+        if (keyOverrides == null || !keyOverrides.TryGetValue(keyId, out int offset)) return false;
+        if (!KeySlotValidation.IsValidSlotOffset(offset, FrameSize, SlotStride, 0)) return false;
+        slot = offset / SlotStride;
+        return true;
     }
 }

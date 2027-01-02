@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using TopLapRgb.Core;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
@@ -52,7 +53,7 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
             string function = value[(functionIndex + 1)..];
             if (function is "lightbar" or "logo" or "hinge") value = value[..functionIndex];
         }
-        if (!TongfangDeviceKeyFormat.TryParse(value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
+        if (!HidDeviceKeyFormat.TryParse(value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber))
             return false;
         if (vendorId != TongfangIds.VendorId) return false;
         if (productId is TongfangIds.LightbarProductId or TongfangIds.HingeProductId)
@@ -85,27 +86,5 @@ public sealed class TongfangDeviceLeaseProvider : IDeviceLeaseProvider
         public bool IsHeld => Volatile.Read(ref _inner) != null;
 
         public void Dispose() => Interlocked.Exchange(ref _inner, null)?.Dispose();
-    }
-}
-
-internal static class TongfangDeviceKeyFormat
-{
-    public static string Format(ushort vendorId, ushort productId, ushort usagePage, int interfaceNumber) =>
-        $"hid:{vendorId:X4}:{productId:X4}:{usagePage:X4}:{interfaceNumber}";
-
-    public static bool TryParse(string? value, out ushort vendorId, out ushort productId, out ushort usagePage, out int interfaceNumber)
-    {
-        vendorId = 0;
-        productId = 0;
-        usagePage = 0;
-        interfaceNumber = -1;
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        string[] parts = value.Split(':');
-        if (parts.Length != 5 || !string.Equals(parts[0], "hid", StringComparison.OrdinalIgnoreCase)) return false;
-        if (!ushort.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out vendorId)) return false;
-        if (!ushort.TryParse(parts[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out productId)) return false;
-        if (!ushort.TryParse(parts[3], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out usagePage)) return false;
-        if (!int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out interfaceNumber) || interfaceNumber < 0) return false;
-        return string.Equals(Format(vendorId, productId, usagePage, interfaceNumber), value, StringComparison.Ordinal);
     }
 }

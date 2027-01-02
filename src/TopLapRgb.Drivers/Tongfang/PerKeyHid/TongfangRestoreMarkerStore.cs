@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using TopLapRgb.Core;
+using TopLapRgb.Platform.Windows.Hid;
 
 namespace TopLapRgb.Drivers.Tongfang;
 
@@ -14,7 +15,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
 
     // 与 TongfangModeMarker 共用目录重定向，测试可统一隔离存储目录。
     private static string StoreDirectory => TongfangModeMarker.DirectoryOverride
-        ?? TongfangSharedDirectory.DefaultDirectory;
+        ?? HidLeaseSharedDirectory.DefaultDirectory;
 
     public bool TryRead(string deviceKey, out DeviceRestoreSnapshot? snapshot)
     {
@@ -42,7 +43,7 @@ public sealed class TongfangRestoreMarkerStore : IRestoreMarkerStore
         if (snapshot == null || string.IsNullOrWhiteSpace(snapshot.DeviceKey)) return false;
         try
         {
-            if (!TongfangSharedDirectory.TryEnsureExists(StoreDirectory, out _)) return false;
+            if (!HidLeaseSharedDirectory.TryEnsureExists(StoreDirectory, out _)) return false;
             string deviceKey = snapshot.DeviceKey;
             string driverId = snapshot.DriverId ?? "";
             string path = FilePath(deviceKey);

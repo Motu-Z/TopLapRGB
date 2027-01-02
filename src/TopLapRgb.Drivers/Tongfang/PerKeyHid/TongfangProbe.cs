@@ -199,18 +199,17 @@ public static class TongfangProbe
     }
 }
 
-/// <summary>跨进程、跨完整性级别的键盘独占租约：共享目录锁文件为主，命名互斥体兼容旧版宿主。</summary>
+/// <summary>同方设备租约的厂商适配：提示文案面向同方键盘，租约实现见 HidDeviceLease。</summary>
 public sealed class TongfangDeviceLease : IDisposable
 {
     private const string BusyMessage = "另一个 TopLapRGB 实例正在使用同方 RGB 键盘，已退避为虚拟预览模式";
+    private const string DeniedMessage = "另一个高权限进程正在使用同方 RGB 键盘，已退避为虚拟预览模式";
 
-    private Mutex? _mutex;
-    private FileStream? _file;
+    private HidDeviceLease? _inner;
 
-    private TongfangDeviceLease(Mutex? mutex, FileStream file)
+    private TongfangDeviceLease(HidDeviceLease inner)
     {
-        _mutex = mutex;
-        _file = file;
+        _inner = inner;
     }
 
     public static bool TryAcquire(string name, TimeSpan wait, out TongfangDeviceLease? lease, out string message) =>
@@ -219,128 +218,11 @@ public sealed class TongfangDeviceLease : IDisposable
     internal static bool TryAcquire(string name, TimeSpan wait, string? directoryOverride, out TongfangDeviceLease? lease, out string message)
     {
         lease = null;
-        message = "";
-        DateTime deadline = DateTime.UtcNow + (wait < TimeSpan.Zero ? TimeSpan.Zero : wait);
-        while (true)
-        {
-            if (TryAcquireFile(name, directoryOverride, out FileStream? file, out string? fileError))
-            {
-                TimeSpan remaining = deadline - DateTime.UtcNow;
-                if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
-                if (TryAcquireMutex(name, remaining, out Mutex? mutex, out string? mutexMessage))
-                {
-                    lease = new TongfangDeviceLease(mutex, file!);
-                    return true;
-                }
-                file!.Dispose();
-                if (mutexMessage != null)
-                {
-                    message = mutexMessage;
-                    return false;
-                }
-            }
-            else if (fileError != null)
-            {
-                message = fileError;
-                return false;
-            }
-            if (DateTime.UtcNow >= deadline)
-            {
-                message = BusyMessage;
-                return false;
-            }
-            Thread.Sleep(20);
-        }
+        if (!HidDeviceLease.TryAcquire(name, wait, directoryOverride, BusyMessage, DeniedMessage, out var inner, out message))
+            return false;
+        lease = new TongfangDeviceLease(inner!);
+        return true;
     }
 
-    private static bool TryAcquireFile(string name, string? directoryOverride, out FileStream? file, out string? error)
-    {
-        file = null;
-        error = null;
-        string dir = directoryOverride ?? TongfangSharedDirectory.DefaultDirectory;
-        if (!TongfangSharedDirectory.TryEnsureExists(dir, out string? dirError))
-        {
-            error = "设备互斥共享目录不可用（权限/ACL 问题）：" + dirError;
-            return false;
-        }
-        try
-        {
-            string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name)))[..16];
-            // 不删除锁文件：句柄随进程退出由 OS 释放，残留的 0 字节文件属正常。
-            file = new FileStream(Path.Combine(dir, "lease-" + key + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1);
-            return true;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or NotSupportedException or DirectoryNotFoundException)
-        {
-            error = "无法建立设备互斥锁（共享目录权限/ACL 拒绝）：" + ex.Message;
-            return false;
-        }
-    }
-
-    private static bool TryAcquireMutex(string name, TimeSpan wait, out Mutex? mutex, out string? error)
-    {
-        mutex = null;
-        error = null;
-        string full = "Global\\" + name;
-        Mutex? candidate = null;
-        try
-        {
-            candidate = new Mutex(false, full);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            try
-            {
-                if (!Mutex.TryOpenExisting(full, out candidate)) return true;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                error = "另一个高权限进程正在使用同方 RGB 键盘，已退避为虚拟预览模式";
-                return false;
-            }
-            catch (WaitHandleCannotBeOpenedException)
-            {
-                return true;
-            }
-        }
-        catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or IOException)
-        {
-            return true;
-        }
-        if (candidate == null) return true;
-        try
-        {
-            if (candidate.WaitOne(wait))
-            {
-                mutex = candidate;
-                return true;
-            }
-            return false;
-        }
-        catch (AbandonedMutexException)
-        {
-            mutex = candidate;
-            return true;
-        }
-        finally
-        {
-            if (mutex != candidate) candidate.Dispose();
-        }
-    }
-
-    public void Dispose()
-    {
-        var mutex = Interlocked.Exchange(ref _mutex, null);
-        var file = Interlocked.Exchange(ref _file, null);
-        if (mutex != null)
-        {
-            try { mutex.ReleaseMutex(); } catch (ApplicationException) { }
-            mutex.Dispose();
-        }
-        file?.Dispose();
-    }
+    public void Dispose() => Interlocked.Exchange(ref _inner, null)?.Dispose();
 }

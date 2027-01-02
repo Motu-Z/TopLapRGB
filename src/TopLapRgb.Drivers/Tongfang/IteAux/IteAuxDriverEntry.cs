@@ -210,7 +210,7 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
     private bool EnsureLease(HidDeviceDescriptor descriptor, out string? detail)
     {
         detail = null;
-        string leaseKey = TongfangDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber);
+        string leaseKey = HidDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber);
         if (_leases.ContainsKey(leaseKey)) return true;
         var acquired = _leaseProvider.TryAcquire(new DeviceKey(leaseKey), TimeSpan.FromMilliseconds(200));
         if (!acquired.Succeeded || acquired.Lease == null)
@@ -223,7 +223,7 @@ public sealed class IteAuxDriverEntry : IDeviceDriverEntry, IDisposable
     }
 
     private static string AuxKey(HidDeviceDescriptor descriptor, string suffix) =>
-        TongfangDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber) + ":" + suffix;
+        HidDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber) + ":" + suffix;
 
     private static bool MatchesPath(string path) =>
         !string.IsNullOrEmpty(path)

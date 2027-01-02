@@ -198,7 +198,7 @@ public static class TongfangModeMarker
     {
         try
         {
-            if (!TongfangSharedDirectory.TryEnsureExists(StoreDirectory, out _)) return false;
+            if (!HidLeaseSharedDirectory.TryEnsureExists(StoreDirectory, out _)) return false;
             string path = MarkerPath;
             string temp = path + ".tmp." + Guid.NewGuid().ToString("N");
             try

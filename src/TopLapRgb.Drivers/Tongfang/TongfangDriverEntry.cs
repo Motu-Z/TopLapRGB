@@ -48,7 +48,7 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
             channels = TongfangChannelInspector.Inspect(_enumerateHid());
             if (channels.PerKeyCandidates.FirstOrDefault() is { } candidate)
             {
-                var candidateKey = new DeviceKey(TongfangDeviceKeyFormat.Format(
+                var candidateKey = new DeviceKey(HidDeviceKeyFormat.Format(
                     candidate.VendorId, candidate.ProductId, candidate.UsagePage, candidate.InterfaceNumber));
                 var acquired = _leaseProvider.TryAcquire(candidateKey, TimeSpan.FromMilliseconds(200));
                 if (!acquired.Succeeded || acquired.Lease == null)
@@ -68,7 +68,7 @@ public sealed class TongfangDriverEntry : IDeviceDriverEntry, IDisposable
             _openedOnce = true;
             LeaseWarning = null;
             var descriptor = probe.Channels.PerKeyCandidates[0];
-            var key = new DeviceKey(TongfangDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber));
+            var key = new DeviceKey(HidDeviceKeyFormat.Format(descriptor.VendorId, descriptor.ProductId, descriptor.UsagePage, descriptor.InterfaceNumber));
             devices.Add(new TongfangLightingDevice(layout, keyboard, key, probe.LedCapability, deviceName: descriptor.DeviceName));
             detail = probe.Detail;
             return true;

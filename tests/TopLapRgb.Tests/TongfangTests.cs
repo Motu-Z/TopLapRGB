@@ -1,4 +1,5 @@
 using TopLapRgb.Core;
+using TopLapRgb.Drivers;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
@@ -1358,9 +1359,9 @@ public class TongfangDeviceTests
         string dir = Path.Combine(Path.GetTempPath(), "toplaprgb-acl-" + Guid.NewGuid().ToString("N"));
         try
         {
-            Assert.True(TongfangSharedDirectory.TryEnsureExists(dir, out string? error));
+            Assert.True(HidLeaseSharedDirectory.TryEnsureExists(dir, out string? error));
             Assert.Null(error);
-            Assert.True(TongfangSharedDirectory.GrantsUsersFileWrite(dir));
+            Assert.True(HidLeaseSharedDirectory.GrantsUsersFileWrite(dir));
         }
         finally
         {

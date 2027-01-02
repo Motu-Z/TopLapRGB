@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using TopLapRgb.Core;
+using TopLapRgb.Drivers;
 using TopLapRgb.Drivers.Tongfang;
 using TopLapRgb.Platform.Windows.Hid;
 using Xunit;
@@ -244,12 +245,12 @@ public sealed class DeviceCompatibilityTests
     [Fact]
     public void DeviceKeyFormat_RejectsNonCanonicalRepresentations()
     {
-        Assert.True(TongfangDeviceKeyFormat.TryParse("hid:048D:600B:FF03:1",
+        Assert.True(HidDeviceKeyFormat.TryParse("hid:048D:600B:FF03:1",
             out ushort vid, out ushort pid, out ushort page, out int iface));
         Assert.Equal((0x048D, 0x600B, 0xFF03, 1), (vid, pid, page, iface));
-        Assert.False(TongfangDeviceKeyFormat.TryParse("hid:048d:600B:FF03:1", out _, out _, out _, out _));
-        Assert.False(TongfangDeviceKeyFormat.TryParse(" hid:048D:600B:FF03:1", out _, out _, out _, out _));
-        Assert.False(TongfangDeviceKeyFormat.TryParse("hid:048D:600B:FF03:+1", out _, out _, out _, out _));
+        Assert.False(HidDeviceKeyFormat.TryParse("hid:048d:600B:FF03:1", out _, out _, out _, out _));
+        Assert.False(HidDeviceKeyFormat.TryParse(" hid:048D:600B:FF03:1", out _, out _, out _, out _));
+        Assert.False(HidDeviceKeyFormat.TryParse("hid:048D:600B:FF03:+1", out _, out _, out _, out _));
     }
 
     [Fact]

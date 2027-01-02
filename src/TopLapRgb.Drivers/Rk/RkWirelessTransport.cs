@@ -34,6 +34,9 @@ internal sealed class RkWirelessTransport : IRkTransport
     public bool WriteProfile(ReadOnlySpan<byte> profile, int delayMs) =>
         WriteBlock(RkWirelessProtocol.CmdSetLedProfile, 0, profile, delayMs);
 
+    public bool ReadProfile(Span<byte> profile) =>
+        _psdVerified && ReadBlock(RkWirelessProtocol.CmdGetLedProfile, RkWirelessProtocol.LedProfileRequestLength, profile);
+
     public bool SendColors(ReadOnlySpan<byte> payload, int delayMs) =>
         WriteBlock(RkWirelessProtocol.CmdSetGameColors, RkProtocol.GameColorGroup, payload, delayMs);
 

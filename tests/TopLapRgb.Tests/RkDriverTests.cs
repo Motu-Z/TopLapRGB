@@ -14,7 +14,10 @@ public sealed class RkDriverTests
     private static KeyboardLayout Layout() => KeyboardLayout.LoadFile(TestLayouts.FindLayoutFile("rk-r98-ansi.json"));
 
     private static RkLightingDevice CreateDevice(FakeRkChannel channel, KeyboardLayout layout) =>
-        new(new DeviceKey("hid:258A:0143:FF00:0"), channel, layout, ReportSize);
+        new(new DeviceKey("hid:258A:0143:FF00:0"), channel, layout, ReportSize, overrideStore: NewOverrideStore());
+
+    private static KeyOverrideStore NewOverrideStore() =>
+        new(Path.Combine(Path.GetTempPath(), "toplaprgb-rk-tests", Guid.NewGuid().ToString("N")));
 
     private static int LedPosition(KeyboardLayout layout, string id) =>
         Array.FindIndex(layout.Leds, l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -228,7 +231,7 @@ public sealed class RkDriverTests
         Assert.False(device.Capabilities.IsBuiltIn);
         Assert.False(device.Capabilities.SupportsFirmwareRead);
         Assert.False(device.Capabilities.SupportsFirmwarePersist);
-        Assert.False(device.Capabilities.SupportsCalibration);
+        Assert.True(device.Capabilities.SupportsCalibration);
         Assert.True(device.Capabilities.SupportsMask);
         Assert.Null(device.Capabilities.MaxFps);
         Assert.Equal("RK R98 Keyboard", device.Capabilities.DefaultName);
@@ -319,10 +322,28 @@ public sealed class RkDriverTests
         Assert.True(device.HandBackToFirmware());
         Assert.False(device.SoftwareStreaming);
 
-        byte[] restore = channel.SetFeatures[^1];
+        byte[] restore = channel.SetFeatures.Last(r => r[1] == 0x04);
         Assert.Equal(0x04, restore[1]);
         Assert.Equal(original, restore.AsSpan(HeaderSize, RkProtocol.LedProfileSize).ToArray());
+        // 交还后按 0x84 回读配置块校验。
+        Assert.Contains(channel.SetFeatures, r => r[1] == 0x84);
         Assert.False(device.SubmitFrame(new LinearRgba[0]));
+        Assert.True(device.HandBackToFirmware());
+    }
+
+    [Fact]
+    public void Device_HandBackFailsClosedWhenReadbackDiffers()
+    {
+        var channel = new FakeRkChannel();
+        using var device = CreateDevice(channel, Layout());
+        Assert.True(device.BeginSoftwareStreaming());
+        // 交还后回读到与快照不同的配置块：fail-closed 报错，保持可重试状态。
+        channel.Profile[10] = 9;
+        Assert.False(device.HandBackToFirmware());
+        Assert.False(device.SoftwareStreaming);
+        Assert.False(device.Faulted);
+
+        channel.Profile[10] = 3;
         Assert.True(device.HandBackToFirmware());
     }
 
@@ -380,7 +401,7 @@ public sealed class RkDriverTests
         {
             opened++;
             return (null, $"opened:{descriptor.Path}");
-        });
+        }, new FakeDeviceLeaseProvider());
         Assert.Equal(RkDriverEntry.LayoutId, entry.DefaultLayoutId);
         Assert.Equal(RkLightingDevice.Id, entry.DriverId);
         var devices = new List<ILightingDevice>();
@@ -483,7 +504,24 @@ public sealed class RkDriverTests
         byte[][] restoreFrames = channel.Writes.Where(f => f[1] == RkWirelessProtocol.CmdSetLedProfile).Skip(10).ToArray();
         Assert.Equal(10, restoreFrames.Length);
         Assert.Equal(original, CollectPayload(restoreFrames));
+        // 交还后回读配置块：初始化一次 + 校验一次。
+        Assert.Equal(2, channel.Writes.Count(f => f[1] == RkWirelessProtocol.CmdGetLedProfile));
         Assert.False(device.SubmitFrame(new LinearRgba[0]));
+        Assert.True(device.HandBackToFirmware());
+    }
+
+    [Fact]
+    public void WirelessDevice_HandBackFailsClosedWhenReadbackDiffers()
+    {
+        var channel = new FakeRkWirelessChannel();
+        using var device = RkLightingDevice.CreateWireless(new DeviceKey("hid:3554:FA09:FF02:1"), channel, Layout());
+        Assert.True(device.BeginSoftwareStreaming());
+
+        channel.Profile[10] = 9;
+        Assert.False(device.HandBackToFirmware());
+        Assert.False(device.Faulted);
+
+        channel.Profile[10] = 3;
         Assert.True(device.HandBackToFirmware());
     }
 
@@ -559,13 +597,137 @@ public sealed class RkDriverTests
         {
             opened++;
             return (null, $"opened:{descriptor.Path}");
-        });
+        }, new FakeDeviceLeaseProvider());
         var devices = new List<ILightingDevice>();
         Assert.False(entry.TryOpen(Layout(), devices, out string detail));
         Assert.Equal(2, opened);
         Assert.Equal("opened:p1；opened:p-wireless", detail);
         Assert.True(entry.InterfacePathFilter(@"\\?\hid#vid_3554&pid_fa09&mi_01&col01#7&abc"));
         Assert.False(entry.InterfacePathFilter(@"\\?\hid#vid_3554&pid_fa09&mi_01&col01#7&abc".Replace("fa09", "9999")));
+    }
+
+    [Fact]
+    public void Device_TryWriteRawSlotFrame_TranslatesToColorPlanes()
+    {
+        var channel = new FakeRkChannel();
+        using var device = CreateDevice(channel, Layout());
+        var raw = (IRawSlotTestable)device;
+        Assert.Equal(RkProtocol.GameColorPayloadSize, raw.RawFrameSize);
+        Assert.Equal(3, raw.RawSlotStride);
+        Assert.Equal(0, raw.RawFirstSlotOffset);
+        Assert.Empty(raw.GetReferenceMirrorOffsets());
+        Assert.Equal(0, raw.GetReferenceKeyMap()["Esc"]);
+
+        byte[] frame = new byte[raw.RawFrameSize];
+        frame[0] = 10;
+        frame[1] = 20;
+        frame[2] = 30;
+        frame[112 * 3] = 200;
+        frame[112 * 3 + 1] = 100;
+        frame[112 * 3 + 2] = 50;
+        Assert.True(raw.TryWriteRawSlotFrame(frame));
+
+        byte[] payload = channel.SetFeatures[^1].AsSpan(HeaderSize, RkProtocol.GameColorPayloadSize).ToArray();
+        Assert.Equal(0x06, channel.SetFeatures[^1][1]);
+        Assert.Equal(10, payload[RkProtocol.ColorPlaneRed * PlaneSize + 0]);
+        Assert.Equal(20, payload[RkProtocol.ColorPlaneGreen * PlaneSize + 0]);
+        Assert.Equal(30, payload[RkProtocol.ColorPlaneBlue * PlaneSize + 0]);
+        Assert.Equal(200, payload[RkProtocol.ColorPlaneRed * PlaneSize + 112]);
+        Assert.Equal(100, payload[RkProtocol.ColorPlaneGreen * PlaneSize + 112]);
+        Assert.Equal(50, payload[RkProtocol.ColorPlaneBlue * PlaneSize + 112]);
+
+        int writes = channel.SetFeatures.Count;
+        Assert.False(raw.TryWriteRawSlotFrame(new byte[raw.RawFrameSize - 1]));
+        Assert.False(raw.TryWriteRawSlotFrame(new byte[raw.RawFrameSize + 3]));
+        Assert.Equal(writes, channel.SetFeatures.Count);
+    }
+
+    [Fact]
+    public void WirelessDevice_TryWriteRawSlotFrame_SendsAckedColorPackets()
+    {
+        var channel = new FakeRkWirelessChannel();
+        using var device = RkLightingDevice.CreateWireless(new DeviceKey("hid:3554:FA09:FF02:1"), channel, Layout());
+        var raw = (IRawSlotTestable)device;
+
+        byte[] frame = new byte[raw.RawFrameSize];
+        frame[0] = 1;
+        frame[1] = 2;
+        frame[2] = 3;
+        Assert.True(raw.TryWriteRawSlotFrame(frame));
+        Assert.Equal(RkProtocol.GameColorPayloadSize, CollectPayload(channel.Writes, RkWirelessProtocol.CmdSetGameColors).Length);
+    }
+
+    [Fact]
+    public void Device_ApplyKeyOverrides_FiltersInvalidOffsetsAndRetargetsFrames()
+    {
+        var layout = Layout();
+        var channel = new FakeRkChannel();
+        using var device = CreateDevice(channel, layout);
+        Assert.Equal(0, device.GetKeyMapForLayout(layout)["Esc"]);
+        Assert.Equal(3, device.GetKeyMapForLayout(layout)["Tilde"]);
+
+        device.ApplyKeyOverrides(new Dictionary<string, int>
+        {
+            ["Esc"] = 125 * 3,
+            ["Tilde"] = 125 * 3 + 1,
+            ["Space"] = 378,
+            ["Fn"] = -3,
+        });
+        var map = device.GetKeyMapForLayout(layout);
+        Assert.Equal(375, map["Esc"]);
+        Assert.Equal(3, map["Tilde"]);
+        Assert.Equal(35 * 3, map["Space"]);
+        Assert.Equal(59 * 3, map["Fn"]);
+        Assert.Equal(0, ((IRawSlotTestable)device).GetReferenceKeyMap()["Esc"]);
+
+        var frame = new LinearRgba[layout.Leds.Length];
+        frame[LedPosition(layout, "Esc")] = new LinearRgba(1f, 0f, 0f, 1f);
+        Assert.True(device.BeginSoftwareStreaming());
+        Assert.True(device.SubmitFrame(frame));
+        byte[] payload = channel.SetFeatures[^1].AsSpan(HeaderSize, RkProtocol.GameColorPayloadSize).ToArray();
+        RgbColor red = new LinearRgba(1f, 0f, 0f, 1f).ToPwm();
+        Assert.Equal(red.R, payload[RkProtocol.ColorPlaneRed * PlaneSize + 125]);
+        Assert.Equal(0, payload[RkProtocol.ColorPlaneRed * PlaneSize + 0]);
+    }
+
+    [Fact]
+    public void DriverEntry_LeaseBusy_FailsClosedWithoutOpening()
+    {
+        var matched = new HidDeviceDescriptor(0x258A, 0x0143, 0xFF00, 0x0001, 0, 0, ReportSize, "p1");
+        var lease = new FakeDeviceLeaseProvider { Busy = true };
+        int opened = 0;
+        var entry = new RkDriverEntry(() => [matched], (_, _) => { opened++; return (null, "opened"); }, lease);
+
+        Assert.False(entry.TryOpen(Layout(), new List<ILightingDevice>(), out string detail));
+        Assert.Equal(0, opened);
+        Assert.Contains("租约", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_LeaseAcquiredPerDeviceAndReusedOnReopen()
+    {
+        var matched = new HidDeviceDescriptor(0x258A, 0x0143, 0xFF00, 0x0001, 0, 0, ReportSize, "p1");
+        var wireless = new HidDeviceDescriptor(0x3554, 0xFA09, 0xFF02, 0x0002, 1, 20, 0, "p-wireless");
+        var lease = new FakeDeviceLeaseProvider();
+        var entry = new RkDriverEntry(() => [matched, wireless], (descriptor, _) =>
+        {
+            string key = $"hid:{descriptor.VendorId:X4}:{descriptor.ProductId:X4}:{descriptor.UsagePage:X4}:{descriptor.InterfaceNumber}";
+            return (new FakeLightingDevice(key: key), "打开");
+        }, lease);
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(2, lease.AcquireCalls);
+        Assert.Contains("hid:258A:0143:FF00:0", lease.AcquiredKeys);
+        Assert.Contains("hid:3554:FA09:FF02:1", lease.AcquiredKeys);
+
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.Equal(4, devices.Count);
+        Assert.Equal(2, lease.AcquireCalls);
+
+        entry.Dispose();
+        Assert.Equal(2, lease.Releases);
     }
 
     private static byte[] CollectPayload(IEnumerable<byte[]> frames, byte command) =>

@@ -7,6 +7,7 @@ internal interface IRkTransport
 {
     bool Initialize(Span<byte> profile);
     bool WriteProfile(ReadOnlySpan<byte> profile, int delayMs);
+    bool ReadProfile(Span<byte> profile);
     bool SendColors(ReadOnlySpan<byte> payload, int delayMs);
     bool SendColorTable(ReadOnlySpan<byte> payload, int delayMs);
 }
@@ -44,6 +45,9 @@ internal sealed class RkFeatureTransport : IRkTransport
 
     public bool WriteProfile(ReadOnlySpan<byte> profile, int delayMs) =>
         SendCommand(RkProtocol.CmdSetLedProfile, 0, profile, delayMs);
+
+    public bool ReadProfile(Span<byte> profile) =>
+        _reportId != null && _channel.IsOpen && TryReadLedProfile(_reportId.Value, profile);
 
     public bool SendColors(ReadOnlySpan<byte> payload, int delayMs) =>
         SendCommand(RkProtocol.CmdSetGameColors, RkProtocol.GameColorGroup, payload, delayMs);

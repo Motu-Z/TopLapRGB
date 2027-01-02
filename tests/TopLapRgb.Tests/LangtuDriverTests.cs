@@ -265,6 +265,19 @@ public sealed class LangtuDriverTests
     }
 
     [Fact]
+    public void Device_HandBackFailsClosedWhenWriteFails()
+    {
+        var channel = new FakeLangtuChannel();
+        using var device = CreateDevice(channel, Layout());
+        Assert.True(device.BeginSoftwareStreaming());
+        channel.FailWrite = true;
+
+        Assert.False(device.HandBackToFirmware());
+        Assert.True(device.Faulted);
+        Assert.False(device.HandBackBestEffort());
+    }
+
+    [Fact]
     public void Device_DisposeClosesChannelAndRejectsFurtherUse()
     {
         var channel = new FakeLangtuChannel();
@@ -287,6 +300,7 @@ public sealed class LangtuDriverTests
         var discovery = new HidDeviceDescriptor(0x1A2C, 0x8FFF, 0xFF01, 0xFF01, 3, 0, 3, @"\\?\hid#vid_1a2c&pid_8fff&mi_03#c", 0);
         var other = new HidDeviceDescriptor(0x046D, 0xC900, 0x0059, 0x0001, 0, 65, 0, @"\\?\hid#vid_046d&pid_c900&mi_00#d", 0);
         var opened = new List<HidDeviceDescriptor>();
+        var lease = new FakeDeviceLeaseProvider();
         var entry = new LangtuDriverEntry(
             () => [discovery, receiver, other, wired],
             (descriptor, _) =>
@@ -294,7 +308,8 @@ public sealed class LangtuDriverTests
                 opened.Add(descriptor);
                 var key = new DeviceKey($"hid:{descriptor.VendorId:X4}:{descriptor.ProductId:X4}:{descriptor.UsagePage:X4}:{descriptor.InterfaceNumber}");
                 return (new FakeLightingDevice(key: key.Value), "T98 测试打开");
-            });
+            },
+            lease);
         var devices = new List<ILightingDevice>();
 
         bool ok = entry.TryOpen(layout, devices, out string detail);
@@ -308,6 +323,9 @@ public sealed class LangtuDriverTests
         Assert.True(entry.InterfacePathFilter(receiver.Path));
         Assert.True(entry.InterfacePathFilter(wired.Path));
         Assert.False(entry.InterfacePathFilter(other.Path));
+        Assert.Equal(2, lease.AcquireCalls);
+        Assert.Contains("hid:1A2C:8FFF:FF02:0", lease.AcquiredKeys);
+        Assert.Contains("hid:1A2C:A047:FF02:0", lease.AcquiredKeys);
     }
 
     [Fact]
@@ -315,7 +333,7 @@ public sealed class LangtuDriverTests
     {
         var layout = Layout();
         var receiver = new HidDeviceDescriptor(0x1A2C, 0x8FFF, 0xFF02, 0x0002, 0, 65, 0, @"\\?\hid#vid_1a2c&pid_8fff&mi_00#a", 0);
-        var entry = new LangtuDriverEntry(() => [receiver], (_, _) => (null, "T98 打开失败"));
+        var entry = new LangtuDriverEntry(() => [receiver], (_, _) => (null, "T98 打开失败"), new FakeDeviceLeaseProvider());
         var devices = new List<ILightingDevice>();
 
         bool ok = entry.TryOpen(layout, devices, out string detail);
@@ -323,6 +341,41 @@ public sealed class LangtuDriverTests
         Assert.False(ok);
         Assert.Empty(devices);
         Assert.Equal("T98 打开失败", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_LeaseBusy_FailsClosedWithoutOpening()
+    {
+        var receiver = new HidDeviceDescriptor(0x1A2C, 0x8FFF, 0xFF02, 0x0002, 0, 65, 0, @"\\?\hid#vid_1a2c&pid_8fff&mi_00#a", 0);
+        var lease = new FakeDeviceLeaseProvider { Busy = true };
+        int opened = 0;
+        var entry = new LangtuDriverEntry(() => [receiver], (_, _) => { opened++; return (null, "打开"); }, lease);
+        var devices = new List<ILightingDevice>();
+
+        Assert.False(entry.TryOpen(Layout(), devices, out string detail));
+        Assert.Equal(0, opened);
+        Assert.Empty(devices);
+        Assert.Contains("租约", detail);
+    }
+
+    [Fact]
+    public void DriverEntry_LeaseReusedOnReopenAndReleasedOnDispose()
+    {
+        var receiver = new HidDeviceDescriptor(0x1A2C, 0x8FFF, 0xFF02, 0x0002, 0, 65, 0, @"\\?\hid#vid_1a2c&pid_8fff&mi_00#a", 0);
+        var lease = new FakeDeviceLeaseProvider();
+        var entry = new LangtuDriverEntry(
+            () => [receiver],
+            (descriptor, _) => (new FakeLightingDevice(key: $"hid:{descriptor.VendorId:X4}:{descriptor.ProductId:X4}:{descriptor.UsagePage:X4}:{descriptor.InterfaceNumber}"), "打开"),
+            lease);
+        var devices = new List<ILightingDevice>();
+
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.True(entry.TryOpen(Layout(), devices, out _));
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(1, lease.AcquireCalls);
+
+        entry.Dispose();
+        Assert.Equal(1, lease.Releases);
     }
 
     private sealed class FakeLangtuChannel : IHidChannel

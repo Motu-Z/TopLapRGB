@@ -27,7 +27,7 @@ flowchart TB
 ```
 
 - `TopLapRgb.Core`：灯效渲染与通用契约（`ILightingDevice`、`IDeviceDriverEntry`、`INativeEffectDevice`、`IFirmwareController`、`FirmwarePreset`、`FirmwareEffectParams`、`IDeviceLeaseProvider`、`HardwareRecoveryResult`）。不依赖硬件、平台或 HTTP。
-- `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知、ACPI 热键监听；还有厂商无关的 Win32 HID 共享层与标准 HID LampArray 接入。屏幕采样按 `Auto`（WGC → DXGI → GDI）/ `WGC` / `DXGI` / `GDI` 偏好选择通道；当前 NativeAOT 构建未引入 Windows Runtime 投影，WGC 不可用时写日志并回退。
+- `TopLapRgb.Platform.Windows`：RawInput 键盘、全局空闲、电源状态、按需启停的 WASAPI 回环与屏幕采样、系统电源通知、ACPI 热键监听；还有厂商无关的 Win32 HID 共享层（含跨进程单写者设备租约）与标准 HID LampArray 接入。屏幕采样按 `Auto`（WGC → DXGI → GDI）/ `WGC` / `DXGI` / `GDI` 偏好选择通道；当前 NativeAOT 构建未引入 Windows Runtime 投影，WGC 不可用时写日志并回退。
 - `TopLapRgb.Drivers.*`：各厂商驱动，实现 `IDeviceDriverEntry` 与 `ILightingDevice`（逐帧渲染）或 `INativeEffectDevice`（原厂效果直控）。VID/PID、帧长、接口过滤、固件编解码和单写者租约留在各自驱动内，不进入 `Core` 与 `Host`。
 - `TopLapRgb.Host`：只编排 `ILightingDevice` 与平台信号源，不引用 `Drivers.*`。`TopLapRgbRuntime` 持有帧循环、设备槽位与热插拔监听；`TopLapRgbServer` 是 HTTP/1.1 与 WebSocket 监听壳，可自建运行时（独立版）或挂载外部运行时按需启停，监听基于 `TcpListener` 和 `WebSocket.CreateFromStream`，不依赖 ASP.NET Core；前端资源从 `wwwroot/` 嵌入。
 - `TopLapRgb.App`：独立托盘启动器，装配驱动条目和 `TopLapRgbServerOptions`。外部宿主使用同一套契约。产物为 NativeAOT 单文件。
